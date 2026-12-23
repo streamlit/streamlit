@@ -35,21 +35,6 @@ Buttons, popovers, menu buttons, pills, and segmented controls already have `siz
 ([button size spec](../2026-11-22-button-size/product-spec.md)). A compact toolbar can't put a
 `size="small"` button next to a selectbox today, because the selectbox stays at 40px.
 
-### Differences from #18478
-
-This spec starts from #18478 and extends it in three places:
-
-- **Popovers scale.** #18478 leaves dropdowns and calendars at their current size. Here a
-  sized selectbox, date input, or time input opens a menu or calendar at the matching size,
-  because a compact field with a 40px-row menu looks mismatched. Menu items remain legible
-  at the unchanged font size.
-- **More widgets.** #18478 leaves `st.text_area` out because it has its own `height`. It is
-  included here because its padding, and so its default height, is the cause of the extra
-  space, and `height` still wins when set. The multiselect is included as its own phase.
-- **Container defaults.** #18478 notes that `st.card` `header_extras` could default inputs to
-  `"small"`, as it does for buttons. That stays a separate step. This spec only keeps `None`
-  meaning "not set" so it is possible later.
-
 ### Current workarounds
 
 - Key-scoped CSS against a widget's inner elements. Every widget needs a `key`, the selectors
@@ -109,7 +94,8 @@ without overriding an author's choice.
 
 #### Single-line inputs
 
-Text, number, select, multiselect, date, time, and datetime inputs use the button heights:
+Text, number, select, multiselect, date, time, datetime, and color picker inputs use the
+button heights. The color picker applies them to its swatch (square).
 
 | `size`     | Control height | Multiselect chip | Dropdown row | Calendar day cell |
 | ---------- | -------------- | ---------------- | ------------ | ----------------- |
@@ -118,8 +104,10 @@ Text, number, select, multiselect, date, time, and datetime inputs use the butto
 | `"large"`  | 2.5rem (40px)  | 28px (today)     | 40px (today) | 24px (today)      |
 
 Inner padding, icons, and built-in buttons (clear, chevron, password toggle, number steppers,
-calendar icon) shrink with the control. Dropdowns and calendars that open from the widget use
-the matching size, so a compact select doesn't open a full-size menu.
+calendar icon) shrink with the control. Popovers that open from the widget use the matching
+size too: dropdown menus, calendars, and the color picker panel (its hex inputs match the
+control height; the saturation area scales down slightly at `"small"` and `"medium"`). A
+compact field shouldn't open a full-size menu. Font size in those popovers is unchanged.
 
 ![Single-line inputs at small, medium, and large (left to right)](single-line-inputs.png)
 
@@ -154,8 +142,6 @@ uploaded-file chips scale with the widget. File chips are 24, 32, and 40px tall,
 `"small"` and `"medium"` the file name and size sit on one line.
 
 ![Text area, chat input, file uploader, and audio input at small, medium, and large](multi-part-widgets.png)
-
-`st.color_picker` uses the single-line heights for its swatch.
 
 These heights are a draft and need design sign-off. Exact padding stays a theme token and can
 change without an API change.
@@ -400,9 +386,9 @@ docstring lists each widget's heights so the values aren't read as the single-li
 
 ## Open questions
 
-- **Design sign-off** on the heights in both scales, including the chip, dropdown row, and
-  calendar cell sizes, and on scaling dropdowns and calendars with the field (a difference
-  from #18478).
+- **Design sign-off** on the heights in both scales, including the chip, dropdown row,
+  calendar cell, and color picker popover sizes, and on scaling those popovers with the
+  field.
 - ~~**Accessibility review**~~ Done as a target-size audit in
   [Accessibility and target size](#accessibility-and-target-size). Formal a11y sign-off can
   still happen later; nothing in the audit changes the `"small"` docstring stance.
