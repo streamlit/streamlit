@@ -523,6 +523,39 @@ def test_resolve_lazy_source_uses_in_memory_polars_above_auto_threshold() -> Non
     assert isinstance(result, InMemoryDataframeSource)
 
 
+@pytest.mark.parametrize(
+    ("row_count", "lazy"),
+    [
+        (AUTO_LAZY_ROW_THRESHOLD, None),
+        (FORCED_LAZY_MIN_ROWS, True),
+        (AUTO_LAZY_ROW_THRESHOLD + 1, False),
+    ],
+    ids=["at_auto_threshold", "at_forced_min_rows", "lazy_false_above_threshold"],
+)
+def test_resolve_lazy_source_returns_none_for_eager_in_memory_polars(
+    row_count: int, lazy: bool | None
+) -> None:
+    """In-memory Polars frames stay eager at the row thresholds or when ``lazy=False``."""
+    to_arrow = MagicMock(return_value=pa.table({"a": [0]}))
+
+    class _FakePolars:
+        height = row_count
+
+        def to_arrow(self) -> pa.Table:
+            return to_arrow()
+
+    with (
+        patch.object(dataframe_source, "_try_create_native_source", return_value=None),
+        patch.object(
+            dataframe_source.dataframe_util, "is_polars_dataframe", return_value=True
+        ),
+    ):
+        result = resolve_lazy_source(_FakePolars(), lazy, is_selection_activated=False)
+
+    assert result is None
+    to_arrow.assert_not_called()
+
+
 def test_resolve_lazy_source_raises_for_unevaluated_object_without_adapter() -> None:
     """``lazy=True`` rejects unevaluated objects that have no native adapter."""
     with (
