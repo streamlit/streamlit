@@ -1475,7 +1475,7 @@ def test_check_with_widget_falls_back_to_none_when_no_stored_value() -> None:
         value_type="string_value",
         validator=validator,
     )
-    sent = widget_writes._Sent(key="my_input")
+    sent = widget_writes._Sent(key="my_input", value="good", as_numbers=False)
 
     widget_writes._check_with_widget(
         session_state,
