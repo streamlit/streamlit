@@ -578,17 +578,8 @@ const RawElementNodeRenderer = (
       // widthConfig and heightConfig from the public API.
       const isAppSkeleton =
         skeletonProto.style === SkeletonProto.SkeletonStyle.APP
-      // The public st.skeleton() API drives sizing through the layout config:
-      // when an explicit stretch/pixel/rem height is set, the container is
-      // sized and the skeleton fills it (100%). Otherwise it falls back to the
-      // default element height instead of collapsing in an auto-height
-      // container. The deprecated internal _skeleton() carries no layout config,
-      // so it always renders at the default element height.
-      const { heightConfig } = node.element
-      const fillContainerHeight =
-        heightConfig?.useStretch === true ||
-        !!heightConfig?.pixelHeight ||
-        !!heightConfig?.remHeight
+      // The deprecated internal _skeleton() carries no layout config, so it
+      // always renders at the default element height.
       return (
         <ElementContainer
           node={node}
@@ -602,7 +593,7 @@ const RawElementNodeRenderer = (
           {isAppSkeleton ? (
             <AppSkeleton />
           ) : (
-            <Skeleton fillContainerHeight={fillContainerHeight} />
+            <Skeleton heightConfig={node.element.heightConfig} />
           )}
         </ElementContainer>
       )

@@ -374,7 +374,7 @@ In both modes, a rerun keeps the previous content mounted in the slot. The skele
 
 A fragment's own rerun skips a `with st.skeleton()` wrapped around the fragment's call, so put a second `with st.skeleton()` inside the fragment body to cover those reruns (see "Layout-first loading" in `dashboards.md`).
 
-By default (`height=None`), the skeleton uses the standard element height. Pass an integer for a fixed pixel height, or `"stretch"` to fill a parent container with a bounded height.
+By default (`height=None`), the skeleton uses the standard element height. Pass an integer for a fixed pixel height, or `"stretch"` to fill a parent container with a bounded height or match a taller sibling. With neither, a stretch skeleton also uses the standard element height.
 
 ## Fragments with discontiguous layout
 

@@ -79,14 +79,16 @@ export const TextLineSkeleton = styled.div<TextLineSkeletonProps>(
 
 interface SquareSkeletonProps {
   height?: string
+  minHeight?: string
   width?: string
 }
 
 export const SquareSkeleton = styled.div<SquareSkeletonProps>(
-  ({ theme, height, width }) => ({
+  ({ theme, height, minHeight, width }) => ({
     // Default to the standard widget height (used as the placeholder height for
     // most other elements) when no explicit height is provided.
     height: height ?? theme.sizes.minElementHeight,
+    minHeight,
     width: width ?? "100%",
     background: theme.colors.darkenedBgMix15,
     borderRadius: theme.radii.default,
