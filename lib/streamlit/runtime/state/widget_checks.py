@@ -248,11 +248,12 @@ def check_client_value(
 def log_violation(widget_id: str, violation: Violation, *, warned: set[str]) -> None:
     """Log a value a browser session dropped, without the value itself.
 
-    A kind a correct browser can cause in a sync race is logged at debug level.
-    Any other kind is logged at warning level, once per widget in ``warned``,
-    which the caller keeps per session. Under ``global.e2eTest`` every refusal
-    is logged at warning level and never deduplicated, so the e2e parity gate
-    sees each one.
+    - Under ``global.e2eTest``, logs every refusal at warning level without
+      deduplicating, so the e2e parity gate sees each one.
+    - For a kind a correct browser can cause in a sync race (``_RACE_KINDS``),
+      logs at debug level without deduplicating.
+    - For any other kind, logs at warning level once per widget, recording the
+      widget in ``warned``, which the caller keeps per session.
 
     Parameters
     ----------

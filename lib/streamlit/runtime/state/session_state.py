@@ -858,9 +858,9 @@ class SessionState:
         without triggering the "state value cannot be modified" error.
 
         Widgets call this after registration, for example when this run's
-        options no longer hold their value. A disabled bound widget's parameter
-        was corrected to the value held before the reset, so it is corrected
-        again to ``value``.
+        options no longer hold their value. For a disabled bound widget, also
+        corrects the URL parameter to ``value``, because registration corrected
+        it to the value held before the reset.
         """
         self._new_session_state[user_key] = value
         widget_id = self._key_id_mapper.get_id_from_key(user_key)
