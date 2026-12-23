@@ -972,10 +972,13 @@ def fragment(
         when it changes. Every function in the sequence must be decorated with
         ``@st.cache_data(freshness=...)``.
 
-        Without ``rerun_on``, a change to freshness-enabled data read by this
-        fragment reruns the whole app. Listing the data functions narrows that
-        update to this fragment. Only list a function when all page content that
-        reads it is inside listed fragments.
+        For each freshness-enabled function, Streamlit reruns the whole app
+        unless at least one currently rendered fragment lists the function. If
+        one or more fragments list it, Streamlit reruns all those fragments and
+        doesn't rerun the rest of the app. Therefore, only list a function when
+        every part of the page that reads it is inside a listed fragment.
+        In development mode, Streamlit warns about reads outside the listed
+        fragments because that content won't update when the data changes.
 
     parallel : bool
         Whether to execute the fragment in parallel during full app reruns.

@@ -795,7 +795,14 @@ class CacheDataAPI:
 
             The lookup runs on a background thread without a session. It must return
             a hashable value and can't use session-specific features such as
-            ``st.session_state`` or ``st.user``.
+            ``st.session_state`` or ``st.user``. It must read the current value on
+            every call instead of returning another cached result. For example, a
+            lookup that uses ``SnowflakeConnection.query()`` must pass ``ttl=0``.
+
+            Freshness applies only to the decorated function. An outer cached
+            function doesn't inherit the signals of cached functions it calls. If
+            the outer result also depends on the data, give it the same freshness
+            signal.
 
         poll : float, timedelta, or str
             How often Streamlit checks ``freshness`` while the app has connected
@@ -822,6 +829,27 @@ class CacheDataAPI:
         >>>
         >>> d3 = fetch_and_clean_data(DATA_URL_2)
         >>> # This is a different URL, so the function executes.
+
+        Refresh cached file data when the file changes, and narrow live updates
+        to the fragment that displays it:
+
+        >>> from pathlib import Path
+        >>> import streamlit as st
+        >>>
+        >>> data_path = Path("data.txt")
+        >>>
+        >>> def data_version():
+        ...     return data_path.stat().st_mtime_ns
+        >>>
+        >>> @st.cache_data(ttl="1d", freshness=data_version, poll="30s")
+        ... def load_data():
+        ...     return data_path.read_text()
+        >>>
+        >>> @st.fragment(rerun_on=[load_data])
+        ... def show_data():
+        ...     st.write(load_data())
+        >>>
+        >>> show_data()
 
         Limit a function's in-memory cache by its pickled size:
 

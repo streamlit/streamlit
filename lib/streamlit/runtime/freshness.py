@@ -225,11 +225,17 @@ def register_fragment_dependency(
     resolved_fragment_id = fragment_id or ThreadState.get().fragment_id
     if ctx is None or resolved_fragment_id is None:
         return
-    _manager.register_fragment_dependency(
+    warning_locations = _manager.register_fragment_dependency(
         session_id=ctx.session_id,
         function_id=binding.function_id,
         fragment_id=resolved_fragment_id,
     )
+    for _ in warning_locations:
+        _LOGGER.warning(
+            "A freshness-enabled function with a fragment list was called "
+            "outside its listed fragments. That part of the page will not "
+            "update when the signal changes."
+        )
 
 
 def begin_session_run(session_id: str, *, is_full_run: bool) -> None:
@@ -389,10 +395,27 @@ class _FreshnessManager:
 
     def register_fragment_dependency(
         self, *, session_id: str, function_id: str, fragment_id: str
-    ) -> None:
+    ) -> tuple[str | None, ...]:
         with self._lock:
             session = self._sessions.setdefault(session_id, _SessionState())
-            session.explicit_fragments.setdefault(function_id, set()).add(fragment_id)
+            listed_fragments = session.explicit_fragments.setdefault(function_id, set())
+            listed_fragments.add(fragment_id)
+            if not config.get_option("global.developmentMode"):
+                return ()
+
+            # Main-script and earlier fragment reads can precede this declaration,
+            # so check already-recorded locations as each dependency is registered.
+            warning_locations: list[str | None] = []
+            for call_fragment_id, calls in session.calls_by_fragment.items():
+                warning_key = (function_id, call_fragment_id)
+                if (
+                    call_fragment_id not in listed_fragments
+                    and warning_key not in session.warned_locations
+                    and any(call.function_id == function_id for call in calls.values())
+                ):
+                    session.warned_locations.add(warning_key)
+                    warning_locations.append(call_fragment_id)
+            return tuple(warning_locations)
 
     def clear_session(self, session_id: str) -> None:
         with self._lock:
