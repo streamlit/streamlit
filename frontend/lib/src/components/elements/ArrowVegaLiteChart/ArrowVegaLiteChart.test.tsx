@@ -61,10 +61,12 @@ import {
   type IFlexContext,
 } from "~lib/components/core/Layout/FlexContext"
 import { Direction } from "~lib/components/core/Layout/utils"
+import ThemeProvider from "~lib/components/core/ThemeProvider"
 import { PRINT_INTRINSIC_WIDTH_GRAPHIC_CLASS } from "~lib/components/shared/printWidthCap"
 import * as UseResizeObserver from "~lib/hooks/useResizeObserver"
 import { UNICODE } from "~lib/mocks/arrow/types/unicode"
 import { mockWindowLocation, render, renderWithContexts } from "~lib/test_util"
+import { darkTheme, lightTheme } from "~lib/theme/themeConfigs"
 import { WidgetStateManager } from "~lib/WidgetStateManager"
 
 import ArrowVegaLiteChart, {
@@ -74,6 +76,11 @@ import ArrowVegaLiteChart, {
   isSingleViewChart,
   type Props,
 } from "./ArrowVegaLiteChart"
+import {
+  getLastTooltipRule,
+  getLastTooltipRuleTextColor,
+  normalizeCssColor,
+} from "./testUtils"
 
 const getProps = (
   elementProps: Partial<VegaLiteChartProto> = {},
@@ -668,7 +675,7 @@ describe("ArrowVegaLiteChart", () => {
     ).toBeTruthy()
   })
 
-  it("hides CSV export in table view when data export is disabled, but keeps PNG download", async () => {
+  it("hides CSV export in table view and PNG download when data export is disabled", async () => {
     const user = userEvent.setup()
     vegaEmbedMock.isViewReady = true
 
@@ -684,7 +691,10 @@ describe("ArrowVegaLiteChart", () => {
     // The toolbar is only shown (opacity > 0) on hover, so assert presence in
     // the DOM rather than visibility here.
     expect(
-      screen.getByRole("button", { name: "Download as PNG" })
+      screen.queryByRole("button", { name: "Download as PNG" })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.getByRole("button", { name: "Show data" })
     ).toBeInTheDocument()
 
     await user.click(screen.getByRole("button", { name: "Show data" }))
@@ -750,6 +760,16 @@ describe("ArrowVegaLiteChart", () => {
 
     await waitFor(() => expect(vegaEmbedMock.exportToPng).toHaveBeenCalled())
     expect(downloadFilename).toBe("2026-07-02T16-01_chart.png")
+  })
+
+  it("hides the copy spec toolbar action when data export is disabled", () => {
+    renderWithContexts(<ArrowVegaLiteChart {...getProps()} />, {
+      libConfigContext: { disableDataExport: true },
+    })
+
+    expect(
+      screen.queryByRole("button", { name: "Copy Vega-Lite spec" })
+    ).not.toBeInTheDocument()
   })
 
   it("shows the copy spec toolbar action on localhost", () => {
@@ -966,5 +986,78 @@ describe("hasNestedComposition", () => {
     // Should still return false if no valid nested compositions
     const specOnlyPrimitives = { vconcat: [null, "string", 123] }
     expect(hasNestedComposition(specOnlyPrimitives)).toBe(false)
+  })
+})
+
+describe("ArrowVegaLiteChart tooltip theme", () => {
+  // Load the grid's DataFrame module up front, so the "Show data" click
+  // doesn't spend the `findBy*` timeout on importing it.
+  beforeAll(async () => {
+    await import("~lib/components/widgets/DataFrame/ReadOnlyGrid")
+  })
+
+  const lightTextColor = normalizeCssColor(lightTheme.emotion.colors.bodyText)
+  const darkTextColor = normalizeCssColor(darkTheme.emotion.colors.bodyText)
+
+  const renderThemedCharts = (
+    darkElementProps: Partial<VegaLiteChartProto> = {}
+  ): HTMLElement[] => {
+    render(
+      <>
+        <ThemeProvider theme={lightTheme.emotion}>
+          <ArrowVegaLiteChart {...getProps({ id: "light" })} />
+        </ThemeProvider>
+        <ThemeProvider theme={darkTheme.emotion}>
+          <ArrowVegaLiteChart
+            {...getProps({ id: "dark", ...darkElementProps })}
+          />
+        </ThemeProvider>
+      </>
+    )
+    return screen.getAllByTestId("stVegaLiteChart")
+  }
+
+  it("styles the tooltip from the chart under the pointer", async () => {
+    const user = userEvent.setup()
+    const [lightChart, darkChart] = renderThemedCharts()
+
+    // The chart that mounted last inserted the last rule.
+    expect(getLastTooltipRuleTextColor()).toBe(darkTextColor)
+
+    await user.hover(lightChart)
+    expect(getLastTooltipRuleTextColor()).toBe(lightTextColor)
+
+    await user.hover(darkChart)
+    expect(getLastTooltipRuleTextColor()).toBe(darkTextColor)
+  })
+
+  it("keeps the rule in place when the pointer enters the chart that owns it", async () => {
+    const user = userEvent.setup()
+    const [, darkChart] = renderThemedCharts()
+    const ruleSheet = getLastTooltipRule()?.parentStyleSheet
+
+    await user.hover(darkChart)
+
+    expect(getLastTooltipRule()?.parentStyleSheet).toBe(ruleSheet)
+  })
+
+  it("styles the tooltip from the hovered chart after returning from the data view", async () => {
+    const user = userEvent.setup()
+    const [lightChart] = renderThemedCharts({
+      data: { data: UNICODE },
+      datasets: [],
+    })
+
+    await user.hover(lightChart)
+    expect(getLastTooltipRuleTextColor()).toBe(lightTextColor)
+
+    // The dark chart is the only one with data. Leaving the data view remounts
+    // its rule, so it becomes the last rule again.
+    await user.click(screen.getByRole("button", { name: "Show data" }))
+    await user.click(await screen.findByRole("button", { name: "Show chart" }))
+    expect(getLastTooltipRuleTextColor()).toBe(darkTextColor)
+
+    await user.hover(screen.getAllByTestId("stVegaLiteChart")[0])
+    expect(getLastTooltipRuleTextColor()).toBe(lightTextColor)
   })
 })

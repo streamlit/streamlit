@@ -1200,19 +1200,70 @@ def test_gather_metrics_without_thread_state_does_not_raise() -> None:
     assert ctx.shared.tracked_commands == ()
 
 
+def _import_error_raised_from(cause: ImportError) -> ImportError:
+    """Return a nameless ``ImportError`` explicitly raised from ``cause``."""
+    exc = ImportError("pyplot() command requires matplotlib")
+    exc.__cause__ = cause
+    return exc
+
+
+@metrics_util.gather_metrics("labeled_command")
+def _labeled_command(label: str, *, width: int = 0) -> None:
+    """Stand in for a tracked Streamlit command."""
+
+
+@metrics_util.gather_metrics("callback_command")
+def _callback_command(callback: Callable[..., object]) -> None:
+    """Stand in for a tracked command that calls app code."""
+    callback(height=1)
+
+
+def _app_function(label: str) -> None:
+    """Stand in for an app or third-party function."""
+
+
+@pytest.mark.parametrize(
+    ("func", "kwargs", "expected"),
+    [
+        (st.button, {"label": "a", "height": 1}, "TypeError:height"),
+        (st.columns, {}, "TypeError:missing:spec"),
+        (_labeled_command, {"label": "a", "height": 1}, "TypeError:height"),
+        (_labeled_command, {}, "TypeError:missing:label"),
+        (_app_function, {"label": "a", "height": 1}, "TypeError"),
+        (_app_function, {}, "TypeError"),
+        (_callback_command, {"callback": _app_function}, "TypeError"),
+    ],
+    ids=[
+        "st-command-unexpected-kwarg",
+        "st-command-missing-argument",
+        "command-unexpected-kwarg",
+        "command-missing-argument",
+        "app-function-unexpected-kwarg",
+        "app-function-missing-argument",
+        "app-function-called-inside-command",
+    ],
+)
+def test_format_uncaught_exception_suffixes_only_command_argument_errors(
+    func: Callable[..., object], kwargs: dict[str, Any], expected: str
+) -> None:
+    """Append argument names only when a Streamlit command rejects them."""
+    with pytest.raises(TypeError) as exc_info:
+        func(**kwargs)
+    assert metrics_util.format_uncaught_exception(exc_info.value) == expected
+
+
+def test_format_uncaught_exception_ignores_command_style_message_alone() -> None:
+    """A message naming a command is not enough: an app can define ``button()``.
+
+    The suffix needs the exception to have been raised by a command call.
+    """
+    exc = TypeError("button() got an unexpected keyword argument 'height'")
+    assert metrics_util.format_uncaught_exception(exc) == "TypeError"
+
+
 @pytest.mark.parametrize(
     ("exc", "expected"),
     [
-        (
-            TypeError(
-                "button() got an unexpected keyword argument 'use_container_width'"
-            ),
-            "TypeError:use_container_width",
-        ),
-        (
-            TypeError("button() missing 1 required positional argument: 'label'"),
-            "TypeError:missing:label",
-        ),
         (
             TypeError("button() takes 2 positional arguments but 3 were given"),
             "TypeError",
@@ -1340,6 +1391,41 @@ def test_gather_metrics_without_thread_state_does_not_raise() -> None:
             "ImportError",
         ),
         (
+            ImportError(
+                "Missing optional dependency 'matplotlib'. "
+                "Styler.background_gradient requires matplotlib. "
+                "Use pip or conda to install matplotlib."
+            ),
+            "ImportError:matplotlib",
+        ),
+        (
+            ImportError("background_gradient requires matplotlib."),
+            "ImportError:matplotlib",
+        ),
+        (
+            ImportError(
+                "Missing optional dependency 'tabulate'. "
+                "Use pip or conda to install tabulate."
+            ),
+            "ImportError",
+        ),
+        (
+            ImportError("numpy.core.multiarray failed to import"),
+            "ImportError:numpy.core.multiarray",
+        ),
+        (
+            _import_error_raised_from(
+                ModuleNotFoundError("No module named 'matplotlib'", name="matplotlib")
+            ),
+            "ImportError:matplotlib",
+        ),
+        (
+            _import_error_raised_from(
+                ModuleNotFoundError("No module named 'custom_pkg'", name="custom_pkg")
+            ),
+            "ImportError",
+        ),
+        (
             AttributeError(
                 "module 'streamlit' has no attribute 'foo'", name="foo", obj=st
             ),
@@ -1365,8 +1451,6 @@ def test_gather_metrics_without_thread_state_does_not_raise() -> None:
         (TypeError("other"), "TypeError"),
     ],
     ids=[
-        "unexpected-kwarg",
-        "missing-positional",
         "unsupported-too-many-positional",
         "unsupported-proto-type",
         "unsupported-byteslike",
@@ -1391,6 +1475,12 @@ def test_gather_metrics_without_thread_state_does_not_raise() -> None:
         "modulenotfound-streamlit-module",
         "import-error-feature-dependency",
         "import-error-private-module",
+        "import-error-pandas-optional-dependency",
+        "import-error-pandas-styler-matplotlib",
+        "import-error-pandas-optional-private-module",
+        "import-error-numpy-c-api",
+        "import-error-raised-from-streamlit-module",
+        "import-error-raised-from-private-module",
         "streamlit-attribute-structured",
         "streamlit-attribute-message-fallback",
         "non-streamlit-attribute",
@@ -1437,6 +1527,13 @@ def test_create_page_profile_message_sets_server_mode(server_mode: str) -> None:
         assert msg.page_profile.server_mode == server_mode
 
 
+def test_format_uncaught_exception_import_error_without_extractable_module() -> None:
+    """An ``ImportError`` with no module name, matching message, or cause stays unsuffixed."""
+    exc = ImportError("unexpected dynamic import failure")
+
+    assert metrics_util.format_uncaught_exception(exc) == "ImportError"
+
+
 def test_create_page_profile_message_sets_uncaught_exception() -> None:
     """``uncaught_exception`` is forwarded into the page profile proto when provided."""
     exc_text = "ValueError: boom"
@@ -1444,6 +1541,50 @@ def test_create_page_profile_message_sets_uncaught_exception() -> None:
         [], 0, 0, uncaught_exception=exc_text
     )
     assert msg.page_profile.uncaught_exception == exc_text
+
+
+def test_attributions_to_check_has_no_duplicates() -> None:
+    """Every attribution name is listed once."""
+    duplicates = [
+        name
+        for name, count in Counter(metrics_util._ATTRIBUTIONS_TO_CHECK).items()
+        if count > 1
+    ]
+    assert duplicates == []
+
+
+def test_create_page_profile_message_reports_imported_attributions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Report names from ``_ATTRIBUTIONS_TO_CHECK`` present in ``sys.modules``,
+    including dotted submodule names, and exclude everything else.
+    """
+    # Make sure a listed module is absent even if it is installed and imported.
+    monkeypatch.delitem(sys.modules, "pyathena", raising=False)
+    monkeypatch.setitem(sys.modules, "trino", MagicMock())
+    monkeypatch.setitem(sys.modules, "google.cloud.bigquery", MagicMock())
+    monkeypatch.setitem(sys.modules, "not_a_listed_package", MagicMock())
+
+    msg = metrics_util.create_page_profile_message([], 0, 0)
+
+    attributions = set(msg.page_profile.attributions)
+    assert {"trino", "google.cloud.bigquery"} <= attributions
+    assert "pyathena" not in attributions
+    assert "not_a_listed_package" not in attributions
+    assert attributions <= set(metrics_util._ATTRIBUTIONS_TO_CHECK)
+
+
+def test_create_page_profile_message_attributes_psycopg_by_import_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Attribute Psycopg 3 under its actual import name, ``psycopg``."""
+    monkeypatch.setitem(sys.modules, "psycopg", MagicMock())
+    monkeypatch.setitem(sys.modules, "psycopg3", MagicMock())
+
+    msg = metrics_util.create_page_profile_message([], 0, 0)
+
+    assert "psycopg" in msg.page_profile.attributions
+    assert "psycopg3" not in msg.page_profile.attributions
 
 
 def test_create_page_profile_message_reports_agent_api_usage() -> None:
@@ -1476,12 +1617,16 @@ def test_create_page_profile_message_reports_cache_usage() -> None:
     ctx = create_mock_script_run_ctx()
     stats = ctx.shared.stats.current_thread_stats().cache
     stats.open_call(0.0)
-    stats.cache_data.calls = 3
+    stats.cache_data.calls = 5
     stats.cache_data.hits = 2
-    stats.cache_data.misses = 1
+    stats.cache_data.misses = 3
     stats.cache_data.stale_hits = 1
+    stats.cache_data.expired_misses = 1
+    stats.cache_data.add_expired_compute_time(1.5, 1.0)
+    stats.cache_data.evicted_misses = 2
+    stats.cache_data.evicted_miss_compute_time = 0.5
     stats.cache_data.compute_time = 1.5
-    stats.cache_data.longest_compute_time = 1.5
+    stats.cache_data.longest_compute_time = 1.0
     stats.cache_data.wait_time = 0.25
     stats.cache_data.overhead_time = 0.001
     stats.close_call(2.0, 1.751)
@@ -1493,14 +1638,42 @@ def test_create_page_profile_message_reports_cache_usage() -> None:
     usage = msg.page_profile.cache_usage
     assert not usage.HasField("cache_resource")
     assert usage.cache_data.hits == 2
-    assert usage.cache_data.misses == 1
+    assert usage.cache_data.misses == 3
     assert usage.cache_data.stale_hits == 1
+    assert usage.cache_data.expired_misses == 1
+    assert usage.cache_data.evicted_misses == 2
+    assert usage.cache_data.evicted_miss_compute_time == 500_000
+    assert list(usage.cache_data.expired_miss_compute_time_by_staleness) == [
+        0,
+        1_000_000,
+        0,
+        0,
+        0,
+    ]
     assert usage.cache_data.compute_time == 1_500_000
-    assert usage.cache_data.longest_compute_time == 1_500_000
+    assert usage.cache_data.longest_compute_time == 1_000_000
     assert usage.cache_data.wait_time == 250_000
     assert usage.cache_data.overhead_time == 1_000
     # The compute, wait and overhead times minus the async overlap.
     assert usage.time == pytest.approx(1_626_000, abs=1)
+
+
+def test_create_page_profile_message_sends_no_staleness_without_expired_misses() -> (
+    None
+):
+    """A cache type with no expired misses sends an empty staleness list."""
+    ctx = create_mock_script_run_ctx()
+    stats = ctx.shared.stats.current_thread_stats().cache
+    stats.cache_resource.calls = 1
+    stats.cache_resource.misses = 1
+    stats.cache_resource.compute_time = 0.5
+
+    with patch("streamlit.runtime.metrics_util.get_script_run_ctx", return_value=ctx):
+        msg = metrics_util.create_page_profile_message([], 0, 0)
+
+    usage = msg.page_profile.cache_usage.cache_resource
+    assert usage.misses == 1
+    assert list(usage.expired_miss_compute_time_by_staleness) == []
 
 
 def test_create_page_profile_message_reports_query_usage() -> None:
@@ -2173,6 +2346,7 @@ def _clear_skills_cache() -> Iterator[None]:
         ("copilot", ".github/skills", ".copilot/skills"),
         ("cortex", ".cortex/skills", ".snowflake/cortex/skills"),
         ("cursor", ".cursor/skills", ".cursor/skills"),
+        ("devin", ".devin/skills", ".config/devin/skills"),
         ("gemini", ".gemini/skills", ".gemini/skills"),
         ("opencode", ".opencode/skills", ".config/opencode/skills"),
     ],
@@ -2201,6 +2375,11 @@ def test_detect_installed_skills_emits_expected_token(
     roots = {"home": home, "app": app, "repo": repo}
     harness_dir = home_dir if location == "home" else project_dir
     _make_skill_dir(roots[location], harness_dir, skill)
+    if location == "home":
+        # Home skills only count once the harness's own home dir exists, which is
+        # not always the skills dir's parent (Devin Desktop keeps ~/.codeium/windsurf).
+        agent_home_dir = next(row[3] for row in skills._HARNESSES if row[0] == harness)
+        (home / agent_home_dir).mkdir(parents=True, exist_ok=True)
 
     monkeypatch.setenv("HOME", str(home))
     tokens = skills.detect_installed_skills(str(app))
@@ -2377,6 +2556,7 @@ def test_create_page_profile_message_sets_installed_skills(
         ("copilot", ".copilot"),
         ("cortex", ".snowflake/cortex"),
         ("cursor", ".cursor"),
+        ("devin", ".codeium/windsurf"),
         ("gemini", ".gemini"),
         ("opencode", ".config/opencode"),
     ],

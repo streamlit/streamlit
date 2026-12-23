@@ -79,11 +79,11 @@ jobs:
           echo "html_url=$(echo "$ISSUE_DATA" | jq -r '.url')" >> "$GITHUB_OUTPUT"
           echo "title=$(echo "$ISSUE_DATA" | jq -r '.title')" >> "$GITHUB_OUTPUT"
 
-      # Runs only very basic triage (first-level support) based on the
-      # issue information and historical issues. This will detect
-      # related issues / duplicates, suggest feature labels, and gives
-      # a brief initial assessment of the issue. We will add more advanced
-      # issue analysis in future iterations.
+      # Runs first-level triage from the issue, the codebase, and historical
+      # issues, following wiki/issue-triage.md. The agent picks labels and
+      # related issues for every issue. For bug reports, it also analyzes the
+      # root cause and picks a triage outcome when the evidence supports one.
+      # It can't run code, so it confirms bugs by tracing them in the source.
       - name: "AI Issue Triage - Duplicates & Labels"
         env:
           CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
@@ -105,69 +105,98 @@ jobs:
 
           # Context:
           - Repo: ${{ github.repository }}
-          - Issue Number: ${{ env.ISSUE_NUMBER }}
+          - Issue Number: $ISSUE_NUMBER
           - Issue URL: $ISSUE_URL
           - Issue Title: $ISSUE_TITLE
 
           # Available Resources:
+          - 'wiki/issue-triage.md' describes the labels, the triage process, and the priority rubric. Follow it.
           - A CSV file 'open_issues.csv' in the current directory contains all open issues with summaries. Use this to find duplicate or related issues.
           - Use 'gh label list -L 300' to get all existing labels in the repository. ONLY use labels that exist.
-          - Use 'gh issue view ${{ env.ISSUE_NUMBER }}' to get full issue details.
+          - Use 'gh issue view $ISSUE_NUMBER --json title,body,labels,comments,reactionGroups' to get full issue details.
           - Use 'gh search issues' to search for related issues if needed.
-          - Other read-only operations are available via 'gh' client or `git` command.
+          - Other read-only operations are available via the 'gh' client or the 'git' command.
 
           # Goal:
-          Analyze this issue and prepare triage information including appropriate labels and related issues.
+          Classify this issue, label it, and find related issues. For bug reports, also analyze the root cause and pick a triage outcome.
 
           # Instructions:
 
           1. First, get the full issue details:
-             - Run 'gh issue view ${{ env.ISSUE_NUMBER }}' to get the issue body and metadata.
+             - Run 'gh issue view $ISSUE_NUMBER --json title,body,labels,comments,reactionGroups' to get the issue title, body, labels, comments, and reactions.
 
-          2. Get all existing labels:
+          2. Read 'wiki/issue-triage.md'.
+
+          3. Get all existing labels:
              - Run 'gh label list -L 300' to get all valid labels.
              - You MUST only use labels from this list.
 
-          3. Read the open_issues.csv file to understand existing issues, their descriptions, the applied labels.
+          4. Read the open_issues.csv file to understand existing issues, their descriptions, the applied labels.
 
-          4. Analyze the issue:
-             - Determine the issue type (bug, enhancement, question, etc.)
+          5. Analyze the issue:
+             - Determine the issue type: bug, enhancement, docs, question, or no-streamlit-issue. Judge it from the content, not only from the labels the issue template added. For example, a bug report that asks for new behavior is an enhancement.
              - Identify the relevant feature area(s)
-             - Find up to 3 potentially duplicates or existing issues that are closely related to this issue (${{ env.ISSUE_NUMBER }}).
-               Its fine to also suggest 0 issues if no related issues or duplicates are found.
+             - Find up to 3 potential duplicates or existing issues closely related to this issue ($ISSUE_NUMBER).
+               It's fine to suggest none.
 
-          5. For BUG issues specifically:
-             - Perform a quick root cause analysis by examining the codebase
+          Steps 6 and 7 only apply to bugs. For other issue types, skip to step 8: labels and related issues are enough.
+
+          6. Perform a root cause analysis:
+             - Examine the codebase on the current branch (develop)
              - Look at relevant code files mentioned in the issue or related to the feature
+             - Check the git history of that code to see whether the bug is already fixed, or which change introduced it
              - Summarize your findings about the potential cause
 
-          6. Create 'labels.txt':
+          7. If the issue has 'status:needs-triage', pick one triage outcome following the 'Triage process' and 'Priorities' sections of 'wiki/issue-triage.md':
+             - 'confirmed': You traced the reported behavior to the code on develop that causes it, and the behavior is not intended. Pick exactly one priority (P0-P4) with the rubric. Weigh how many users are likely affected, whether a workaround exists, and the reactions and comments on the issue.
+             - 'cannot-reproduce': The report is missing information needed to reproduce it, such as a code example or steps, the expected and current behavior, or versions that matter.
+             - 'none': You are not confident either way, for example because the bug depends on a browser, platform, or environment you can't check from the code. Also use it when the bug is already fixed on develop (name the fixing PR in the comment), when the behavior is intended, when the code on develop suggests that the described steps can't produce the reported behavior, and when the issue reports a possible security vulnerability, so a maintainer handles it.
+             - Prefer 'none' over a guess. A wrong outcome costs the reporter and maintainers more than leaving the issue for a maintainer.
+             - Set regression to true only for a confirmed bug with evidence that it worked in an earlier Streamlit version: the reporter names a version where it worked, or the git history shows the change that introduced it. Name that version, commit, or PR in the comment.
+             - Set upstream to true only for a confirmed bug whose root cause is in an upstream library, such as Base Web, Glide Data Grid, Vega-Lite, Plotly, or Arrow.
+
+          8. Create 'labels.txt':
              - One label per line
              - Only include labels that exist in 'gh label list -L 300'
-             - Please focus on adding one type label (type:*) and relevant feature labels (feature:st.*, area:*), no other type of labels.
+             - Only add feature and area labels (feature:*, area:*). The workflow sets the type, status, priority, regression, and upstream labels from 'triage.json'.
 
-          7. Create 'comment.txt':
-             - Start with a brief summary (~2-7 sentences) of the issue analysis
+          9. Create 'triage.json' using this exact structure:
+             {\"type\": \"bug\", \"outcome\": \"confirmed\", \"priority\": \"P3\", \"regression\": false, \"upstream\": false}
+             - 'type' is the issue type from step 5: 'bug', 'enhancement', 'docs', 'question', or 'no-streamlit-issue'.
+             - 'outcome' is 'confirmed', 'cannot-reproduce', or 'none' from step 7. Use 'none' when you skipped step 7.
+             - 'priority' is one of 'P0', 'P1', 'P2', 'P3', or 'P4' for 'confirmed', and null otherwise.
+             - 'regression' and 'upstream' are true or false.
+
+          10. Create 'comment.txt':
+             - For bug reports, start by thanking the reporter for filing the issue
+             - Give a brief summary (~2-7 sentences) of the issue analysis
+             - For bug reports with 'status:needs-triage', add the Triage section described below
              - List up to 3 potentially duplicate or closely related issues with links and brief explanations of why they're related
+             - The comment is public. For a possible security vulnerability, don't describe exploit details or the exact vulnerable code path. Point the reporter to 'SECURITY.md', which asks for vulnerabilities to be reported privately through the Snowflake HackerOne program.
              - Be concise but informative
              - Use GitHub-flavored markdown formatting
+             - Don't add a footer. The workflow adds it.
 
           # Output Format for comment.txt:
 
           <output-start>
           [Brief analysis of what this issue is about and the potential root cause if applicable.]
 
+          ### Triage
+
+          [Only for bug reports with 'status:needs-triage'. State the outcome and why:
+          - confirmed: the code that causes the bug, the priority with the rubric criterion it meets, and the regression evidence if any.
+          - cannot-reproduce: what you checked and what you found, then the specific information the reporter should add, as a short list.
+          - none: why you didn't pick an outcome, and what a maintainer should check.]
+
           ### Related Issues
 
           [List of up to 3 related issues with links and brief explanations. If no related issues found, state that.]
-
-          ---
-          *This is an automated triage comment using \`$MODEL\`. Please verify the suggested labels and related issues.*
           <output-end>
 
           # Important Notes:
           - Do NOT attempt to post comments, edit issues, or perform any write operations - they will fail.
-          - Do NOT run test, lint, or build commands (the dev environment is not setup!).
+          - Do NOT run the repository's test, lint, or build commands (the dev environment is not setup!).
           - Focus on analysis and generating the output files.
           " --force --model "$MODEL" --output-format=text
 
@@ -177,6 +206,7 @@ jobs:
           name: triage-output
           path: |
             labels.txt
+            triage.json
             comment.txt
           retention-days: 1
 
@@ -196,7 +226,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh issue edit ${{ env.ISSUE_NUMBER }} --remove-label "ai-review" --repo ${{ github.repository }}
+          gh issue edit "$ISSUE_NUMBER" --remove-label "ai-review" --repo ${{ github.repository }}
 
       - name: Download triage artifacts
         id: download
@@ -205,7 +235,7 @@ jobs:
         with:
           name: triage-output
 
-      - name: Apply labels
+      - name: Apply feature and area labels
         if: steps.download.outcome == 'success'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -215,32 +245,161 @@ jobs:
             exit 0
           fi
 
-          # Only add new labels from labels.txt, never remove existing ones
+          # Only add feature and area labels from labels.txt, never remove existing ones.
+          # 'Apply triage outcome' sets the type, status, priority, regression, and upstream labels.
           while IFS= read -r label || [ -n "$label" ]; do
-            # Skip empty lines
-            if [ -n "$label" ]; then
-              echo "Adding label: $label"
-              gh issue edit ${{ env.ISSUE_NUMBER }} --add-label "$label" --repo ${{ github.repository }} || echo "Warning: Failed to add label '$label'"
-            fi
+            case "$label" in
+              # gh splits --add-label values on commas.
+              *,*) echo "Skipping label from labels.txt: $label" ;;
+              feature:*|area:*)
+                echo "Adding label: $label"
+                gh issue edit "$ISSUE_NUMBER" --add-label "$label" --repo ${{ github.repository }} || echo "Warning: Failed to add label '$label'"
+                ;;
+              "") ;;
+              *) echo "Skipping label from labels.txt: $label" ;;
+            esac
           done < labels.txt
 
+      # Runs before 'Apply triage outcome', so a failed comment skips the
+      # outcome and the issue keeps status:needs-triage. Otherwise, a
+      # cannot-reproduce issue would wait for the reporter without a comment
+      # that asks them for anything.
       - name: Post triage comment
         if: steps.download.outcome == 'success'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if [ ! -f comment.txt ]; then
-            echo "Warning: comment.txt not found, skipping comment"
+          if [ ! -s comment.txt ]; then
+            echo "Warning: comment.txt not found or empty, skipping comment"
             exit 0
           fi
-          gh issue comment ${{ env.ISSUE_NUMBER }} --body-file comment.txt --repo ${{ github.repository }}
+
+          {
+            cat comment.txt
+            printf '\n\n---\n*This is an automated triage comment using `%s`. The agent reads the code but does not run it. Please verify the labels, triage outcome, and related issues.*\n' "$MODEL"
+          } > final-comment.md
+          gh issue comment "$ISSUE_NUMBER" --body-file final-comment.md --repo ${{ github.repository }}
+
+      # Sets the type label and, for bug reports, the triage outcome, without
+      # overriding a maintainer's triage:
+      # - With status:needs-triage, this step replaces the type label. A new
+      #   outcome replaces the previous outcome's labels, and an issue that
+      #   isn't a bug loses them. Only a bug outcome removes
+      #   status:needs-triage, so a maintainer confirms any other type.
+      # - Without status:needs-triage, this step only adds a type label when
+      #   the issue has none.
+      # Maintainers re-add status:needs-triage to re-triage an issue.
+      - name: Apply triage outcome
+        if: steps.download.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ ! -f triage.json ]; then
+            echo "Warning: triage.json not found, skipping triage outcome"
+            exit 0
+          fi
+
+          if ! CURRENT_LABELS=$(gh issue view "$ISSUE_NUMBER" --json labels --jq '.labels[].name' --repo ${{ github.repository }}); then
+            echo "Warning: Failed to read the issue labels, skipping triage outcome"
+            exit 0
+          fi
+
+          if ! TYPE=$(jq -r '.type' triage.json) ||
+            ! OUTCOME=$(jq -r '.outcome' triage.json) ||
+            ! PRIORITY=$(jq -r '.priority' triage.json) ||
+            ! REGRESSION=$(jq -r '.regression' triage.json) ||
+            ! UPSTREAM=$(jq -r '.upstream' triage.json); then
+            echo "Warning: triage.json is not valid JSON, skipping triage outcome"
+            exit 0
+          fi
+
+          ISSUE_TYPES='bug|enhancement|docs|question|no-streamlit-issue'
+          if ! [[ "$TYPE" =~ ^($ISSUE_TYPES)$ ]]; then
+            echo "Warning: Unknown issue type '$TYPE', skipping triage outcome"
+            exit 0
+          fi
+
+          ADD_ARGS=(--add-label "type:$TYPE")
+          REMOVE_ARGS=()
+          # Every type label except type:regression is a main type, including
+          # older ones that the triage no longer assigns.
+          EXISTING_TYPES=$(grep -x 'type:.*' <<< "$CURRENT_LABELS" | grep -vx 'type:regression' || true)
+
+          if grep -qx "status:needs-triage" <<< "$CURRENT_LABELS"; then
+            for existing in $EXISTING_TYPES; do
+              if [ "$existing" != "type:$TYPE" ]; then
+                REMOVE_ARGS+=(--remove-label "$existing")
+              fi
+            done
+
+            OUTCOME_LABELS=()
+            if [ "$TYPE" = "bug" ]; then
+              case "$OUTCOME" in
+                confirmed)
+                  if [[ "$PRIORITY" =~ ^P[0-4]$ && "$REGRESSION" =~ ^(true|false)$ && "$UPSTREAM" =~ ^(true|false)$ ]]; then
+                    OUTCOME_LABELS=("status:confirmed" "priority:$PRIORITY")
+                    if [ "$REGRESSION" = "true" ]; then
+                      OUTCOME_LABELS+=("type:regression")
+                    fi
+                    if [ "$UPSTREAM" = "true" ]; then
+                      OUTCOME_LABELS+=("upstream")
+                    fi
+                  else
+                    echo "Warning: Confirmed outcome needs a P0-P4 priority and true or false regression and upstream (got '$PRIORITY', '$REGRESSION', '$UPSTREAM'), leaving status:needs-triage"
+                  fi
+                  ;;
+                cannot-reproduce)
+                  # The reporter needs the comment to know what to add.
+                  if [ -s comment.txt ]; then
+                    OUTCOME_LABELS=("status:cannot-reproduce" "status:awaiting-user-response")
+                  else
+                    echo "Warning: Cannot-reproduce outcome without comment.txt, leaving status:needs-triage"
+                  fi
+                  ;;
+                *)
+                  echo "No triage outcome ('$OUTCOME'), leaving status:needs-triage"
+                  ;;
+              esac
+            fi
+
+            if [ "$TYPE" != "bug" ] || [ ${#OUTCOME_LABELS[@]} -gt 0 ]; then
+              PREVIOUS_OUTCOME_LABELS=$(grep -xE 'status:(confirmed|cannot-reproduce|awaiting-user-response)|priority:P[0-4]|type:regression|upstream' <<< "$CURRENT_LABELS" || true)
+              for existing in $PREVIOUS_OUTCOME_LABELS; do
+                if [[ " ${OUTCOME_LABELS[*]} " != *" $existing "* ]]; then
+                  REMOVE_ARGS+=(--remove-label "$existing")
+                fi
+              done
+            fi
+            if [ ${#OUTCOME_LABELS[@]} -gt 0 ]; then
+              for label in "${OUTCOME_LABELS[@]}"; do
+                ADD_ARGS+=(--add-label "$label")
+              done
+              REMOVE_ARGS+=(--remove-label "status:needs-triage")
+            fi
+          elif [ -n "$EXISTING_TYPES" ]; then
+            echo "Issue has a type and no status:needs-triage, keeping its type and status labels"
+            exit 0
+          fi
+
+          # gh sends additions and removals as separate requests. Remove labels
+          # only after the additions succeeded, so a failed addition can't take
+          # the issue out of the triage queue without an outcome.
+          echo "Adding labels: ${ADD_ARGS[*]}"
+          if ! gh issue edit "$ISSUE_NUMBER" "${ADD_ARGS[@]}" --repo ${{ github.repository }}; then
+            echo "::warning::Failed to add the triage labels, so no labels were removed"
+            exit 0
+          fi
+          if [ ${#REMOVE_ARGS[@]} -gt 0 ]; then
+            echo "Removing labels: ${REMOVE_ARGS[*]}"
+            gh issue edit "$ISSUE_NUMBER" "${REMOVE_ARGS[@]}" --repo ${{ github.repository }} || echo "::warning::Failed to remove the previous triage labels"
+          fi
 
       - name: Post failure notice
         if: steps.download.outcome == 'failure'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh issue comment ${{ env.ISSUE_NUMBER }} --body "⚠️ **AI Triage Failed**
+          gh issue comment "$ISSUE_NUMBER" --body "⚠️ **AI Triage Failed**
 
           The AI triage job failed to complete. Please check the [workflow run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}) for details.
 

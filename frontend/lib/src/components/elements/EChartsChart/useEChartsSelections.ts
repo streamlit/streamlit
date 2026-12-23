@@ -216,6 +216,13 @@ export interface UseEChartsSelectionsOutput {
    * a restored brush hits, it commits the new hits.
    */
   restoreSelection: (chart: EChartsSelectionInstance) => void
+  /**
+   * Run ``run`` without treating the selection events it fires as user
+   * gestures. ``setTheme`` rebuilds the brush model and fires
+   * ``brushSelected`` with no areas, which would otherwise commit as a
+   * cleared brush before ``restoreSelection`` redraws it.
+   */
+  runWithoutSelectionEvents: (run: () => void) => void
   /** Clear the selection (widget state + persisted selection element state). */
   onFormCleared: () => void
   /**
@@ -325,9 +332,10 @@ export function useEChartsSelections(
   }, [chartId, element.selectionActivated, scriptRunId, widgetMgr])
 
   const clearBoundSelectionRef = useRef<(() => void) | null>(null)
-  // Suppress widget emits from programmatic restore dispatches so a data-only
-  // rerun cannot loop: ``restoreSelection`` runs while handlers are already
-  // bound, and ECharts fires ``selectchanged`` for ``dispatchAction("select")``.
+  // True while Streamlit dispatches selection actions or re-themes the chart
+  // (restore, clear, resize prune, `setTheme`). The bound handlers ignore the
+  // events ECharts fires meanwhile, so they don't commit as user gestures or
+  // make a data-only rerun loop.
   const isRestoringRef = useRef(false)
   const latestBrushSelectionRef = useRef<BrushSelection[]>([])
   const committedBrushSelectionRef = useRef<BrushSelection[]>([])
@@ -514,6 +522,15 @@ export function useEChartsSelections(
       writeSelection,
     ]
   )
+
+  const runWithoutSelectionEvents = useCallback((run: () => void): void => {
+    isRestoringRef.current = true
+    try {
+      run()
+    } finally {
+      isRestoringRef.current = false
+    }
+  }, [])
 
   const clearSelection = useCallback(
     (chart: EChartsSelectionInstance | null): void => {
@@ -1010,6 +1027,7 @@ export function useEChartsSelections(
     configureSelectionOption,
     bindSelections,
     restoreSelection,
+    runWithoutSelectionEvents,
     onFormCleared,
     prunePixelOnlyBrushAfterResize,
   }

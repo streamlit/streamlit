@@ -1,17 +1,3 @@
-# Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
-
 """Responsive dashboard with a slow operation running in the background.
 
 The pattern: one piece of work on the page is much slower than everything else
@@ -249,18 +235,16 @@ region = st.segmented_control(
 with st.skeleton(height=KPI_HEIGHT):
     kpis_card(region)
 
-with st.container(border=True):
-    st.subheader("Throughput (last 30 days)")
+with st.card("Throughput", icon=":material/speed:", caption="Last 30 days"):
     with st.skeleton(height=CHART_HEIGHT):
         throughput_card(region)
 
 # Slow, region-independent report: loads in the background while the page stays usable.
-with st.container(border=True):
-    st.subheader("Pipeline freshness report")
-    st.caption(
-        f"Heavy, account-wide work (~{REPORT_SECONDS}s). It loads in the "
-        "background, so the filter and the cards above stay responsive while it "
-        "fills in."
-    )
+with st.card(
+    "Pipeline freshness report",
+    icon=":material/schedule:",
+    caption=f"Heavy, account-wide work (~{REPORT_SECONDS}s) that loads in the background",
+    help="The filter and the cards above stay responsive while the report fills in.",
+):
     with st.skeleton(height=REPORT_HEIGHT):
         freshness_report()

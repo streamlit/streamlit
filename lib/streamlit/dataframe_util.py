@@ -524,19 +524,28 @@ def _iterable_to_list(
     return result
 
 
-def _fix_column_naming(data_df: DataFrame) -> DataFrame:
+def _fix_column_naming(data_df: DataFrame, *, in_place: bool = False) -> DataFrame:
     """Rename the first column to "value" if it is not named
     and if there is only one column in the dataframe.
 
     The default name of the first column is 0 if it is not named
     which is not very descriptive.
+
+    By default, the renamed frame is a copy on pandas < 3. The copy keeps edits
+    from writing through to an input that the frame shares memory with, such as
+    an extension-dtype Series in ``pd.DataFrame({0: series})`` on pandas 1.5.
+    ``in_place=True`` relabels ``data_df`` without copying. Pass it only when the
+    caller has already copied the data or needs no copy.
     """
 
     if len(data_df.columns) == 1 and cast("Any", data_df.columns[0]) == 0:
         # Pandas automatically names the first column with 0 if it is not named.
         # We rename it to "value" to make it more descriptive if there is only
         # one column in the dataframe.
-        data_df = data_df.rename(columns={0: "value"})
+        if in_place:
+            data_df.columns = ["value"]
+        else:
+            data_df = data_df.rename(columns={0: "value"})
     return data_df
 
 
@@ -599,16 +608,23 @@ def convert_anything_to_pandas_df(
         return data.copy() if ensure_copy else data
 
     if isinstance(data, (pd.Series, pd.Index, pd.api.extensions.ExtensionArray)):
-        return pd.DataFrame(data)
+        # Copy after construction instead of passing copy=True: pd.DataFrame()
+        # reuses a Series' Index object, and on pandas < 3 it can share memory with
+        # these inputs and ignores copy=True for some ExtensionArrays (for example,
+        # Int64 and Categorical).
+        data_df = pd.DataFrame(data)
+        return data_df.copy() if ensure_copy else data_df
 
     if is_pandas_styler(data):
         return cast("pd.DataFrame", data.data.copy() if ensure_copy else data.data)  # type: ignore
 
     if isinstance(data, np.ndarray):
-        return (
-            pd.DataFrame([])
-            if len(data.shape) == 0
-            else _fix_column_naming(pd.DataFrame(data))
+        if len(data.shape) == 0:
+            return pd.DataFrame([])
+        # Unlike the Series branch above, copy=True copies an ndarray on every
+        # pandas version. None keeps the pandas default when no copy is required.
+        return _fix_column_naming(
+            pd.DataFrame(data, copy=True if ensure_copy else None), in_place=True
         )
 
     if is_polars_dataframe(data):
@@ -616,8 +632,11 @@ def convert_anything_to_pandas_df(
         return cast("pd.DataFrame", data.to_pandas())
 
     if is_polars_series(data):
-        data = data.clone() if ensure_copy else data
-        return cast("pd.DataFrame", data.to_pandas().to_frame())
+        # Copy the pandas result instead of cloning the Series as the DataFrame
+        # branch above does: to_pandas() can return a read-only zero-copy view of
+        # the Arrow buffer, and a clone shares that buffer.
+        data_df = cast("pd.DataFrame", data.to_pandas().to_frame())
+        return data_df.copy() if ensure_copy else data_df
 
     if is_polars_lazyframe(data):
         data = data.limit(max_unevaluated_rows).collect().to_pandas()
@@ -730,7 +749,11 @@ def convert_anything_to_pandas_df(
             pass
 
     if has_callable_attr(data, "to_pandas"):
-        return pd.DataFrame(data.to_pandas())
+        # Copy the result: to_pandas() can return an object the caller still holds,
+        # or a read-only zero-copy view of Arrow memory (for example, from a
+        # pyarrow.Array).
+        data_df = pd.DataFrame(data.to_pandas())
+        return data_df.copy() if ensure_copy else data_df
 
     # Check for Arrow PyCapsule Interface (__arrow_c_stream__). Preferred over
     # the deprecated DataFrame Interchange Protocol for cross-library data exchange.

@@ -18,7 +18,7 @@ import mimetypes
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal, cast
 
-from streamlit import runtime, url_util
+from streamlit import env_util, path_security, runtime, url_util
 from streamlit.deprecation_util import show_deprecation_warning
 from streamlit.elements.lib import agent_spec
 from streamlit.elements.lib.layout_utils import (
@@ -58,6 +58,11 @@ def _is_file(obj: str) -> bool:
     # Skip filesystem check for long strings (likely HTML content) or strings
     # containing '<' (likely HTML tags) to avoid unnecessary I/O.
     if len(obj) > _MAX_PATH_LENGTH or "<" in obj:
+        return False
+
+    # Skip the filesystem check for network and device paths, because checking
+    # them makes Windows contact that location.
+    if env_util.IS_WINDOWS and path_security.is_windows_unc_path(obj):
         return False
 
     try:
@@ -498,8 +503,18 @@ class IframeMixin:
         Raises
         ------
         StreamlitAPIException
-            If the file cannot be read.
+            If the path is a Windows network or device path, or the file
+            cannot be read.
         """
+
+        # Opening a network or device path makes Windows contact that
+        # location, so reject these paths before any file access.
+        if env_util.IS_WINDOWS and path_security.is_windows_unc_path(file_path):
+            raise StreamlitAPIException(
+                "Network paths and device paths are not supported for iframes. "
+                "Use a local path or a URL instead.",
+                error_id="iframe-network-path-not-supported",
+            )
 
         path = Path(file_path)
         suffix = path.suffix.lower()

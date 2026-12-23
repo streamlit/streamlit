@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Literal, Self
 
 from streamlit.delta_generator import DeltaGenerator
 from streamlit.errors import StreamlitAPIException
+from streamlit.runtime.metrics_util import gather_metrics
 
 if TYPE_CHECKING:
     from types import TracebackType
@@ -44,11 +45,12 @@ class CardContainer(DeltaGenerator):
         self._header_extras: DeltaGenerator | None = None
 
     @property
+    @gather_metrics("card.header_extras")
     def header_extras(self) -> DeltaGenerator:
         """The right-aligned header slot for compact controls and other extras.
 
         Returns the same container every time. An empty slot takes no space.
-        Button-like widgets written here default to ``size="xsmall"`` when
+        Button-like widgets written here default to ``size="small"`` when
         ``size`` is left unset.
         """
         if self._header_extras is None:

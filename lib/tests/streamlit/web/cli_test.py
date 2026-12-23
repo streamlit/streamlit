@@ -902,6 +902,20 @@ def test_resolve_streamlit_command_returns_none_on_getattr_error() -> None:
         assert cli._resolve_streamlit_command("button") is None
 
 
+def test_resolve_streamlit_command_returns_none_when_dynamic_getattr_fails() -> None:
+    """Dynamic ``__getattr__`` failures for listed attributes resolve to ``None``."""
+
+    class _BrokenDynamicNamespace:
+        def __dir__(self) -> list[str]:
+            return ["broken"]
+
+        def __getattr__(self, name: str) -> object:
+            raise RuntimeError(f"cannot resolve {name}")
+
+    with patch.object(streamlit, "broken_ns", _BrokenDynamicNamespace(), create=True):
+        assert cli._resolve_streamlit_command("st.broken_ns.broken") is None
+
+
 def test_format_command_docs_omits_blank_docstring() -> None:
     """Objects without a docstring render as a header only."""
 

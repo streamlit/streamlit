@@ -33,6 +33,7 @@ from streamlit.errors import (
     StreamlitMissingRequiredParameterError,
 )
 from streamlit.proto.Block_pb2 import Block as BlockProto
+from streamlit.runtime.scriptrunner_utils.script_run_context import get_script_run_ctx
 from tests.delta_generator_test_case import DeltaGeneratorTestCase
 
 
@@ -59,8 +60,8 @@ class CardTest(DeltaGeneratorTestCase):
             icon=":material/payments:",
             caption="Last 12 months",
             help="Monthly recurring revenue",
-            border=False,
-            background=True,
+            border=True,
+            elevated=True,
             width=400,
             height=300,
         )
@@ -70,24 +71,44 @@ class CardTest(DeltaGeneratorTestCase):
         assert block.card.icon == ":material/payments:"
         assert block.card.caption == "Last 12 months"
         assert block.card.help == "Monthly recurring revenue"
-        assert block.card.border is False
-        assert block.card.background is True
+        assert block.card.border is True
+        assert block.card.elevated is True
         assert block.width_config.pixel_width == 400
         assert block.height_config.pixel_height == 300
         assert block.allow_empty is True
 
     def test_defaults(self) -> None:
-        """A card is outlined, unfilled, full width, and fills its row."""
+        """A card is outlined, flat, full width, and fills its row."""
         st.card("Revenue")
         block = self._card_block()
 
         assert block.card.border is True
-        assert block.card.background is False
+        assert block.card.elevated is False
         assert block.card.icon == ""
         assert block.card.caption == ""
         assert block.card.help == ""
         assert block.width_config.use_stretch is True
         assert block.height_config.use_stretch is True
+
+    @parameterized.expand(
+        [
+            ("unset_flat", None, False, True),
+            ("unset_elevated", None, True, False),
+            ("outlined_elevated", True, True, True),
+            ("frameless", False, False, False),
+            ("explicit_outline_flat", True, False, True),
+            ("explicit_no_border_elevated", False, True, False),
+        ]
+    )
+    def test_border_defaults_to_not_elevated(
+        self, _name: str, border: bool | None, elevated: bool, expected_border: bool
+    ) -> None:
+        """An unset ``border`` follows ``elevated``; an explicit one wins."""
+        st.card("Revenue", border=border, elevated=elevated)
+        block = self._card_block()
+
+        assert block.card.border is expected_border
+        assert block.card.elevated is elevated
 
     def test_content_width_and_height(self) -> None:
         """``"content"`` sizes are sent as content configs."""
@@ -183,6 +204,25 @@ class CardTest(DeltaGeneratorTestCase):
             _ = card.header_extras
         assert exc_info.value.error_id == "card-header-extras-unavailable"
 
+    def test_usage_metrics_track_card_and_header_extras(self) -> None:
+        """Usage metrics record the card, its arguments, and use of its header slot."""
+        ctx = get_script_run_ctx()
+        assert ctx is not None
+        ctx.reset()
+        ctx.gather_usage_stats = True
+
+        card = st.card("Revenue", caption="Last 12 months", border=False)
+        assert ctx.shared.command_count_for("card.header_extras") == 0
+
+        card.header_extras.button("Refresh")
+
+        commands = {cmd.name: cmd for cmd in ctx.shared.tracked_commands}
+        assert {"card", "card.header_extras", "button"} <= commands.keys()
+        assert list(commands["card.header_extras"].args) == []
+        args = {arg.k: arg for arg in commands["card"].args}
+        assert args.keys() == {"label", "caption", "border"}
+        assert args["border"].m == "val:False"
+
     def test_key_sets_block_id(self) -> None:
         """``key`` gives the block an id for the CSS class."""
         st.card("Revenue", key="revenue_card")
@@ -249,14 +289,17 @@ class CardTest(DeltaGeneratorTestCase):
 
     @parameterized.expand(
         [
-            ("border", {"border": "yes"}),
-            ("background", {"background": None}),
+            ("border", {"border": "yes"}, "bool, None"),
+            ("elevated", {"elevated": None}, "bool"),
         ]
     )
-    def test_non_bool_surface_raises(self, _name: str, kwargs: dict[str, Any]) -> None:
-        """Surface flags must be booleans."""
-        with pytest.raises(StreamlitInvalidParameterTypeError):
+    def test_non_bool_surface_raises(
+        self, _name: str, kwargs: dict[str, Any], expected_types: str
+    ) -> None:
+        """Surface options must be booleans; only ``border`` also accepts ``None``."""
+        with pytest.raises(StreamlitInvalidParameterTypeError) as exc_info:
             st.card("Revenue", **kwargs)
+        assert f"Expected one of: {expected_types}" in str(exc_info.value)
 
     def test_invalid_width_raises(self) -> None:
         """Width follows ``st.container``."""

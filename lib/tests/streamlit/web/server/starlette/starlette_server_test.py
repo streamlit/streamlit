@@ -26,12 +26,20 @@ from unittest import mock
 from unittest.mock import AsyncMock, patch
 
 import pytest
+import uvicorn
+import websockets
+from starlette.routing import Mount
+from websockets.typing import Subprotocol
 
 if TYPE_CHECKING:
     from collections.abc import Coroutine, Iterator
+    from pathlib import Path
     from typing import Any
 
-from streamlit import config
+    from starlette.types import Receive, Scope, Send
+
+import streamlit as st
+from streamlit import config, file_util
 from streamlit.components.v2.component_manager import BidiComponentManager
 from streamlit.config_option import ConfigOption
 from streamlit.runtime import Runtime
@@ -329,22 +337,6 @@ class TestGetWebsocketSettings:
 class TestGetUvicornConfigKwargs:
     """Tests for _get_uvicorn_config_kwargs function."""
 
-    @pytest.mark.parametrize(
-        ("uvicorn_version", "expected_ws"),
-        [
-            # Versions below threshold should use "auto"
-            ("0.30.0", "auto"),
-            ("0.43.0", "auto"),
-            ("0.43.99", "auto"),
-            ("0.44.0rc1", "auto"),  # Pre-releases are less than final release
-            ("0.44.0.dev0", "auto"),  # Dev releases are less than final release
-            # Versions at or above threshold should use "websockets-sansio"
-            ("0.44.0", "websockets-sansio"),
-            ("0.44.1", "websockets-sansio"),
-            ("0.45.0", "websockets-sansio"),
-            ("1.0.0", "websockets-sansio"),
-        ],
-    )
     @patch_config_options(
         {
             "server.sslCertFile": None,
@@ -353,14 +345,11 @@ class TestGetUvicornConfigKwargs:
             "server.enableWebsocketCompression": True,
         }
     )
-    def test_websocket_protocol_by_uvicorn_version(
-        self, uvicorn_version: str, expected_ws: str
-    ) -> None:
-        """Test that ws protocol is selected correctly based on uvicorn version."""
-        with patch("uvicorn.__version__", uvicorn_version):
-            kwargs = _get_uvicorn_config_kwargs()
+    def test_uses_auto_websocket_protocol(self) -> None:
+        """Streamlit's uvicorn config lets uvicorn pick the WebSocket implementation, matching uvicorn.run(app)."""
+        kwargs = _get_uvicorn_config_kwargs()
 
-        assert kwargs["ws"] == expected_ws
+        assert kwargs["ws"] == "auto"
 
     @patch_config_options(
         {
@@ -377,13 +366,11 @@ class TestGetUvicornConfigKwargs:
         The actual protocol resolution and validation happens lazily in
         uvicorn.Config.load(), not in __init__.
         """
-        import uvicorn
-
         kwargs = _get_uvicorn_config_kwargs()
 
         # Verify uvicorn.Config accepts these kwargs without raising
         uvicorn_config = uvicorn.Config(app="test:app", **kwargs)
-        assert uvicorn_config.ws in {"websockets-sansio", "auto"}
+        assert uvicorn_config.ws == "auto"
 
     @patch_config_options(
         {
@@ -1320,8 +1307,14 @@ class TestUvicornRunner:
         with patch("streamlit.web.bootstrap._print_url") as print_url:
             yield print_url
 
+    @pytest.fixture(autouse=True)
+    def _mock_skills_tip(self) -> Iterator[mock.MagicMock]:
+        """Keep the startup skills tip (and its home-dir scan) out of runner tests."""
+        with patch("streamlit.web.bootstrap._maybe_print_skills_recommendation") as tip:
+            yield tip
+
     def test_run_starts_uvicorn_server_with_bound_socket(
-        self, _mock_print_url: mock.MagicMock
+        self, _mock_print_url: mock.MagicMock, _mock_skills_tip: mock.MagicMock
     ) -> None:
         """Test that run() starts uvicorn with a Streamlit-bound socket."""
         mock_socket = mock.MagicMock(spec=socket.socket)
@@ -1357,6 +1350,8 @@ class TestUvicornRunner:
             assert uvicorn_config.host == "::"
             assert uvicorn_config.port == 8502
             _mock_print_url.assert_called_once_with(is_running_hello=False)
+            # st.App launchers print the same startup tip as `streamlit run`.
+            _mock_skills_tip.assert_called_once_with()
             uvicorn_instance.run.assert_called_once_with(sockets=[mock_socket])
             mock_socket.close.assert_called_once()
 
@@ -1518,13 +1513,14 @@ class TestUvicornRunner:
 
 @pytest.fixture
 def runner_env() -> Iterator[mock.MagicMock]:
-    """Isolate UvicornRunner from URL printing, uvicorn kwargs, and config writes.
+    """Isolate UvicornRunner from startup output, uvicorn kwargs, and config writes.
 
     Yields the mock that replaces ``config.set_option`` so tests can assert on
     port updates without leaking them into other tests.
     """
     with (
         patch("streamlit.web.bootstrap._print_url"),
+        patch("streamlit.web.bootstrap._maybe_print_skills_recommendation"),
         patch(
             "streamlit.web.server.starlette.starlette_server._get_uvicorn_config_kwargs",
             return_value={},
@@ -1644,3 +1640,98 @@ class TestServerProperties:
         with patch.object(server._runtime, "stop") as mock_stop:
             server.stop()
             mock_stop.assert_called_once()
+
+
+@patch_config_options(
+    {
+        "server.baseUrlPath": "",
+        "global.developmentMode": False,
+        "server.enableXsrfProtection": False,
+        "server.sslCertFile": None,
+        "server.sslKeyFile": None,
+        "server.websocketPingInterval": None,
+        "server.enableWebsocketCompression": True,
+    }
+)
+def test_mounted_asgi_app_receives_separate_websocket_subprotocols(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Smoke-test that a mounted ASGI WebSocket app receives split subprotocols.
+
+    Exercises `st.App` served with Streamlit's uvicorn config over a live
+    WebSocket connection.
+    """
+    script = tmp_path / "page.py"
+    script.write_text('import streamlit as st\nst.write("Hello")\n')
+
+    static_dir = tmp_path / "static"
+    static_dir.mkdir()
+    (static_dir / "index.html").write_text("<html>test</html>")
+    monkeypatch.setattr(file_util, "get_static_dir", lambda: str(static_dir))
+    # Snapshot module-level config state so monkeypatch restores it after st.App mutates it.
+    monkeypatch.setattr(config, "_server_mode", config._server_mode)
+    monkeypatch.setattr(config, "_main_script_path", config._main_script_path)
+    monkeypatch.setattr(
+        BidiComponentManager,
+        "discover_and_register_components",
+        lambda _self: None,
+    )
+
+    received_subprotocols: list[str] = []
+
+    async def subprotocol_recording_asgi(
+        scope: Scope, receive: Receive, send: Send
+    ) -> None:
+        if scope["type"] != "websocket":
+            return
+        event = await receive()
+        assert event["type"] == "websocket.connect"
+        received_subprotocols.extend(scope.get("subprotocols", []))
+        await send({"type": "websocket.accept", "subprotocol": "bokeh"})
+        await send({"type": "websocket.close", "code": 1000})
+
+    app = st.App(script, routes=[Mount("/sub", app=subprotocol_recording_asgi)])
+
+    async def run_server_and_connect() -> str | None:
+        sock = _bind_socket("127.0.0.1", 0, 100)
+        port = sock.getsockname()[1]
+        uvicorn_config = uvicorn.Config(
+            app,
+            host="127.0.0.1",
+            port=port,
+            **_get_uvicorn_config_kwargs(),
+        )
+        server = uvicorn.Server(uvicorn_config)
+        started = False
+        try:
+            # Initialize config and lifespan manually since startup() bypasses _serve().
+            if not server.config.loaded:
+                server.config.load()
+            server.lifespan = server.config.lifespan_class(server.config)
+            await server.startup(sockets=[sock])
+            started = True
+            assert not server.should_exit
+
+            async with websockets.connect(
+                f"ws://127.0.0.1:{port}/sub/ws",
+                subprotocols=[Subprotocol("bokeh"), Subprotocol("token123")],
+                open_timeout=5,
+            ) as ws:
+                await asyncio.wait_for(ws.wait_closed(), timeout=5)
+                return ws.subprotocol
+        finally:
+            if started:
+                await server.shutdown(sockets=[sock])
+            if Runtime._instance is not None:
+                Runtime._instance.bidi_component_registry.stop_file_watching()
+                await asyncio.wait_for(Runtime._instance.stopped, timeout=5)
+            sock.close()
+
+    Runtime._instance = None
+    try:
+        negotiated = asyncio.run(run_server_and_connect())
+    finally:
+        Runtime._instance = None
+
+    assert negotiated == "bokeh"
+    assert received_subprotocols == ["bokeh", "token123"]

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from contextlib import suppress
 from typing import TYPE_CHECKING, Any, Final
 from urllib.parse import urlparse
@@ -62,6 +63,10 @@ _LOGGER: Final = get_logger(__name__)
 
 # WebSocket stream route path (without base URL prefix).
 _ROUTE_WEBSOCKET_STREAM: Final = "_stcore/stream"
+
+# Close codes that don't point to a connection problem: 1001 when the browser
+# leaves the page, and 1012 when the server restarts.
+_DELIBERATE_CLOSE_CODES: Final = frozenset({1001, 1012})
 
 
 def _parse_subprotocols(
@@ -247,7 +252,7 @@ def _get_signed_cookie_with_chunks(
     """Get a signed cookie value, reconstructing from chunks if necessary.
 
     Large cookies may be split into multiple chunks (e.g., `_streamlit_user`,
-    `_streamlit_user__1`, `_streamlit_user__2`) due to browser cookie size limits.
+    `_streamlit_user_1`, `_streamlit_user_2`) due to browser cookie size limits.
     This function handles both single and chunked cookies transparently.
 
     Parameters
@@ -404,6 +409,35 @@ class StarletteSessionClient(SessionClient):
             await self._sender_task
 
 
+def _warn_if_close_stops_script_run(
+    runtime: Runtime,
+    session_id: str,
+    *,
+    client: StarletteSessionClient,
+    close_code: int,
+    connected_seconds: float,
+) -> None:
+    """Warn when a dropped connection is about to stop the session's script run."""
+    if close_code in _DELIBERATE_CLOSE_CODES:
+        return
+    # A newer connection may have taken over the session already.
+    if runtime.get_client(session_id) is not client:
+        return
+    session = runtime.get_app_session(session_id)
+    if session is None or not session.is_script_running:
+        return
+    _LOGGER.warning(
+        "The browser connection closed (code %s) after %ds while a script "
+        "run was in progress. Streamlit asked the run to stop, which takes effect "
+        "at its next Streamlit command, and the script reruns from the top when "
+        "the browser reconnects. If connections close after the same "
+        "duration each time, check the idle and total-duration timeouts of each "
+        "proxy or load balancer in front of Streamlit.",
+        close_code,
+        connected_seconds,
+    )
+
+
 def create_websocket_handler(runtime: Runtime) -> Any:
     """Create the WebSocket endpoint handler for client-server communication.
 
@@ -451,6 +485,10 @@ def create_websocket_handler(runtime: Runtime) -> Any:
 
         client = StarletteSessionClient(websocket)
         session_id: str | None = None
+        # Set only when the browser or the network closes the connection, so a
+        # close by the server never logs the dropped-connection warning.
+        close_code: int | None = None
+        connected_at = time.monotonic()
 
         try:
             user_info: dict[str, Any] = {}
@@ -483,6 +521,10 @@ def create_websocket_handler(runtime: Runtime) -> Any:
                                 )
                             )
 
+                            # Logins whose tokens don't fit the Cookie header
+                            # have no tokens cookie, so a "tokens" claim in the
+                            # identity cookie must not stand in for it.
+                            user_info["tokens"] = {}
                             raw_token_cookie = _get_signed_cookie_with_chunks(
                                 websocket.cookies, TOKENS_COOKIE_NAME
                             )
@@ -514,7 +556,8 @@ def create_websocket_handler(runtime: Runtime) -> Any:
             while True:
                 try:
                     data = await websocket.receive_bytes()
-                except WebSocketDisconnect:
+                except WebSocketDisconnect as exc:
+                    close_code = exc.code
                     break
                 except RuntimeError:
                     # Starlette raises RuntimeError when a text frame is received
@@ -586,13 +629,24 @@ def create_websocket_handler(runtime: Runtime) -> Any:
 
                 runtime.handle_backmsg(session_id, back_msg, client=client)
 
-        except WebSocketDisconnect:
+        except WebSocketDisconnect as exc:
             # The websocket was closed by the client,
             # we are handling it in the finally block.
-            pass
+            close_code = exc.code
         finally:
             try:
                 if session_id is not None:
+                    # The warning is only a diagnostic, so a failure in it must
+                    # never skip disconnecting the session.
+                    if close_code is not None:
+                        with suppress(Exception):
+                            _warn_if_close_stops_script_run(
+                                runtime,
+                                session_id,
+                                client=client,
+                                close_code=close_code,
+                                connected_seconds=time.monotonic() - connected_at,
+                            )
                     runtime.disconnect_session(session_id, client=client)
             finally:
                 # Ensure client cleanup happens even if disconnect_session raises.

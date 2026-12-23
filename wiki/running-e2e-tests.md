@@ -13,6 +13,13 @@ Before running a single test, ensure you have installed all necessary test depen
 make run-e2e-test e2e_playwright/name_of_the_test.py
 ```
 
+To run the same test selection as CI locally, build the frontend with
+`make frontend-with-profiler`. Run the browser suite with the following command.
+
+```bash
+make playwright-tests E2E_TEST_ARGS="-n auto --reruns 1"
+```
+
 Screenshot tests compare against `e2e_playwright/__snapshots__/<os>/` for the machine running the test (`darwin` on macOS, `linux` in CI). CI checks the committed `linux` snapshots, which can differ from a local OS, so a green local run does not update the images CI uses. A missing snapshot is written into that OS folder and the test still fails once, so one run can generate every missing image.
 
 ## Debugging tests
@@ -101,7 +108,7 @@ The following pytest **fixtures** are available within `conftest.py`:
 
 ## Common ways to reduce flakiness
 
-Adding additional `except(element).to_X` checks often reduces flakiness. Especially before running any interaction on the element. Sometimes, increasing and adding timeouts can also help to reduce flakiness but its more of an anti-pattern that hides flakiness instead of actually fully solving it.
+Adding additional `expect(...)` assertions, such as `expect(status).to_have_text("Ready")`, often reduces flakiness. Actions like `click()` already wait for the element to be actionable, so use these assertions to wait for app-specific readiness before interacting. Sometimes, increasing and adding timeouts can also help to reduce flakiness but it's more of an anti-pattern that hides flakiness instead of actually fully solving it.
 
 If there isn't an obvious fix for the flakiness and the flakiness does not indicate a reproducible bug, you can use:
 

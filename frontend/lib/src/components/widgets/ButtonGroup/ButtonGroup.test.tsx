@@ -29,7 +29,7 @@ import {
 } from "~lib/components/core/Layout/FlexContext"
 import { Direction } from "~lib/components/core/Layout/utils"
 import { render } from "~lib/test_util"
-import { type FormsData, WidgetStateManager } from "~lib/WidgetStateManager"
+import { WidgetStateManager } from "~lib/WidgetStateManager"
 
 import ButtonGroup, { type Props } from "./ButtonGroup"
 
@@ -780,8 +780,7 @@ describe("ButtonGroup size", () => {
     })
 
     it.each([
-      ["xsmall", streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_XSMALL, "1.5rem"],
-      ["small", streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_SMALL, "1.75rem"],
+      ["small", streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_SMALL, "1.5rem"],
       ["medium", streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_MEDIUM, "2rem"],
       ["large", streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_LARGE, "2.5rem"],
     ])("applies the %s height from the proto", (_size, size, height) => {
@@ -793,11 +792,15 @@ describe("ButtonGroup size", () => {
       }
     })
 
-    it.each([
-      ["xsmall", streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_XSMALL],
-      ["small", streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_SMALL],
-    ])("uses compact padding for %s", (_size, size) => {
-      render(<ButtonGroup {...getProps({ style, size })} />)
+    it("uses compact padding for small", () => {
+      render(
+        <ButtonGroup
+          {...getProps({
+            style,
+            size: streamlit.ButtonLikeSize.BUTTON_LIKE_SIZE_SMALL,
+          })}
+        />
+      )
 
       for (const button of getButtonGroupButtons()) {
         expect(button).toHaveStyle("padding-block: 0")
@@ -1357,10 +1360,7 @@ describe("on_change='ignore' mode", () => {
   ]
 
   /** Render pills with spies so tests can assert whether a commit schedules a rerun. */
-  function renderWithRerunSpy(
-    elementProps: Partial<ButtonGroupProto> = {},
-    formsDataChanged: (formsData: FormsData) => void = vi.fn()
-  ): {
+  function renderWithRerunSpy(elementProps: Partial<ButtonGroupProto> = {}): {
     user: ReturnType<typeof userEvent.setup>
     props: Props
     setStringArrayValueSpy: ReturnType<typeof vi.spyOn>
@@ -1370,7 +1370,7 @@ describe("on_change='ignore' mode", () => {
     const sendRerunBackMsg = vi.fn()
     const widgetMgr = new WidgetStateManager({
       sendRerunBackMsg,
-      formsDataChanged,
+      formsDataChanged: vi.fn(),
     })
     const props = getProps(
       {
@@ -1500,19 +1500,13 @@ describe("on_change='ignore' mode", () => {
   )
 
   it("does not change form batching when ignoreRerun is true", async () => {
-    let pendingFormIds = new Set<string>()
     const { user, props, setStringArrayValueSpy, sendRerunBackMsg } =
-      renderWithRerunSpy(
-        {
-          clickMode: ButtonGroupProto.ClickMode.SINGLE_SELECT,
-          default: [],
-          ignoreRerun: true,
-          formId: "testForm",
-        },
-        newData => {
-          pendingFormIds = newData.formsWithPendingChanges
-        }
-      )
+      renderWithRerunSpy({
+        clickMode: ButtonGroupProto.ClickMode.SINGLE_SELECT,
+        default: [],
+        ignoreRerun: true,
+        formId: "testForm",
+      })
     setStringArrayValueSpy.mockClear()
     sendRerunBackMsg.mockClear()
 
@@ -1530,7 +1524,9 @@ describe("on_change='ignore' mode", () => {
     )
     await flushScheduledRerun()
     expect(sendRerunBackMsg).not.toHaveBeenCalled()
-    expect(pendingFormIds).toEqual(new Set(["testForm"]))
+    expect(props.widgetMgr.getStringArrayValue(props.element)).toEqual([
+      "apple",
+    ])
   })
 
   it("does not write when required=true and the selected pill is clicked", async () => {

@@ -36,6 +36,7 @@ import {
   findAvailableOnOrBefore,
   formatCalendarDate,
   formatDateFieldCopy,
+  getCustomQuickSelectPresets,
   getFocusedDateFallback,
   getInitialFocusedDate,
   getIsoWeekday,
@@ -54,6 +55,7 @@ import {
   parsePastedDateRange,
   readCalendarDateFromField,
   reorderSegments,
+  shouldShowBuiltInQuickSelect,
   snapQuickSelectPreset,
   validateDate,
 } from "./dateInputUtils"
@@ -1128,5 +1130,120 @@ describe("createDateErrorMessage unavailable", () => {
     expect(createDateErrorMessage("unavailable", false, "", "")).toBe(
       "**Error**: Date is unavailable. Choose an available date."
     )
+  })
+})
+
+describe("shouldShowBuiltInQuickSelect", () => {
+  const oldMin = new CalendarDate(2000, 1, 1)
+  const make = (
+    quickSelectMode: DateInputProto.QuickSelectMode,
+    isRange: boolean
+  ): DateInputProto => DateInputProto.create({ quickSelectMode, isRange })
+
+  it("shows built-in presets only for default-mode ranges with an old minimum", () => {
+    const mode = DateInputProto.QuickSelectMode
+    expect(
+      shouldShowBuiltInQuickSelect(make(mode.DEFAULT, true), oldMin)
+    ).toBe(true)
+    expect(
+      shouldShowBuiltInQuickSelect(make(mode.DEFAULT, false), oldMin)
+    ).toBe(false)
+    expect(shouldShowBuiltInQuickSelect(make(mode.HIDDEN, true), oldMin)).toBe(
+      false
+    )
+    expect(shouldShowBuiltInQuickSelect(make(mode.CUSTOM, true), oldMin)).toBe(
+      false
+    )
+  })
+})
+
+describe("getCustomQuickSelectPresets", () => {
+  const minDate = new CalendarDate(2024, 1, 1)
+  const maxDate = new CalendarDate(2024, 12, 31)
+  const make = (
+    isRange: boolean,
+    options: { label: string; dates: string[] }[],
+    quickSelectMode = DateInputProto.QuickSelectMode.CUSTOM
+  ): DateInputProto =>
+    DateInputProto.create({
+      isRange,
+      quickSelectMode,
+      quickSelectOptions: options.map(option =>
+        DateInputProto.QuickSelectOption.create(option)
+      ),
+    })
+
+  it("returns undefined unless the mode is custom", () => {
+    const options = [{ label: "A", dates: ["2024-03-01"] }]
+    expect(
+      getCustomQuickSelectPresets(
+        make(false, options, DateInputProto.QuickSelectMode.DEFAULT),
+        minDate,
+        maxDate
+      )
+    ).toBeUndefined()
+    expect(
+      getCustomQuickSelectPresets(
+        make(false, options, DateInputProto.QuickSelectMode.HIDDEN),
+        minDate,
+        maxDate
+      )
+    ).toBeUndefined()
+  })
+
+  it("keeps order, labels, and dates without snapping", () => {
+    const presets = getCustomQuickSelectPresets(
+      make(true, [
+        { label: "B", dates: ["2023-06-01", "2024-02-01"] },
+        { label: "A", dates: ["2024-03-01", "2024-03-05"] },
+      ]),
+      minDate,
+      maxDate
+    )
+    expect(presets?.map(p => p.label)).toEqual(["B", "A"])
+    expect(presets?.map(p => p.id)).toEqual(["0", "1"])
+    expect(presets?.[0].start.toString()).toBe("2023-06-01")
+    expect(presets?.[0].end.toString()).toBe("2024-02-01")
+    expect(presets?.map(p => p.isDisabled)).toEqual([true, false])
+  })
+
+  it("uses the single date as both start and end", () => {
+    const presets = getCustomQuickSelectPresets(
+      make(false, [{ label: "A", dates: ["2024-03-01"] }]),
+      minDate,
+      maxDate
+    )
+    expect(presets?.[0].start.toString()).toBe("2024-03-01")
+    expect(presets?.[0].end.toString()).toBe("2024-03-01")
+    expect(presets?.[0].isDisabled).toBe(false)
+  })
+
+  it("disables inverted ranges and unavailable endpoints", () => {
+    const isDateUnavailable = (date: DateValue): boolean =>
+      date.toString() === "2024-03-02"
+    const presets = getCustomQuickSelectPresets(
+      make(true, [
+        { label: "Inverted", dates: ["2024-03-05", "2024-03-01"] },
+        { label: "Unavailable end", dates: ["2024-03-01", "2024-03-02"] },
+        { label: "Same day", dates: ["2024-03-01", "2024-03-01"] },
+      ]),
+      minDate,
+      maxDate,
+      isDateUnavailable
+    )
+    expect(presets?.map(p => p.isDisabled)).toEqual([true, true, false])
+  })
+
+  it("skips entries whose dates do not fit the widget mode", () => {
+    const presets = getCustomQuickSelectPresets(
+      make(true, [
+        { label: "One date", dates: ["2024-03-01"] },
+        { label: "Bad", dates: ["2024-03-01", "nope"] },
+        { label: "Good", dates: ["2024-03-01", "2024-03-02"] },
+      ]),
+      minDate,
+      maxDate
+    )
+    expect(presets?.map(p => p.label)).toEqual(["Good"])
   })
 })

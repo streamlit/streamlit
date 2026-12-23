@@ -1238,6 +1238,13 @@ class DateInput(Widget):
     form_id: str
     enabled_dates: list[str] | None
     disabled_dates: list[str] | None
+    quick_select_options: dict[str, str | list[str]] | Literal[False] | None
+    """The quick-select presets.
+
+    ``None`` for the default behavior, ``False`` when the row is hidden, or a
+    dict from label to one ISO date string (single date input) or a list of
+    two (date range input).
+    """
 
     def __init__(self, proto: DateInputProto, root: ElementTree) -> None:
         super().__init__(proto, root)
@@ -1258,6 +1265,17 @@ class DateInput(Widget):
         else:
             self.enabled_dates = None
             self.disabled_dates = None
+        if proto.quick_select_mode == DateInputProto.QuickSelectMode.HIDDEN:
+            self.quick_select_options = False
+        elif proto.quick_select_mode == DateInputProto.QuickSelectMode.CUSTOM:
+            self.quick_select_options = {
+                option.label: (
+                    list(option.dates) if proto.is_range else option.dates[0]
+                )
+                for option in proto.quick_select_options
+            }
+        else:
+            self.quick_select_options = None
 
     def set_value(self, v: DateValue) -> DateInput:
         """Set the value of the widget."""
@@ -4092,7 +4110,7 @@ class Card(Block):
     caption_text: str
     help_text: str
     border: bool
-    background: bool
+    elevated: bool
     width: GridSizeValue
     height: GridSizeValue
 
@@ -4111,7 +4129,7 @@ class Card(Block):
         self.caption_text = proto.caption
         self.help_text = proto.help
         self.border = bool(proto.border)
-        self.background = bool(proto.background)
+        self.elevated = bool(proto.elevated)
         # Width and height live on the parent block, same as the block id.
         self.width = _public_width(None if block is None else block.width_config)
         self.height = _public_height(None if block is None else block.height_config)

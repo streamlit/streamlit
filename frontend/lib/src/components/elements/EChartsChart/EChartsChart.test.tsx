@@ -33,11 +33,16 @@ import {
   streamlit,
 } from "@streamlit/protobuf"
 
+import {
+  FlexContext,
+  type IFlexContext,
+} from "~lib/components/core/Layout/FlexContext"
+import { Direction } from "~lib/components/core/Layout/utils"
 import { ElementFullscreenContext } from "~lib/components/shared/ElementFullscreen/ElementFullscreenContext"
 import type * as LazyReadOnlyGridModule from "~lib/components/widgets/DataFrame/LazyReadOnlyGrid"
 import type * as FormClearHelperModule from "~lib/components/widgets/Form/FormClearHelper"
 import { mockTheme } from "~lib/mocks/mockTheme"
-import { render } from "~lib/test_util"
+import { render, renderWithContexts } from "~lib/test_util"
 import { WidgetStateManager } from "~lib/WidgetStateManager"
 
 import { EChartsChart } from "./EChartsChart"
@@ -830,6 +835,149 @@ describe("EChartsChart", () => {
     expect(screen.queryByTestId("stEChartsChartError")).not.toBeInTheDocument()
   })
 
+  it("keeps an active brush when re-theming fires an empty brushSelected", () => {
+    vi.useFakeTimers()
+    try {
+      const brush = {
+        brushId: "brush-0",
+        brushIndex: 0,
+        areas: [{ brushType: "lineX", coordRange: [0, 2] }],
+        selected: [],
+      }
+      widgetMgr.setElementState("chart-id", "brushSelection", [brush])
+      const element = createElement({
+        id: "chart-id",
+        selectionActivated: true,
+      })
+      const { rerender } = render(<Wrapper element={element} />)
+      // The restore's own hit-test listener is removed right away, so the one
+      // still bound is the selection handler.
+      const boundBrushSelected = mockChart.on.mock.calls.find(
+        ([eventName, handler]) =>
+          eventName === "brushSelected" &&
+          !mockChart.off.mock.calls.some(
+            ([offName, offHandler]) =>
+              offName === eventName && offHandler === handler
+          )
+      )?.[1] as ((params: unknown) => void) | undefined
+      expect(boundBrushSelected).toBeDefined()
+      // Like ECharts, `setTheme` rebuilds the brush model and fires an empty
+      // `brushSelected`.
+      mockChart.setTheme.mockImplementationOnce(() => {
+        boundBrushSelected?.({ batch: [{ ...brush, areas: [] }] })
+      })
+      const setStringValueSpy = vi.spyOn(widgetMgr, "setStringValue")
+      mockChart.dispatchAction.mockClear()
+
+      themeHolder.override = { ...mockTheme.emotion }
+      rerender(<Wrapper element={element} />)
+      vi.advanceTimersByTime(1_000)
+
+      expect(mockChart.setTheme).toHaveBeenCalledTimes(1)
+      // Neither the persisted brush nor the widget value is cleared, and the
+      // brush is drawn again.
+      expect(widgetMgr.getElementState("chart-id", "brushSelection")).toEqual([
+        brush,
+      ])
+      expect(setStringValueSpy).not.toHaveBeenCalled()
+      expect(mockChart.dispatchAction).toHaveBeenCalledWith({
+        type: "brush",
+        brushIndex: 0,
+        areas: brush.areas,
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  describe("default visualMap color scale", () => {
+    const { colors } = mockTheme.emotion
+    const createVisualMapElement = (
+      visualMap: Record<string, unknown>
+    ): EChartsChartProto =>
+      createElement({ spec: JSON.stringify({ visualMap, series: [] }) })
+
+    it("re-themes in place when a spec change centers its visualMap on zero", () => {
+      const { rerender } = render(
+        <Wrapper element={createVisualMapElement({ min: 0, max: 1 })} />
+      )
+      expect(mockInit.mock.calls[0][1]).toMatchObject({
+        gradientColor: [...colors.chartSequentialColors],
+      })
+
+      rerender(
+        <Wrapper element={createVisualMapElement({ min: -1, max: 1 })} />
+      )
+
+      expect(mockChart.setTheme).toHaveBeenCalledTimes(1)
+      expect(mockChart.setTheme.mock.calls[0][0]).toMatchObject({
+        gradientColor: [...colors.chartDivergingColors],
+      })
+      expect(mockInit).toHaveBeenCalledTimes(1)
+      expect(mockChart.dispose).not.toHaveBeenCalled()
+      expect(mockChart.setOption).toHaveBeenCalledTimes(2)
+      // The new theme is in place before the new spec is applied.
+      expect(mockChart.setTheme.mock.invocationCallOrder[0]).toBeLessThan(
+        mockChart.setOption.mock.invocationCallOrder[1]
+      )
+
+      rerender(
+        <Wrapper element={createVisualMapElement({ min: -0.2, max: 1 })} />
+      )
+
+      expect(mockChart.setTheme).toHaveBeenCalledTimes(2)
+      expect(mockChart.setTheme.mock.calls[1][0]).toMatchObject({
+        gradientColor: [...colors.chartSequentialColors],
+      })
+    })
+
+    it("does not re-theme when a spec change keeps its color scale", () => {
+      const { rerender } = render(
+        <Wrapper element={createVisualMapElement({ min: -1, max: 1 })} />
+      )
+
+      rerender(
+        <Wrapper element={createVisualMapElement({ min: -2, max: 2 })} />
+      )
+
+      expect(mockChart.setOption).toHaveBeenCalledTimes(2)
+      // Must NOT happen: every new spec rebuilds the theme.
+      expect(mockChart.setTheme).not.toHaveBeenCalled()
+    })
+
+    it("keeps the diverging scale across a light/dark switch", () => {
+      const customDiverging = [
+        "#000001",
+        "#000002",
+        "#000003",
+        "#000004",
+        "#000005",
+        "#000006",
+        "#000007",
+        "#000008",
+        "#000009",
+        "#00000a",
+      ]
+      const element = createVisualMapElement({ min: -1, max: 1 })
+      const { rerender } = render(<Wrapper element={element} />)
+      expect(mockInit.mock.calls[0][1]).toMatchObject({
+        gradientColor: [...colors.chartDivergingColors],
+      })
+
+      themeHolder.override = {
+        ...mockTheme.emotion,
+        colors: { ...colors, chartDivergingColors: customDiverging },
+      }
+      rerender(<Wrapper element={element} />)
+
+      expect(mockChart.setTheme).toHaveBeenCalledTimes(1)
+      expect(mockChart.setTheme.mock.calls[0][0]).toMatchObject({
+        gradientColor: customDiverging,
+      })
+      expect(mockChart.setOption).toHaveBeenCalledTimes(1)
+    })
+  })
+
   it("reverts to ECharts' built-in theme when theme becomes None", () => {
     const { rerender } = render(<Wrapper element={createElement()} />)
     expect(mockChart.setTheme).not.toHaveBeenCalled()
@@ -1342,6 +1490,139 @@ describe("EChartsChart", () => {
     clickSpy.mockRestore()
   })
 
+  describe("stretch height floor", () => {
+    const DEFAULT_CHART_HEIGHT_FLOOR = "min-height: 21.875rem;"
+    const stretchHeight = { useStretch: true }
+    const definiteHeightContext: IFlexContext = {
+      direction: Direction.VERTICAL,
+      isInHorizontalLayout: false,
+      isDirectlyInColumn: false,
+      isInRoot: false,
+      isInContentWidthContainer: false,
+      hasDefiniteHeight: true,
+    }
+
+    const PRINT_FLOOR_PATTERN = /@media print\{[^{}]*\{min-height:21\.875rem/
+
+    /** The chart root is the only top-level node while the table is closed. */
+    const getChartRoot = (container: HTMLElement): Element | null => {
+      const root = container.firstElementChild
+      expect(root).toContainElement(screen.getByTestId("stEChartsChart"))
+      return root
+    }
+
+    /** The CSS rules emotion injected for an element's class names. */
+    const getInjectedCss = (element: Element | null): string => {
+      const classNames = [...(element?.classList ?? [])]
+      return [...document.querySelectorAll("style")]
+        .map(style => style.textContent ?? "")
+        .filter(css => classNames.some(name => css.includes(`.${name}`)))
+        .join("\n")
+    }
+
+    it("keeps the default height as a floor without a definite-height parent", () => {
+      const { container } = render(
+        <Wrapper element={createElement()} heightConfig={stretchHeight} />
+      )
+
+      expect(getChartRoot(container)).toHaveStyle(DEFAULT_CHART_HEIGHT_FLOOR)
+    })
+
+    it.each([
+      ["vertical", definiteHeightContext, false],
+      [
+        "horizontal",
+        {
+          ...definiteHeightContext,
+          direction: Direction.HORIZONTAL,
+          isInHorizontalLayout: true,
+        },
+        true,
+      ],
+    ])(
+      "drops the on-screen floor inside a definite-height %s parent",
+      (_, flexContext, hasPrintFloor) => {
+        const { container } = render(
+          <FlexContext.Provider value={flexContext}>
+            <Wrapper element={createElement()} heightConfig={stretchHeight} />
+          </FlexContext.Provider>
+        )
+
+        const root = getChartRoot(container)
+        expect(root).not.toHaveStyle(DEFAULT_CHART_HEIGHT_FLOOR)
+        expect(screen.getByTestId("stEChartsChart")).toBeVisible()
+        // Print releases the height of a stacked horizontal container, so
+        // only horizontal parents restore the floor in print.
+        expect(PRINT_FLOOR_PATTERN.test(getInjectedCss(root))).toBe(
+          hasPrintFloor
+        )
+      }
+    )
+
+    it("hides the chart while a definite-height parent leaves it no height", () => {
+      const renderChart = (): ReactElement => (
+        <FlexContext.Provider value={definiteHeightContext}>
+          <Wrapper element={createElement()} heightConfig={stretchHeight} />
+        </FlexContext.Provider>
+      )
+      const getDownloadButton = (): HTMLElement | null =>
+        screen.queryByRole("button", { name: "Download as PNG" })
+      const { rerender } = render(renderChart())
+      const chart = screen.getByTestId("stEChartsChart")
+      expect(chart).toBeVisible()
+      expect(getDownloadButton()).toBeInTheDocument()
+      const initCalls = mockInit.mock.calls.length
+      const disposeCalls = mockChart.dispose.mock.calls.length
+
+      dimensionsHolder.height = 0
+      rerender(renderChart())
+      expect(chart).not.toBeVisible()
+      // Clipping keeps the last canvas out of a scrolling parent's area.
+      expect(chart).toHaveStyle("overflow: hidden")
+      // No hidden toolbar buttons stay in the tab order.
+      expect(screen.queryAllByRole("button")).toHaveLength(0)
+
+      // The same instance shows and resizes once the chart has room again.
+      mockChart.resize.mockClear()
+      dimensionsHolder.height = 200
+      rerender(renderChart())
+      expect(chart).toBeVisible()
+      expect(chart).not.toHaveStyle("overflow: hidden")
+      expect(getDownloadButton()).toBeInTheDocument()
+      expect(mockChart.resize).toHaveBeenCalledTimes(1)
+      expect(mockInit).toHaveBeenCalledTimes(initCalls)
+      expect(mockChart.dispose).toHaveBeenCalledTimes(disposeCalls)
+    })
+
+    it("keeps the chart visible at 0px without a definite-height parent", () => {
+      // The floor keeps the chart sized here, so 0px is only a transient
+      // measurement during a reflow.
+      const { rerender } = render(
+        <Wrapper element={createElement()} heightConfig={stretchHeight} />
+      )
+
+      dimensionsHolder.height = 0
+      rerender(
+        <Wrapper element={createElement()} heightConfig={stretchHeight} />
+      )
+
+      expect(screen.getByTestId("stEChartsChart")).toBeVisible()
+    })
+
+    it("has no floor for a pixel height", () => {
+      const { container } = render(
+        <Wrapper
+          element={createElement()}
+          heightConfig={{ pixelHeight: 200 }}
+        />
+      )
+
+      expect(getChartRoot(container)).not.toHaveStyle(
+        DEFAULT_CHART_HEIGHT_FLOOR
+      )
+    })
+  })
+
   describe("Arrow datasets", () => {
     // Load the grid's DataFrame module up front, so the first "Show data"
     // click doesn't spend the `findBy*` timeout on importing it.
@@ -1562,6 +1843,17 @@ describe("EChartsChart", () => {
       ).toBeInTheDocument()
       expect(
         screen.queryByRole("button", { name: "Show data" })
+      ).not.toBeInTheDocument()
+    })
+
+    it("hides PNG download when data export is disabled", () => {
+      renderWithContexts(<Wrapper element={createElement()} />, {
+        libConfigContext: { disableDataExport: true },
+      })
+
+      expect(screen.getByTestId("stEChartsChart")).toBeVisible()
+      expect(
+        screen.queryByRole("button", { name: "Download as PNG" })
       ).not.toBeInTheDocument()
     })
 

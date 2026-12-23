@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import type { GridCell } from "@glideapps/glide-data-grid"
 import { renderHook, waitFor } from "@testing-library/react"
 import { Field, Int64, Utf8 } from "apache-arrow"
 import { showSaveFilePicker } from "native-file-system-adapter"
@@ -28,7 +29,7 @@ import { DataFrameCellType } from "~lib/dataframes/arrowTypeUtils"
 
 import useDataExporter, { toCsvRow } from "./useDataExporter"
 
-const mockWrite = vi.fn()
+const mockWrite = vi.fn<(chunk: Uint8Array) => void>()
 const mockClose = vi.fn()
 
 // The native-file-system-adapter is not available in tests, so we need to mock it.
@@ -145,30 +146,38 @@ describe("useDataExporter hook", () => {
     vi.clearAllMocks()
   })
 
-  it("correctly writes data row-by-row to writable", async () => {
-    const { result } = renderHook(() => {
-      return useDataExporter(getCellContentMock, MOCK_COLUMNS, NUM_ROWS, false)
-    })
+  it("writes complete CSV rows in bounded batches", async () => {
+    const column = MOCK_COLUMNS[1]
+    // Use multibyte text to check that the batch limit uses UTF-16 code units.
+    // Each short row takes 16,385 units with its newline, so three rows fit.
+    const text = "é".repeat(16_383)
+    const shortRows = ["a", "b", "c", "d"].map(prefix => `${prefix}${text}`)
+    const oversizedValue = "é".repeat(65_536)
+    const values = [...shortRows, oversizedValue, "last"]
+    const getCellContent = ([, row]: readonly [number, number]): GridCell =>
+      column.getCell(values[row])
+    const { result } = renderHook(() =>
+      useDataExporter(getCellContent, [column], values.length, false)
+    )
 
-    if (typeof result.current.exportToCsv !== "function") {
-      throw new Error("exportToCsv is expected to be a function")
-    }
     result.current.exportToCsv()
 
-    const textEncoder = new TextEncoder()
-
     await waitFor(() => {
-      expect(getCellContentMock).toHaveBeenCalled()
+      expect(mockClose).toHaveBeenCalledTimes(1)
     })
-    // Number of writes: 1 for BOM + 1 for header + num rows
-    expect(mockWrite).toHaveBeenCalledTimes(NUM_ROWS + 2)
-    expect(mockWrite).toHaveBeenCalledWith(textEncoder.encode("\ufeff"))
-    // Write the header row:
-    expect(mockWrite).toHaveBeenCalledWith(
-      textEncoder.encode("column_1,column_2\n")
-    )
-    expect(mockWrite).toHaveBeenCalledWith(textEncoder.encode("123,foo\n"))
-    expect(mockClose).toHaveBeenCalledTimes(1)
+
+    expect(mockWrite).toHaveBeenCalledTimes(6)
+    const decoder = new TextDecoder("utf-8", { ignoreBOM: true })
+    expect(
+      mockWrite.mock.calls.map(([chunk]) => decoder.decode(chunk))
+    ).toEqual([
+      "\ufeff",
+      "column_2\n",
+      `${shortRows.slice(0, 3).join("\n")}\n`,
+      `${shortRows[3]}\n`,
+      `${oversizedValue}\n`,
+      "last\n",
+    ])
   })
 
   it("correctly creates a file picker", async () => {
@@ -241,9 +250,10 @@ describe("useDataExporter hook", () => {
       new Error("File system not available")
     )
 
-    const { result } = renderHook(() => {
-      return useDataExporter(getCellContentMock, MOCK_COLUMNS, NUM_ROWS, false)
-    })
+    const column = MOCK_COLUMNS[1]
+    const { result } = renderHook(() =>
+      useDataExporter(() => column.getCell("\ufefffoo"), [column], 2, false)
+    )
 
     result.current.exportToCsv()
 
@@ -251,10 +261,11 @@ describe("useDataExporter hook", () => {
       expect(mockCreateObjectURL).toHaveBeenCalled()
     })
 
-    // Verify blob was created with correct type
+    // The Blob omits the BOM at the start of the file and at the start of each row.
     expect(mockCreateObjectURL).toHaveBeenCalledWith(
       expect.objectContaining({
         type: "text/csv;charset=utf-8;",
+        size: "column_2\nfoo\nfoo\n".length,
       })
     )
 

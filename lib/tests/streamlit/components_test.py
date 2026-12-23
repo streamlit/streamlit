@@ -17,6 +17,7 @@ from __future__ import annotations
 import inspect
 import json
 import os
+import sys
 import threading
 import unittest
 from pathlib import Path
@@ -46,6 +47,7 @@ from streamlit.dataframe_util import (
     is_pandas_version_less_than,
     is_pyarrow_version_less_than,
 )
+from streamlit.elements.lib import agent_spec
 from streamlit.errors import (
     DuplicateWidgetID,
     StreamlitAPIException,
@@ -414,6 +416,41 @@ class InvokeComponentTest(DeltaGeneratorTestCase):
             {"foo": "bar", "key": None, "default": None}, proto.json_args
         )
         assert str(proto.special_args) == "[]"
+
+    def test_agent_recording_reports_bytes_default_and_bytes_args(self) -> None:
+        """Recording agent props captures bytes ``default`` and bytes arguments."""
+        with patch.object(agent_spec, "is_recording", return_value=True):
+            return_val = self.test_component(
+                payload=b"abc",
+                default=b"raw-default",
+            )
+
+        assert return_val == b"raw-default"
+        msg = self.get_message_from_queue()
+        recorded = json.loads(msg.metadata.agent_props)
+        assert recorded["type"] == "components.v1.declare_component"
+        assert recorded["props"]["default"] == {"bytes": len(b"raw-default")}
+        assert recorded["props"]["args"] == {"payload": {"bytes": len(b"abc")}}
+
+    def test_scalar_args_work_without_pyarrow(self) -> None:
+        """A component with only scalar args does not import pyarrow.
+
+        Lists and dicts still go through the dataframe check, which imports it.
+        """
+        with patch.dict(sys.modules, {"pyarrow": None}):
+            self.test_component(foo="bar")
+        proto = self.get_delta_from_queue().new_element.component_instance
+        self.assertJSONEqual(
+            {"foo": "bar", "key": None, "default": None}, proto.json_args
+        )
+
+    def test_df_args_raise_the_pyarrow_import_error(self) -> None:
+        """A failed pyarrow import surfaces as itself, not as an install hint."""
+        with (
+            patch.dict(sys.modules, {"pyarrow": None}),
+            pytest.raises(ImportError, match="pyarrow"),
+        ):
+            self.test_component(df=pd.DataFrame({"a": [1]}))
 
     def test_only_df_args(self):
         """Test that component with only dataframe args is marshalled correctly."""
@@ -925,6 +962,19 @@ class ComponentArrowTest(unittest.TestCase):
         type_names = {field.name: field.type for field in result_table.schema}
         assert pa.types.is_integer(type_names["int_col"])
         assert pa.types.is_floating(type_names["float_col"])
+
+
+def test_component_arrow_marshall_with_pandas_styler() -> None:
+    """Marshalling a pandas Styler populates the styler proto alongside Arrow data."""
+    df = pd.DataFrame({"a": [1, 2], "b": [3, 4]})
+    styler = df.style.format("{:.1f}").set_uuid("styler-uuid")
+
+    proto = ArrowTableProto()
+    component_arrow.marshall(proto, styler)
+
+    assert proto.styler.uuid == "styler-uuid"
+    assert len(proto.data) > 0
+    assert len(proto.styler.display_values) > 0
 
 
 @pytest.mark.parametrize(

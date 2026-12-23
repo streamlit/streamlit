@@ -1,17 +1,3 @@
-# Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
-
 """Company analytics dashboard template.
 
 Demonstrates:
@@ -285,15 +271,13 @@ def company_drawer(company: pd.Series) -> None:
     credit_usage = usage[["date", "daily_credits"]].assign(
         cumulative=usage["daily_credits"].cumsum()
     )
-    with st.container(border=True):
-        st.markdown("**Daily usage**")
+    with st.card("Daily usage"):
         st.echarts_chart(
             usage_chart_option(credit_usage, "daily_credits", "Daily credits"),
             height=250,
             alt="Daily credit usage over time",
         )
-    with st.container(border=True):
-        st.markdown("**Cumulative usage**")
+    with st.card("Cumulative usage"):
         st.echarts_chart(
             usage_chart_option(
                 credit_usage, "cumulative", "Cumulative credits", area=True
@@ -340,9 +324,7 @@ with st.container(horizontal=True, vertical_alignment="center", gap="medium"):
         label_visibility="collapsed",
     )
 
-with st.container(border=True):
-    st.markdown(f"**Companies — {time_window.lower()}**")
-
+with st.card("Companies", icon=":material/leaderboard:", caption=time_window):
     # The title paints with the toolbar, and the skeleton holds the table's
     # slot while the data loads. On a cache hit, the table updates in place.
     with st.skeleton(height=TABLE_HEIGHT):

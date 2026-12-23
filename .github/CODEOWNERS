@@ -3,16 +3,19 @@
 # versions as possible.
 lib/pyproject.toml @streamlit/open-source-release-team
 
-# `audit_frontend_dependencies` ensures that the libraries we ship
+# `audit_frontend_licenses.py` ensures that the libraries we ship
 # with our frontend code don't violate Snowflake open source policy.
 scripts/audit_frontend_licenses.py @streamlit/open-source-release-team
 
-# Ensure changes to our GitHub Actions and related files are reviewed by
-# someone closely familiar with how our CI works.
-.github/ @streamlit/open-source-release-team
+# License files, including the one shipped with `@streamlit/component-v2-lib`,
+# have legal implications for everyone using Streamlit.
+LICENSE @streamlit/open-source-release-team
 
-# Changes to the following files/directories are likely to have backwards
-# compatibility implications for platforms that host Streamlit apps, so we need
-# to be extra-careful with these.
-lib/streamlit/web/server/server.py @streamlit/open-source-release-team
-frontend/connection/src/DefaultStreamlitEndpoints.ts @streamlit/open-source-release-team
+# Ensure changes to our GitHub Actions workflows and composite actions are
+# reviewed by someone closely familiar with how our CI works.
+.github/actions/ @streamlit/open-source-release-team
+.github/workflows/ @streamlit/open-source-release-team
+
+# Editing this file can drop any of the review requirements above, so changes
+# to it need the same review.
+.github/CODEOWNERS @streamlit/open-source-release-team

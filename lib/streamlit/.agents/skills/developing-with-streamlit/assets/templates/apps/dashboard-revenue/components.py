@@ -1,18 +1,4 @@
-# Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
-
-"""Card headers, card menus, and drawers for the revenue dashboard."""
+"""Card menus and drawers for the revenue dashboard."""
 
 from __future__ import annotations
 
@@ -104,26 +90,8 @@ DEFINITIONS = {
 }
 
 
-def card_header(
-    title: str, caption: str | None = None, *, certified: bool = False
-) -> DeltaGenerator:
-    """Render a card's title row and return a right-aligned container for controls."""
-    with st.container(horizontal=True, vertical_alignment="center", gap="small"):
-        with st.container(gap=None):
-            st.markdown(f"**{title}** {VERIFIED}" if certified else f"**{title}**")
-            if caption:
-                st.caption(caption)
-        controls = st.container(
-            horizontal=True,
-            horizontal_alignment="right",
-            vertical_alignment="center",
-            width="content",
-        )
-    return controls
-
-
 def card_menu(
-    controls: DeltaGenerator, card: str, toggles: dict[str, str] | None = None
+    header_extras: DeltaGenerator, card: str, toggles: dict[str, str] | None = None
 ) -> None:
     """Add a ⋮ menu that opens the card's definition and toggles chart options.
 
@@ -149,7 +117,7 @@ def card_menu(
             st.session_state[picked] = not st.session_state.get(picked, False)
 
     # A menu icon as the only label renders an icon-only trigger without a chevron.
-    choice = controls.menu_button(
+    choice = header_extras.menu_button(
         ":material/more_vert:",
         [*toggles, "measured"],
         format_func=option_label,
@@ -164,7 +132,9 @@ def card_menu(
 
 def sql_popover(card: str) -> None:
     """Add a popover that shows the query behind a section."""
-    with st.popover("SQL", icon=":material/data_object:", type="tertiary"):
+    with st.popover(
+        "SQL", icon=":material/data_object:", type="tertiary", size="medium"
+    ):
         st.caption(f"Query behind **{DEFINITIONS[card].title}**")
         st.code(DEFINITIONS[card].sql, language="sql", width=520)
 
@@ -249,8 +219,7 @@ def account_drawer(account_id: str) -> None:
     health_col.metric(
         "Health", f"{account['health']}/100", border=True, height="stretch"
     )
-    with st.container(border=True):
-        st.markdown("**MRR history**")
+    with st.card("MRR history"):
         st.echarts_chart(
             charts.account_mrr(mrr_history),
             height=200,

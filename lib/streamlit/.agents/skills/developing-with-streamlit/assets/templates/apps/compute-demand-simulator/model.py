@@ -1,18 +1,3 @@
-# Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
-
-
 """Demand model and Monte Carlo simulation for the demand simulator.
 
 Plain NumPy and pandas that run next to the data. To use your own data, replace
@@ -148,7 +133,8 @@ def expected_demand(product: Product, weeks: pd.DatetimeIndex) -> np.ndarray:
         distance = np.abs(week_of_year - peak)
         distance = np.minimum(distance, 52 - distance)
         season += height * np.exp(-0.5 * (distance / width) ** 2)
-    return product.base_units * season
+    demand: np.ndarray = product.base_units * season
+    return demand
 
 
 def marketing_lift(spend: float) -> float:

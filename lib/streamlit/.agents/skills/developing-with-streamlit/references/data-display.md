@@ -174,7 +174,7 @@ st.dataframe(
 - **`key` is required** to enable clicks/callbacks. Click info lives in `st.session_state[key]` as a dict-like object with `row` and `label` attributes (also supports key access) — only during the click rerun, then resets to `None`.
 - Import `ButtonColumnClickState` from `streamlit.typing` when annotating this click value.
 - Use `on_click` (with optional `args`/`kwargs`) for the action; read the clicked row/label inside the callback.
-- To open a dialog, call the dialog function after `st.dataframe` when `st.session_state[key]` is not `None`, and pass the clicked row into it. The click value exists only on this rerun, so the dialog body cannot read it later.
+- To open a dialog, call the dialog function in `on_click` and pass it the clicked row, for example `on_click=lambda: details(df.iloc[st.session_state.row_action.row])`. The click value resets after this run, so the dialog body cannot read it on its own reruns.
 - Always **read-only** — even in `st.data_editor`, the cell values can't be edited, but clicks still fire.
 - Style with `type="primary" | "secondary" | "tertiary"` and `alignment`.
 
@@ -334,8 +334,6 @@ st.metric(
     chart_type="line",  # or "bar" or "area"
 )
 ```
-
-**Zero deltas:** Streamlit treats numeric zeros and the string `"0"` as zero. It does not parse other string deltas as numbers to choose the arrow and color, so `"0%"` gets a green up-arrow. For a flat period, pass the number `0` as `delta` and put the qualifier text in `delta_description`.
 
 **Note:** Sparklines only show y-values and ignore x-axis spacing. Use them for evenly-spaced data (like daily or weekly snapshots). For irregularly-spaced time series, use a proper chart instead.
 

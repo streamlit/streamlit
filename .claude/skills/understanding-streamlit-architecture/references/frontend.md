@@ -57,10 +57,10 @@ Central orchestrator managing everything.
 **ForwardMsg handling by type** (essential types shown):
 - `newSession`: Initializes session metadata and script-run context (run ID and fragment IDs from `ForwardMsg.metadata.run`); clears transients or page state as needed
 - `delta`: Updates tree via `AppRoot.applyDelta()`
-- `scriptFinished`: Clears stale nodes, removes inactive widget state, increments message cache run count
+- `scriptFinished`: Clears stale nodes, removes inactive widget state, increments message cache run count, and applies pending page auto-rerun
 - `sessionStatusChanged`: Updates script run state
 - `navigation`: Handles MPA page changes
-- `pageConfigChanged`: Updates page title, icon, layout
+- `pageConfigChanged`: Updates page title, icon, layout, and pending page-level `run_every` auto-rerun setting
 
 ## Element tree (`frontend/lib/src/render-tree/`)
 
@@ -184,7 +184,7 @@ Any state -> DISCONNECTED_FOREVER (on fatal error)
 - `NavigationContext`: Page links, current page, app pages
 - `ViewStateContext`: Fullscreen state
 - `ScriptRunContext`: Script run state/ID, fragment IDs (critical for staleness)
-- `FormsContext`: Forms data (pending changes, uploads)
+- `FormsContext`: Forms data (in-progress uploads, registered submit buttons)
 - `BackendOperationContext`: Backend operation client for server-side operations without script rerun (deferred downloads, lazy dataframe loading, validation)
 
 ## Key patterns

@@ -81,7 +81,7 @@ These need Streamlit (or dependency) changes. Do not invent brittle CSS or HTML 
 
 ## Verify before you say done
 
-Scan the app you generated or edited:
+Scan the app you generated, or what you changed in an existing app:
 
 1. Every `st.image`, chart, map, media, iframe, PDF, table, dataframe, and `st.data_editor` that accepts `alt=` has a **useful** value (takeaway, not chart type); decorative `alt=""` only on image/pyplot when intentional. Do not pass `alt=` to `st.logo`.
 2. No empty labels on input widgets (icon-only buttons with a descriptive Material icon are fine; `st.chat_input` is named by its placeholder); collapsed labels are intentional, and `help=` / `placeholder` are not substitutes elsewhere.

@@ -165,9 +165,9 @@ Python, and the plumbing is our job. See
   in [Streamlit for agents](https://streamlit.io/agents).
 - **Enterprise-ready.** Sign-in is built in (`st.login`), and security scans run on every
   change, with fixes in regular releases. Streamlit targets WCAG 2.2 Level A and AA for its
-  commands and default themes, and publishes an
-  [ongoing audit](https://github.com/streamlit/streamlit/blob/develop/wiki/accessibility-wcag.md),
-  known gaps included. Run it in your own cloud, on
+  commands and default themes, and tracks its progress in an
+  [open accessibility audit](https://github.com/streamlit/streamlit/blob/develop/wiki/accessibility-wcag.md).
+  Run it in your own cloud, on
   [Community Cloud](https://streamlit.io/cloud), or natively
   [inside Snowflake](https://docs.streamlit.io/deploy/snowflake). More in
   [Streamlit for the enterprise](https://streamlit.io/enterprise).
@@ -199,6 +199,7 @@ Thanks for your interest in helping improve Streamlit!
 We have paused accepting pull requests from outside the Streamlit maintainer team. You can still
 make a valuable contribution by [reporting bugs](https://github.com/streamlit/streamlit/issues/new?template=bug_report.yml),
 [requesting features](https://github.com/streamlit/streamlit/issues/new?template=feature_request.yml),
+[suggesting documentation improvements](https://github.com/streamlit/streamlit/issues/new?template=docs_improvement.yml),
 [improving or upvoting existing issues](https://github.com/streamlit/streamlit/issues?q=is%3Aissue%20state%3Aopen%20sort%3Areactions-%2B1-desc),
 [commenting on open specs](https://github.com/streamlit/streamlit/issues?q=state%3Aopen%20label%3Achange%3Aspec), creating
 [custom components](https://docs.streamlit.io/develop/concepts/custom-components/components-v2),

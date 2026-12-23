@@ -189,7 +189,7 @@ Prefer these over CSS beyond the classic five (`primaryColor`, `backgroundColor`
 primaryColor = "#0969da"           # Buttons, links, active elements
 backgroundColor = "#ffffff"        # Main content background
 secondaryBackgroundColor = "#f6f8fa"  # Widget backgrounds
-textColor = "#1F2328"              # Body text
+textColor = "#1F2328"              # Body text; charts derive axis text and gridlines from it
 
 linkColor = "#0969da"              # Defaults to blueTextColor
 codeTextColor = "#1F2328"          # Unset follows body text; greenTextColor when surfaces/primary differ
@@ -205,10 +205,10 @@ Choose a `primaryColor` dark enough for white primary-button text.
 
 ```toml
 [theme]
-redColor = "#cf222e"
+redColor = "#cf222e"               # Also falling candles and waterfall steps
 orangeColor = "#bf8700"
 yellowColor = "#dbab09"
-greenColor = "#1a7f37"
+greenColor = "#1a7f37"             # Also rising candles and waterfall steps
 blueColor = "#0969da"
 violetColor = "#8250df"
 grayColor = "#57606a"
@@ -219,13 +219,13 @@ greenTextColor = "#116329"
 
 ### Chart colors
 
-Set chart colors in any of the six sections. An unset main section inherits `[theme]`; an unset sidebar inherits the resolved main palette for that appearance (so a palette on `[theme.dark]` appears in an unset dark sidebar). Categorical and sequential palettes apply to Plotly, Altair, Vega-Lite, and ECharts. Diverging palettes apply to Plotly, Altair, and Vega-Lite (ECharts does not read `chartDivergingColors`). Sequential and diverging lists must be exactly 10 colors. Default `st.map` markers and solid `st.pydeck_chart` layers that omit a color use `primaryColor` at partial opacity, not these palettes; pass an explicit color to override.
+Set chart colors in any of the six sections. An unset main section inherits `[theme]`; an unset sidebar inherits the resolved main palette for that appearance (so a palette on `[theme.dark]` appears in an unset dark sidebar). Categorical and sequential palettes apply to Plotly, Altair, Vega-Lite, and ECharts. Diverging palettes apply to Plotly and Altair/Vega-Lite color scales with a midpoint, and to ECharts `visualMap`s whose `min` and `max` are centered on zero (for example `-1` and `1`) and that set no colors of their own. Sequential and diverging lists must be exactly 10 colors. Default `st.map` markers and solid `st.pydeck_chart` layers that omit a color use `primaryColor` at partial opacity, not these palettes; pass an explicit color to override. With the default `theme="streamlit"`, axis titles and labels, legend titles, and gridlines in Plotly, Altair, Vega-Lite, and ECharts derive from `textColor` (faded text, fainter gridlines), and main chart titles use the full-strength `textColor`. Don't recolor them per chart to match a custom `textColor`; a color set on the chart still wins.
 
 ```toml
 [theme]
 chartCategoricalColors = ["#0969da", "#1a7f37", "#bf3989", "#8250df", "#cf222e", "#bf8700", "#57606a"]
 chartSequentialColors = ["#f0f6fc", "#c8e1ff", "#79c0ff", "#58a6ff", "#388bfd", "#1f6feb", "#1158c7", "#0d419d", "#0a3069", "#04244a"]  # exactly 10
-chartDivergingColors = ["#67001f", "#b2182b", "#d6604d", "#f4a582", "#fddbc7", "#d1e5f0", "#92c5de", "#4393c3", "#2166ac", "#053061"]  # exactly 10; not used by ECharts
+chartDivergingColors = ["#67001f", "#b2182b", "#d6604d", "#f4a582", "#fddbc7", "#d1e5f0", "#92c5de", "#4393c3", "#2166ac", "#053061"]  # exactly 10
 
 [theme.dark]
 chartCategoricalColors = ["#58a6ff", "#3fb950", "#db61a2", "#a371f7", "#f85149", "#d29922", "#8b949e"]
@@ -452,7 +452,7 @@ Also avoid:
 
 Do **not** use `st.markdown(..., unsafe_allow_html=True)` or `st.html()` with `<style>` for colors, fonts, branding, or page spacing (including `.block-container` padding) unless the user explicitly asks for CSS. Use `config.toml`.
 
-If they ask for CSS, give the widget a `key=` and target the `.st-key-<key>` class it generates from `st.html`, never private Streamlit class names:
+If they ask for CSS, give the widget a `key=` and target the `.st-key-<key>` class it generates from `st.html`, never private Streamlit class names. Elements without a `key` parameter, such as `st.markdown` or `st.metric`, raise a `TypeError` when given one; wrap them in `st.container(key=...)` and target its class. For a widget:
 
 ```python
 st.button("Submit", key="submit")  # Generates: .st-key-submit

@@ -993,3 +993,93 @@ with st.container(key="c_label_number_formats"):
         renderer="svg",
         height=_HEIGHT,
     )
+
+# Stretch height in a bounded parent: a card in a two-row pixel grid cell. The
+# chart fills the card body instead of keeping its 350px default.
+with st.container(key="c_stretch_bounded"):
+    bounded_grid = st.grid(3, row_height=150)
+    with (
+        bounded_grid.cell(column_span=2, row_span=2),
+        st.card("Bounded card"),
+    ):
+        st.echarts_chart(
+            {
+                "xAxis": {"type": "category", "data": ["A", "B", "C"]},
+                "yAxis": {"type": "value"},
+                "series": [{"type": "bar", "data": [12, 24, 18]}],
+                **_NO_ANIM,
+            },
+            height="stretch",
+        )
+    bounded_grid.metric("A", "1", border=True, height="stretch")
+    bounded_grid.metric("B", "2", border=True, height="stretch")
+
+# A visualMap centered on zero without its own colors takes the diverging
+# palette, first entry at -1 and last at 1. The SVG renderer puts the cell
+# fills in the DOM.
+with st.container(key="c_diverging_visual_map"):
+    st.echarts_chart(
+        {
+            "xAxis": {"type": "category", "data": ["neg", "zero", "pos"]},
+            "yAxis": {"type": "category", "data": ["r"]},
+            "visualMap": {"min": -1, "max": 1, "show": False},
+            "series": [{"type": "heatmap", "data": [[0, 0, -1], [1, 0, 0], [2, 0, 1]]}],
+            **_NO_ANIM,
+        },
+        renderer="svg",
+        height=_HEIGHT,
+    )
+
+# The theme outlines a preselected treemap tile and sunburst segment in the
+# text color. The preselected pie slice moves out without an outline, and the
+# app background separates the pie slices.
+_selection_demo_data: list[dict[str, Any]] = [
+    {"name": "Alpha", "value": 40},
+    {"name": "Beta", "value": 30, "selected": True},
+    {"name": "Gamma", "value": 20},
+]
+with st.container(key="c_selected_outlines"):
+    st.echarts_chart(
+        {
+            "series": [
+                {
+                    "type": "treemap",
+                    "selectedMode": "single",
+                    "nodeClick": False,
+                    "breadcrumb": {"show": False},
+                    "left": "2%",
+                    "right": "68%",
+                    "top": "10%",
+                    "bottom": "10%",
+                    "data": _selection_demo_data,
+                },
+                {
+                    "type": "sunburst",
+                    "selectedMode": "single",
+                    "nodeClick": False,
+                    "radius": [0, "40%"],
+                    "label": {"show": False},
+                    "data": [
+                        {
+                            "name": "Alpha",
+                            "children": [
+                                {"name": "Alpha 1", "value": 25},
+                                {"name": "Alpha 2", "value": 15},
+                            ],
+                        },
+                        *_selection_demo_data[1:],
+                    ],
+                },
+                {
+                    "type": "pie",
+                    "selectedMode": "single",
+                    "center": ["83%", "50%"],
+                    "radius": [0, "35%"],
+                    "label": {"show": False},
+                    "data": _selection_demo_data,
+                },
+            ],
+            **_NO_ANIM,
+        },
+        height=_HEIGHT,
+    )

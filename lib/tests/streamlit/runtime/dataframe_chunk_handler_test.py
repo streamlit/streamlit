@@ -201,3 +201,17 @@ def test_handle_bounds_concurrency_per_source() -> None:
 
     assert max_active_calls == 4
     assert all(response.error_msg == "" for response in responses)
+
+
+def test_handle_ignores_sort_with_empty_column() -> None:
+    """``handle`` treats a ``SortState`` with an empty column name as unsorted."""
+    handler, _mgr, reg = _setup()
+    request = _build_request(reg, offset=0, limit=3)
+    request.dataframe_chunk.sort.column = ""
+    request.dataframe_chunk.sort.direction = SortState.SortDirection.DESCENDING
+
+    response = asyncio.run(handler.handle(request, reg.session_id))  # type: ignore[attr-defined]
+
+    assert response.error_msg == ""
+    df = convert_arrow_bytes_to_pandas_df(response.dataframe_chunk.arrow_data.data)
+    assert df["a"].tolist() == [0, 1, 2]

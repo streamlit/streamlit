@@ -114,7 +114,7 @@ _OMITTED: dict[str, dict[str, str]] = {
     "altair_chart": {"altair_chart": _CONTENT, "theme": _PRESENTATION},
     "audio": {"sample_rate": _ENCODING},
     "button": {"size": _PRESENTATION},
-    "card": {"background": _PRESENTATION},
+    "card": {"elevated": _PRESENTATION},
     "checkbox": {"value": _STARTING_VALUE},
     "code": {"wrap_lines": _PRESENTATION},
     "color_picker": {"value": _STARTING_VALUE},
@@ -125,7 +125,10 @@ _OMITTED: dict[str, dict[str, str]] = {
         "lazy": "how the data is delivered; `data.complete` reports the result",
         "row_height": _PRESENTATION,
     },
-    "date_input": {"value": _STARTING_VALUE},
+    "date_input": {
+        "value": _STARTING_VALUE,
+        "quick_select_options": "shortcuts for values a client can already send",
+    },
     "datetime_input": {"value": _STARTING_VALUE},
     "download_button": {"size": _PRESENTATION},
     "echarts_chart": {

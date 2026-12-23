@@ -61,6 +61,15 @@ updates:
         # the markdown-processing group below) widens its own katex range, two
         # copies come back; check `yarn why katex` when reviewing those.
         versions: [">=0.17.0"]
+      - dependency-name: "@luma.gl/*"
+        # deck.gl 9.x needs luma.gl 9.x. A major bump of either side alone installs
+        # a second @luma.gl/core, and DeckGlJsonChart/patchLumaCanvasContext.ts then
+        # patches the copy DeckGL doesn't use. Remove both ignores together in the
+        # deck.gl 10 upgrade.
+        versions: [">=10.0.0"]
+      - dependency-name: "@deck.gl/*"
+        # Held back together with @luma.gl/* above.
+        versions: [">=10.0.0"]
 
     groups:
       deck-gl:
@@ -68,6 +77,7 @@ updates:
           - "@deck.gl/*"
           - "deck.gl"
           - "@loaders.gl/*"
+          - "@luma.gl/*"
           - "mapbox-gl"
       vega:
         patterns:

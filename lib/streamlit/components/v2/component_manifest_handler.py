@@ -64,21 +64,23 @@ class ComponentManifestHandler:
 
             component_name = f"{base_name}.{comp_name}"
 
-            # Parse and persist asset_dir if provided. This is the component's
-            # root directory for all future file references.
             asset_root = comp_config.resolve_asset_root(package_root)
-            if asset_root is not None:
-                self._asset_roots[component_name] = asset_root
+            self.register_component_metadata(component_name, manifest, asset_root)
 
             # Create component definition data
             component_definitions[component_name] = {
                 "name": component_name,
             }
 
-            # Store metadata
-            self._metadata[component_name] = manifest
-
         return component_definitions
+
+    def register_component_metadata(
+        self, component_name: str, manifest: ComponentManifest, asset_root: Path | None
+    ) -> None:
+        """Store the manifest and any resolved asset root for one component."""
+        self._metadata[component_name] = manifest
+        if asset_root is not None:
+            self._asset_roots[component_name] = asset_root
 
     def get_metadata(self, component_name: str) -> ComponentManifest | None:
         """Get metadata for a specific component.

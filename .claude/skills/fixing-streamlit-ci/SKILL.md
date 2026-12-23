@@ -1,6 +1,8 @@
 ---
 name: fixing-streamlit-ci
 description: Analyze and fix failed GitHub Actions CI jobs for the current branch/PR. Use when CI checks fail, PR checks show failures, or you need to diagnose lint/type/test errors and verify fixes locally.
+metadata:
+  internal: "true"
 ---
 
 # Fix CI Failures
@@ -232,8 +234,8 @@ Report what failed, what changed, and local verification result.
 
 ```bash
 git add -A
-git commit -m "fix: resolve CI failure in {workflow/step}"
-git push
+uv run git commit -m "Resolve CI failure in {workflow/step}"
+uv run git push
 ```
 
 ### 10. Recheck CI Status

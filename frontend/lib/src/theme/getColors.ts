@@ -302,16 +302,20 @@ function defaultCategoricalColorsArray(
       ]
 }
 
+/**
+ * The theme's `redColor`, which charts use for falling values (falling
+ * candles, waterfall decreases), as `st.metric` sparklines do.
+ */
 export function getDecreasingRed(theme: EmotionTheme): string {
-  return hasLightBackgroundColor(theme)
-    ? theme.colors.red80
-    : theme.colors.red40
+  return theme.colors.redColor
 }
 
+/**
+ * The theme's `greenColor`, which charts use for rising values (rising
+ * candles, waterfall increases), as `st.metric` sparklines do.
+ */
 export function getIncreasingGreen(theme: EmotionTheme): string {
-  return hasLightBackgroundColor(theme)
-    ? theme.colors.blueGreen80
-    : theme.colors.green40
+  return theme.colors.greenColor
 }
 
 // WeakMap allows garbage collection when themes are no longer referenced.

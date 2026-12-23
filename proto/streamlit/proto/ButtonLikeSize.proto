@@ -26,8 +26,7 @@ enum ButtonLikeSize {
   // standard height: LARGE for buttons, MEDIUM for pills and segmented controls.
   // Keeping it distinct lets a containing component supply a contextual default.
   BUTTON_LIKE_SIZE_UNSPECIFIED = 0;
-  BUTTON_LIKE_SIZE_XSMALL = 1;
-  BUTTON_LIKE_SIZE_SMALL = 2;
-  BUTTON_LIKE_SIZE_MEDIUM = 3;
-  BUTTON_LIKE_SIZE_LARGE = 4;
+  BUTTON_LIKE_SIZE_SMALL = 1;
+  BUTTON_LIKE_SIZE_MEDIUM = 2;
+  BUTTON_LIKE_SIZE_LARGE = 3;
 }

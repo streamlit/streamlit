@@ -124,3 +124,21 @@ def test_is_executable_in_path(which_return: str | None, expected: bool) -> None
     """is_executable_in_path reflects whether shutil.which locates the executable."""
     with patch("shutil.which", return_value=which_return):
         assert env_util.is_executable_in_path("python") is expected
+
+
+@pytest.mark.parametrize(
+    ("root_filename", "expected"),
+    [
+        pytest.param(
+            os.path.join("usr", "local", "bin", "ipython"), True, id="ipython"
+        ),
+        pytest.param("<stdin>", True, id="stdin"),
+        pytest.param("<string>", True, id="string"),
+        pytest.param(os.path.join("app", "main.py"), False, id="script_file"),
+    ],
+)
+def test_is_repl(root_filename: str, expected: bool) -> None:
+    """``is_repl`` detects IPython and standard REPL root stack frames."""
+    fake_stack = [(None, root_filename)]
+    with patch("inspect.stack", return_value=fake_stack):
+        assert env_util.is_repl() is expected

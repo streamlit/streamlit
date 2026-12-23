@@ -81,7 +81,6 @@ const DEFAULT_EVENT_DATA = {
   contextPageTitle: document.title,
   contextPagePath: window.location.pathname,
   contextPageReferrer: document.referrer,
-  contextPageSearch: window.location.search,
   // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing -- blank userLanguage falls through to language
   contextLocale: window.navigator.userLanguage || window.navigator.language,
   contextUserAgent: window.navigator.userAgent,
@@ -119,9 +118,6 @@ const checkDefaultEventData = (
   expect(generatedProto.contextPagePath).toEqual(expectedData.contextPagePath)
   expect(generatedProto.contextPageReferrer).toEqual(
     expectedData.contextPageReferrer
-  )
-  expect(generatedProto.contextPageSearch).toEqual(
-    expectedData.contextPageSearch
   )
   expect(generatedProto.contextLocale).toEqual(expectedData.contextLocale)
   expect(generatedProto.contextUserAgent).toEqual(
@@ -395,10 +391,14 @@ describe("metrics helpers", () => {
           cacheUsage: {
             cacheData: {
               hits: 2,
-              misses: 1,
+              misses: 3,
               computeTime: 1500,
               longestComputeTime: 900,
               overheadTime: 40,
+              expiredMisses: 1,
+              evictedMisses: 1,
+              evictedMissComputeTime: 500,
+              expiredMissComputeTimeByStaleness: [700, 0, 0, 0, 0],
             },
             time: 1540,
           },
@@ -415,14 +415,19 @@ describe("metrics helpers", () => {
       )
       .toJSON()
 
-    // Unset cache types and zero values are left out.
+    // Unset cache types and zero values are left out, except inside repeated
+    // fields, where each position is a staleness bucket.
     expect(withUsage.cacheUsage).toStrictEqual({
       cacheData: {
         hits: "2",
-        misses: "1",
+        misses: "3",
         computeTime: "1500",
         longestComputeTime: "900",
         overheadTime: "40",
+        expiredMisses: "1",
+        evictedMisses: "1",
+        evictedMissComputeTime: "500",
+        expiredMissComputeTimeByStaleness: ["700", "0", "0", "0", "0"],
       },
       time: "1540",
     })
@@ -640,6 +645,29 @@ describe("metrics helpers", () => {
     // The field is optional, so a run without data still sends 0.
     expect(withoutData.arrowBytes).toBe("0")
     expect(withoutData).not.toHaveProperty("receivedMessages")
+  })
+
+  it("buildEventProto forwards the embed state through toJSON - pageProfile", async () => {
+    const mm = getMetricsManager()
+    await mm.initialize({ gatherUsageStats: true })
+
+    const event = mm
+      .buildEventProto("pageProfile", {
+        ...decodedPageProfile({ execTime: 5 }),
+        isEmbed: true,
+        embedOptions: ["dark_theme", "show_padding"],
+        isOembed: true,
+        pageUrlLength: 2500,
+      })
+      .toJSON()
+
+    expect(event).toMatchObject({
+      isEmbed: true,
+      embedOptions: ["dark_theme", "show_padding"],
+      isOembed: true,
+      // int64 fields are encoded as decimal strings in the event JSON.
+      pageUrlLength: "2500",
+    })
   })
 
   it("buildEventProto populates expected fields - menuClick", async () => {
@@ -1225,61 +1253,75 @@ describe("page context bounds", () => {
   })
 
   it("sends normal-sized values unchanged", async () => {
-    window.history.replaceState(null, "", "/app/page?foo=bar#section")
-    setReferrer("https://example.com/from?x=1")
+    window.history.replaceState(null, "", "/app/page")
+    setReferrer("https://example.com/from")
     document.title = "My app"
 
     const event = await buildViewReport()
 
-    expect(event.contextPageUrl).toBe(`${origin}/app/page?foo=bar#section`)
-    expect(event.contextPageSearch).toBe("?foo=bar")
-    expect(event.contextPageReferrer).toBe("https://example.com/from?x=1")
+    expect(event.contextPageUrl).toBe(`${origin}/app/page`)
+    expect(event.contextPageReferrer).toBe("https://example.com/from")
     expect(event.contextPageTitle).toBe("My app")
   })
 
-  it("drops the query string from an oversized URL and truncates the search", async () => {
-    const search = `?state=${longState}`
-    window.history.replaceState(null, "", `/app/page${search}#section`)
+  it("drops the query string and fragment from the page URL", async () => {
+    window.history.replaceState(
+      null,
+      "",
+      "/app/page?token=secret&userid=42&embed=true&embed_options=dark_theme#access_token=secret"
+    )
 
     const event = await buildViewReport()
 
-    expect(event.contextPageUrl).toBe(`${origin}/app/page#section`)
+    expect(event.contextPageUrl).toBe(`${origin}/app/page`)
     expect(event.contextPagePath).toBe("/app/page")
-    expect(event.contextPageSearch).toBe(
-      search.slice(0, MAX_CONTEXT_URL_LENGTH)
-    )
-    expect(event.contextPageSearch).toHaveLength(MAX_CONTEXT_URL_LENGTH)
   })
 
-  it("drops the query string from an oversized same-origin referrer", async () => {
-    setReferrer(`${origin}/other?state=${longState}#top`)
+  it("omits the legacy contextPageSearch field", async () => {
+    window.history.replaceState(null, "", "/app/page?embed=true&token=secret")
 
     const event = await buildViewReport()
 
-    expect(event.contextPageReferrer).toBe(`${origin}/other#top`)
+    expect(event).not.toHaveProperty("contextPageSearch")
   })
 
-  it("only truncates an oversized cross-origin referrer", async () => {
-    const referrer = `https://example.com/other?state=${longState}`
-    setReferrer(referrer)
+  it.each([
+    [`${origin}/other?token=secret#top`, `${origin}/other`],
+    ["https://example.com/other?token=secret", "https://example.com/other"],
+    [`${origin}/other?state=${longState}#top`, `${origin}/other`],
+    [
+      `https://example.com/other?state=${longState}`,
+      "https://example.com/other",
+    ],
+  ])(
+    "drops the query string and fragment from the referrer %#",
+    async (referrer, expected) => {
+      setReferrer(referrer)
+
+      const event = await buildViewReport()
+
+      expect(event.contextPageReferrer).toBe(expected)
+    }
+  )
+
+  it("truncates a referrer that is still too long without its query string", async () => {
+    setReferrer(`https://example.com/${longState}?x=1`)
 
     const event = await buildViewReport()
 
-    expect(event.contextPageReferrer).toBe(
-      referrer.slice(0, MAX_CONTEXT_URL_LENGTH)
-    )
-    expect(event.contextPageReferrer).toContain("?state=")
+    expect(event.contextPageReferrer).toHaveLength(MAX_CONTEXT_URL_LENGTH)
+    expect(event.contextPageReferrer).not.toContain("?x=1")
   })
 
   it("truncates a URL that is still too long without its query string", async () => {
-    window.history.replaceState(null, "", `/app?x=1#${longState}`)
+    window.history.replaceState(null, "", `/app/${longState}?x=1#top`)
 
     const event = await buildViewReport()
 
     expect(event.contextPageUrl).toHaveLength(MAX_CONTEXT_URL_LENGTH)
-    expect(event.contextPageUrl.startsWith(`${origin}/app#aaa`)).toBe(true)
+    expect(event.contextPageUrl.startsWith(`${origin}/app/aaa`)).toBe(true)
     expect(event.contextPageUrl).not.toContain("?x=1")
-    expect(event.contextPageSearch).toBe("?x=1")
+    expect(event.contextPageUrl).not.toContain("#top")
   })
 
   it("truncates a long title", async () => {
@@ -1302,7 +1344,6 @@ describe("page context bounds", () => {
     expect(mm.postMessageEvent).toHaveBeenCalledTimes(1)
     const event = mm.postMessageEvent.mock.calls[0][1]
     expect(event.contextPageUrl).toBe(`${origin}/app`)
-    expect(event.contextPageSearch).toHaveLength(MAX_CONTEXT_URL_LENGTH)
     expect(event.contextPageTitle).toHaveLength(MAX_CONTEXT_TITLE_LENGTH)
   })
 })

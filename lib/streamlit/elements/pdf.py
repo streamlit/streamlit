@@ -18,7 +18,7 @@ import io
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeAlias, cast
 
-from streamlit import url_util
+from streamlit import env_util, path_security, url_util
 from streamlit.elements.lib.layout_utils import validate_height
 from streamlit.elements.lib.utils import normalize_alt
 from streamlit.errors import (
@@ -163,6 +163,14 @@ class PdfMixin:
             if url_util.is_url(data_str, allowed_schemas=("http", "https")):
                 # It's a URL - pass directly
                 file_param = data_str
+            elif env_util.IS_WINDOWS and path_security.is_windows_unc_path(data_str):
+                # Opening a network or device path makes Windows contact that
+                # location, so reject these paths before any file access.
+                raise StreamlitAPIException(
+                    "Network paths and device paths are not supported for PDFs. "
+                    "Use a local path, a URL, or the PDF data instead.",
+                    error_id="pdf-network-path-not-supported",
+                )
             else:
                 # It's a local file path - read the content as bytes for security
                 try:

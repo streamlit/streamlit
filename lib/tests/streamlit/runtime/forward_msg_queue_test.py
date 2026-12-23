@@ -763,3 +763,21 @@ def test_enqueue_keeps_same_path_transient_messages() -> None:
     assert len(queue) == 2
     assert queue[0].delta.new_element.text.body == "text1"
     assert queue[1].delta.WhichOneof("type") == "new_transient"
+
+
+def test_enqueue_does_not_compose_unset_delta_type_onto_existing_delta() -> None:
+    """``ForwardMsgQueue.enqueue`` does not compose a same-path delta with no delta type."""
+    fmq = ForwardMsgQueue()
+    old_msg = copy.deepcopy(TEXT_DELTA_MSG1)
+    old_msg.metadata.delta_path[:] = make_delta_path(RootContainer.MAIN, (), 0)
+    fmq.enqueue(old_msg)
+
+    unset_delta_msg = ForwardMsg()
+    unset_delta_msg.delta.fragment_id = "frag"
+    unset_delta_msg.metadata.delta_path[:] = list(old_msg.metadata.delta_path)
+    fmq.enqueue(unset_delta_msg)
+
+    queue = fmq.flush()
+    assert len(queue) == 2
+    assert queue[0].delta.new_element.text.body == "text1"
+    assert queue[1].delta.WhichOneof("type") is None

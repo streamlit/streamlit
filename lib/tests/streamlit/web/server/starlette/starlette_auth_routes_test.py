@@ -15,14 +15,25 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import builtins
+import json
+import random
+import secrets
+import time
+import uuid
+from functools import cache
 from http.cookies import SimpleCookie
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 from urllib.parse import parse_qs, urlparse
 
+import httpx2
 import pytest
 from authlib.integrations import starlette_client
+from joserfc import jwt
+from joserfc.errors import InvalidClaimError
+from joserfc.jwk import RSAKey
 from starlette.applications import Starlette
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.requests import Request
@@ -31,7 +42,12 @@ from starlette.routing import Route
 from starlette.testclient import TestClient
 
 from streamlit.errors import StreamlitMissingAuthlibError
-from streamlit.web.server.starlette import starlette_app_utils, starlette_auth_routes
+from streamlit.runtime.secrets import AttrDict
+from streamlit.web.server.starlette import (
+    starlette_app_utils,
+    starlette_auth_routes,
+    starlette_websocket,
+)
 from streamlit.web.server.starlette.starlette_auth_routes import (
     _AuthlibConfig,
     _create_oauth_client,
@@ -48,6 +64,7 @@ from streamlit.web.server.starlette.starlette_server_config import (
     AUTH_COOKIE_MAX_AGE_SECONDS,
     TOKENS_COOKIE_NAME,
     USER_COOKIE_NAME,
+    XSRF_COOKIE_NAME,
 )
 from tests.testutil import patch_config_options
 
@@ -100,6 +117,76 @@ def _get_auth_cookie_set_header(
         ),
         None,
     )
+
+
+def _patch_callback_token_responses(
+    monkeypatch: pytest.MonkeyPatch, *token_responses: dict[str, Any]
+) -> None:
+    """Patch the OAuth callback so the provider returns these responses in order."""
+    responses = iter(token_responses)
+
+    class _DummyClient:
+        async def authorize_access_token(self, request: Any) -> dict[str, Any]:
+            return next(responses)
+
+    monkeypatch.setattr(
+        starlette_auth_routes,
+        "_create_oauth_client",
+        lambda provider: (_DummyClient(), "/redirect"),
+    )
+    monkeypatch.setattr(
+        starlette_auth_routes,
+        "_get_provider_by_state",
+        lambda request, state: "default",
+    )
+    monkeypatch.setattr(
+        starlette_auth_routes,
+        "_get_origin_from_secrets",
+        lambda: "http://testserver",
+    )
+
+
+def _b64url(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).decode().rstrip("=")
+
+
+def _entra_like_token_response(
+    *, group_count: int, role_count: int = 0
+) -> dict[str, Any]:
+    """Return a token response shaped like one from Microsoft Entra ID.
+
+    The ID token carries one GUID per group, and authlib copies its claims into
+    ``userinfo``, which the identity cookie stores. The access token adds
+    ``role_count`` GUID roles. A fixed seed keeps the cookie sizes stable.
+    """
+    rng = random.Random(14290)
+
+    def guid() -> str:
+        return str(uuid.UUID(int=rng.getrandbits(128)))
+
+    def jwt(claims: dict[str, Any]) -> str:
+        header = _b64url(json.dumps({"alg": "RS256", "typ": "JWT"}).encode())
+        payload = _b64url(json.dumps(claims).encode())
+        return f"{header}.{payload}.{_b64url(rng.randbytes(256))}"
+
+    tenant = guid()
+    claims = {
+        "aud": guid(),
+        "iss": f"https://login.microsoftonline.com/{tenant}/v2.0",
+        "iat": 1_797_000_000,
+        "exp": 1_797_003_600,
+        "email": "jane.doe@contoso.com",
+        "groups": [guid() for _ in range(group_count)],
+        "name": "Jane Doe",
+        "oid": guid(),
+        "tid": tenant,
+    }
+    access_claims = dict(claims, roles=[guid() for _ in range(role_count)])
+    return {
+        "userinfo": claims,
+        "id_token": jwt(claims),
+        "access_token": jwt(access_claims),
+    }
 
 
 def _patch_login_with_dummy_client(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -318,6 +405,38 @@ class TestCreateOAuthClientConfig:
         generate_mock.assert_called_once_with(auth_section)
         assert client.client_id == "generated-cid"
 
+    def test_logout_params_do_not_affect_client_registration(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Test that logout_params tables never reach Authlib's client settings."""
+        auth_section = MagicMock()
+        # Both logout_params tables reuse a client setting's name as a key.
+        auth_section.to_dict.return_value = {
+            "logout_params": {"client_id": ""},
+            "google": {
+                "client_id": "cid",
+                "client_secret": "sec",
+                "server_metadata_url": self._SERVER_METADATA_URL,
+                "logout_params": {"client_id": ""},
+            },
+        }
+        monkeypatch.setattr(
+            starlette_auth_routes, "get_secrets_auth_section", lambda: auth_section
+        )
+        monkeypatch.setattr(
+            starlette_auth_routes,
+            "get_redirect_uri",
+            lambda section: "http://localhost:8501/oauth2callback",
+        )
+
+        client, _ = _create_oauth_client("google")
+
+        assert client.client_id == "cid"
+        assert client.client_kwargs == {
+            "scope": "openid email profile",
+            "prompt": "select_account",
+        }
+
 
 def test_redirect_without_provider(monkeypatch: pytest.MonkeyPatch) -> None:
     """Test that login redirects to root when no provider is specified."""
@@ -444,6 +563,235 @@ def test_auth_callback_sets_signed_cookie(monkeypatch: pytest.MonkeyPatch) -> No
         payload = decoded.decode("utf-8")
         assert "user@example.com" in payload
         assert '"is_logged_in": true' in payload.lower()
+
+
+@patch_config_options({"server.cookieSecret": "test-secret"})
+def test_auth_callback_omits_access_token_by_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Access tokens are not persisted unless expose_tokens opts in."""
+    _patch_callback_token_responses(
+        monkeypatch,
+        {
+            "userinfo": {"email": "user@example.com"},
+            "id_token": "id-tok",
+            "access_token": "access-tok",
+        },
+    )
+    monkeypatch.setattr("streamlit.auth_util.get_expose_tokens_config", list)
+
+    with TestClient(_build_app()) as client:
+        response = client.get("/oauth2callback?state=abc", follow_redirects=False)
+        tokens_cookie = client.cookies[TOKENS_COOKIE_NAME]
+
+    assert response.status_code == 302
+    decoded = starlette_app_utils.decode_signed_value(
+        "test-secret", TOKENS_COOKIE_NAME, tokens_cookie
+    )
+    assert decoded is not None
+    assert json.loads(decoded) == {"id_token": "id-tok"}
+
+
+@patch_config_options({"server.cookieSecret": "test-secret"})
+def test_auth_callback_redirects_when_auth_cookie_cannot_be_stored(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Oversized identity cookies fail login with a redirect instead of HTTP 500."""
+    _patch_callback_token_responses(
+        monkeypatch, _entra_like_token_response(group_count=300)
+    )
+
+    with (
+        patch.object(starlette_auth_routes._LOGGER, "warning") as log_warning,
+        TestClient(_build_app()) as client,
+    ):
+        response = client.get("/oauth2callback?state=abc", follow_redirects=False)
+
+    assert response.status_code == 302
+    assert response.headers["location"].endswith("/")
+    assert _has_auth_cookie_deletion(response, USER_COOKIE_NAME)
+    assert _has_auth_cookie_deletion(response, TOKENS_COOKIE_NAME)
+    assert _get_auth_cookie_set_header(response, USER_COOKIE_NAME) is None
+    log_warning.assert_called_once()
+    message = log_warning.call_args.args[0] % log_warning.call_args.args[1:]
+    assert message.startswith("Login with provider 'default' failed: ")
+    assert "bytes are available" in message
+    assert starlette_auth_routes._COOKIE_LIMIT_REMEDY in message
+    assert "exc_info" not in log_warning.call_args.kwargs
+
+
+@patch_config_options({"server.cookieSecret": "test-secret"})
+def test_auth_callback_clears_chunks_left_by_larger_login(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A smaller re-login deletes the chunk cookies an earlier login wrote.
+
+    The leftover chunks carry valid signatures, so the invalid-cookie cleanup
+    never removes them, and they would inflate every later Cookie header.
+    """
+    # Both cookie families only split together above the default Cookie header
+    # limit, so raise it for the first login.
+    monkeypatch.setenv("WEBSOCKETS_MAX_LINE_LENGTH", "16384")
+    _patch_callback_token_responses(
+        monkeypatch,
+        {
+            "userinfo": {
+                "email": "first@example.com",
+                "groups": [secrets.token_hex(32) for _ in range(90)],
+            },
+            "id_token": secrets.token_hex(3000),
+        },
+        {"userinfo": {"email": "second@example.com"}, "id_token": "id-tok"},
+    )
+
+    with TestClient(_build_app()) as client:
+        client.get("/oauth2callback?state=abc", follow_redirects=False)
+        first_login_cookies = set(client.cookies)
+        response = client.get("/oauth2callback?state=abc", follow_redirects=False)
+        second_login_cookies = dict(client.cookies)
+
+    assert {f"{USER_COOKIE_NAME}_1", f"{TOKENS_COOKIE_NAME}_1"} <= first_login_cookies
+    assert response.status_code == 302
+    assert set(second_login_cookies) == {USER_COOKIE_NAME, TOKENS_COOKIE_NAME}
+    user_cookie = starlette_app_utils.decode_signed_value(
+        "test-secret", USER_COOKIE_NAME, second_login_cookies[USER_COOKIE_NAME]
+    )
+    assert user_cookie is not None
+    assert json.loads(user_cookie)["email"] == "second@example.com"
+    tokens_cookie = starlette_app_utils.decode_signed_value(
+        "test-secret", TOKENS_COOKIE_NAME, second_login_cookies[TOKENS_COOKIE_NAME]
+    )
+    assert tokens_cookie is not None
+    assert json.loads(tokens_cookie) == {"id_token": "id-tok"}
+
+
+@pytest.mark.parametrize(
+    (
+        "group_count",
+        "role_count",
+        "expose_tokens",
+        "stored_tokens",
+        "expected_warnings",
+    ),
+    [
+        pytest.param(100, 0, [], set(), ["No tokens are stored"], id="default_config"),
+        pytest.param(
+            25,
+            110,
+            ["id", "access"],
+            {"id_token"},
+            ["access token isn't stored"],
+            id="exposed_access_falls_back_to_id_token",
+        ),
+        pytest.param(
+            100,
+            0,
+            ["id", "access"],
+            set(),
+            ["access token isn't stored", "No tokens are stored"],
+            id="exposed_access_falls_back_to_no_tokens",
+        ),
+    ],
+)
+@patch_config_options({"server.cookieSecret": "test-secret"})
+def test_auth_callback_keeps_auth_cookies_within_websocket_header_limit(
+    monkeypatch: pytest.MonkeyPatch,
+    group_count: int,
+    role_count: int,
+    expose_tokens: list[str],
+    stored_tokens: set[str],
+    expected_warnings: list[str],
+) -> None:
+    """Tokens that don't fit next to the identity cookie are dropped.
+
+    The identity and tokens cookies each fit on their own, but together they
+    would push the WebSocket handshake's Cookie line past the 8192 bytes that
+    websockets accepts, and the app would never connect.
+    """
+    _patch_callback_token_responses(
+        monkeypatch,
+        _entra_like_token_response(group_count=group_count, role_count=role_count),
+    )
+    monkeypatch.setattr(
+        "streamlit.auth_util.get_expose_tokens_config", lambda: expose_tokens
+    )
+
+    with (
+        patch.object(starlette_auth_routes._LOGGER, "warning") as log_warning,
+        TestClient(_build_app()) as client,
+    ):
+        client.cookies.set(
+            XSRF_COOKIE_NAME, starlette_app_utils.generate_xsrf_token_string()
+        )
+        response = client.get("/oauth2callback?state=abc", follow_redirects=False)
+        cookies = dict(client.cookies)
+
+    assert response.status_code == 302
+    cookie_line = f"Cookie: {'; '.join(f'{k}={v}' for k, v in cookies.items())}\r\n"
+    assert len(cookie_line) <= 8192
+    user = starlette_websocket._get_signed_cookie_with_chunks(cookies, USER_COOKIE_NAME)
+    assert user is not None
+    assert json.loads(user)["email"] == "jane.doe@contoso.com"
+    tokens = starlette_websocket._get_signed_cookie_with_chunks(
+        cookies, TOKENS_COOKIE_NAME
+    )
+    assert (set(json.loads(tokens)) if tokens else set()) == stored_tokens
+    messages = [call.args[0] % call.args[1:] for call in log_warning.call_args_list]
+    for message, expected in zip(messages, expected_warnings, strict=True):
+        assert expected in message
+        assert "bytes are available" in message
+        assert starlette_auth_routes._COOKIE_LIMIT_REMEDY in message
+
+
+@patch_config_options({"server.cookieSecret": "test-secret"})
+def test_auth_callback_cookie_header_limit_follows_websockets_env_var(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Raising WEBSOCKETS_MAX_LINE_LENGTH stores tokens dropped at the default limit."""
+    monkeypatch.setenv("WEBSOCKETS_MAX_LINE_LENGTH", "16384")
+    _patch_callback_token_responses(
+        monkeypatch, _entra_like_token_response(group_count=100)
+    )
+    monkeypatch.setattr("streamlit.auth_util.get_expose_tokens_config", list)
+
+    with TestClient(_build_app()) as client:
+        client.get("/oauth2callback?state=abc", follow_redirects=False)
+        cookies = dict(client.cookies)
+
+    tokens = starlette_websocket._get_signed_cookie_with_chunks(
+        cookies, TOKENS_COOKIE_NAME
+    )
+    assert tokens is not None
+    assert json.loads(tokens).keys() == {"id_token"}
+
+
+@patch_config_options({"server.cookieSecret": "test-secret"})
+def test_auth_callback_deletes_tokens_cookie_when_provider_returns_no_tokens(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A login without tokens deletes the tokens cookie and chunks of an earlier login."""
+    _patch_callback_token_responses(
+        monkeypatch,
+        {
+            "userinfo": {"email": "first@example.com"},
+            "id_token": secrets.token_hex(3000),
+        },
+        {"userinfo": {"email": "second@example.com"}},
+    )
+
+    with TestClient(_build_app()) as client:
+        client.get("/oauth2callback?state=abc", follow_redirects=False)
+        stale_tokens_cookies = {
+            name for name in client.cookies if name.startswith(TOKENS_COOKIE_NAME)
+        }
+        response = client.get("/oauth2callback?state=abc", follow_redirects=False)
+        cookies = dict(client.cookies)
+
+    assert f"{TOKENS_COOKIE_NAME}_1" in stale_tokens_cookies
+    for name in stale_tokens_cookies:
+        assert _has_auth_cookie_deletion(response, name)
+    assert _get_auth_cookie_set_header(response, TOKENS_COOKIE_NAME) is None
+    assert set(cookies) == {USER_COOKIE_NAME}
 
 
 def test_login_initializes_session(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -723,8 +1071,147 @@ def test_callback_token_exchange_failure_clears_auth_cookies(
     )
 
 
+_ENTRA_ISSUER_TEMPLATE = "https://login.microsoftonline.com/{tenantid}/v2.0"
+_ENTRA_TENANT_ID = "aaaabbbb-0000-cccc-1111-dddd2222eeee"
+_OTHER_ENTRA_TENANT_ID = "bbbbcccc-1111-dddd-2222-eeee3333ffff"
+
+
+@cache
+def _rsa_signing_key() -> RSAKey:
+    """Return one RSA key shared by the tests, because generating it is slow."""
+    return RSAKey.generate_key(2048)
+
+
+def _entra_issuer(tenant_id: str) -> str:
+    return _ENTRA_ISSUER_TEMPLATE.replace("{tenantid}", tenant_id)
+
+
+def _parse_signed_id_token(
+    metadata_issuer: str, claims: dict[str, Any], key_issuer: str | None = None
+) -> Any:
+    """Sign an ID token and parse it with Streamlit's OAuth client."""
+    signing_key = _rsa_signing_key()
+    public_jwk = {**signing_key.as_dict(private=False), "kid": "key-1"}
+    if key_issuer is not None:
+        public_jwk["issuer"] = key_issuer
+    now = int(time.time())
+    id_token = jwt.encode(
+        {"alg": "RS256", "kid": "key-1"},
+        {
+            "sub": "user",
+            "aud": "client-id",
+            "iat": now,
+            "exp": now + 300,
+            "nonce": "nonce",
+            **claims,
+        },
+        signing_key,
+    )
+    oauth_class = starlette_auth_routes._create_streamlit_oauth_class(starlette_client)
+    # Serve the key set from jwks_uri, as Entra's metadata does, so Authlib
+    # fetches it inside parse_id_token like in a real callback.
+    client = oauth_class.oauth2_client_cls(
+        MagicMock(),
+        "default",
+        client_id="client-id",
+        issuer=metadata_issuer,
+        jwks_uri="https://provider.example/keys",
+        client_kwargs={
+            "transport": httpx2.MockTransport(
+                lambda request: httpx2.Response(200, json={"keys": [public_jwk]})
+            )
+        },
+    )
+    # Authlib's authorize_access_token passes these keyword arguments.
+    return asyncio.run(
+        client.parse_id_token(
+            {"id_token": id_token, "access_token": "access-token"},
+            nonce="nonce",
+            claims_options=None,
+            claims_cls=None,
+            leeway=120,
+        )
+    )
+
+
 class TestStreamlitStarletteOAuth:
     """Tests for Streamlit-specific Authlib Starlette behavior."""
+
+    @pytest.mark.parametrize(
+        "key_issuer",
+        [
+            pytest.param(_ENTRA_ISSUER_TEMPLATE, id="key_for_any_tenant"),
+            pytest.param(_entra_issuer(_ENTRA_TENANT_ID), id="key_for_token_tenant"),
+            pytest.param(None, id="key_without_issuer"),
+        ],
+    )
+    def test_accepts_entra_multi_tenant_issuer(self, key_issuer: str | None) -> None:
+        """Test that Entra's ``{tenantid}`` issuer accepts the token's tenant."""
+        userinfo = _parse_signed_id_token(
+            _ENTRA_ISSUER_TEMPLATE,
+            {"iss": _entra_issuer(_ENTRA_TENANT_ID), "tid": _ENTRA_TENANT_ID},
+            key_issuer=key_issuer,
+        )
+
+        assert userinfo["tid"] == _ENTRA_TENANT_ID
+
+    @pytest.mark.parametrize(
+        ("iss", "tid", "key_issuer"),
+        [
+            pytest.param(
+                _entra_issuer(_OTHER_ENTRA_TENANT_ID),
+                _ENTRA_TENANT_ID,
+                _ENTRA_ISSUER_TEMPLATE,
+                id="iss_from_other_tenant",
+            ),
+            pytest.param(
+                _entra_issuer("contoso"),
+                "contoso",
+                _ENTRA_ISSUER_TEMPLATE,
+                id="tid_not_a_guid",
+            ),
+            pytest.param(
+                _entra_issuer(_ENTRA_TENANT_ID),
+                _ENTRA_TENANT_ID,
+                _entra_issuer(_OTHER_ENTRA_TENANT_ID),
+                id="key_scoped_to_other_tenant",
+            ),
+        ],
+    )
+    def test_rejects_invalid_entra_multi_tenant_issuer(
+        self, iss: str, tid: str, key_issuer: str
+    ) -> None:
+        """Test that Entra issuers must match the tenant and the signing key."""
+        with pytest.raises(InvalidClaimError):
+            _parse_signed_id_token(
+                _ENTRA_ISSUER_TEMPLATE,
+                {"iss": iss, "tid": tid},
+                key_issuer=key_issuer,
+            )
+
+    def test_rejects_entra_issuer_for_unknown_signing_key(self) -> None:
+        """Test that the Entra issuer check fails closed for an unknown key ID."""
+        claims = MagicMock(header={"kid": "unknown-key"})
+        claims.get.return_value = _ENTRA_TENANT_ID
+
+        assert not starlette_auth_routes._is_valid_entra_tenant_issuer(
+            claims,
+            _entra_issuer(_ENTRA_TENANT_ID),
+            _ENTRA_ISSUER_TEMPLATE,
+            {"keys": [{"kid": "key-1", "issuer": _ENTRA_ISSUER_TEMPLATE}]},
+        )
+
+    def test_requires_exact_match_for_fixed_issuers(self) -> None:
+        """Test that issuers without ``{tenantid}`` still need an exact match."""
+        userinfo = _parse_signed_id_token(
+            "https://provider.example", {"iss": "https://provider.example"}
+        )
+        assert userinfo["iss"] == "https://provider.example"
+
+        with pytest.raises(InvalidClaimError):
+            _parse_signed_id_token(
+                "https://provider.example", {"iss": "https://other.example"}
+            )
 
     def test_enables_s256_pkce_from_provider_metadata(self) -> None:
         """Test that S256 provider metadata generates PKCE authorize data."""
@@ -824,10 +1311,13 @@ class TestAuthCookieFlags:
             value: dict[str, Any],
             *,
             cookie_attr_size: int,
-        ) -> None:
+            max_header_bytes: int,
+        ) -> int:
             captured_calls.append((cookie_name, cookie_attr_size))
+            return 0
 
         response = PlainTextResponse("ok")
+        request = Request({"type": "http", "headers": []})
         original_set_cookie_with_chunks = starlette_auth_routes.set_cookie_with_chunks
         starlette_auth_routes.set_cookie_with_chunks = mock_set_cookie_with_chunks
         try:
@@ -836,6 +1326,7 @@ class TestAuthCookieFlags:
                     response,
                     {"email": "user@example.com"},
                     {"access_token": "token"},
+                    request=request,
                 )
             )
         finally:
@@ -855,13 +1346,117 @@ class TestAuthCookieFlags:
     @patch_config_options(
         {"server.cookieSecret": "test-secret", "server.baseUrlPath": ""}
     )
+    def test_set_auth_cookie_clears_leftover_user_and_token_chunks(self) -> None:
+        """A smaller re-login deletes leftover numbered chunk cookies for both names."""
+        chunk_names = [
+            f"{USER_COOKIE_NAME}_1",
+            f"{USER_COOKIE_NAME}_2",
+            f"{TOKENS_COOKIE_NAME}_1",
+            f"{TOKENS_COOKIE_NAME}_2",
+            f"{TOKENS_COOKIE_NAME}_3",
+        ]
+        cookie_header = "; ".join(
+            [
+                f"{USER_COOKIE_NAME}=chunks-2",
+                f"{TOKENS_COOKIE_NAME}=chunks-3",
+                *(f"{name}=old" for name in chunk_names),
+            ]
+        )
+        request = Request(
+            {
+                "type": "http",
+                "headers": [(b"cookie", cookie_header.encode("latin-1"))],
+            }
+        )
+        response = PlainTextResponse("ok")
+        asyncio.run(
+            starlette_auth_routes._set_auth_cookie(
+                response,
+                {"email": "user@example.com"},
+                {"id_token": "id-token"},
+                request=request,
+            )
+        )
+
+        set_cookie_headers = response.headers.getlist("set-cookie")
+        deleted_names = {
+            header.split("=", 1)[0]
+            for header in set_cookie_headers
+            if "Max-Age=0" in header
+        }
+        written_names = {
+            header.split("=", 1)[0]
+            for header in set_cookie_headers
+            if f"Max-Age={AUTH_COOKIE_MAX_AGE_SECONDS}" in header
+        }
+        assert set(chunk_names) <= deleted_names
+        assert {USER_COOKIE_NAME, TOKENS_COOKIE_NAME} <= written_names
+
+    @patch_config_options(
+        {"server.cookieSecret": "test-secret", "server.baseUrlPath": ""}
+    )
+    def test_set_auth_cookie_writes_reused_chunk_names_after_deleting_them(
+        self,
+    ) -> None:
+        """A chunk name that is both leftover and rewritten ends with the write.
+
+        Browsers apply Set-Cookie headers in order, so the deletion of a leftover
+        chunk must come before the new chunk with the same name. Checks the raw
+        headers because TestClient's cookie jar hides a reversed order.
+        """
+        leftover_names = [f"{TOKENS_COOKIE_NAME}_{index}" for index in (1, 2, 3)]
+        cookie_header = "; ".join(
+            [
+                f"{TOKENS_COOKIE_NAME}=chunks-3",
+                *(f"{name}=old" for name in leftover_names),
+            ]
+        )
+        request = Request(
+            {
+                "type": "http",
+                "headers": [(b"cookie", cookie_header.encode("latin-1"))],
+            }
+        )
+        response = PlainTextResponse("ok")
+        asyncio.run(
+            starlette_auth_routes._set_auth_cookie(
+                response,
+                {"email": "user@example.com"},
+                {"id_token": secrets.token_hex(3000)},
+                request=request,
+            )
+        )
+
+        set_cookie_headers = response.headers.getlist("set-cookie")
+
+        def headers_for(name: str) -> list[str]:
+            return [h for h in set_cookie_headers if h.startswith(f"{name}=")]
+
+        write_attr = f"Max-Age={AUTH_COOKIE_MAX_AGE_SECONDS}"
+        reused_names = [
+            name
+            for name in leftover_names
+            if any(write_attr in header for header in headers_for(name))
+        ]
+        assert f"{TOKENS_COOKIE_NAME}_1" in reused_names
+        for name in reused_names:
+            headers = headers_for(name)
+            assert any("Max-Age=0" in header for header in headers)
+            assert write_attr in headers[-1]
+
+    @patch_config_options(
+        {"server.cookieSecret": "test-secret", "server.baseUrlPath": ""}
+    )
     def test_auth_cookie_has_correct_flags(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Test that auth cookie is set with correct security flags."""
 
         async def _dummy_authorize_access_token(self, request: Any) -> dict[str, Any]:
-            return {"userinfo": {"email": "user@example.com"}}
+            return {
+                "userinfo": {"email": "user@example.com"},
+                "id_token": "test-id-token",
+            }
 
         class _DummyClient:
             async def authorize_access_token(self, request: Any) -> dict[str, Any]:
@@ -936,7 +1531,10 @@ class TestAuthCookieFlags:
         """Test that auth cookie path matches the configured baseUrlPath."""
 
         async def _dummy_authorize_access_token(self, request: Any) -> dict[str, Any]:
-            return {"userinfo": {"email": "user@example.com"}}
+            return {
+                "userinfo": {"email": "user@example.com"},
+                "id_token": "test-id-token",
+            }
 
         class _DummyClient:
             async def authorize_access_token(self, request: Any) -> dict[str, Any]:
@@ -1333,6 +1931,104 @@ class TestGetProviderLogoutUrl:
 
         mock_request = MagicMock()
         assert asyncio.run(_get_provider_logout_url(mock_request)) is None
+
+    @staticmethod
+    def _patch_logout_dependencies(
+        monkeypatch: pytest.MonkeyPatch, auth_section: AttrDict
+    ) -> None:
+        """Patch the cookies, OAuth client, and secrets read during logout."""
+        identity = {
+            "provider": "testprovider",
+            "email": "user@example.com",
+            "login_hint": "hint-123",
+            "origin": "http://localhost:8501",
+            "tokens": "claim-named-tokens",
+            "is_logged_in": True,
+        }
+
+        def mock_get_cookie(request: Any, name: str) -> bytes | None:
+            if name == USER_COOKIE_NAME:
+                return json.dumps(identity).encode()
+            if name == TOKENS_COOKIE_NAME:
+                return b'{"id_token": "test-id-token"}'
+            return None
+
+        class MockClient:
+            client_id = "test-client-id"
+
+            async def load_server_metadata(self) -> dict[str, Any]:
+                return {"end_session_endpoint": "https://example.com/logout"}
+
+        monkeypatch.setattr(
+            starlette_auth_routes, "_get_cookie_value_from_request", mock_get_cookie
+        )
+        monkeypatch.setattr(
+            starlette_auth_routes,
+            "_create_oauth_client",
+            lambda provider: (MockClient(), "/redirect"),
+        )
+        monkeypatch.setattr(
+            starlette_auth_routes,
+            "get_validated_redirect_uri",
+            lambda: "http://localhost:8501/oauth2callback",
+        )
+        monkeypatch.setattr(
+            starlette_auth_routes, "get_secrets_auth_section", lambda: auth_section
+        )
+
+    def test_applies_provider_logout_params(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Test that the provider's logout_params replace [auth]'s and use st.user claims."""
+        self._patch_logout_dependencies(
+            monkeypatch,
+            AttrDict(
+                {
+                    "logout_params": {"federated": "true"},
+                    "testprovider": {
+                        "logout_params": {
+                            "logout_hint": "{login_hint}",
+                            "id_token_hint": "",
+                            "app_origin": "{origin}",
+                            "app_tokens": "{tokens}",
+                        }
+                    },
+                }
+            ),
+        )
+
+        result = asyncio.run(_get_provider_logout_url(MagicMock()))
+
+        assert result is not None
+        # No federated (replaced), id_token_hint (removed), app_origin (origin
+        # isn't an st.user field), or app_tokens (st.user replaces the claim).
+        assert parse_qs(urlparse(result).query, keep_blank_values=True) == {
+            "client_id": ["test-client-id"],
+            "post_logout_redirect_uri": ["http://localhost:8501/oauth2callback"],
+            "logout_hint": ["hint-123"],
+        }
+
+    def test_returns_none_and_logs_error_for_invalid_logout_params(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Test that an invalid logout_params table skips the provider's logout."""
+        self._patch_logout_dependencies(
+            monkeypatch,
+            AttrDict({"testprovider": {"logout_params": {"logout_hint": ["a"]}}}),
+        )
+
+        with (
+            patch.object(starlette_auth_routes._LOGGER, "error") as log_error,
+            patch.object(starlette_auth_routes._LOGGER, "warning") as log_warning,
+        ):
+            result = asyncio.run(_get_provider_logout_url(MagicMock()))
+
+        assert result is None
+        log_error.assert_called_once()
+        assert "[auth.testprovider]" in str(log_error.call_args.args[1])
+        # Returning after the error log keeps the outer handler's generic
+        # warning from also firing.
+        log_warning.assert_not_called()
 
     def test_returns_none_on_unexpected_error(
         self, monkeypatch: pytest.MonkeyPatch

@@ -32,19 +32,19 @@ LONG_CAPTION = (
     "when the pointer rests on it."
 )
 
-SURFACES = [
-    ("Outlined", True, False),
-    ("Filled with outline", True, True),
-    ("Filled without outline", False, True),
+SURFACES: list[tuple[str, bool | None, bool]] = [
+    ("Outlined", None, False),
+    ("Elevated", None, True),
+    ("Outlined and elevated", True, True),
     ("Frameless", False, False),
 ]
 
 
-def surface_card(prefix: str, name: str, border: bool, background: bool) -> None:
+def surface_card(prefix: str, name: str, border: bool | None, elevated: bool) -> None:
     with st.card(
         name,
         border=border,
-        background=background,
+        elevated=elevated,
         key=f"{prefix}_{name.lower().replace(' ', '_')}",
     ):
         st.write("Body text")
@@ -75,9 +75,9 @@ def header_cards(prefix: str, slots: list[Any], with_chart: bool) -> None:
 
 
 st.header("Surfaces")
-for column, (name, border, background) in zip(st.columns(4), SURFACES, strict=True):
+for column, (name, border, elevated) in zip(st.columns(4), SURFACES, strict=True):
     with column:
-        surface_card("surface", name, border, background)
+        surface_card("surface", name, border, elevated)
 
 st.header("Header")
 header_cards("header", list(st.columns(3)), with_chart=True)
@@ -113,21 +113,16 @@ st.button("Before grid", key="before_grid")
 grid = st.grid(2, row_height=320)
 with grid.card("Trend", key="grid_trend", caption="Last six months"):
     st.line_chart(df, x="month", y="revenue", height="stretch")
-with grid.card("Data", key="grid_data", background=True):
+with grid.card("Data", key="grid_data", elevated=True):
     st.dataframe(
         pd.DataFrame(np.arange(60).reshape(20, 3), columns=["a", "b", "c"]),
         height="stretch",
     )
 
-st.header("Filled contents")
-with st.card("Table and code", key="filled_contents", background=True, border=False):
+st.header("Elevated contents")
+with st.card("Table and code", key="elevated_contents", elevated=True):
     st.dataframe(df, height=150)
     st.code("revenue = sum(df.revenue)", language="python")
-
-st.header("Nested")
-with st.card("Outer", background=True, key="nested_outer"):
-    with st.card("Inner", border=False, background=True, key="nested_inner"):
-        st.write("Inner body")
 
 # Keep this section below the sections that have snapshots. Adding content
 # above them shifts their page offsets.
@@ -189,7 +184,7 @@ with st.card("Narrow", width=240, key="extras_narrow") as card:
         card.header_extras.button(name, key=f"extras_narrow_{key}")
     st.write("Body")
 
-# Size defaults: xsmall in the slot unless size is set; body stays large.
+# Size defaults: small in the slot unless size is set; body stays large.
 with st.card("Size defaults", key="extras_sizes", help="Size probe") as card:
     card.header_extras.button(
         "Refresh", icon=":material/refresh:", key="extras_refresh"
@@ -197,10 +192,44 @@ with st.card("Size defaults", key="extras_sizes", help="Size probe") as card:
     card.header_extras.button("Large", size="large", key="extras_large")
     st.button("Body size button", key="extras_body_size_button")
 
+# Badge in the slot: it must center vertically within header_extras.
+with st.card("Badge", caption="Status badge in the slot", key="extras_badge") as card:
+    card.header_extras.badge("Certified", icon=":material/verified:", color="green")
+    st.write("Body")
+
+# A badge between plain text keeps its surrounding spaces.
+with st.card("Badge with text", key="extras_badge_text") as card:
+    card.header_extras.markdown("Status :green-badge[Live] now")
+    st.write("Body")
+
+# Fixed-height cards with beside bars (below the snapshotted sections).
+with st.card(
+    "Fixed height chart",
+    height=220,
+    key="fixed_height_chart",
+    caption="Beside toolbar in scroll body",
+):
+    st.line_chart(df, x="month", y="revenue", height=120)
+    for i in range(8):
+        st.write(f"Chart row {i}")
+
+with st.card(
+    "Fixed height dataframe",
+    height=220,
+    key="fixed_height_df",
+    caption="Selected cell keeps focus in the table",
+):
+    st.dataframe(
+        pd.DataFrame(np.arange(60).reshape(20, 3), columns=["a", "b", "c"]),
+        height=120,
+    )
+    for i in range(8):
+        st.write(f"Table row {i}")
+
 with st.sidebar:
     with st.container(key="sidebar_surfaces"):
-        for name, border, background in SURFACES:
-            surface_card("sidebar", name, border, background)
+        for name, border, elevated in SURFACES:
+            surface_card("sidebar", name, border, elevated)
     header_cards("sidebar", [st.sidebar] * 3, with_chart=False)
 
 # Trailing control for page-boundary Tab checks (beside bars must not steal focus).

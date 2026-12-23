@@ -16,6 +16,8 @@
 
 from __future__ import annotations
 
+from unittest.mock import patch
+
 import pytest
 
 from streamlit.path_security import is_unsafe_path_pattern, is_windows_unc_path
@@ -128,3 +130,9 @@ class TestIsUnsafePathPattern:
         ]
         for path in safe_paths:
             assert not is_unsafe_path_pattern(path), f"Expected {path!r} to be safe"
+
+
+def test_is_unsafe_path_pattern_rejects_platform_absolute_path() -> None:
+    """``is_unsafe_path_pattern`` rejects platform-specific absolute paths reported by ``os.path.isabs``."""
+    with patch("streamlit.path_security.os.path.isabs", return_value=True):
+        assert is_unsafe_path_pattern("platform_abs_path") is True

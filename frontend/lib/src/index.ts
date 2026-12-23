@@ -59,12 +59,14 @@ export { ViewStateContext } from "./components/core/ViewStateContext"
 export type { ViewStateContextProps } from "./components/core/ViewStateContext"
 export { default as AlertElement } from "./components/elements/AlertElement/AlertElement"
 export { default as StreamlitErrorCodeBlock } from "./components/elements/CodeBlock/StreamlitErrorCodeBlock"
+export { hasOpenUserDialog } from "./components/elements/Dialog/Dialog"
 export { handleFavicon } from "./components/elements/Favicon/Favicon"
 export { default as TextElement } from "./components/elements/TextElement/TextElement"
 export { toastQueue } from "./components/elements/Toast/toastQueue"
 export type { StreamlitToastContent } from "./components/elements/Toast/toastQueue"
 export { StreamlitToastItem } from "./components/elements/Toast/StreamlitToastItem"
 export {
+  getToastCardBrightness,
   getToastCardStyle,
   StyledMessageWrapper,
   StyledToastRegion,
@@ -219,6 +221,7 @@ export {
   extractPageNameFromPathName,
   generateUID,
   getElementId,
+  getEmbedOptions,
   getEmbeddingIdClassName,
   getIFrameEnclosingApp,
   getLocaleLanguage,
@@ -232,6 +235,7 @@ export {
   isEmbed,
   isInChildFrame,
   isLightThemeInQueryParams,
+  isOembed,
   isPaddingDisplayed,
   isScrollingHidden,
   isToolbarDisplayed,

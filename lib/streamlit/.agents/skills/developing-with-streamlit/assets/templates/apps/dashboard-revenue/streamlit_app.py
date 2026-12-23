@@ -1,17 +1,3 @@
-# Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
-
 """Revenue BI dashboard: certified KPIs, card menus, and layout-first loading.
 
 Demonstrates:
@@ -23,9 +9,9 @@ Demonstrates:
   it. A card with its own controls (MRR by plan) draws them in its fragment.
   The cards load concurrently, nothing moves when data arrives, and cached
   reruns update the cards in place.
-- BI card anatomy: a bold title with a certified badge, a caption, and
-  right-aligned controls with a ⋮ ``st.menu_button`` that opens a
-  "What's measured" drawer and toggles a forecast
+- BI card anatomy with ``st.card``: a certified badge in the label, a caption,
+  and controls in ``header_extras``, including a ⋮ ``st.menu_button`` that
+  opens a "What's measured" drawer and toggles a forecast
 - Section headers with a SQL popover and a deferred ``st.download_button``
 - ``st.echarts_chart`` stacked areas with milestone annotations and a shaded
   forecast, a waterfall, and a selectable donut that filters a table
@@ -43,9 +29,9 @@ import data
 import pandas as pd
 from components import (
     DEFINITIONS,
+    VERIFIED,
     account_columns,
     account_table,
-    card_header,
     card_menu,
     open_clicked_account,
     sql_popover,
@@ -63,7 +49,7 @@ KPI_HEIGHT = 186
 CHART_HEIGHT = 320
 # The drill-down's two cards side by side. Narrow viewports stack them, so the
 # first load grows there.
-DRILLDOWN_HEIGHT = 444
+DRILLDOWN_HEIGHT = 434
 
 # KPI key -> (metric label, metric icon, sparkline chart type).
 KPIS: dict[str, tuple[str, str, Literal["line", "bar", "area"]]] = {
@@ -135,13 +121,13 @@ def mrr_growth_card(filters: data.Filters) -> None:
     """MRR by plan, with a $/% view and a menu that toggles a forecast.
 
     Its controls live in the fragment so that using them reruns only this
-    card, which is why the card draws its own frame and skeleton.
+    card, which is why the fragment draws its own ``st.card`` and skeleton.
     """
-    with st.container(border=True, height="stretch"):
-        controls = card_header(
-            "MRR by plan", "Monthly recurring revenue, stacked by plan", certified=True
-        )
-        view = controls.segmented_control(
+    with st.card(
+        f"MRR by plan {VERIFIED}",
+        caption="Monthly recurring revenue, stacked by plan",
+    ) as card:
+        view = card.header_extras.segmented_control(
             "View",
             ["$", "%"],
             default="$",
@@ -149,7 +135,7 @@ def mrr_growth_card(filters: data.Filters) -> None:
             key="growth_view",
             label_visibility="collapsed",
         )
-        card_menu(controls, "mrr_by_plan", {"mrr_forecast": "forecast"})
+        card_menu(card.header_extras, "mrr_by_plan", {"mrr_forecast": "forecast"})
         with st.skeleton(height=CHART_HEIGHT):
             accounts, history = data.load_book()
             in_regions = accounts[accounts["region"].isin(filters.regions)]
@@ -201,13 +187,11 @@ def industry_drilldown(filters: data.Filters) -> None:
     )
 
     mix_col, table_col = st.columns([2, 3])
-    with mix_col.container(border=True, height="stretch"):
-        controls = card_header(
-            "Revenue by industry",
-            "Click a slice to filter the accounts",
-            certified=True,
-        )
-        card_menu(controls, "industry_mix")
+    with mix_col.card(
+        f"Revenue by industry {VERIFIED}",
+        caption="Click a slice to filter the accounts",
+    ) as card:
+        card_menu(card.header_extras, "industry_mix")
         event = st.echarts_chart(
             charts.industry_mix(by_industry),
             on_select="rerun",
@@ -224,15 +208,16 @@ def industry_drilldown(filters: data.Filters) -> None:
     ]
     top = active[active["industry"].isin(selected)] if selected else active
 
-    with table_col.container(border=True, height="stretch"):
-        controls = card_header(
-            "Top accounts",
-            f"{selected[0]} customers by MRR"
-            if selected
-            else "Largest customers by MRR",
-        )
+    with table_col.card(
+        "Top accounts",
+        caption=f"{selected[0]} customers by MRR"
+        if selected
+        else "Largest customers by MRR",
+    ) as card:
         if selected:
-            controls.badge(selected[0], icon=":material/filter_alt:", color="primary")
+            card.header_extras.badge(
+                selected[0], icon=":material/filter_alt:", color="primary"
+            )
         table = account_table(top.nlargest(10, "mrr"))
         st.dataframe(
             table,
@@ -275,7 +260,7 @@ with st.container(horizontal=True, vertical_alignment="center", gap="medium"):
         bind="query-params",
         label_visibility="collapsed",
     )
-    with st.popover("Filters", icon=":material/tune:"):
+    with st.popover("Filters", icon=":material/tune:", size="medium"):
         for name, options in (("Regions", data.REGIONS), ("Plans", data.PLANS)):
             st.pills(
                 name,
@@ -306,6 +291,7 @@ with st.container(horizontal=True, vertical_alignment="center"):
             file_name="accounts.csv",
             mime="text/csv",
             icon=":material/download:",
+            size="medium",
             on_click="ignore",
         )
 
@@ -320,13 +306,11 @@ with st.container(horizontal=True):
 growth_col, bridge_col = st.columns([3, 2])
 with growth_col:
     mrr_growth_card(filters)
-with bridge_col.container(border=True, height="stretch"):
-    controls = card_header(
-        "MRR bridge",
-        f"How MRR moved over the last {filters.months} months",
-        certified=True,
-    )
-    card_menu(controls, "mrr_bridge")
+with bridge_col.card(
+    f"MRR bridge {VERIFIED}",
+    caption=f"How MRR moved over the last {filters.months} months",
+) as card:
+    card_menu(card.header_extras, "mrr_bridge")
     with st.skeleton(height=CHART_HEIGHT):
         mrr_bridge_chart(filters)
 

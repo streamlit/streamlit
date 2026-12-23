@@ -301,12 +301,7 @@ with st.popover("", icon=":material/more_vert:", key="more_vert_icon_param_popov
     st.markdown("Icon param popover content")
 
 # Render all sizes in one row so a single snapshot compares their dimensions.
-SIZES: list[Literal["xsmall", "small", "medium", "large"]] = [
-    "xsmall",
-    "small",
-    "medium",
-    "large",
-]
+SIZES: list[Literal["small", "medium", "large"]] = ["small", "medium", "large"]
 with st.container(horizontal=True, key="popover_sizes"):
     for size in SIZES:
         with st.popover(size, size=size, key=f"popover_size_{size}"):
@@ -315,22 +310,31 @@ with st.container(horizontal=True, key="popover_sizes"):
 # Compact popovers with and without an icon or help text share one centered row,
 # so any difference in their wrapper heights shows up as misalignment.
 with st.container(horizontal=True, vertical_alignment="center", key="compact_row"):
-    with st.popover("plain", size="xsmall", key="compact_plain"):
+    with st.popover("plain", size="small", key="compact_plain"):
         st.write("plain content")
     with st.popover(
-        "icon", icon=":material/refresh:", size="xsmall", key="compact_icon"
+        "icon", icon=":material/refresh:", size="small", key="compact_icon"
     ):
         st.write("icon content")
-    with st.popover("help", help="Help text", size="xsmall", key="compact_help"):
+    with st.popover("help", help="Help text", size="small", key="compact_help"):
         st.write("help content")
 
 # A fixed-width compact popover whose label wraps onto several lines.
 COMPACT_WRAPPED_LABEL = "A long label that wraps onto several lines"
 with st.popover(
     COMPACT_WRAPPED_LABEL,
-    size="xsmall",
+    size="small",
     width=150,
     wrap=True,
     key="compact_wrapped",
 ):
     st.write("wrapped content")
+
+# Clicking another tab closes a popover opened in the current tab.
+popover_tab, other_tab = st.tabs(["Popover tab", "Other tab"])
+with popover_tab:
+    with st.popover("popover in tab", key="popover_in_tab"):
+        st.text_input("Tab popover text", key="tab_popover_text")
+with other_tab:
+    st.write("Other tab content")
+st.write(f"Tab popover text value: {st.session_state.get('tab_popover_text', '')}")

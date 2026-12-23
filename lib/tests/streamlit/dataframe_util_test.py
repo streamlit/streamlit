@@ -18,7 +18,7 @@ import enum
 import os
 import sqlite3
 import unittest
-from collections.abc import Generator, Iterator, Mapping
+from collections.abc import Callable, Generator, Iterator, Mapping
 from contextlib import closing, contextmanager
 from datetime import date
 from decimal import Decimal
@@ -1282,6 +1282,56 @@ def test_convert_numpy_zero_dimensional_array_to_empty_dataframe() -> None:
     assert out.empty
 
 
+@pytest.mark.parametrize(
+    ("factory", "read_values"),
+    [
+        (lambda: pd.Series([1, 2, 3]), list),
+        (lambda: pd.Index([1, 2, 3]), list),
+        (lambda: pd.array([1, 2, 3], dtype="Int64"), list),
+        (lambda: np.array([1, 2, 3]), lambda a: a.tolist()),
+        (lambda: np.array([[1, 2], [3, 4], [5, 6]]), lambda a: a.tolist()),
+        (lambda: pa.array([1, 2, 3]), lambda a: a.to_pylist()),
+        (
+            lambda: {0: pd.Series([1, 2, 3], dtype="Int64")},
+            lambda d: list(d[0]),
+        ),
+    ],
+    ids=[
+        "series",
+        "index",
+        "extension_array",
+        "ndarray_1d",
+        "ndarray_2d",
+        "pyarrow_array",
+        "dict_of_unnamed_extension_series",
+    ],
+)
+def test_convert_anything_to_pandas_df_ensure_copy_does_not_share_data(
+    factory: Callable[[], Any], read_values: Callable[[Any], Any]
+) -> None:
+    """With ``ensure_copy=True``, the result is writable and independent of the
+    input data."""
+    original = factory()
+    before = read_values(original)
+
+    df = dataframe_util.convert_anything_to_pandas_df(original, ensure_copy=True)
+    # Mirror the cell write st.data_editor uses to apply edits.
+    df.iat[0, 0] = 99
+
+    assert read_values(original) == before
+
+
+def test_convert_series_to_pandas_df_ensure_copy_does_not_share_index() -> None:
+    """With ``ensure_copy=True``, renaming the result's index does not rename the
+    input Series' index."""
+    series = pd.Series([1, 2, 3])
+
+    df = dataframe_util.convert_anything_to_pandas_df(series, ensure_copy=True)
+    df.index.name = "renamed"
+
+    assert series.index.name is None
+
+
 def test_determine_arrow_column_fix_geometry_str_dtype() -> None:
     """Treat columns whose string dtype is 'geometry' as needing string conversion."""
     # Mimic a GeoPandas-style dtype without pulling in optional geospatial deps.
@@ -1480,6 +1530,9 @@ def test_convert_polars_with_ensure_copy_and_lazyframe_limit_message() -> None:
     out2 = dataframe_util.convert_anything_to_pandas_df(ser, ensure_copy=True)
     assert isinstance(out2, pd.DataFrame)
     assert out2.shape == (2, 1)
+    # The copy is writable and independent of the Polars buffer.
+    out2.iat[0, 0] = 99
+    assert ser.to_list() == [10, 20]
 
     lf = pl.LazyFrame({"x": range(50)})
     with patch.object(dataframe_util, "_show_data_information") as mock_info:
@@ -1909,9 +1962,6 @@ class _FakePolarsSeries:
     def __init__(self, values: list[int], *, fail_arrow: bool = False) -> None:
         self._values = values
         self._fail_arrow = fail_arrow
-
-    def clone(self) -> _FakePolarsSeries:
-        return _FakePolarsSeries(list(self._values), fail_arrow=self._fail_arrow)
 
     def to_pandas(self) -> pd.Series:
         return pd.Series(self._values, name="s")

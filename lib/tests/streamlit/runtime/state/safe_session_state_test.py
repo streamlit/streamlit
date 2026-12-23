@@ -103,3 +103,14 @@ def test_yield_callback_invoked_on_every_user_facing_access() -> None:
     del safe_state["foo"]
 
     assert yield_cb.call_count == 3
+
+
+def test_setattr_sets_key_and_invokes_yield_callback() -> None:
+    """``state.foo = value`` writes through to the underlying state and yields."""
+    yield_cb = MagicMock()
+    safe_state = SafeSessionState(SessionState(), yield_cb)
+
+    safe_state.foo = "bar"
+
+    assert safe_state._state["foo"] == "bar"
+    yield_cb.assert_called_once_with()

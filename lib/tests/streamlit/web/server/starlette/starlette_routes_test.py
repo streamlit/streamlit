@@ -32,11 +32,14 @@ from starlette.testclient import TestClient
 from streamlit.runtime.media_file_storage import MediaFileKind
 from streamlit.runtime.memory_media_file_storage import MemoryMediaFileStorage
 from streamlit.runtime.memory_uploaded_file_manager import MemoryUploadedFileManager
+from streamlit.runtime.stats import CACHE_MEMORY_FAMILY, CacheStat
 from streamlit.web.server.starlette.starlette_routes import (
     _ensure_xsrf_cookie,
+    _ExpensiveStatsCache,
     _set_cors_headers,
     _set_unquoted_cookie,
     _stats_to_proto,
+    _stats_to_text,
     _with_base,
     create_app_static_serving_routes,
     create_bidi_component_routes,
@@ -55,6 +58,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from starlette.routing import BaseRoute
+    from starlette.types import Message, Scope
 
 
 def _client_for(routes: list[BaseRoute]) -> TestClient:
@@ -684,6 +688,112 @@ def test_stats_to_proto_skips_empty_families() -> None:
     assert len(metric_set.metric_families) == 0
 
 
+def test_stats_to_text_skips_empty_families() -> None:
+    """``_stats_to_text`` omits families without stats from OpenMetrics text output."""
+    text = _stats_to_text(
+        {
+            "empty_family": [],
+            CACHE_MEMORY_FAMILY: [CacheStat("test_cache", "", 42)],
+        }
+    )
+
+    assert "empty_family" not in text
+    assert f"# TYPE {CACHE_MEMORY_FAMILY} gauge" in text
+    assert text.endswith("# EOF\n")
+
+
+@pytest.mark.anyio
+async def test_expensive_stats_cache_logs_and_clears_inflight_on_error() -> None:
+    """A failing stats computation logs an error, clears inflight, and allows retry."""
+    expected = {CACHE_MEMORY_FAMILY: [CacheStat("test_cache", "", 42)]}
+    stats_mgr = MagicMock()
+    stats_mgr.get_stats.side_effect = [RuntimeError("boom"), expected]
+    cache = _ExpensiveStatsCache(stats_mgr)
+
+    with patch(
+        "streamlit.web.server.starlette.starlette_routes._LOGGER"
+    ) as mock_logger:
+        with pytest.raises(RuntimeError, match="boom"):
+            await cache.get()
+
+    mock_logger.error.assert_called_once()
+    assert mock_logger.error.call_args.args[1] == CACHE_MEMORY_FAMILY
+    assert cache._inflight is None
+    assert cache._result is None
+
+    result = await cache.get()
+    assert result == expected
+    assert stats_mgr.get_stats.call_count == 2
+
+
+@pytest.mark.anyio
+async def test_expensive_stats_cache_clears_inflight_when_shared_task_cancelled() -> (
+    None
+):
+    """Cancelling the shared inflight task clears the marker without caching or logging."""
+    started = asyncio.Event()
+    never = asyncio.Event()
+
+    async def _blocking_run_in_threadpool(*_args: Any, **_kwargs: Any) -> Any:
+        started.set()
+        await never.wait()
+        return {}
+
+    cache = _ExpensiveStatsCache(MagicMock())
+
+    with (
+        patch(
+            "starlette.concurrency.run_in_threadpool",
+            side_effect=_blocking_run_in_threadpool,
+        ),
+        patch("streamlit.web.server.starlette.starlette_routes._LOGGER") as mock_logger,
+    ):
+        waiter = asyncio.create_task(cache.get())
+        try:
+            await asyncio.wait_for(started.wait(), timeout=1.0)
+
+            shared_task = cache._inflight
+            assert shared_task is not None
+            shared_task.cancel()
+
+            with pytest.raises(asyncio.CancelledError):
+                await waiter
+        finally:
+            waiter.cancel()
+            await asyncio.gather(waiter, return_exceptions=True)
+            if cache._inflight is not None:
+                cache._inflight.cancel()
+                await asyncio.gather(cache._inflight, return_exceptions=True)
+
+    assert cache._inflight is None
+    assert cache._result is None
+    mock_logger.error.assert_not_called()
+
+
+def test_metrics_endpoint_expensive_family_only_skips_cheap_fetch() -> None:
+    """Requesting only cache_memory_bytes skips querying cheap stat families."""
+    runtime = MagicMock()
+    runtime.stats_mgr.registered_families.return_value = [
+        CACHE_MEMORY_FAMILY,
+        "active_sessions",
+    ]
+    runtime.stats_mgr.get_stats.return_value = {
+        CACHE_MEMORY_FAMILY: [CacheStat("test_cache", "", 128)]
+    }
+
+    routes = create_metrics_routes(runtime, "")
+    response = _client_for(routes).get(
+        f"/_stcore/metrics?families={CACHE_MEMORY_FAMILY}"
+    )
+
+    assert response.status_code == 200
+    assert CACHE_MEMORY_FAMILY in response.text
+    assert "active_sessions" not in response.text
+    runtime.stats_mgr.get_stats.assert_called_once_with(
+        family_names=[CACHE_MEMORY_FAMILY]
+    )
+
+
 def test_health_options_returns_no_content() -> None:
     """The health OPTIONS handler responds 204 with a no-cache header."""
     routes = create_health_routes(MagicMock(), "")
@@ -718,6 +828,91 @@ def test_media_endpoint_missing_file_returns_404() -> None:
     response = _client_for(routes).get("/media/does-not-exist")
 
     assert response.status_code == 404
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("method", ["GET", "HEAD"])
+async def test_media_endpoint_sends_large_ranges_in_bounded_chunks(method: str) -> None:
+    """Send large ranges in bounded chunks and omit the body for HEAD."""
+    chunk_size = 64 * 1024
+    content = b"".join(bytes([value]) * chunk_size for value in range(3))
+    range_end = 150_000
+    storage = MemoryMediaFileStorage("/media")
+    file_id = storage.load_and_get_id(content, "video/mp4", MediaFileKind.MEDIA)
+    app = Starlette(routes=create_media_routes(storage, ""))
+    scope: Scope = {
+        "type": "http",
+        "asgi": {"version": "3.0", "spec_version": "2.4"},
+        "method": method,
+        "path": storage.get_url(file_id),
+        "headers": [(b"range", f"bytes=1-{range_end}".encode())],
+    }
+    messages: list[Message] = []
+
+    async def receive() -> Message:
+        return {"type": "http.request"}
+
+    async def send(message: Message) -> None:
+        messages.append(message)
+
+    await app(scope, receive, send)
+
+    response_start, *body_messages = messages
+    assert response_start["status"] == 206
+    headers = dict(response_start["headers"])
+    assert headers[b"content-range"] == f"bytes 1-{range_end}/{len(content)}".encode()
+    assert headers[b"content-length"] == str(range_end).encode()
+    assert headers[b"content-type"] == b"video/mp4"
+    chunks = [message.get("body", b"") for message in body_messages]
+    assert all(len(chunk) <= chunk_size for chunk in chunks)
+    assert b"".join(chunks) == (content[1 : range_end + 1] if method == "GET" else b"")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("pause_write", "max_chunks_sent"),
+    [(True, 1), (False, 2)],
+    ids=["paused", "unpaused"],
+)
+async def test_media_endpoint_stops_streaming_range_after_disconnect(
+    pause_write: bool, max_chunks_sent: int
+) -> None:
+    """Stop sending range chunks when the client disconnects during a write."""
+    storage = MemoryMediaFileStorage("/media")
+    file_id = storage.load_and_get_id(
+        b"x" * (256 * 1024), "video/mp4", MediaFileKind.MEDIA
+    )
+    app = Starlette(routes=create_media_routes(storage, ""))
+    scope: Scope = {
+        "type": "http",
+        "asgi": {"version": "3.0", "spec_version": "2.3"},
+        "method": "GET",
+        "path": storage.get_url(file_id),
+        "headers": [(b"range", b"bytes=1-")],
+    }
+    disconnected = asyncio.Event()
+    write_resumed = asyncio.Event()
+    chunks_sent = 0
+
+    async def receive() -> Message:
+        await disconnected.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message: Message) -> None:
+        nonlocal chunks_sent
+        if message["type"] == "http.response.body" and message.get("body"):
+            chunks_sent += 1
+            if chunks_sent == 1:
+                # Uvicorn wakes receive() and resumes a paused send() in the same turn.
+                loop = asyncio.get_running_loop()
+                loop.call_soon(disconnected.set)
+                if pause_write:
+                    loop.call_soon(write_resumed.set)
+                    await write_resumed.wait()
+
+    await app(scope, receive, send)
+
+    assert 1 <= chunks_sent <= max_chunks_sent
 
 
 def test_media_endpoint_downloadable_without_filename_uses_default() -> None:

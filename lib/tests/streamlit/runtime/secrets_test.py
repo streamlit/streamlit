@@ -118,6 +118,8 @@ class SecretsTest(unittest.TestCase):
         assert self.secrets.subsection["email"] == "eng@streamlit.io"
         assert self.secrets.subsection.email == "eng@streamlit.io"
 
+    @patch("streamlit.watcher.path_watcher.watch_file", MagicMock())
+    @patch.dict(os.environ, clear=True)
     @patch("builtins.open", new_callable=mock_open, read_data=MOCK_TOML)
     def test_os_environ(self, _):
         """os.environ gets patched when we load our secrets.toml"""
@@ -131,6 +133,7 @@ class SecretsTest(unittest.TestCase):
         # Subsections do not get loaded into os.environ
         assert os.environ.get("subsection") is None
 
+    @patch("streamlit.watcher.path_watcher.watch_file", MagicMock())
     @patch("builtins.open", new_callable=mock_open, read_data=MOCK_TOML)
     def test_load_if_toml_exists_returns_true_if_parse_succeeds(self, _):
         assert self.secrets.load_if_toml_exists()
@@ -1520,3 +1523,56 @@ def test_multi_field_secret_rotation_signals_once(tmp_path: Path) -> None:
         run_poll_tasks()
         assert secrets["db"] == {"username": "username2", "password": "password2"}
         assert changes == ["changed"]
+
+
+@pytest.mark.usefixtures("emscripten_without_threads", "restore_os_environ")
+@pytest.mark.anyio
+async def test_secrets_file_loads_without_threads_on_emscripten(
+    tmp_path: Path,
+) -> None:
+    """On Emscripten (Pyodide), loading secrets.toml installs its polling watcher.
+
+    The secrets watcher always polls, so a polling watcher that needs a thread
+    would make every app with a secrets.toml fail.
+    """
+    secrets_file = tmp_path / "secrets.toml"
+    secrets_file.write_text('api_key = "value"\n')
+    mock_get_option = testutil.build_mock_config_get_option(
+        {"secrets.files": [str(secrets_file)]}
+    )
+
+    with patch("streamlit.config.get_option", new=mock_get_option):
+        secrets = Secrets()
+
+        assert secrets.load_if_toml_exists()
+        assert secrets["api_key"] == "value"
+
+
+@pytest.mark.usefixtures("restore_os_environ")
+def test_secrets_reload_logs_and_continues_when_watching_new_directory_fails(
+    tmp_path: Path,
+) -> None:
+    """Reloading secrets logs ``OSError`` from directory watcher setup without dropping the update."""
+    secret_root = tmp_path / "secrets"
+    field = secret_root / "api_key" / "secret_string"
+    field.parent.mkdir(parents=True)
+    field.write_text("v1", encoding="utf-8")
+
+    with _polled_secrets(secret_root) as (secrets, changes, run_poll_tasks):
+        assert secrets["api_key"] == "v1"
+
+        _rotate_secret_file(field, "v2")
+        with (
+            patch.object(
+                Secrets,
+                "_watch_directory_secret_files",
+                side_effect=OSError("watch limit reached"),
+            ),
+            patch("streamlit.runtime.secrets._LOGGER.warning") as mock_warning,
+        ):
+            run_poll_tasks()
+
+        assert secrets["api_key"] == "v2"
+        assert changes == ["changed"]
+        mock_warning.assert_called_once()
+        assert "Could not watch new secret files" in mock_warning.call_args.args[0]

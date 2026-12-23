@@ -23,7 +23,7 @@ import pytest
 from streamlit.proto.ForwardMsg_pb2 import ForwardMsg
 from streamlit.runtime.app_session import AppSession, AppSessionState
 from streamlit.runtime.script_data import ScriptData
-from streamlit.runtime.session_manager import SessionStorage
+from streamlit.runtime.session_manager import SessionInfo, SessionStorage
 from streamlit.runtime.stats import CounterStat, GaugeStat, Stat
 from streamlit.runtime.websocket_session_manager import WebsocketSessionManager
 from streamlit.testing.v1.util import patch_config_options
@@ -108,6 +108,21 @@ class WebsocketSessionManagerTests(unittest.TestCase):
         session_info = self.session_mgr._active_session_info_by_id["my_session_id"]
 
         assert session_info.session.id == "my_session_id"
+
+    def test_session_id_override_closes_stored_session_with_same_id(self) -> None:
+        """Reusing a stored session's ID shuts that session down before the new one."""
+        self.connect_session(session_id_override="my_session_id")
+        old_session = self.session_mgr.get_session_info("my_session_id").session
+        self.session_mgr.disconnect_session("my_session_id")
+        assert self.session_mgr._session_storage.get("my_session_id") is not None
+
+        self.connect_session(session_id_override="my_session_id")
+
+        new_session = self.session_mgr.get_session_info("my_session_id").session
+        assert new_session is not old_session
+        assert old_session._state == AppSessionState.SHUTDOWN_REQUESTED
+        assert new_session._state != AppSessionState.SHUTDOWN_REQUESTED
+        assert self.session_mgr._session_storage.get("my_session_id") is None
 
     def test_connect_session_on_invalid_session_id(self):
         """Test that connect_session gives us a new session if existing_session_id is invalid."""
@@ -443,6 +458,32 @@ class WebsocketSessionManagerTests(unittest.TestCase):
 
         assert new_session_id != session_id
         assert self.session_mgr._session_storage.get(session_id) is not None
+
+    @patch(
+        "streamlit.runtime.app_session.AppSession.disconnect_file_watchers",
+        new=MagicMock(),
+    )
+    @patch(
+        "streamlit.runtime.app_session.AppSession.request_script_stop",
+        new=MagicMock(),
+    )
+    @patch(
+        "streamlit.runtime.app_session.AppSession.register_file_watchers",
+        new=MagicMock(),
+    )
+    def test_disconnect_keeps_session_caches_for_reconnect(self) -> None:
+        """disconnect_session leaves session-scoped caches to the session's shutdown."""
+        session_id = self.connect_session()
+        session_info = self.session_mgr.get_session_info(session_id)
+        assert session_info is not None
+
+        with patch.object(session_info.session, "clear_session_caches") as clear:
+            self.session_mgr.disconnect_session(session_id)
+
+        stored_session_info = self.session_mgr._session_storage.get(session_id)
+        assert stored_session_info is not None
+        assert stored_session_info.session is session_info.session
+        clear.assert_not_called()
 
     @patch(
         "streamlit.runtime.app_session.AppSession.disconnect_file_watchers",
@@ -1385,3 +1426,30 @@ def test_per_user_event_failure_on_session_end_is_logged_and_swallowed(
     debug.assert_any_call(
         "Failed to record per-user %s event", event_type, exc_info=True
     )
+
+
+def test_session_info_to_active_raises_without_client() -> None:
+    """``SessionInfo.to_active`` raises ``RuntimeError`` when ``client`` is ``None``."""
+    info = SessionInfo(client=None, session=MagicMock(spec=AppSession))
+
+    with pytest.raises(RuntimeError, match="no client cannot be active"):
+        info.to_active()
+
+
+def test_session_manager_num_sessions_counts_all_tracked_sessions(
+    session_mgr: WebsocketSessionManager,
+) -> None:
+    """``SessionManager.num_sessions`` reflects active and disconnected sessions."""
+    assert session_mgr.num_sessions() == 0
+
+    first = _connect(session_mgr)
+    second = _connect(session_mgr)
+    try:
+        session_mgr.disconnect_session(first)
+
+        assert session_mgr.num_sessions() == 2
+        session_mgr.close_session(second)
+        assert session_mgr.num_sessions() == 1
+    finally:
+        session_mgr.close_session(first)
+        session_mgr.close_session(second)

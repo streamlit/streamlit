@@ -1,17 +1,3 @@
-# Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
-
 """Metrics dashboard template.
 
 Demonstrates:
@@ -20,7 +6,8 @@ Demonstrates:
   that animate when a filter changes and zoom with a ``dataZoom`` slider
 - A breakdown card that pivots long data to one series per category and
   morphs between lines and stacked bars, with an optional share view
-- Chart/table toggle and popover filters on every card
+- ``st.card`` panels with a chart/table toggle and popover filters in each
+  card's ``header_extras``
 - Time range filtering (1M, 6M, 1Y, QTD, YTD, All)
 - ``@st.cache_data(ttl=..., refresh_mode="background")`` loaders, cached per
   metric, that keep data fresh without blocking on a refresh
@@ -37,13 +24,19 @@ and cached loaders). Replace the loaders in ``data.py`` with your own data
 sources (e.g., Snowflake queries, APIs, etc.).
 """
 
-from collections.abc import Callable
-from typing import Any
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
 
 import charts
 import data
 
 import streamlit as st
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from streamlit.delta_generator import DeltaGenerator
 
 st.set_page_config(
     page_title="Metrics dashboard",
@@ -78,12 +71,11 @@ def kpi_card(label: str, metric_name: str) -> None:
     # The last 4 weeks (29 daily points) of the 7-day average: the value is
     # the latest point, the delta compares it to the first one.
     trend = data.load_metric(metric_name)["value_7d_ma"].tail(29)
-    change = round(trend.iloc[-1] / trend.iloc[0] - 1, 3)
+    change = trend.iloc[-1] / trend.iloc[0] - 1
     st.metric(
         label,
         f"{trend.iloc[-1]:,.0f}",
-        # String deltas like "+0.0%" still get an arrow; pass 0 when flat.
-        f"{change:+.1%}" if change else 0,
+        f"{change:+.1%}",
         delta_description="vs. 4 weeks ago",
         help="7-day average",
         chart_data=trend,
@@ -97,36 +89,32 @@ def kpi_card(label: str, metric_name: str) -> None:
 # =============================================================================
 
 
-def card_header(
-    title: str, key: str, filters: Callable[[], dict[str, Any]]
+def card_controls(
+    header_extras: DeltaGenerator, key: str, filters: Callable[[], dict[str, Any]]
 ) -> tuple[str, dict[str, Any]]:
-    """Draw a card's title, chart/table toggle, and filters popover.
+    """Draw a chart/table toggle and filters popover in a card's ``header_extras``.
 
     ``filters`` draws the popover's widgets and returns their values. Widget
     keys start with ``key``, so ``reset_cards`` can restore them.
     """
-    with st.container(
-        horizontal=True, horizontal_alignment="distribute", vertical_alignment="center"
-    ):
-        st.markdown(f"**{title}**")
-        view = st.segmented_control(
-            "View",
-            options=VIEWS.keys(),
-            format_func=lambda view: VIEWS[view],
-            default="chart",
+    view = header_extras.segmented_control(
+        "View",
+        options=VIEWS.keys(),
+        format_func=lambda view: VIEWS[view],
+        default="chart",
+        required=True,
+        key=f"{key}_view",
+        label_visibility="collapsed",
+    )
+    with header_extras.popover("Filters", icon=":material/tune:", type="tertiary"):
+        values = filters()
+        values["time_range"] = st.segmented_control(
+            "Time range",
+            options=TIME_RANGES,
+            default="All",
             required=True,
-            key=f"{key}_view",
-            label_visibility="collapsed",
+            key=f"{key}_time",
         )
-        with st.popover("Filters", icon=":material/tune:", type="tertiary"):
-            values = filters()
-            values["time_range"] = st.segmented_control(
-                "Time range",
-                options=TIME_RANGES,
-                default="All",
-                required=True,
-                key=f"{key}_time",
-            )
     return view, values
 
 
@@ -137,8 +125,8 @@ def metric_card(title: str, metric_name: str, chart_type: str = "line") -> None:
     The card is a parallel fragment: on a full app rerun every card loads its
     own data concurrently, and on widget interactions (view toggle, filters)
     only this card reruns. Its controls must live inside the fragment, so the
-    card draws its own frame and header, and loads its data inside
-    ``st.skeleton`` so the header stays stable while the chart fills in.
+    fragment draws the ``st.card`` and its header controls, and loads its data
+    inside ``st.skeleton`` so the header stays stable while the chart fills in.
     ``metric_name`` is a ``data.METRIC_CONFIG`` key; ``chart_type`` is a
     ``charts.METRIC_CHARTS`` key.
     """
@@ -153,8 +141,8 @@ def metric_card(title: str, metric_name: str, chart_type: str = "line") -> None:
         )
         return {"lines": lines}
 
-    with st.container(border=True):
-        view, filters = card_header(title, metric_name, line_filters)
+    with st.card(title) as card:
+        view, filters = card_controls(card.header_extras, metric_name, line_filters)
 
         # The chart or table replaces the skeleton. On any rerun, including a
         # filter change, a cache hit updates the chart in place; a cache miss
@@ -224,8 +212,8 @@ def breakdown_card(title: str, dimension: str) -> None:
             "show_percent": show_percent,
         }
 
-    with st.container(border=True):
-        view, filters = card_header(title, dimension, breakdown_filters)
+    with st.card(title) as card:
+        view, filters = card_controls(card.header_extras, dimension, breakdown_filters)
 
         with st.skeleton(height=CHART_HEIGHT):
             # Cleared pills fall back to the defaults, so the chart has a series.

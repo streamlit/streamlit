@@ -126,19 +126,59 @@ release branch. Until publishing completes:
 
 ### 5. Deploy static assets for SiS (Streamlit in Snowflake)
 
-Run the Static Assets Workflow for SiS after creating the release tag and
-before building the release. This ensures that Streamlit in Snowflake on
-Snowpark Container Services (SPCS) loads static assets from the CDN instead of
-serving them locally.
+Deploy the SiS static assets to the Snowflake CDN after creating the release
+tag and before building the release. This ensures that Streamlit in Snowflake
+on Snowpark Container Services (SPCS) loads static assets from the CDN instead
+of serving them locally.
 
-Follow the Snowflake-internal
-[Static Assets Workflow for SiS instructions](https://docs.google.com/document/d/1iyvW4mWsUvt3G9W9CbuhvrOkNAoKsRi7yfBoZzQI6dw/edit?tab=t.0#heading=h.hgtyabu854x3)
-before continuing:
+Run the jobs only after the tag is final (see
+[step 4](#4-create-the-tag-and-merge-back-pr)). The CDN serves the files with
+`cache-control: immutable`, so assets built from an old commit cannot be
+replaced without `dangerous_overwrite_existing_static_assets`. If the tag moves
+after you deployed assets, confirm the Jenkins build checked out the current
+tag commit. If it did not, stop and coordinate with the SiS owners before
+rebuilding.
 
-1. Run the workflow in preprod.
-2. Verify that the preprod `index.css` and `index.js` URLs listed in the
-   instructions return HTTP 200.
-3. Run the workflow in production.
+The Snowflake-internal Jenkins job `Streamlit/streamlit-build` ("Pipeline
+Streamlit Static Assets Build") builds the assets. There is one job per
+environment:
+
+| Environment | Jenkins job | Asset host |
+|-------------|-------------|------------|
+| Preprod | [Preprod `streamlit-build`](https://snowpark-python-001.jenkinsdev1.us-west-2.aws-dev.app.snowflake.com/job/Streamlit/job/streamlit-build/) | `preprod.app.snowflake.com` |
+| Production | [Production `streamlit-build`](https://prod-001.jenkins.jenkinsprod1.us-west-2.aws-dev.app.snowflake.com/job/Streamlit/job/streamlit-build/) | `app.snowflake.com` |
+
+Running the production job requires membership in the Okta group
+`jenkins-ci-prod-st-platform`. If you cannot open it, ask a release-team member
+who can to run it with the parameters below.
+
+1. In the preprod job, click **Build** with:
+   - `streamlit_release_version`: the release tag, such as `1.60.0`.
+   - `is_internal_patch`: unchecked, unless SiS static-asset patches landed
+     since the release branch point. Checking it builds from the private
+     `snowflake-eng/streamlit-static-asset-patches` repo instead of the public
+     repo. In that case, follow the patch instructions in the Snowflake-internal
+     [Static Assets Workflow for SiS doc](https://docs.google.com/document/d/1iyvW4mWsUvt3G9W9CbuhvrOkNAoKsRi7yfBoZzQI6dw/edit?tab=t.0#heading=h.hgtyabu854x3).
+   - `dangerous_overwrite_existing_static_assets`: unchecked. Only use it in an
+     emergency.
+2. Verify that both preprod files return HTTP 200 with a CSS or JavaScript
+   `content-type`, replacing `<version>`. A `text/html` response means the file
+   is missing. Until the job finishes, the files return HTTP 403.
+
+   ```bash
+   curl -sI "https://preprod.app.snowflake.com/static/streamlit/<version>/static/css/index.css"
+   curl -sI "https://preprod.app.snowflake.com/static/streamlit/<version>/static/js/index.js"
+   ```
+
+3. Run the production job with the same parameters.
+4. Verify the same for both production files:
+
+   ```bash
+   curl -sI "https://app.snowflake.com/static/streamlit/<version>/static/css/index.css"
+   curl -sI "https://app.snowflake.com/static/streamlit/<version>/static/js/index.js"
+   ```
+
+Continue to [Build and publish](#6-build-and-publish) only after step 4 passes.
 
 ### 6. Build and publish
 
@@ -257,6 +297,12 @@ sitemap PR (steps 4–10).
 
    The Anaconda team will publish the package to the default Conda channel,
    which may take a day or two.
+6. Sync the bundled `developing-with-streamlit` skill from the new PyPI release
+   into the Snowflake-internal `snowflake-eng/cortex-code-skills` repo (patch
+   releases too). Run `scripts/sync-streamlit-pypi-skills.py --version <version>`
+   there and open a PR titled
+   `chore(streamlit): sync bundled OSS sub-skill to streamlit==<version>`. See
+   that repo's docs and recent sync PRs for details.
 
 ## Patch release
 
@@ -346,7 +392,9 @@ Components v1 is considered legacy, and no new releases are planned.
   the release has not been published, move the tag to the updated release
   branch head. Do not re-run [Release Tag and PR Creation](https://github.com/streamlit/streamlit/actions/workflows/release-tag-and-pr-creation.yml);
   that workflow refuses to recreate an existing tag. Delete and recreate the
-  tag manually on the updated release-branch head instead:
+  tag manually on the updated release-branch head instead. If you already
+  deployed the SiS static assets, read the tag-move note in
+  [step 5](#5-deploy-static-assets-for-sis-streamlit-in-snowflake) first:
 
   ```bash
   git fetch origin "release/<version>"

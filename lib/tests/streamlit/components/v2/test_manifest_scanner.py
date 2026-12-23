@@ -29,7 +29,10 @@ from streamlit.components.v2.manifest_scanner import (
     _is_likely_streamlit_component_package,
     _load_pyproject,
     _process_single_package,
+    _pyproject_via_read_text,
+    _resolve_package_root,
     _validate_pyproject_for_package,
+    find_component_assets,
     scan_component_manifests,
 )
 from streamlit.errors import StreamlitComponentRegistryError
@@ -1252,3 +1255,103 @@ def test_scan_component_manifests_returns_empty_when_no_candidates() -> None:
     assert result == []
     # Anti-regression: no per-package work should have been triggered.
     mock_process.assert_not_called()
+
+
+@pytest.mark.usefixtures("emscripten_without_threads")
+def test_scan_component_manifests_runs_sequentially_on_emscripten() -> None:
+    """Emscripten (Pyodide) scans every candidate without a thread pool."""
+    dists = []
+    for name in ("streamlit-package-a", "streamlit-package-b"):
+        dist = Mock()
+        dist.name = name
+        dists.append(dist)
+    manifest = (Mock(spec=ComponentManifest), Path("/fake/package-b"))
+
+    with (
+        patch(
+            "streamlit.components.v2.manifest_scanner.importlib.metadata.distributions",
+            return_value=dists,
+        ),
+        patch(
+            "streamlit.components.v2.manifest_scanner._is_likely_streamlit_component_package",
+            return_value=True,
+        ),
+        patch(
+            "streamlit.components.v2.manifest_scanner._process_single_package",
+            side_effect=[None, manifest],
+        ) as mock_process,
+    ):
+        # The fixture makes any thread start raise, so a thread pool would fail.
+        result = scan_component_manifests()
+
+    assert result == [manifest]
+    assert [call.args[0] for call in mock_process.call_args_list] == dists
+
+
+def test_pyproject_via_read_text_breaks_after_first_python_file_without_pyproject(
+    tmp_path: Path,
+) -> None:
+    """``_pyproject_via_read_text`` stops after the first Python file when no pyproject exists nearby."""
+    pkg_dir = tmp_path / "pkg"
+    pkg_dir.mkdir()
+    first_file = pkg_dir / "first.py"
+    second_file = pkg_dir / "second.py"
+    first_file.write_text("", encoding="utf-8")
+    second_file.write_text("", encoding="utf-8")
+
+    mock_dist = Mock()
+    mock_dist.name = "my-pkg"
+    mock_dist.read_text.return_value = '[project]\nname = "my-pkg"\n'
+    mock_dist.files = ["pkg/first.py", "pkg/second.py"]
+    mock_dist.locate_file.side_effect = [first_file, second_file]
+
+    assert _pyproject_via_read_text(mock_dist) is None
+    mock_dist.locate_file.assert_called_once_with("pkg/first.py")
+
+
+def test_resolve_package_root_falls_back_when_locate_file_raises(
+    tmp_path: Path,
+) -> None:
+    """``_resolve_package_root`` falls back to ``pyproject_path.parent`` if ``locate_file`` fails."""
+    pyproject_path = tmp_path / "pyproject.toml"
+    mock_dist = Mock()
+    mock_dist.files = ["my_pkg/__init__.py"]
+    mock_dist.locate_file.side_effect = OSError("cannot locate file")
+
+    with patch(
+        "streamlit.components.v2.manifest_scanner.importlib.util.find_spec",
+        return_value=None,
+    ):
+        root = _resolve_package_root(mock_dist, "my_pkg", pyproject_path)
+
+    assert root == tmp_path
+
+
+def test_find_component_assets_skips_distributions_without_manifest(
+    tmp_path: Path,
+) -> None:
+    """``find_component_assets`` skips distributions whose manifest lookup returns ``None``."""
+    asset_dir = tmp_path / "assets"
+    asset_dir.mkdir()
+
+    dist_without_manifest = Mock()
+    dist_with_manifest = Mock()
+    manifest = ComponentManifest(
+        name="my-pkg",
+        version="1.0.0",
+        components=[ComponentConfig(name="widget", asset_dir="assets")],
+    )
+
+    with (
+        patch(
+            "streamlit.components.v2.manifest_scanner.importlib.metadata.distributions",
+            return_value=[dist_without_manifest, dist_with_manifest],
+        ),
+        patch(
+            "streamlit.components.v2.manifest_scanner._process_single_package",
+            side_effect=[None, (manifest, tmp_path)],
+        ),
+    ):
+        result = find_component_assets("my-pkg.widget")
+
+    assert result == (manifest, asset_dir.resolve())

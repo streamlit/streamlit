@@ -17,7 +17,7 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { render } from "~lib/test_util"
+import { render, renderWithContexts } from "~lib/test_util"
 
 import { MermaidChart } from "./MermaidChart"
 
@@ -211,9 +211,6 @@ describe("MermaidChart", () => {
 
     const config = initialize.mock.calls[0][0]
     expect(config.securityLevel).toBe("strict")
-    // Mermaid 12's per-diagram default is the neo skin. Pin classic so the
-    // Streamlit palette stays flat; front matter can still override `look`.
-    expect(config.look).toBe("classic")
     // Locked set must include Mermaid defaults plus Streamlit hardening keys.
     expect(config.secure).toEqual([
       // Mermaid defaults
@@ -230,6 +227,36 @@ describe("MermaidChart", () => {
       "altFontFamily",
       "dompurifyConfig",
     ])
+  })
+
+  it.each([
+    {
+      name: "drops web fonts that the diagram image cannot load",
+      webFonts: ['"Source Sans"'],
+      expected: "sans-serif",
+    },
+    {
+      name: "keeps the full stack when none of its fonts are web fonts",
+      webFonts: ["Some Other Font"],
+      expected: '"Source Sans", sans-serif',
+    },
+  ])("$name", async ({ webFonts, expected }) => {
+    const { initialize } = mockMermaidSuccess()
+    Object.defineProperty(document, "fonts", {
+      configurable: true,
+      value: new Set(webFonts.map(family => ({ family }))),
+    })
+
+    try {
+      render(<MermaidChart source={SAMPLE_SOURCE} />)
+      await waitForChartImage()
+    } finally {
+      Reflect.deleteProperty(document, "fonts")
+    }
+
+    const config = initialize.mock.calls[0][0]
+    expect(config.fontFamily).toBe(expected)
+    expect(config.themeVariables.fontFamily).toBe(expected)
   })
 
   it.each([
@@ -410,6 +437,23 @@ describe("MermaidChart", () => {
       await waitFor(() => {
         expect(mockWriteText).toHaveBeenCalledWith(SAMPLE_SOURCE)
       })
+    })
+
+    it("hides PNG download and copy source when data export is disabled", async () => {
+      renderWithContexts(<MermaidChart source={SAMPLE_SOURCE} />, {
+        libConfigContext: { disableDataExport: true },
+      })
+      await waitForChartImage()
+
+      expect(
+        screen.queryByRole("button", { name: /^Download as PNG$/ })
+      ).not.toBeInTheDocument()
+      expect(
+        screen.queryByRole("button", { name: /Copy to clipboard/ })
+      ).not.toBeInTheDocument()
+      expect(
+        screen.getByRole("button", { name: /^Fullscreen$/ })
+      ).toBeInTheDocument()
     })
 
     it("exposes download and copy toolbar actions after render", async () => {

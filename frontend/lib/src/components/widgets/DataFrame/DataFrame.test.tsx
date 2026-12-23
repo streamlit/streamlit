@@ -355,12 +355,13 @@ describe("DataFrame widget", () => {
         getCellsForSelection: true,
         keybindings: expect.objectContaining({
           copy: false,
+          cut: false,
         }),
       })
     )
   })
 
-  it("keeps clipboard editing enabled for data editors when data export is disabled", () => {
+  it("disables clipboard copy for data editors but keeps paste when data export is disabled", () => {
     renderWithContexts(
       <DataFrame
         {...getProps(TEN_BY_TEN, DataframeProto.EditingMode.DYNAMIC)}
@@ -374,7 +375,8 @@ describe("DataFrame widget", () => {
       expect.objectContaining({
         getCellsForSelection: true,
         keybindings: expect.objectContaining({
-          copy: true,
+          copy: false,
+          cut: false,
         }),
         onPaste: expect.any(Function),
       })
@@ -1656,20 +1658,16 @@ describe("DataFrame widget", () => {
       elementOverrides: {
         ignoreRerun?: boolean
         formId?: string
-      } = {},
-      onFormsDataChanged?: (newData: {
-        formsWithPendingChanges: Set<string>
-      }) => void
+      } = {}
     ): {
       sendRerunBackMsg: ReturnType<typeof vi.fn>
       setStringValueSpy: ReturnType<typeof vi.spyOn>
       widgetMgr: WidgetStateManager
     } => {
       const sendRerunBackMsg = vi.fn()
-      const formsDataChanged = vi.fn(onFormsDataChanged)
       const widgetMgr = new WidgetStateManager({
         sendRerunBackMsg,
-        formsDataChanged,
+        formsDataChanged: vi.fn(),
       })
       const setStringValueSpy = vi.spyOn(widgetMgr, "setStringValue")
 
@@ -1870,21 +1868,19 @@ describe("DataFrame widget", () => {
     })
 
     it("does not change form batching when ignoreRerun is true", async () => {
-      let pendingFormIds = new Set<string>()
-      const { sendRerunBackMsg, setStringValueSpy } =
-        renderIgnoreRerunDataFrame(
-          DataframeProto.EditingMode.FIXED,
-          { formId: "testForm", ignoreRerun: true },
-          newData => {
-            pendingFormIds = newData.formsWithPendingChanges
-          }
-        )
+      const { sendRerunBackMsg, setStringValueSpy, widgetMgr } =
+        renderIgnoreRerunDataFrame(DataframeProto.EditingMode.FIXED, {
+          formId: "testForm",
+          ignoreRerun: true,
+        })
 
       commitCellEdit()
       await expectIgnoredEdit(setStringValueSpy, sendRerunBackMsg, {
         formId: "testForm",
       })
-      expect(pendingFormIds).toEqual(new Set(["testForm"]))
+      expect(
+        widgetMgr.getStringValue({ id: "ignore-editor", formId: "testForm" })
+      ).toContain("999")
     })
   })
 })

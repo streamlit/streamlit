@@ -15,7 +15,7 @@
 import random
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -33,7 +33,7 @@ class CaseMetadata(NamedTuple):
     expected_data_format: DataFormat
 
 
-SHARED_TEST_CASES = [
+SHARED_TEST_CASES: list[tuple[Any, CaseMetadata]] = [
     # None:
     (None, CaseMetadata(0, 0, DataFormat.EMPTY)),
     # Empty list:

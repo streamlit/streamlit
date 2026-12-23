@@ -1,6 +1,8 @@
 ---
 name: understanding-streamlit-architecture
 description: Explains Streamlit's internal architecture including backend runtime, frontend rendering, and WebSocket communication. Use when debugging cross-layer issues, understanding how features work end-to-end, planning architectural changes, or onboarding to the codebase. Covers ForwardMsg/BackMsg protocol, script rerun model, element tree, widget state management, telemetry (page profile, usage stats, server metrics), and the delta-path rules shared by the frontend and the agent snapshot.
+metadata:
+  internal: "true"
 ---
 
 # Understanding Streamlit architecture
@@ -19,7 +21,7 @@ Use this file as a quick mental model and navigation index; use `references/back
 | **Container** | Layout block that groups elements spatially (sidebar, columns, expander, tabs, form). Represented as `BlockNode` in the element tree. | `lib/streamlit/elements/layouts.py`, `Block.proto` |
 | **DeltaGenerator** | The `st` object; API entry point that queues UI deltas. Uses mixin pattern to compose all `st.*` commands. | `lib/streamlit/delta_generator.py` |
 | **Session State** | Per-session dictionary (`st.session_state`) persisting data across reruns. Stores widget values and user variables. | `lib/streamlit/runtime/state/session_state.py` |
-| **Rerun** | Re-execution of the user script for the current page. Triggered by widget interactions, `st.rerun()`, file changes, or fragment timers. Rebuilds the element tree while preserving session state. | `lib/streamlit/runtime/scriptrunner/script_runner.py`, `lib/streamlit/commands/execution_control.py` |
+| **Rerun** | Re-execution of the user script for the current page. Triggered by widget interactions, `st.rerun()`, file changes, or auto-rerun timers. Rebuilds the element tree while preserving session state. | `lib/streamlit/runtime/scriptrunner/script_runner.py`, `lib/streamlit/commands/execution_control.py` |
 | **Form** | Container (`st.form`) that batches widget inputs, deferring reruns until form submission. | `lib/streamlit/elements/form.py`, `WidgetStateManager.ts` |
 | **Fragment** | Decorator (`@st.fragment`) enabling partial reruns of specific UI sections without full script re-execution. | `lib/streamlit/runtime/fragment.py` |
 | **Caching** | Decorators (`@st.cache_data`, `@st.cache_resource`) that memoize function results to avoid redundant computation. | `lib/streamlit/runtime/caching/` |
@@ -28,8 +30,8 @@ Use this file as a quick mental model and navigation index; use `references/back
 | **Theming** | Customizable UI themes (Light/Dark/Custom) defined in config or via theme editor. | `lib/streamlit/runtime/theme_util.py`, `frontend/lib/src/theme/` |
 | **Secrets** | Secure credential storage via `.streamlit/secrets.toml` (local) or platform settings (deployed). Accessed via `st.secrets`. | `lib/streamlit/runtime/secrets.py` |
 | **Connection** | Database/service abstraction (`st.connection`) with built-in caching and secrets integration. | `lib/streamlit/connections/` |
-| **Custom Components** | User-built extensions using React/iframe. **v1 (legacy)**: `declare_component()` API. **v2 (current)**: Bidirectional components with improved state management. | `frontend/component-lib/`, `frontend/component-v2-lib/`, `lib/streamlit/components/v1/`, `lib/streamlit/components/v2/` |
-| **Static File Serving** | Files in `static/` directory served directly via `/app/static/*` (when static serving is enabled). | `lib/streamlit/web/server/server.py`, `lib/streamlit/web/server/starlette/starlette_routes.py` |
+| **Custom Components** | User-built extensions. **v1 (legacy)**: iframe-based `declare_component()` API. **v2 (current)**: Framework-agnostic bidirectional components registered with `st.components.v2.component()`, mounted in the page DOM (inside a Shadow DOM root by default for style isolation), exchanging state and trigger values with Python. | `frontend/component-lib/`, `frontend/component-v2-lib/`, `lib/streamlit/components/v1/`, `lib/streamlit/components/v2/` |
+| **Static File Serving** | Files in `static/` directory served directly via `/app/static/*` (when static serving is enabled). | `lib/streamlit/web/server/starlette/starlette_routes.py` |
 | **App Testing** | Testing framework (`AppTest`) for simulating user interactions and inspecting rendered output. | `lib/streamlit/testing/` |
 
 ## Core mental model
@@ -75,7 +77,7 @@ Streamlit's execution model differs from traditional web frameworks:
 1. **Widget interaction**: User clicks button, moves slider, etc. (widgets with `on_change="ignore"` update without a rerun)
 2. **Source code change**: File watcher detects script modification
 3. **`st.rerun()`**: Explicit programmatic rerun
-4. **Fragment timer**: `@st.fragment(run_every=...)` periodic reruns
+4. **Auto-rerun timer**: `@st.fragment(run_every=...)` (fragment-scoped) or `st.set_page_config(run_every=...)` (full-page) periodic reruns
 
 **Execution order nuances**:
 - Scripts execute **top-to-bottom** on every rerun
@@ -144,7 +146,7 @@ Streamlit's execution model differs from traditional web frameworks:
 
 - **Layout system**: Width/height parameters for elements, flexbox containers, and responsive sizing.
   - Deep dive: [references/layout.md](references/layout.md)
-- **Script rerun model**: Widget interaction -> `BackMsg` (`ClientState`) -> backend updates `SessionState` -> script rerun -> `ForwardMsg` deltas.
+- **Script rerun model**: Widget interaction -> `BackMsg` (`ClientState`) -> backend checks the values and updates `SessionState` -> script rerun -> `ForwardMsg` deltas.
   - Deep dive: `references/communication.md#widget-interaction-to-script-rerun`
 - **Delta path system**: Elements are addressed by delta paths (for example `[0, 2, 3]`) to support efficient tree updates. The frontend and the agent snapshot apply the same placement rules.
   - Deep dive: `references/communication.md#delta-ui-changes`
@@ -203,4 +205,4 @@ See `wiki/new-feature-guide.md` for a detailed implementation guide.
 
 ## Maintaining this documentation
 
-When making changes that impact any of the concepts documented here (Runtime, AppSession, DeltaGenerator, element tree, communication protocol, element identity, etc.), update the relevant sections in this skill's files (`SKILL.md`, `references/backend.md`, `references/frontend.md`, `references/communication.md`, `references/element-identity.md`, `references/telemetry.md`) to keep them accurate.
+When making changes that impact any of the concepts documented here (Runtime, AppSession, DeltaGenerator, element tree, communication protocol, element identity, etc.), update the relevant sections in this skill's files (`SKILL.md`, `references/backend.md`, `references/frontend.md`, `references/communication.md`, `references/element-identity.md`, `references/layout.md`, `references/telemetry.md`) to keep them accurate.

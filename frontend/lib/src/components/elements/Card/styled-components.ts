@@ -16,7 +16,6 @@
 
 import styled from "@emotion/styled"
 
-import { getBareEmbedOverlayToolbarPadding } from "~lib/components/shared/Toolbar/overlayToolbarSpacing"
 import { MARKDOWN_ELLIPSIS_CLASS } from "~lib/hooks/useLabelTitleTooltip"
 import { STALE_TRANSITION_PARAMS } from "~lib/theme/consts"
 
@@ -24,7 +23,7 @@ const ELLIPSIS_SELECTOR = `.${MARKDOWN_ELLIPSIS_CLASS}`
 
 interface StyledCardProps {
   hasBorder: boolean
-  hasBackground: boolean
+  isElevated: boolean
   isStale: boolean
 }
 
@@ -34,8 +33,8 @@ interface StyledCardProps {
  * fullscreen view of the elements inside the card.
  */
 export const StyledCard = styled.div<StyledCardProps>(
-  ({ theme, hasBorder, hasBackground, isStale }) => {
-    const hasSurface = hasBorder || hasBackground
+  ({ theme, hasBorder, isElevated, isStale }) => {
+    const hasSurface = hasBorder || isElevated
     return {
       boxSizing: "border-box",
       display: "flex",
@@ -54,7 +53,12 @@ export const StyledCard = styled.div<StyledCardProps>(
           hasBorder ? theme.colors.borderColor : "transparent"
         }`,
       }),
-      ...(hasBackground && { backgroundColor: theme.colors.secondaryBg }),
+      // Paints the raised surface: in dark themes, Card provides a theme with a
+      // lightened bgColor.
+      ...(isElevated && {
+        boxShadow: theme.shadows.card,
+        backgroundColor: theme.colors.bgColor,
+      }),
       ...(isStale && {
         ...(hasBorder && { borderColor: theme.colors.borderColorLight }),
         transition: `border ${STALE_TRANSITION_PARAMS}`,
@@ -88,8 +92,8 @@ export const StyledCardTitleCluster = styled.div(({ theme }) => ({
   alignItems: "center",
   alignContent: "flex-start",
   columnGap: theme.spacing.sm,
-  // The caption sits directly under the label row, with no gap.
-  rowGap: theme.spacing.none,
+  // Space between the label row and the caption (4px at the default root size).
+  rowGap: theme.spacing.twoXS,
   // Keeps the label row's minimum width. A wide `header_extras` wraps under the
   // title instead of squeezing the label.
   flex: "1 1 min(8rem, 100%)",
@@ -100,6 +104,9 @@ export const StyledCardLabelRow = styled.div(({ theme }) => ({
   display: "flex",
   alignItems: "center",
   gap: theme.spacing.twoXS,
+  // Reserve the icon's height so the 16px label sits at the same offset with or
+  // without an icon.
+  minHeight: theme.iconSizes.lg,
   // Shrinks with the card down to a minimum width.
   flex: "0 1 auto",
   minWidth: "min(8rem, 100%)",
@@ -112,9 +119,9 @@ export const StyledCardIcon = styled.span({
   flexShrink: 0,
 })
 
-/** Card title from the card design: 20px and weight 700, not the 14px label size. */
+/** Card title from the card design: 16px and weight 700, not the 14px label size. */
 export const StyledCardLabel = styled.div(({ theme }) => ({
-  fontSize: theme.fontSizes.lg,
+  fontSize: theme.fontSizes.md,
   fontWeight: theme.fontWeights.extrabold,
   lineHeight: theme.lineHeights.none,
   color: theme.colors.bodyText,
@@ -137,11 +144,25 @@ export const StyledCardTextWrapper = styled.span({
   display: "contents",
 })
 
-export const StyledCardHelp = styled.span({
+/**
+ * Help trigger beside the title. The shared TooltipIcon draws its glyph at
+ * `iconSizes.base`; here the glyph is `iconSizes.md` while the button keeps the
+ * `iconSizes.base` hit target. These overrides depend on TooltipIcon's button
+ * and `svg.icon` markup.
+ */
+export const StyledCardHelp = styled.span(({ theme }) => ({
   display: "inline-flex",
   alignItems: "center",
   flexShrink: 0,
-})
+  "& button": {
+    width: theme.iconSizes.base,
+    height: theme.iconSizes.base,
+  },
+  "& svg.icon": {
+    width: theme.iconSizes.md,
+    height: theme.iconSizes.md,
+  },
+}))
 
 /**
  * Caption of up to two lines. The caption sits on its own row of the title
@@ -184,15 +205,21 @@ export const StyledCardHeaderExtras = styled.div({
   marginLeft: "auto",
   minWidth: 0,
   maxWidth: "100%",
+  // Center a lone `st.badge` vertically in the slot without changing the text
+  // flow around it (`vertical-align: middle` on Markdown badges sits ~1px low).
+  // The `p` ancestor outranks `StyledStreamlitMarkdown`'s `span.stMarkdownBadge`
+  // rule, and `.stMarkdown` keeps badges in button or widget labels unchanged.
+  "& .stMarkdown p span.stMarkdownBadge": {
+    verticalAlign: "text-top",
+  },
 })
 
 /**
  * Body of a card with an integer height. The header stays pinned while this
- * wrapper scrolls the body. The wrapper clips its edges, so the top padding
- * leaves room for the floating toolbar of the first element, like a
- * fixed-height `st.container`. The negative top margin cancels the card's gap
- * below the header, so this padding is the only space between the header and
- * the first element.
+ * wrapper scrolls the body. Body toolbars sit beside their element, limited to
+ * this wrapper's height, so this wrapper reserves no space for them. The
+ * focus-ring padding keeps a focus ring on the first or last widget from being
+ * clipped by the scroll box; the negative margin keeps the body spacing intact.
  */
 export const StyledCardScrollBody = styled.div(({ theme }) => ({
   display: "flex",
@@ -200,6 +227,6 @@ export const StyledCardScrollBody = styled.div(({ theme }) => ({
   flex: "1 1 0",
   minHeight: 0,
   overflowY: "auto",
-  marginTop: `calc(-1 * ${theme.spacing.lg})`,
-  paddingTop: getBareEmbedOverlayToolbarPadding(theme),
+  paddingBlock: theme.sizes.focusRingWidth,
+  marginBlock: `-${theme.sizes.focusRingWidth}`,
 }))

@@ -16,7 +16,7 @@
 
 import { act, renderHook } from "@testing-library/react"
 import { Float64, Table, tableToIPC, vectorFromArray } from "apache-arrow"
-import type { View as VegaView } from "vega"
+import type { View as VegaView, Spec as VgSpec } from "vega"
 import embed, { type VisualizationSpec } from "vega-embed"
 import { expressionInterpreter } from "vega-interpreter"
 import type { Mock, Mocked } from "vitest"
@@ -196,6 +196,7 @@ describe("useVegaEmbed hook", () => {
         tooltip: { disableDefaultStyle: true },
         defaultStyle: false,
         actions: false,
+        patch: expect.any(Function),
       }
     )
 
@@ -958,6 +959,144 @@ describe("useVegaEmbed hook", () => {
 
     // Inline insert should target the default 'source' dataset
     expect(mockVegaView.insert).toHaveBeenCalledWith("source", inline)
+  })
+
+  describe("embed patch", () => {
+    const inline = [{ d: "inline" }]
+
+    /**
+     * Creates a view whose mocked embed applies the `patch` option to
+     * `compiledSpec`, as vega-embed does after the Vega-Lite compile, and
+     * returns the patched spec.
+     */
+    const createPatchedView = async (
+      compiledSpec: VgSpec,
+      namedDatasets: Record<string, unknown[]> | null = null
+    ): Promise<VgSpec | undefined> => {
+      let patchedSpec: VgSpec | undefined
+      ;(embed as unknown as Mock).mockImplementation(
+        (_el, _spec, opts: { patch?: (spec: VgSpec) => VgSpec }) => {
+          patchedSpec = opts.patch?.(compiledSpec)
+          return Promise.resolve({
+            ...mockEmbedReturn,
+            vgSpec: patchedSpec ?? compiledSpec,
+          })
+        }
+      )
+      ;(getInlineData as Mock).mockReturnValue(inline)
+      ;(getDataArrays as Mock).mockReturnValue(namedDatasets)
+
+      const element: VegaLiteChartElement = {
+        id: "chartId",
+        data: null,
+        datasets: [],
+        spec: "",
+        useContainerWidth: false,
+        vegaLiteTheme: "",
+        selectionMode: [],
+        formId: "",
+      }
+      const { result } = renderHook(() => useVegaEmbed(element, mockWidgetMgr))
+      await act(async () => {
+        await result.current.createView(
+          { current: document.createElement("div") },
+          {}
+        )
+      })
+      return patchedSpec
+    }
+
+    it.each([
+      [
+        "the default source dataset",
+        { data: [{ name: "source" }] },
+        null,
+        [{ name: "source", values: inline }],
+      ],
+      [
+        "the single named dataset",
+        { data: [{ name: "only", values: [{ d: "ds" }] }] },
+        { only: [{ d: "ds" }] },
+        [{ name: "only", values: [{ d: "ds" }, ...inline] }],
+      ],
+    ])(
+      "writes unnamed rows into %s before the first run",
+      async (_description, compiledSpec, namedDatasets, expectedData) => {
+        const patchedSpec = await createPatchedView(
+          compiledSpec,
+          namedDatasets
+        )
+
+        expect(patchedSpec?.data).toEqual(expectedData)
+        expect(mockVegaView.insert).not.toHaveBeenCalled()
+      }
+    )
+
+    it.each([
+      ["has no such dataset", { name: "other" }],
+      ["loads a URL", { name: "source", url: "data.csv" }],
+      ["derives from another dataset", { name: "source", source: "other" }],
+      [
+        "parses a format",
+        { name: "source", values: [], format: { parse: { d: "date" } } },
+      ],
+      [
+        "holds non-array values",
+        {
+          name: "source",
+          values: { type: "FeatureCollection", features: [] },
+        },
+      ],
+    ])(
+      "inserts unnamed rows after embed when the compiled spec %s",
+      async (_description, dataEntry) => {
+        const patchedSpec = await createPatchedView({ data: [dataEntry] })
+
+        expect(patchedSpec?.data).toEqual([dataEntry])
+        expect(mockVegaView.insert).toHaveBeenCalledExactlyOnceWith(
+          "source",
+          inline
+        )
+      }
+    )
+
+    it("prunes domain fields that can't change the domain", async () => {
+      const patchedSpec = await createPatchedView({
+        data: [
+          { name: "source" },
+          {
+            name: "valid",
+            source: "source",
+            transform: [
+              {
+                type: "filter",
+                expr: 'isValid(datum["x"]) && isFinite(+datum["x"])',
+              },
+            ],
+          },
+          {
+            name: "hovered",
+            source: "valid",
+            transform: [{ type: "filter", expr: "hover" }],
+          },
+        ],
+        scales: [
+          {
+            name: "x",
+            domain: {
+              fields: [
+                { data: "valid", field: "x" },
+                { data: "hovered", field: "x" },
+              ],
+            },
+          },
+        ],
+      })
+
+      expect(patchedSpec?.scales?.[0].domain).toEqual({
+        fields: [{ data: "valid", field: "x" }],
+      })
+    })
   })
 
   it("updateView removes stale named datasets not present in new input", async () => {

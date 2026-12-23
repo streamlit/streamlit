@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import unittest
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -26,6 +27,7 @@ from streamlit.delta_generator_singletons import (
     get_dg_singleton_instance,
     get_last_dg_added_to_context_stack,
 )
+from streamlit.elements.bottom import BottomContainerProxy
 from streamlit.elements.lib.skeleton_placeholder import SkeletonPlaceholder
 from streamlit.errors import StreamlitInvalidLayoutContextError
 from streamlit.proto.RootContainer_pb2 import RootContainer
@@ -176,6 +178,16 @@ def test_bottom_raises_exception_inside_event_container() -> None:
         context_dg_stack.reset(token)
 
 
+def test_bottom_check_context_allows_empty_dg_stack() -> None:
+    """``BottomContainerProxy._check_context`` returns silently when ``context_dg_stack`` is empty."""
+    proxy = BottomContainerProxy(MagicMock())
+    token = context_dg_stack.set(())
+    try:
+        proxy._check_context()
+    finally:
+        context_dg_stack.reset(token)
+
+
 def test_singleton_instance_raises_when_not_initialized() -> None:
     """``DeltaGeneratorSingleton.instance()`` raises if no instance has been created."""
     saved = DeltaGeneratorSingleton._instance
@@ -232,3 +244,12 @@ def test_context_var_with_lazy_default_is_hashable_and_stable() -> None:
     # Usable as a dict key without raising.
     container: dict[ContextVarWithLazyDefault[int], str] = {var: "ok"}
     assert container[var] == "ok"
+
+
+def test_get_default_dg_stack_value_raises_when_main_dg_is_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``get_default_dg_stack_value`` raises ``RuntimeError`` if ``_main_dg`` is unset."""
+    monkeypatch.setattr(get_dg_singleton_instance(), "_main_dg", None)
+    with pytest.raises(RuntimeError, match="main_dg is not set"):
+        get_default_dg_stack_value()

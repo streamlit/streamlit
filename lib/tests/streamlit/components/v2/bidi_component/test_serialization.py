@@ -241,6 +241,24 @@ def test_serialization_fallback_to_string():
     assert json.loads(proto.json) == str(data)
 
 
+def test_serialize_mixed_data_falls_back_to_string_when_json_fails_with_dataframe() -> (
+    None
+):
+    """``serialize_mixed_data`` falls back to string JSON when mixed DataFrame data is not JSON-serializable."""
+    df = pd.DataFrame({"a": [1, 2]})
+    data = {"my_df": df, "unserializable": {1, 2, 3}}
+    proto = BidiComponentProto()
+
+    serialize_mixed_data(data, proto)
+
+    assert proto.HasField("mixed")
+    assert not proto.HasField("json")
+    assert len(proto.mixed.arrow_blobs) == 1
+    decoded = json.loads(proto.mixed.json)
+    assert isinstance(decoded, str)
+    assert "__streamlit_arrow_ref__" in decoded
+
+
 def test_extract_dataframes_from_dict_fallback_on_arrow_failure(monkeypatch):
     """If Arrow serialization fails for a dataframe-like value, the original value should be preserved."""
     from streamlit.components.v2.bidi_component import serialization as ser

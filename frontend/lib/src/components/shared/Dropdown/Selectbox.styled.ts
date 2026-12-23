@@ -15,14 +15,7 @@
  */
 
 import styled from "@emotion/styled"
-import {
-  Button,
-  Group,
-  Input,
-  ListBox,
-  ListBoxItem,
-  Popover,
-} from "react-aria-components"
+import { Button, Group, Input, ListBox, Popover } from "react-aria-components"
 
 import {
   getBorderColor,
@@ -238,8 +231,11 @@ export const StyledPopover = styled(Popover)<{ $isInSidebar?: boolean }>(
 )
 
 /**
- * The scrollable list of options. Removes default list styles and outline,
- * letting the popover control overflow.
+ * The scrollable list of options. The popover controls overflow.
+ *
+ * React Aria renders every option to build its collection on mount, even
+ * when the dropdown is closed. Apply row styles here so Emotion processes
+ * them once per listbox render.
  */
 export const StyledListBox = styled(ListBox)(({ theme }) => ({
   outline: "none",
@@ -252,6 +248,39 @@ export const StyledListBox = styled(ListBox)(({ theme }) => ({
   paddingRight: theme.spacing.none,
   listStyle: "none",
   margin: theme.spacing.none,
+  "& [data-selectbox-option]": {
+    display: "flex",
+    alignItems: "center",
+    height: theme.sizes.dropdownItemHeight,
+    paddingLeft: theme.sizes.tagMarginInsideBorder,
+    paddingRight: getRightInset(theme),
+    cursor: "pointer",
+    background: "transparent",
+    fontSize: theme.fontSizes.sm,
+    fontWeight: theme.fontWeights.normal,
+    color: theme.colors.bodyText,
+    outline: "none",
+    position: "relative",
+    // Delegate the highlight to the inner pill wrapper.
+    "&[data-hovered] [data-item-hl], &[data-focused] [data-item-hl]": {
+      backgroundColor: theme.colors.darkenedBgMix15,
+    },
+    "&[data-disabled]": {
+      cursor: "not-allowed",
+      color: theme.colors.fadedText40,
+    },
+    // Bottom separator under the Add option.
+    '&[data-selectbox-option="creatable"]::after': {
+      content: '""',
+      position: "absolute",
+      bottom: 0,
+      left: theme.sizes.tagMarginInsideBorder,
+      right: theme.sizes.tagMarginInsideBorder,
+      height: theme.sizes.borderWidth,
+      backgroundColor: theme.colors.fadedText10,
+      transform: "translateY(50%)",
+    },
+  },
 }))
 
 /**
@@ -274,58 +303,8 @@ export const StyledEmptyState = styled.span(({ theme }) => ({
   cursor: "not-allowed",
 }))
 
-interface StyledListBoxItemProps {
-  $isCreatable?: boolean
-}
-
 /**
- * Individual option row. Provides correct item height and outer inset
- * padding. The hover/focus highlight is applied to the inner
- * `StyledItemHighlight` pill (via the `[data-item-hl]` attribute selector)
- * to match the rounded-pill style of the Multiselect dropdown.
- *
- * The `$isCreatable` variant adds a bottom separator under the leading
- * "Add: …" row so it stays visually distinct from the matches below.
- */
-export const StyledListBoxItem = styled(ListBoxItem, {
-  shouldForwardProp: (prop: string) => !prop.startsWith("$"),
-})<StyledListBoxItemProps>(({ theme, $isCreatable = false }) => ({
-  display: "flex",
-  alignItems: "center",
-  height: theme.sizes.dropdownItemHeight,
-  paddingLeft: theme.sizes.tagMarginInsideBorder,
-  paddingRight: getRightInset(theme),
-  cursor: "pointer",
-  background: "transparent",
-  fontSize: theme.fontSizes.sm,
-  fontWeight: theme.fontWeights.normal,
-  color: theme.colors.bodyText,
-  outline: "none",
-  position: "relative",
-  // Delegate the highlight to the inner pill wrapper.
-  "&[data-hovered] [data-item-hl], &[data-focused] [data-item-hl]": {
-    backgroundColor: theme.colors.darkenedBgMix15,
-  },
-  "&[data-disabled]": {
-    cursor: "not-allowed",
-    color: theme.colors.fadedText40,
-  },
-  ...($isCreatable && {
-    "&::after": {
-      content: '""',
-      position: "absolute",
-      bottom: 0,
-      left: theme.sizes.tagMarginInsideBorder,
-      right: theme.sizes.tagMarginInsideBorder,
-      height: theme.sizes.borderWidth,
-      backgroundColor: theme.colors.fadedText10,
-      transform: "translateY(50%)",
-    },
-  }),
-}))
-
-/**
- * Inner pill wrapper rendered inside each `StyledListBoxItem`. Mirrors
+ * Inner pill wrapper rendered inside each option row. Mirrors
  * `StyledHighlightWrapper` from the shared Dropdown styled-components:
  * a rounded pill (`radii.md2`) at `elementHighlightHeight` that receives
  * the hover/focus background, creating the "pill inside a row" visual that

@@ -51,6 +51,7 @@ import {
   shouldHeightStretch,
   shouldWidthStretch,
 } from "~lib/components/core/Layout/utils"
+import { LibConfigContext } from "~lib/components/core/LibConfigContext"
 import { ElementFullscreenContext } from "~lib/components/shared/ElementFullscreen/ElementFullscreenContext"
 import withFullScreenWrapper from "~lib/components/shared/FullScreenWrapper/withFullScreenWrapper"
 import { PRINT_INTRINSIC_WIDTH_GRAPHIC_CLASS } from "~lib/components/shared/printWidthCap"
@@ -69,8 +70,10 @@ import {
   StyledVegaLiteChartContainer,
   StyledVegaLiteChartTooltips,
 } from "./styled-components"
+import { useHideVegaTooltipOnTouchScroll } from "./useHideVegaTooltipOnTouchScroll"
 import { useVegaElementPreprocessor } from "./useVegaElementPreprocessor"
 import { useVegaEmbed } from "./useVegaEmbed"
+import { useVegaTooltipRule } from "./useVegaTooltipRule"
 
 // Exported for testing
 export function isFacetChart(spec: string | object): boolean {
@@ -250,6 +253,10 @@ const ArrowVegaLiteChart: FC<Props> = ({
   const [showData, setShowData] = useState(false)
   const [enableShowData, setEnableShowData] = useState(false)
 
+  // The chart's `<Global>` tooltip rule unmounts in the "Show data" view.
+  const { tooltipRuleKey, onPointerEnter: handlePointerEnter } =
+    useVegaTooltipRule(!showData)
+
   const {
     expanded: isFullScreen,
     height: fullScreenHeight,
@@ -405,9 +412,12 @@ const ArrowVegaLiteChart: FC<Props> = ({
     isViewReady,
   } = useVegaEmbed(element, widgetMgr, fragmentId)
 
+  useHideVegaTooltipOnTouchScroll()
+
   const { data, datasets, spec, baseSpecKey } = element
   const { isCopied, copyToClipboard } = useCopyToClipboard()
-  const showCopySpecAction = isLocalhost()
+  const { disableDataExport = false } = useContext(LibConfigContext)
+  const showCopySpecAction = isLocalhost() && !disableDataExport
 
   const handleDownloadPng = useCallback(() => {
     void (async () => {
@@ -674,7 +684,7 @@ const ArrowVegaLiteChart: FC<Props> = ({
             labelContext={labelContext}
           />
         )}
-        {isViewReady && (
+        {isViewReady && !disableDataExport && (
           <ToolbarAction
             label="Download as PNG"
             icon={FileDownload}
@@ -696,8 +706,9 @@ const ArrowVegaLiteChart: FC<Props> = ({
           />
         )}
       </Toolbar>
-      <Global styles={StyledVegaLiteChartTooltips} />
+      <Global key={tooltipRuleKey} styles={StyledVegaLiteChartTooltips} />
       <StyledVegaLiteChartContainer
+        onPointerEnter={handlePointerEnter}
         data-testid="stVegaLiteChart"
         className={
           hasIntrinsicPrintWidth

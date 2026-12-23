@@ -30,7 +30,18 @@ const DEV_WATCH = Boolean(process.env.DEV_WATCH)
 // https://vitejs.dev/config/
 export default defineConfig({
   base: "./",
-  plugins: !DEV_WATCH ? [dts({ insertTypesEntry: true })] : [],
+  plugins: !DEV_WATCH
+    ? [
+        dts({
+          insertTypesEntry: true,
+          // tsconfig.build.json leaves test files out of declaration emit.
+          tsconfigPath: path.resolve(
+            import.meta.dirname,
+            "tsconfig.build.json"
+          ),
+        }),
+      ]
+    : [],
   resolve: {
     tsconfigPaths: true,
   },

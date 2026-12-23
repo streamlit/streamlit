@@ -114,6 +114,38 @@ def test_displays_a_video_player(app: Page):
     expect(video_element).to_have_attribute("src", re.compile(r".*media.*.mp4"))
 
 
+@pytest.mark.skip_browser("webkit")
+def test_local_video_seeks_forward_and_back(app: Page) -> None:
+    """Verify that a local video loads frames after seeking."""
+    video_element = _select_video_to_show(app, "webm video with stretch width")
+    wait_until(
+        app,
+        lambda: video_element.evaluate(
+            "video => video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA"
+        ),
+        timeout=15000,
+    )
+
+    def seek_to(target_time: int) -> None:
+        video_element.evaluate(
+            "(video, time) => { video.currentTime = time }", target_time
+        )
+        wait_until(
+            app,
+            lambda: video_element.evaluate(
+                "(video, time) => !video.seeking "
+                "&& video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA "
+                "&& Math.abs(video.currentTime - time) < 0.1",
+                target_time,
+            ),
+            timeout=15000,
+        )
+
+    seek_to(40)
+    seek_to(10)
+    expect(video_element).to_have_js_property("error", None)
+
+
 @pytest.mark.flaky(reruns=3)
 @pytest.mark.parametrize(
     "video_option_label",

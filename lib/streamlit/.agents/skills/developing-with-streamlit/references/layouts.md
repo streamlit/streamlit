@@ -7,6 +7,7 @@ How you structure your app affects usability more than you think.
 | Container         | Use when                                                                                                                                                                                                                                                                                    |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `st.container`    | You need a general-purpose group of elements, a bordered section, a horizontal row, custom alignment, fixed height, scrolling, or out-of-order insertion of multiple elements.                                                                                                              |
+| `st.card`         | You need a titled panel, such as a dashboard card: a header with a label and an optional icon, caption, and help tooltip above its content. Cards stretch to the height of their row by default. |
 | `st.columns`      | You need a simple proportional grid, such as two-column comparisons or up to four KPI cards.                                                                                                                                                                                                |
 | `st.grid`         | You need a responsive grid of equal-width tiles that reflow with available width. Use it for metric walls, galleries, and dashboard cards. `st.columns` stays the tool for a known side-by-side split. |
 | `st.sidebar`      | You need app-level navigation, global filters, settings, or small app metadata that should stay separate from the main content.                                                                                                                                                             |
@@ -185,9 +186,9 @@ with st.container(horizontal=True, wrap=False):
     st.button("Delete")
 ```
 
-For compact toolbars, `st.button`, `st.download_button`, `st.form_submit_button`, `st.link_button`, `st.popover`, and `st.menu_button` accept `size` (`"xsmall"` to `"large"`). Omit it for the standard 2.5rem height. It changes the button's height and padding, not its font size. `"xsmall"` and `"small"` are for dense desktop toolbars.
+For compact toolbars, `st.button`, `st.download_button`, `st.form_submit_button`, `st.link_button`, `st.popover`, and `st.menu_button` accept `size` (`"small"`, `"medium"`, or `"large"`). Omit it for the standard 2.5rem height. It changes the button's height and padding, not its font size. `"small"` is for dense desktop toolbars.
 
-`st.pills` and `st.segmented_control` accept the same `size` values. Their standard height is 2rem, which is `"medium"`, so pass `size="large"` to match a standard-height button next to them.
+`st.pills` and `st.segmented_control` accept the same `size` values. Their standard height is 2rem, which is `"medium"`, so pass `size="large"` to match a standard-height button next to them, or pass `size="medium"` to the button to match them.
 
 ## Aligning elements
 
@@ -260,7 +261,7 @@ with button_col:
 Sibling cards with different content (for example, one `st.metric` without `delta` or `chart_data`) end up with uneven heights.
 
 - Prefer consistent cards: give all sibling metrics a `delta` and `chart_data`, or none, and use the same header elements in every card.
-- When content must differ, pass `height="stretch"` to each metric or bordered container so it matches the tallest card in its row. This works in `st.columns` and `st.grid`, including inside `grid.cell()`, for example a card that spans two columns. `st.columns(n, border=True)` also gives equal-height bordered columns.
+- When content must differ, pass `height="stretch"` to each metric or bordered container so it matches the tallest card in its row. This works in `st.columns` and `st.grid`, including inside `grid.cell()`, for example a card that spans two columns. `st.columns(n, border=True)` also gives equal-height bordered columns, and `st.card` stretches by default.
 - Every container between a stretch card and the row must also be `height="stretch"`. A plain `st.container()` (for example, one added only for a `key`) takes its content height, so the card inside it stops matching.
 - A fragment wraps its output in a plain container where it's called, so a `height="stretch"` card or chart created inside a fragment does not stretch. Create the card outside the fragment and call the fragment inside it. This also works with `parallel=True`.
 - In horizontal containers, a metric's width depends on its content, so metrics with different parts get uneven widths. Use `st.grid` or `st.columns` when cards should share a width.
@@ -278,10 +279,9 @@ users_col.metric(
 )
 orders_col.metric("Orders", "1.4k", border=True, height="stretch")
 
-# Equal-height cards with buttons pinned to the bottom
+# Equal-height titled cards with buttons pinned to the bottom
 for col, (plan, features) in zip(st.columns(3), plans.items()):
-    with col.container(border=True, height="stretch"):
-        st.subheader(plan)
+    with col.card(plan):
         for feature in features:
             st.markdown(f":material/check: {feature}")
         st.space("stretch")
@@ -295,16 +295,18 @@ for col, (plan, features) in zip(st.columns(3), plans.items()):
 
 ## Bento layouts and fixed-height regions
 
-A bento puts a tall card next to stacked smaller cards. Build it with `st.grid` and a pixel `row_height`: span the tall card with `grid.cell(column_span=2, row_span=2)`, and pass `height="stretch"` to the metrics, cards, charts, and dataframes in the cells. Every cell then has an exact height that stretch elements fill. `st.grid(height=N)` does not size the rows; it only makes the grid scroll.
+A bento puts a tall card next to stacked smaller cards. Build it with `st.grid` and a pixel `row_height`: span the tall card with `grid.cell(column_span=2, row_span=2)`, and pass `height="stretch"` to the metrics, charts, and dataframes in the cells, including those inside cards. Every cell then has an exact height that stretch elements fill. `st.grid(height=N)` does not size the rows; it only makes the grid scroll.
 
 ```python
 # Two 232px rows plus the default gap: exactly 480px
 grid = st.grid(3, row_height=232, border=True)
 with grid.cell(column_span=2, row_span=2):
-    st.markdown("**Revenue**")
-    st.line_chart(revenue, height="stretch", alt="Revenue over time")
-grid.bar_chart(by_region, height="stretch", alt="Revenue by region")
-grid.dataframe(orders, height="stretch", alt="Recent orders")
+    with st.card("Revenue", border=False):  # The grid draws the border
+        st.line_chart(revenue, height="stretch", alt="Revenue over time")
+with grid.card("By region", border=False):
+    st.bar_chart(by_region, height="stretch", alt="Revenue by region")
+with grid.card("Recent orders", border=False):
+    st.dataframe(orders, height="stretch", alt="Recent orders")
 ```
 
 For loading cards, wrap a cell's body in `with st.skeleton(height="stretch")`. The skeleton fills the cell without a measured height, and so does a stretch chart written in the block. A chart inside a fragment can't stretch, so give it a pixel height.
@@ -313,11 +315,13 @@ Without a pixel `row_height`, and in `st.columns`, only stacked metrics and text
 
 ## Bordered containers
 
-Use `border=True` on containers for visual grouping. See `dashboards.md` for dashboard-specific patterns like KPI cards.
+Use `border=True` on containers for visual grouping. For a titled panel, use `st.card("Title")` instead of a bordered container with a heading. A card label isn't a page heading, so keep `st.subheader` for section headings above a group of cards. See `dashboards.md` for dashboard-specific patterns like KPI cards.
 
 ```python
 with st.container(border=True):
-    st.subheader("Section title")
+    st.write("Grouped content here")
+
+with st.card("Monthly trends"):
     st.write("Grouped content here")
 ```
 
@@ -398,9 +402,18 @@ def confirm_delete(item_name):
         st.rerun()
 
 
-if st.button("Delete item"):
-    confirm_delete("My Document")
+@st.fragment
+def document_actions():
+    st.button("Delete item", on_click=confirm_delete, args=("My Document",))
+
+
+document_actions()
 ```
+
+- Prefer opening a dialog from its trigger's callback, as above, over `if st.button(...): confirm_delete(...)`. Callbacks run before the script, so the dialog opens before the rerun finishes. Any widget callback can open one, such as `on_change`, `on_select`, or a `ButtonColumn` click, and a selection callback doesn't reopen it on later reruns. A selection callback also runs when the user clears the selection, so check that it isn't empty before opening the dialog.
+- Pass the dialog's inputs as `args` or through Session State: values the script computes later in the run don't exist yet when the callback runs. `args` are fixed when the widget renders, so read the trigger's new value from `st.session_state[key]`.
+- When the trigger only opens the dialog, put it in an `@st.fragment`, so the click reruns only that fragment instead of the full app. `st.rerun()` inside the dialog still reruns the full app, which closes it.
+- Only one dialog can open per run. If a callback opened one, a second dialog call in the same run raises.
 
 `width` may be `"small"`, `"medium"`, or `"large"`, or a positive integer pixel width (minimum about 200 pixels). On a side drawer, an integer `width` sets the initial width.
 
@@ -469,3 +482,4 @@ st.container(height=300)
 - [Chat UI reference](chat-ui.md)
 - [st.bottom](https://docs.streamlit.io/develop/api-reference/layout/st.bottom)
 - [st.space](https://docs.streamlit.io/develop/api-reference/layout/st.space)
+- [st.card](https://docs.streamlit.io/develop/api-reference/layout/st.card)

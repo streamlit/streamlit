@@ -155,6 +155,19 @@ describe("ExceptionElement Element", () => {
     })
   })
 
+  it("hides error links when data export is disabled", () => {
+    renderWithContexts(<ExceptionElement {...getProps()} />, {
+      libConfigContext: {
+        showErrorLinks: Config.ShowErrorLinks.SHOW_ERROR_LINKS_TRUE,
+        disableDataExport: true,
+      },
+    })
+    expect(screen.getByTestId("stException")).toBeVisible()
+    expect(screen.queryByText("Copy")).not.toBeInTheDocument()
+    expect(screen.queryByText("Ask Google")).not.toBeInTheDocument()
+    expect(screen.queryByText("Ask ChatGPT")).not.toBeInTheDocument()
+  })
+
   describe("Skills install callout", () => {
     const SHOW_LINKS = Config.ShowErrorLinks.SHOW_ERROR_LINKS_TRUE
 
@@ -309,7 +322,7 @@ describe("ExceptionElement Element", () => {
         skillsInstallContext: { enabled: true, onInstall },
       })
 
-      await user.click(screen.getByRole("button", { name: "Install skills" }))
+      await user.click(screen.getByRole("button", { name: "Enable skills" }))
       expect(onInstall).toHaveBeenCalledTimes(1)
     })
 
@@ -325,16 +338,14 @@ describe("ExceptionElement Element", () => {
           skillsInstallContext: { enabled: true, onInstall },
         })
 
-        await user.click(
-          screen.getByRole("button", { name: "Install skills" })
-        )
+        await user.click(screen.getByRole("button", { name: "Enable skills" }))
         await act(async () => {
           await Promise.resolve()
         })
         // The success confirmation shows (and the install action is gone)...
         expect(screen.getByText("Installed to .agents/skills")).toBeVisible()
         expect(
-          screen.queryByRole("button", { name: "Install skills" })
+          screen.queryByRole("button", { name: "Enable skills" })
         ).not.toBeInTheDocument()
 
         // ...then the whole callout removes itself from the error box, even

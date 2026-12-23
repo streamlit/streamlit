@@ -298,7 +298,7 @@ describe("arrayToCopyValue", () => {
     [["hello,world", 42, true], "hello world,42,true"],
     [[{ foo: "bar" }], "[object Object]"],
   ])("converts %s to copy string '%s'", (input, expected) => {
-    expect(arrayToCopyValue(input as unknown[])).toBe(expected)
+    expect(arrayToCopyValue(input)).toBe(expected)
   })
 })
 

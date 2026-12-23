@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import inspect
 import re
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
 from typing import (
@@ -78,6 +78,7 @@ from streamlit.runtime.state import (
     register_widget,
     validate_on_change_mode,
 )
+from streamlit.runtime.state.session_state import MISSING_SESSION_STATE_VALUE
 from streamlit.string_util import to_help_str
 from streamlit.time_util import adjust_years
 
@@ -100,6 +101,14 @@ DateValue: TypeAlias = NullableScalarDateValue | Sequence[NullableScalarDateValu
 # Exact dates, weekdays, or list-likes accepted by enabled_dates / disabled_dates.
 DateLike: TypeAlias = date | datetime | str
 DateFilter: TypeAlias = OptionSequence[DateLike] | DateLike | Collection[DateLike]
+
+# Dates accepted by quick_select_options: a single date, or a (start, end) pair
+# for a range input.
+DatePresetValue: TypeAlias = date | datetime | str | Literal["today"]
+DateRangePresetValue: TypeAlias = (
+    tuple[DatePresetValue, DatePresetValue] | list[DatePresetValue]
+)
+QuickSelectPresetValue: TypeAlias = DatePresetValue | DateRangePresetValue
 
 # The return value of st.date_input.
 DateWidgetRangeReturn: TypeAlias = tuple[()] | tuple[date] | tuple[date, date]
@@ -311,6 +320,130 @@ def _parse_max_date(
             ["date", "datetime", "ISO string", "None"],
         )
     return parsed_max_date
+
+
+_QUICK_SELECT_PARAM: Final = "quick_select_options"
+_QUICK_SELECT_DATE_FORMS: Final[list[str]] = [
+    "date",
+    "datetime",
+    "ISO string",
+    '"today"',
+]
+
+
+def _is_date_sequence(value: object) -> bool:
+    """Whether ``value`` is a sequence other than ``str``."""
+    return isinstance(value, Sequence) and not isinstance(value, str)
+
+
+def _quick_select_id_token(value: object) -> object:
+    """Normalize a preset value for the element ID without ever raising.
+
+    Creates a stable token for each preset, keeping its shape. Like ``value``,
+    ``"today"`` stays symbolic so a keyless widget does not remount after
+    midnight. Shape and date validation happen later, once the widget mode is
+    known.
+    """
+    if _is_date_sequence(value):
+        return tuple(_quick_select_id_token(v) for v in cast("Sequence[Any]", value))
+    if isinstance(value, datetime):
+        return _date_to_proto_string(value.date())
+    if isinstance(value, date):
+        return _date_to_proto_string(value)
+    if isinstance(value, str):
+        return value
+    return type(value).__name__
+
+
+def _quick_select_options_for_id(quick_select_options: object) -> str | None:
+    """Normalize ``quick_select_options`` for the element ID without raising."""
+    if quick_select_options is None:
+        return None
+    if quick_select_options is False:
+        return "hidden"
+    if not isinstance(quick_select_options, Mapping):
+        return type(quick_select_options).__name__
+    if not quick_select_options:
+        # An empty mapping hides the row, like False.
+        return "hidden"
+    return repr(
+        tuple(
+            (str(label), _quick_select_id_token(preset))
+            for label, preset in quick_select_options.items()
+        )
+    )
+
+
+def _convert_quick_select_date(value: object, label: str) -> date:
+    """Convert one preset date, naming ``quick_select_options`` and the label."""
+    try:
+        return _convert_datelike_to_date(cast("NullableScalarDateValue", value))
+    except StreamlitInvalidParameterTypeError as exc:
+        raise StreamlitInvalidParameterTypeError(
+            _QUICK_SELECT_PARAM,
+            type(value).__name__,
+            _QUICK_SELECT_DATE_FORMS,
+            detail=f"Could not parse {value!r} as a date in preset {label!r}.",
+        ) from exc
+
+
+def _parse_quick_select_options(
+    quick_select_options: object,
+    *,
+    is_range: bool,
+) -> tuple[DateInputProto.QuickSelectMode.ValueType, list[tuple[str, list[date]]]]:
+    """Validate quick-select option labels, shapes, and date values.
+
+    A preset that cannot be chosen because of bounds or availability is not an
+    error; the frontend shows it disabled.
+    """
+    if quick_select_options is None:
+        return DateInputProto.QuickSelectMode.DEFAULT, []
+    if quick_select_options is False:
+        return DateInputProto.QuickSelectMode.HIDDEN, []
+    if not isinstance(quick_select_options, Mapping):
+        raise StreamlitInvalidParameterTypeError(
+            _QUICK_SELECT_PARAM,
+            type(quick_select_options).__name__,
+            ["None", "False", "Mapping of label to date or (start, end) dates"],
+        )
+    if not quick_select_options:
+        return DateInputProto.QuickSelectMode.HIDDEN, []
+
+    entries: list[tuple[str, list[date]]] = []
+    for label, preset in quick_select_options.items():
+        if not isinstance(label, str) or not label.strip():
+            raise StreamlitValueError(
+                _QUICK_SELECT_PARAM,
+                ["non-empty string labels"],
+                detail=f"Got the label {label!r}.",
+            )
+        if is_range:
+            if not _is_date_sequence(preset) or len(preset) != 2:  # ty: ignore[invalid-argument-type]
+                raise StreamlitValueError(
+                    _QUICK_SELECT_PARAM,
+                    ["a (start, end) pair of dates for each range preset"],
+                    detail=(
+                        f"Preset {label!r} has {preset!r}, but this date range "
+                        "input needs a list or tuple of exactly two dates per "
+                        "preset."
+                    ),
+                )
+            dates = [_convert_quick_select_date(v, label) for v in preset]  # ty: ignore[not-iterable]
+        else:
+            if _is_date_sequence(preset):
+                raise StreamlitValueError(
+                    _QUICK_SELECT_PARAM,
+                    ["a single date for each preset"],
+                    detail=(
+                        f"Preset {label!r} has {preset!r}, but this single date "
+                        "input needs one date per preset."
+                    ),
+                )
+            dates = [_convert_quick_select_date(preset, label)]
+        entries.append((label, dates))
+
+    return DateInputProto.QuickSelectMode.CUSTOM, entries
 
 
 def _is_table_like(obj: object) -> bool:
@@ -1340,6 +1473,10 @@ class TimeWidgetsMixin:
             - ``None``: The widget initializes with no time and returns
               ``None`` until the user selects a time.
 
+            Users can only clear the widget if you pass ``value=None``. To
+            prefill a clearable widget, set its value through Session State
+            using ``key``.
+
             Any seconds in the initial value are only preserved in the returned
             ``datetime.time`` when ``step`` is not a whole number of minutes
             (``step % 60 != 0``). With the default step, seconds are stripped
@@ -1646,8 +1783,7 @@ class TimeWidgetsMixin:
         )
         del value
 
-        session_state = get_session_state().filtered_state
-        if key is not None and key in session_state and session_state[key] is None:
+        if get_session_state().get_filtered_value(key) is None:
             parsed_time = None
 
         time_input_proto = TimeInputProto()
@@ -1854,6 +1990,10 @@ class TimeWidgetsMixin:
               string: The widget initializes with the parsed value.
             - ``None``: The widget initializes with no value and returns ``None``
               until the user selects a datetime.
+
+            Users can only clear the widget if you pass ``value=None``. To
+            prefill a clearable widget, set its value through Session State
+            using ``key``.
 
             Any seconds in the initial value are only preserved in the returned
             ``datetime`` when ``step`` is not a whole number of minutes
@@ -2210,9 +2350,8 @@ class TimeWidgetsMixin:
         has_explicit_bounds = min_value is not None or max_value is not None
         del value, min_value, max_value
 
-        session_state = get_session_state().filtered_state
         default_value_for_proto = default_value
-        if key is not None and key in session_state and session_state[key] is None:
+        if get_session_state().get_filtered_value(key) is None:
             default_value_for_proto = None
 
         date_time_input_proto = DateTimeInputProto()
@@ -2345,6 +2484,9 @@ class TimeWidgetsMixin:
         width: WidthWithoutContent = "stretch",
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
+        quick_select_options: Mapping[str, DatePresetValue]
+        | Literal[False]
+        | None = None,
     ) -> date: ...
 
     @overload
@@ -2369,6 +2511,9 @@ class TimeWidgetsMixin:
         width: WidthWithoutContent = "stretch",
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
+        quick_select_options: Mapping[str, DatePresetValue]
+        | Literal[False]
+        | None = None,
     ) -> date | None: ...
 
     @overload
@@ -2395,6 +2540,9 @@ class TimeWidgetsMixin:
         width: WidthWithoutContent = "stretch",
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
+        quick_select_options: Mapping[str, DateRangePresetValue]
+        | Literal[False]
+        | None = None,
     ) -> DateWidgetRangeReturn: ...
 
     @gather_metrics("date_input")
@@ -2419,6 +2567,9 @@ class TimeWidgetsMixin:
         width: WidthWithoutContent = "stretch",
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
+        quick_select_options: Mapping[str, QuickSelectPresetValue]
+        | Literal[False]
+        | None = None,
     ) -> DateWidgetReturn:
         r"""Display a date input widget.
 
@@ -2475,6 +2626,12 @@ class TimeWidgetsMixin:
               initialize only the beginning date of the iterval.
             - ``None``: The widget initializes with no date and returns
               ``None`` until the user selects a date.
+
+            For a single date, users can only clear the widget if you pass
+            ``value=None``. An interval can be cleared by deleting both dates,
+            but it only shows a clear button if you pass ``[]``. To prefill a
+            clearable widget, set its value through Session State using
+            ``key``.
 
         min_value : "today", datetime.date, datetime.datetime, str, or None
             The minimum selectable date. This can be any of the date types
@@ -2680,6 +2837,35 @@ class TimeWidgetsMixin:
             persists across page switches regardless of the ``persist_state``
             scope.
 
+        quick_select_options : dict, False, or None
+            Presets for the quick-select control below the calendar. If this
+            is ``None`` (default), range inputs show Streamlit's built-in
+            presets when ``min_value`` is more than two years in the past
+            (true for the default ``min_value``), and single-date inputs show
+            no quick-select control.
+
+            If this is ``False`` or an empty dictionary, Streamlit hides the
+            control.
+
+            If this is a non-empty dictionary, the control always appears and
+            shows only your presets, in dictionary order. Each key is a label
+            (a non-empty string, displayed as plain text). For a single-date
+            input, each value is one date (``date``, ``datetime``, ISO string,
+            or ``"today"``). For a date range input, each value is a
+            ``(start, end)`` pair of those. Whether the widget is a single-date or
+            date range input depends on ``value``, so the preset shape must
+            match it.
+
+            Streamlit uses presets exactly as you give them. A preset whose
+            dates are outside ``min_value`` and ``max_value``, are unavailable
+            under ``enabled_dates`` or ``disabled_dates``, or form a range that
+            ends before it starts appears disabled and cannot be selected. It
+            is not an error, so presets computed from today's date work on
+            every day. The calendar stays open after a preset is chosen, and
+            choosing the active preset again clears a widget that allows an
+            empty value. Pass a ``key`` when presets are computed from today's
+            date. Without a key, changing the presets resets the widget.
+
         Returns
         -------
         datetime.date or a tuple with 0-2 dates or None
@@ -2771,6 +2957,29 @@ class TimeWidgetsMixin:
         ... )
         >>> st.write("Selected:", period)
 
+        **Example 7: Custom quick-select presets**
+
+        >>> from datetime import date, timedelta
+        >>> import streamlit as st
+        >>>
+        >>> yesterday = date.today() - timedelta(days=1)
+        >>>
+        >>> period = st.date_input(
+        ...     "Reporting period",
+        ...     value=(yesterday - timedelta(days=29), yesterday),
+        ...     max_value=yesterday,
+        ...     key="reporting_period",
+        ...     quick_select_options={
+        ...         "Previous day": (yesterday, yesterday),
+        ...         "Last 7 complete days": (yesterday - timedelta(days=6), yesterday),
+        ...         "Last 30 complete days": (
+        ...             yesterday - timedelta(days=29),
+        ...             yesterday,
+        ...         ),
+        ...     },
+        ... )
+        >>> st.write("Selected:", period)
+
         """
         ctx = get_script_run_ctx()
         return self._date_input(
@@ -2792,6 +3001,7 @@ class TimeWidgetsMixin:
             width=width,
             bind=bind,
             persist_state=persist_state,
+            quick_select_options=quick_select_options,
             ctx=ctx,
         )
 
@@ -2816,6 +3026,9 @@ class TimeWidgetsMixin:
         width: WidthWithoutContent = "stretch",
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
+        quick_select_options: Mapping[str, QuickSelectPresetValue]
+        | Literal[False]
+        | None = None,
         ctx: ScriptRunContext | None = None,
     ) -> DateWidgetReturn:
         key = to_key(key)
@@ -2828,7 +3041,9 @@ class TimeWidgetsMixin:
             self.dg,
             key,
             on_change_callback,
-            default_value=value if value != "today" else None,
+            # An empty interval is the range-mode counterpart of `value=None`,
+            # so prefilling it through Session State is not a duplicate default.
+            default_value=None if value == "today" or value in ([], ()) else value,
         )
         label = maybe_raise_label_warnings(label, label_visibility)
 
@@ -2901,8 +3116,20 @@ class TimeWidgetsMixin:
             required=required,
             enabled_dates=enabled_dates_id,
             disabled_dates=disabled_dates_id,
+            # Changing the presets resets an unkeyed widget. With a key, only
+            # ``format`` stays in the identity, so a keyed widget keeps its
+            # value.
+            quick_select_options=_quick_select_options_for_id(quick_select_options),
         )
         _validate_date_format(format)
+
+        # Presets are validated against the mode that `value` implies, like
+        # `value` itself. Session State can still turn a keyed widget into the
+        # other mode; that case is handled below once the mode is resolved.
+        value_implies_range = _is_date_sequence(value)
+        quick_select_mode, quick_select_entries = _parse_quick_select_options(
+            quick_select_options, is_range=value_implies_range
+        )
 
         value_was_today = value == "today"
         parsed_values = _DateInputValues.from_raw_values(
@@ -2915,15 +3142,10 @@ class TimeWidgetsMixin:
         has_explicit_bounds = min_value is not None or max_value is not None
 
         if value == "today":
-            # We need to know if this is a single or range date_input, but don't have
-            # a default value, so we check if session_state can tell us.
-            # We already calculated the id, so there is no risk of this causing
-            # the id to change.
-
-            session_state = get_session_state().filtered_state
-
-            if key is not None and key in session_state:
-                state_value = session_state[key]
+            # The stored value determines whether the widget accepts a range.
+            # The widget ID is already fixed.
+            state_value = get_session_state().get_filtered_value(key)
+            if state_value is not MISSING_SESSION_STATE_VALUE:
                 # Read only the stored value's single/range shape here. Parsing
                 # it as the default can raise when the bounds changed since it
                 # was stored, so the branches below either keep the "today"
@@ -3001,6 +3223,15 @@ class TimeWidgetsMixin:
             value_was_today=value_was_today,
         )
 
+        if (
+            quick_select_mode == DateInputProto.QuickSelectMode.CUSTOM
+            and parsed_values.is_range != value_implies_range
+        ):
+            # Session State switched the widget into the other mode, so the
+            # presets no longer fit. Hide them for this run instead of raising.
+            quick_select_mode = DateInputProto.QuickSelectMode.HIDDEN
+            quick_select_entries = []
+
         del value, min_value, max_value, enabled_dates, disabled_dates
 
         date_input_proto = DateInputProto()
@@ -3037,6 +3268,12 @@ class TimeWidgetsMixin:
                 _date_to_proto_string(d) for d in sorted(proto_availability.exact_dates)
             ]
             date_input_proto.filter_weekdays[:] = sorted(proto_availability.weekdays)
+
+        date_input_proto.quick_select_mode = quick_select_mode
+        for preset_label, preset_dates in quick_select_entries:
+            preset_proto = date_input_proto.quick_select_options.add()
+            preset_proto.label = preset_label
+            preset_proto.dates[:] = [_date_to_proto_string(d) for d in preset_dates]
 
         if help is not None:
             date_input_proto.help = to_help_str(help)

@@ -7,12 +7,11 @@ The layout examples on this page use built-in charts for brevity. Draw a real da
 
 ## Cards with borders
 
-Use `border=True` to create visual cards. Supported on `st.container`, `st.metric`, `st.columns`, `st.grid`, and `st.form`:
+For a card with a title, use [`st.card`](#titled-cards), which is bordered by default. For untitled cards, use `border=True`. It's supported on `st.container`, `st.metric`, `st.columns`, `st.grid`, and `st.form`.
 
 ```python
-# Container card
+# Untitled container card
 with st.container(border=True):
-    st.subheader("Sales Overview")
     st.line_chart(sales_data, alt="Sales over time")
 
 # Metric card
@@ -24,45 +23,41 @@ for col in st.columns(3, border=True):
         st.metric("Users", "1.2k")
 ```
 
-## Card labels
+## Titled cards
 
-Add context to cards with headers or bold text:
+Use `st.card` for a titled card. Its header shows the label with an optional icon, caption, and help tooltip. Cards stretch to the height of their row by default, so cards side by side line up:
 
 ```python
-# With subheader
-with st.container(border=True):
-    st.subheader("Monthly Trends")
+with st.card("Monthly trends", icon=":material/trending_up:", caption="Last 12 months"):
     st.line_chart(data, alt="Monthly trends over time")
-
-# With bold label
-with st.container(border=True):
-    st.markdown("**Top Products**")
-    st.dataframe(top_products, alt="Top products")
 ```
+
+- Give sibling cards the same header fields. A missing caption takes no space, so a card without one starts its body higher than a sibling that has a caption.
+- Cards stacked in a column shorter than its neighbor stretch by default and split the extra height between them. Pass `height="content"` to keep them at their content height, for example a column of filter cards next to a chart.
+- Keep labels to about 30 characters. The label is one line and ends in an ellipsis when it doesn't fit. Put longer text in `caption` or `help`.
+- Pass `elevated=True` for a card with a drop shadow instead of an outline, and `border=False` for a card nested in another card or in `st.grid(border=True)`.
+- Use `st.container(border=True)` for an untitled group and `st.metric(..., border=True)` for a single number.
+- A card label names the card; it isn't a page heading. Keep `st.subheader` for section headings above a group of cards.
 
 ## Card headers and menus
 
-In BI dashboards, give every card the same header: a bold title, an optional caption, and controls aligned right. Mark certified metrics with a badge, and put secondary actions in a ⋮ menu instead of more buttons:
+Put title-row controls on `card.header_extras`, the right-aligned slot on `st.card`. Button-like widgets there default to `size="small"`. Use `label_visibility="collapsed"` for labeled widgets in the slot, and move denser controls into an `st.popover` when the card is narrow. Mark certified cards in the label, and put secondary actions in a ⋮ menu instead of more buttons:
 
 ```python
-def card_header(title: str, caption: str | None = None, *, certified: bool = False):
-    with st.container(horizontal=True, vertical_alignment="center"):
-        with st.container(gap=None):
-            badge = " :green-badge[:material/verified:]" if certified else ""
-            st.markdown(f"**{title}**{badge}")
-            if caption:
-                st.caption(caption)
-        return st.container(
-            horizontal=True, horizontal_alignment="right", width="content"
-        )
-
-
-with st.container(border=True):
-    controls = card_header("MRR by plan", "Monthly recurring revenue", certified=True)
-    view = controls.segmented_control(
-        "View", ["$", "%"], default="$", required=True, label_visibility="collapsed"
+with st.card(
+    "MRR by plan :green-badge[:material/verified:]",
+    icon=":material/area_chart:",
+    caption="Monthly recurring revenue",
+    help="What's measured",
+) as card:
+    view = card.header_extras.segmented_control(
+        "View",
+        ["$", "%"],
+        default="$",
+        required=True,
+        label_visibility="collapsed",
     )
-    action = controls.menu_button(
+    action = card.header_extras.menu_button(
         ":material/more_vert:",
         [":material/menu_book: What's measured"],
         type="tertiary",
@@ -70,11 +65,14 @@ with st.container(border=True):
     )
     if action:
         definition_drawer("mrr_by_plan")  # An @st.dialog(..., position="right")
+    st.line_chart(mrr_by_plan(view), alt="MRR by plan")
 ```
 
-- A label that is only `:material/more_vert:` (or `:material/more_horiz:` or `:material/menu:`) makes an icon-only trigger without a chevron.
+- A label that is only one of the following icons makes an icon-only trigger without a chevron. Screen readers announce its purpose, not the icon name:
+  - `:material/more_vert:` or `:material/more_horiz:`: "More options"
+  - `:material/menu:`: "Menu"
 - `st.menu_button` returns the picked option only on the rerun it triggers. To toggle a chart option from the menu, flip a Session State flag in its `on_click` callback, so the card already reads the new value when it redraws.
-- Show definitions and record details in a side drawer, `@st.dialog(..., position="right")`, and the query behind a section in `st.popover("SQL", icon=":material/data_object:")` with `st.code(sql, language="sql")`. In a `@st.fragment(parallel=True)`, open the drawer only on the rerun a click triggers, as the menu above does: calling `@st.dialog` during the parallel full-app run raises.
+- Show definitions and record details in a side drawer, `@st.dialog(..., position="right")`, and the query behind a section in `st.popover("SQL", icon=":material/data_object:")` with `st.code(sql, language="sql")`. In a `@st.fragment(parallel=True)`, open the drawer from the trigger's callback, or only on the rerun a click triggers as the menu above does. Calling the dialog function while the full-app run executes the fragment in parallel raises.
 - For a certified KPI, add `:green[:material/verified:]` to the `st.metric` label and its definition to `help`.
 
 ## KPI rows
@@ -105,13 +103,11 @@ For a side-by-side comparison of `st.columns`, `st.grid`, and horizontal contain
 
 ## Zero deltas
 
-Streamlit treats numeric zeros and the string `"0"` as zero. It does not parse other string deltas as numbers to choose the arrow and color, so `"0%"` gets a green up-arrow. For a flat period, pass the number `0` as `delta` and put the qualifier text in `delta_description`:
+By default, Streamlit shows a delta in gray without an arrow when it is a numeric zero or a string that contains a `0` and no other digits, like `"+0.0%"`. Keep qualifier text such as `"vs. Q3"` in `delta_description`, because a nonzero digit anywhere in the delta string, like the 3 in `"Q3"`, gives the delta a color and an arrow:
 
 ```python
-st.metric("Orders", "1.4k", 0, delta_description="vs. last month", border=True)
+st.metric("Orders", "1.4k", "+0.0%", delta_description="vs. Q3", border=True)
 ```
-
-Streamlit shows that delta in gray with no arrow.
 
 ## Metrics with sparklines
 
@@ -147,19 +143,14 @@ with st.container(horizontal=True):
 
 # Charts row
 col1, col2 = st.columns(2)
-with col1:
-    with st.container(border=True):
-        st.subheader("Revenue by Region")
-        st.bar_chart(region_data, x="region", y="revenue", alt="Revenue by region")
+with col1.card("Revenue by region"):
+    st.bar_chart(region_data, x="region", y="revenue", alt="Revenue by region")
 
-with col2:
-    with st.container(border=True):
-        st.subheader("Monthly Trend")
-        st.line_chart(monthly_data, x="month", y="value", alt="Monthly trend")
+with col2.card("Monthly trend"):
+    st.line_chart(monthly_data, x="month", y="value", alt="Monthly trend")
 
 # Data table
-with st.container(border=True):
-    st.subheader("Recent Orders")
+with st.card("Recent orders"):
     st.dataframe(orders_df, hide_index=True, alt="Recent orders")
 ```
 
@@ -210,16 +201,12 @@ def orders_body():
 
 
 col1, col2 = st.columns(2)
-with col1:
-    with st.container(border=True):
-        st.subheader("Revenue by Region")  # Drawn by the main script
-        with st.skeleton(height=260):  # Holds the slot until the chart arrives
-            revenue_body()
-with col2:
-    with st.container(border=True):
-        st.subheader("Recent Orders")
-        with st.skeleton(height=260):
-            orders_body()
+with col1.card("Revenue by region"):  # Drawn by the main script
+    with st.skeleton(height=260):  # Holds the slot until the chart arrives
+        revenue_body()
+with col2.card("Recent orders"):
+    with st.skeleton(height=260):
+        orders_body()
 ```
 
 Draw each card's frame and title in the main script, and call its parallel fragment inside `with st.skeleton(height=...)`. The main script sends every card's title and skeleton with the layout, so each card has its final size while the queries run. The fragment's first visible element replaces the skeleton, so draw that element first. On reruns that hit the cache, each chart updates in place without a skeleton; on a cache miss, the skeleton covers the old chart at its size after half a second. A cached function's custom `show_spinner` text appears on the skeleton.
@@ -236,8 +223,7 @@ def live_orders():
         st.bar_chart(load_live_orders(), height=340, alt="Orders per minute")
 
 
-with st.container(border=True):
-    st.markdown("**Live orders**")
+with st.card("Live orders"):
     with st.skeleton(height=340):  # Sizes the first load
         live_orders()
 ```
@@ -258,8 +244,7 @@ Cache the loaders (`@st.cache_data`) so cards render instantly on later reruns. 
 When cards depend on each other, such as a chart selection that filters a table, they can't be independent fragments. Paint the layout first anyway: draw each card's frame, header, and a standalone `st.skeleton()` placeholder, then load the data once and fill each placeholder. On reruns, a placeholder keeps its previous content until the new content arrives, and the skeleton covers it only after half a second. The load runs outside any skeleton block, so a cached loader's spinner would show as its own element: cache it with `show_spinner=False`.
 
 ```python
-with st.container(border=True):
-    st.markdown("**Accounts**")
+with st.card("Accounts"):
     table_slot = st.skeleton(height=400)  # Drawn before any data loads
 
 accounts = load_accounts()
@@ -297,7 +282,7 @@ with st.container(horizontal=True, vertical_alignment="center"):
         bind="query-params",
         label_visibility="collapsed",
     )
-    with st.popover("Filters", icon=":material/tune:"):
+    with st.popover("Filters", icon=":material/tune:", size="medium"):
         regions = st.pills(
             "Regions",
             REGIONS,
@@ -308,6 +293,7 @@ with st.container(horizontal=True, vertical_alignment="center"):
 ```
 
 - Bind only filters that are safe to share: bound values appear in links and browser history. Keep sensitive values, such as account IDs or customer emails, out of the URL, and use `persist_state` to keep them across pages.
+- Standard buttons and popovers are 2.5rem tall; segmented controls and pills are 2rem. Pass `size="medium"` to the popover and any buttons in the toolbar so the whole row shares one height.
 - Treat an empty multi-select filter as "all", and summarize the active filters, for example in a caption under the title, so a closed popover doesn't hide them.
 - In a multipage app, draw the toolbar in the entrypoint before `page.run()`, so every page shares it.
 
@@ -327,10 +313,10 @@ Ready-to-use dashboard templates are available in `assets/templates/apps/`:
 
 | Template | Features |
 |----------|----------|
-| `dashboard-revenue` | Revenue BI dashboard: filter toolbar bound to the URL, certified KPIs, card headers with ⋮ menus and definition drawers, SQL popover, ECharts annotations and forecast, donut-to-table drill-down with a record drawer, parallel fragments with skeletons |
-| `dashboard-metrics` | Bordered `st.metric` KPI row with sparklines and skeletons drawn by the main script, `@st.fragment(parallel=True)` cards with `st.skeleton`, chart/table toggle, ECharts time series with zoom sliders, a category breakdown that morphs between lines and stacked bars, date filtering, reset callback |
+| `dashboard-revenue` | Revenue BI dashboard: filter toolbar bound to the URL, certified KPIs, `st.card` panels with ⋮ menus in `header_extras` and definition drawers, SQL popover, ECharts annotations and forecast, donut-to-table drill-down with a record drawer, parallel fragments with skeletons |
+| `dashboard-metrics` | Bordered `st.metric` KPI row with sparklines and skeletons drawn by the main script, `@st.fragment(parallel=True)` `st.card` panels with `st.skeleton`, a chart/table toggle and filters popover in `header_extras`, ECharts time series with zoom sliders, a category breakdown that morphs between lines and stacked bars, date filtering, reset callback |
 | `dashboard-companies` | Company leaderboard with a filter toolbar bound to the URL, sparkline and badge columns, a `ButtonColumn` that opens a company drawer, custom cache spinner |
-| `dashboard-feature-usage` | API endpoint usage analytics with a category control bound to the URL, starter kits, bordered cards, ECharts time series with a normalization toggle, conditional "Raw data" expander |
+| `dashboard-feature-usage` | API endpoint usage analytics with a category control bound to the URL, starter kits, `st.card` panels, ECharts time series with a normalization toggle, conditional "Raw data" expander |
 | `dashboard-seattle-weather` | Exploratory weather data visualization: an `st.grid` of metrics from a spec loop, year pills bound to the URL, ECharts range bars, donut, lines, and stacked bars |
 | `dashboard-stock-peers` | Stock peer comparison on the bundled Vega stocks dataset, with ECharts time series and URL-bound ticker and horizon filters |
 | `dashboard-background-report` | Slow query in a `@st.fragment(parallel=True)` with a URL-bound region filter in the main script, so the page stays responsive while the report loads; layout-first loading with skeletons drawn by the main script and the report's spinner text on its skeleton |
@@ -345,6 +331,7 @@ Each template uses synthetic data that can be replaced with real queries. See `a
 - `data-display.md` — Dataframes, column configuration, metric sparklines
 - `performance.md` — Caching and fragments for heavy dashboards
 - [st.container](https://docs.streamlit.io/develop/api-reference/layout/st.container)
+- [st.card](https://docs.streamlit.io/develop/api-reference/layout/st.card)
 - [st.metric](https://docs.streamlit.io/develop/api-reference/data/st.metric)
 - [st.columns](https://docs.streamlit.io/develop/api-reference/layout/st.columns)
 - [st.grid](https://docs.streamlit.io/develop/api-reference/layout/st.grid)

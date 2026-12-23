@@ -24,6 +24,11 @@ message PageConfig {
   SidebarState initial_sidebar_state = 4;
   MenuItems menu_items = 5;
   optional SidebarWidthConfig initial_sidebar_width = 6;
+  // Interval in seconds for automatic full-page reruns.
+  // Unset: omitted in this set_page_config call (inherit current setting).
+  // 0: explicitly disabled (run_every=None).
+  // >= 1: rerun interval in seconds.
+  optional double run_every = 7;
 
   message MenuItems {
     string get_help_url = 1;

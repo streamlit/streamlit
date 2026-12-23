@@ -23,7 +23,10 @@ from e2e_playwright.shared.app_utils import (
     get_element_by_key,
     get_segment_button,
 )
-from e2e_playwright.shared.dataframe_utils import expect_canvas_to_be_visible
+from e2e_playwright.shared.dataframe_utils import (
+    click_on_cell,
+    expect_canvas_to_be_visible,
+)
 from e2e_playwright.shared.toolbar_utils import (
     FLOATING_OVERLAY_PORTAL_ID,
     get_element_toolbar,
@@ -38,8 +41,8 @@ LONG_CAPTION = (
 )
 SURFACES = [
     "outlined",
-    "filled_with_outline",
-    "filled_without_outline",
+    "elevated",
+    "outlined_and_elevated",
     "frameless",
 ]
 # Header variants are drawn on the main page and in the sidebar.
@@ -100,15 +103,35 @@ def test_header_variants_in_main_and_sidebar(app: Page):
         offsets = [_label_offset(c) for c in (full, truncated, label_only)]
         assert max(offsets) - min(offsets) < 1, (prefix, offsets)
 
-    # Label: 20px, extra bold, no extra line height. Caption: 14px with a 1.2 line
+    # Label: 16px, extra bold, no extra line height. Caption: 14px with a 1.2 line
     # height.
     full = _card(app, "header_full_header")
     label = full.get_by_test_id("stCardLabel")
     caption = full.get_by_test_id("stCardCaption").locator("p").first
-    expect(label).to_have_css("font-size", "20px")
+    expect(label).to_have_css("font-size", "16px")
     expect(caption).to_have_css("font-size", "14px")
-    assert abs(_css_px(label, "lineHeight") - 20) < 0.1
+    assert abs(_css_px(label, "lineHeight") - 16) < 0.1
     assert abs(_css_px(caption, "lineHeight") - 16.8) < 0.1
+
+
+def test_header_extras_top_aligned_with_centered_badge(app: Page):
+    """The slot sits at the top of the header, a badge centers in the slot, and
+    text around a badge stays in normal flow.
+    """
+    card = _card(app, "extras_badge")
+    header_box = _box(card.get_by_test_id("stCardHeader"))
+    extras_box = _box(card.get_by_test_id("stCardHeaderExtras"))
+    assert abs(header_box["y"] - extras_box["y"]) < 1
+
+    badge_box = _box(card.locator(".stMarkdownBadge").first)
+    badge_center = badge_box["y"] + badge_box["height"] / 2
+    extras_center = extras_box["y"] + extras_box["height"] / 2
+    assert abs(badge_center - extras_center) < 1
+
+    # Text around a badge keeps its normal inline flow and spacing.
+    text_extras = _card(app, "extras_badge_text").get_by_test_id("stCardHeaderExtras")
+    expect(text_extras.locator("p")).to_have_css("display", "block")
+    expect(text_extras.locator("p")).to_have_text("Status Live now")
 
 
 def test_header_extras_sizes_and_keyboard_order(app: Page):
@@ -116,7 +139,7 @@ def test_header_extras_sizes_and_keyboard_order(app: Page):
     extras = card.get_by_test_id("stCardHeaderExtras")
     expect(extras).to_be_visible()
 
-    # xsmall is 1.5rem (24px) and large is 2.5rem (40px) at the default root
+    # small is 1.5rem (24px) and large is 2.5rem (40px) at the default root
     # size. An explicit size wins, and buttons in the body keep the standard size.
     expect(extras.get_by_role("button", name="Refresh")).to_have_css(
         "min-height", "24px"
@@ -141,8 +164,8 @@ def test_header_extras_dashboard_controls(app: Page):
     expect_markdown(mrr, "View: %")
     expect(mrr_extras.get_by_role("button", name="More")).to_be_visible()
 
-    # Slot sits on the right of a wide-enough card, level with the label. The
-    # extras wrapper has a few pixels of focus-ring padding, so compare the
+    # Slot sits on the right of a wide-enough card, level with the label.
+    # The extras wrapper has a few pixels of focus-ring padding, so compare the
     # controls themselves to the label and header rather than the wrapper box.
     label = _box(mrr.get_by_test_id("stCardLabel"))
     control = _box(get_segment_button(mrr_extras, "$"))
@@ -204,40 +227,53 @@ def test_header_extras_wrap_under_title_on_a_narrow_card(app: Page):
     assert extras_box["y"] >= label["y"] + label["height"] - 2
 
 
-def test_surfaces_and_nested_background(app: Page):
+def test_surfaces(app: Page):
     for surface in SURFACES:
         expect(_card(app, f"surface_{surface}")).to_be_visible()
         expect(_card(app, f"sidebar_{surface}")).to_be_visible()
 
-    # Only the filled cards differ from the sidebar background.
-    colors = {
+    # Only the elevated cards draw a shadow and paint a background; the others
+    # are transparent.
+    styles = {
         surface: _card(app, f"sidebar_{surface}").evaluate(
-            "el => getComputedStyle(el).backgroundColor"
+            """el => {
+                const style = getComputedStyle(el)
+                return {
+                    shadow: style.boxShadow,
+                    background: style.backgroundColor,
+                    border: style.borderTopColor,
+                }
+            }"""
         )
         for surface in SURFACES
     }
-    assert colors["outlined"] == colors["frameless"]
-    assert colors["filled_with_outline"] == colors["filled_without_outline"]
-    assert colors["outlined"] != colors["filled_with_outline"]
+    assert styles["outlined"]["shadow"] == "none"
+    assert styles["frameless"]["shadow"] == "none"
+    assert styles["outlined"]["background"] == "rgba(0, 0, 0, 0)"
+    assert styles["frameless"]["background"] == "rgba(0, 0, 0, 0)"
+    assert styles["elevated"]["shadow"] != "none"
+    assert styles["outlined_and_elevated"]["shadow"] == styles["elevated"]["shadow"]
+    assert (
+        styles["elevated"]["background"]
+        == styles["outlined_and_elevated"]["background"]
+    )
+    # In a light theme, the elevated fill is the sidebar's own background.
     sidebar_background = app.get_by_test_id("stSidebar").evaluate(
         "el => getComputedStyle(el).backgroundColor"
     )
-    assert colors["filled_with_outline"] != sidebar_background
-    assert colors["filled_without_outline"] != sidebar_background
+    assert styles["elevated"]["background"] == sidebar_background
+
+    # An unset border follows elevation: elevated cards have no visible outline
+    # unless the caller passes border=True.
+    assert styles["elevated"]["border"] == "rgba(0, 0, 0, 0)"
+    assert styles["outlined"]["border"] != "rgba(0, 0, 0, 0)"
+    assert styles["outlined_and_elevated"]["border"] != "rgba(0, 0, 0, 0)"
 
     # Only the frameless card has no frame, so it is the shortest.
     heights = {s: _box(_card(app, f"sidebar_{s}"))["height"] for s in SURFACES}
     assert heights["frameless"] < heights["outlined"]
-    # The transparent border of a card without an outline keeps its size.
-    assert abs(heights["outlined"] - heights["filled_without_outline"]) < 1
-
-    # A filled card inside another card swaps the background again.
-    outer = _card(app, "nested_outer")
-    inner = _card(app, "nested_inner")
-    expect(inner).to_be_visible()
-    outer_background = outer.evaluate("el => getComputedStyle(el).backgroundColor")
-    inner_background = inner.evaluate("el => getComputedStyle(el).backgroundColor")
-    assert outer_background != inner_background
+    # The transparent border of an elevated card keeps its size.
+    assert abs(heights["outlined"] - heights["elevated"]) < 1
 
 
 def test_card_sizing(app: Page):
@@ -351,11 +387,40 @@ def test_card_element_toolbar_beside(app: Page, assert_snapshot: ImageCompareFun
     )
     assert focused_in_beside_portal is False
 
-    # Fixed-height cards keep the floating toolbar, so the scroll body reserves
-    # the same top padding as `st.container(height=...)`.
+    # Fixed-height cards also use beside bars; the scroll body reserves no
+    # overlay space (header/body spacing comes from the card gap alone).
     fixed = _card(app, "fixed_height")
     padding_top = _css_px(fixed.get_by_test_id("stCardScrollBody"), "padding-top")
-    assert padding_top > 0
+    # Only the focus-ring inset, so a focus ring on the first widget isn't clipped.
+    assert 0 < padding_top < 8
+
+    fixed_chart_card = _card(app, "fixed_height_chart")
+    fixed_chart = fixed_chart_card.get_by_test_id("stVegaLiteChart")
+    expect(get_vega_graphics_document(fixed_chart)).to_be_visible()
+    expect(fixed_chart_card.get_by_test_id("stElementToolbarAnchor")).to_be_attached()
+    fixed_chart.hover()
+    fixed_toolbar = get_element_toolbar(app, fixed_chart_card)
+    expect(fixed_toolbar).to_have_css("opacity", "1")
+    expect(fixed_toolbar).to_have_css("position", "fixed")
+    fixed_chart_box = _box(fixed_chart)
+    fixed_toolbar_box = _box(fixed_toolbar)
+    fixed_header_box = _box(fixed_chart_card.get_by_test_id("stCardHeader"))
+    # Allow a few px of shift from Floating UI padding against the scroll body.
+    assert abs(fixed_toolbar_box["y"] - fixed_chart_box["y"]) < 8
+    assert fixed_toolbar_box["x"] >= fixed_chart_box["x"] + fixed_chart_box["width"] - 2
+    assert (
+        fixed_toolbar_box["y"] >= fixed_header_box["y"] + fixed_header_box["height"] - 1
+    )
+
+    # Hovering the bar holds it open while the body scrolls the chart out of
+    # view; the clipped bar must then hide.
+    fixed_toolbar.hover()
+    fixed_chart_card.get_by_test_id("stCardScrollBody").evaluate(
+        "el => { el.scrollTop = el.scrollHeight }"
+    )
+    expect(fixed_chart).not_to_be_in_viewport()
+    expect(fixed_toolbar).to_have_css("opacity", "1")
+    expect(fixed_toolbar).to_have_css("visibility", "hidden")
 
     # Below-fold: keyboard-focusing a clipped element's bar must keep focus
     # (not apply visibility:hidden and drop it to the document).
@@ -401,6 +466,57 @@ def test_card_element_toolbar_beside_fullscreen_click(app: Page):
     expect(toolbar).to_have_css("position", "fixed")
 
 
+def test_fixed_height_card_hides_toolbar_of_focused_dataframe_scrolled_out(
+    app: Page,
+):
+    """A selected cell locks the dataframe's bar open and keeps focus in the
+    grid. The bar must still hide once the card body scrolls the table out of view.
+    """
+    card = _card(app, "fixed_height_df")
+    dataframe = card.get_by_test_id("stDataFrame")
+    expect_canvas_to_be_visible(dataframe)
+    click_on_cell(dataframe, 1, 1)
+    toolbar = get_element_toolbar(app, card)
+    expect(toolbar).to_have_css("opacity", "1")
+    expect(toolbar).to_have_css("visibility", "visible")
+
+    card.get_by_test_id("stCardScrollBody").evaluate(
+        "el => { el.scrollTop = el.scrollHeight }"
+    )
+    expect(dataframe).not_to_be_in_viewport()
+    expect(toolbar).to_have_css("opacity", "1")
+    expect(toolbar).to_have_css("visibility", "hidden")
+
+
+def test_fixed_height_card_toolbar_in_fullscreen(app: Page):
+    """In fullscreen, a fixed-height card's bar sits at the frame's top-end, not
+    inside the card's scroll body.
+    """
+    card = _card(app, "fixed_height_chart")
+    chart = card.get_by_test_id("stVegaLiteChart")
+    expect(get_vega_graphics_document(chart)).to_be_visible()
+    chart.hover()
+    get_element_toolbar(app, card).get_by_role("button", name="Fullscreen").click()
+
+    frame = card.get_by_test_id("stFullScreenFrame")
+    expect(frame).to_have_css("position", "fixed")
+    frame_toolbar = get_element_toolbar(app, frame)
+    close = frame_toolbar.get_by_role("button", name="Close fullscreen")
+    expect(close).to_be_visible()
+    # Wait for the horizontal top-end layout before measuring the bar.
+    expect(frame_toolbar.get_by_test_id("stElementToolbarButtonContainer")).to_have_css(
+        "flex-direction", "row"
+    )
+    frame_box = _box(frame)
+    toolbar_box = _box(frame_toolbar)
+    assert toolbar_box["y"] < frame_box["y"] + 80
+    assert toolbar_box["x"] + toolbar_box["width"] > (
+        frame_box["x"] + frame_box["width"] - 80
+    )
+    close.click()
+    expect(frame).not_to_have_css("position", "fixed")
+
+
 def test_card_snapshots(themed_app: Page, assert_snapshot: ImageCompareFunction):
     for surface in SURFACES:
         expect(_card(themed_app, f"surface_{surface}")).to_be_visible()
@@ -424,8 +540,8 @@ def test_card_snapshots(themed_app: Page, assert_snapshot: ImageCompareFunction)
         get_element_by_key(themed_app, "sidebar_surfaces"), name="st_card-sidebar"
     )
 
-    # The table header and code block stay distinguishable on the card fill.
-    filled = _card(themed_app, "filled_contents")
-    expect_canvas_to_be_visible(filled.get_by_test_id("stDataFrame"))
-    expect(filled.get_by_test_id("stCode")).to_be_visible()
-    assert_snapshot(filled, name="st_card-filled_contents")
+    # The table header and code block stay readable on the elevated fill.
+    elevated = _card(themed_app, "elevated_contents")
+    expect_canvas_to_be_visible(elevated.get_by_test_id("stDataFrame"))
+    expect(elevated.get_by_test_id("stCode")).to_be_visible()
+    assert_snapshot(elevated, name="st_card-elevated_contents")

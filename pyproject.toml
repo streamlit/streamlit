@@ -99,12 +99,12 @@ dev = [
   { include-group = "test" },
   "pre-commit",
   # We fix ty to a version since new releases can add checks that break our CI:
-  "ty==1.4.0",
+  "ty==1.5.0",
   # We fix ruff to a version to be in sync with the pre-commit hook:
-  "ruff==0.17.6",
+  "ruff==0.17.8",
   # We fix mypy to a version to avoid breaking our CI on updates,
   # and have dependabot handle the updates instead.
-  "mypy==2.4.1",
+  "mypy==2.5.0",
   # Pin NumPy by Python version:
   # - Below 3.15, stay under 2.5. NumPy 2.5 stubs use Python 3.12 syntax that
   #   mypy cannot parse while Streamlit type-checks as 3.11, the oldest
@@ -150,9 +150,6 @@ test = [
   "streamlit[auth,charts,pdf,performance]",
   # Test-only packages not provided by any extra:
   "seaborn",
-  # watchdog is skipped on macOS by the core deps; install it here so CI also
-  # exercises the watchdog-based file watcher on macOS.
-  "watchdog",
   # Improved exception formatting (only bundled in the `all` extra):
   "rich",
   # Used by vega-lite / altair e2e tests:

@@ -17,7 +17,7 @@
 from __future__ import annotations
 
 from datetime import date, time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import altair as alt
 import pandas as pd
@@ -30,6 +30,9 @@ from streamlit.errors import (
     StreamlitInvalidParameterTypeError,
     StreamlitValueError,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 @pytest.mark.parametrize(
@@ -593,6 +596,23 @@ def test_maybe_reset_index_keeps_index_when_x_column_given() -> None:
     assert out_df is df
     assert x_column == "x"
     assert list(out_df.columns) == ["x", "y"]
+
+
+@pytest.mark.parametrize(
+    "wrap",
+    [lambda series: series, lambda series: {"sales": series}],
+    ids=["series", "dict_of_series"],
+)
+def test_generate_chart_does_not_rename_series_index(
+    wrap: Callable[[pd.Series], Any],
+) -> None:
+    """Charting a Series, alone or as a dict value, leaves its index name
+    unchanged."""
+    series = pd.Series([1, 2, 3])
+
+    chart_utils.generate_chart(chart_utils.ChartType.LINE, wrap(series))
+
+    assert series.index.name is None
 
 
 def test_generate_chart_shows_original_names_for_aliased_columns() -> None:

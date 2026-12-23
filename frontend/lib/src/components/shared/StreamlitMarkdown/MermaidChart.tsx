@@ -17,9 +17,9 @@
 import {
   memo,
   useCallback,
+  useContext,
   useEffect,
   useId,
-  useMemo,
   useRef,
   useState,
 } from "react"
@@ -34,6 +34,7 @@ import { getLogger } from "loglevel"
 
 import { isNullOrEmptyString } from "@streamlit/utils"
 
+import { LibConfigContext } from "~lib/components/core/LibConfigContext"
 import { SquareSkeleton } from "~lib/components/elements/Skeleton/styled-components"
 import { ElementFullscreenContext } from "~lib/components/shared/ElementFullscreen/ElementFullscreenContext"
 import ErrorBoundary from "~lib/components/shared/ErrorBoundary/ErrorBoundary"
@@ -276,6 +277,37 @@ function prepareResponsiveSvg(svg: string): string {
   return new XMLSerializer().serializeToString(svgElement)
 }
 
+/** Strips the surrounding quotes from a CSS font family name and lowercases it. */
+function normalizeFontName(name: string): string {
+  return name
+    .trim()
+    .replaceAll(/^["']|["']$/g, "")
+    .toLowerCase()
+}
+
+/**
+ * Removes web fonts (families declared via `@font-face`) from a font stack.
+ *
+ * Mermaid sizes boxes by measuring text in the page, where web fonts are
+ * available. The SVG is then drawn inside a sandboxed <img>, which can't load
+ * them and falls back to the next font in the stack. If that font is wider, the
+ * text overflows its box. Keeping only fonts that the <img> can use makes
+ * Mermaid measure with the font that is actually drawn.
+ */
+function removeWebFonts(fontFamily: string): string {
+  // `document.fonts` is missing in some environments, such as JSDOM.
+  const fontFaces = (document as { fonts?: Iterable<{ family: string }> })
+    .fonts
+  const webFonts = new Set(
+    Array.from(fontFaces ?? [], ({ family }) => normalizeFontName(family))
+  )
+  const usableFonts = fontFamily
+    .split(",")
+    .map(name => name.trim())
+    .filter(name => !webFonts.has(normalizeFontName(name)))
+  return usableFonts.join(", ") || "sans-serif"
+}
+
 /**
  * Generates mermaid theme configuration based on the Streamlit theme.
  * Uses Mermaid's "base" theme which derives many colors automatically.
@@ -284,6 +316,7 @@ function prepareResponsiveSvg(svg: string): string {
 function getMermaidThemeConfig(theme: EmotionTheme): Record<string, unknown> {
   const markdownBgColors = getThemeBackgroundColors(theme)
   const isLightTheme = getLuminance(theme.colors.bgColor) > 0.5
+  const fontFamily = removeWebFonts(theme.genericFonts.bodyFont)
 
   // Streamlit color palette for charts (blended with background for better contrast)
   const palette = {
@@ -311,18 +344,9 @@ function getMermaidThemeConfig(theme: EmotionTheme): Record<string, unknown> {
   return {
     darkMode: !isLightTheme,
     theme: "base",
-    // Mermaid 12 defaults several diagram types to the "neo" look: drop
-    // shadows, heavier strokes, and taller sequence actors. That skin is not
-    // driven by theme variables, so it sits on top of the flat Streamlit
-    // palette this config tunes. Classic keeps the borders and fills we set.
-    // A diagram can still opt into neo or handDrawn with front-matter `look`.
-    // Layout stays on Mermaid's ELK default; this only selects the skin.
-    look: "classic",
-    fontFamily: theme.genericFonts.bodyFont,
-    // Slightly smaller than the body font size. Because the SVG is displayed in
-    // a sandboxed <img> (which can't access the app's web font), the browser
-    // falls back to a system font whose wider metrics can clip labels; the
-    // smaller size keeps text within its boxes.
+    fontFamily,
+    // Slightly smaller than the body font size, since the system fonts used in
+    // the diagram are usually wider than the app's web font.
     fontSize: convertRemToPx(theme.fontSizes.sm),
     // Use SVG text elements instead of HTML foreignObject for labels.
     // HTML labels can extend beyond the calculated viewBox, causing
@@ -341,7 +365,7 @@ function getMermaidThemeConfig(theme: EmotionTheme): Record<string, unknown> {
       tertiaryColor: palette.orange,
       background: theme.colors.bgColor,
       mainBkg: theme.colors.secondaryBg,
-      fontFamily: theme.genericFonts.bodyFont,
+      fontFamily,
       fontSize: `${convertRemToPx(theme.fontSizes.sm)}px`,
       lineColor: theme.colors.fadedText60,
       textColor: theme.colors.bodyText,
@@ -471,6 +495,7 @@ const MermaidChart = memo(function MermaidChart({
   source,
 }: Readonly<MermaidChartProps>) {
   const theme = useEmotionTheme()
+  const { disableDataExport = false } = useContext(LibConfigContext)
   const uniqueId = useId()
   const [svgBlobUrl, setSvgBlobUrl] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -485,8 +510,6 @@ const MermaidChart = memo(function MermaidChart({
   } = useRequiredContext(ElementFullscreenContext)
 
   const { copyToClipboard, isCopied, label: copyLabel } = useCopyToClipboard()
-
-  const themeConfig = useMemo(() => getMermaidThemeConfig(theme), [theme])
 
   // Counter to ensure each render gets a unique diagram ID, preventing conflicts
   // when rapid source/theme changes cause overlapping mermaid.render() calls.
@@ -518,6 +541,10 @@ const MermaidChart = memo(function MermaidChart({
         const mermaid = mermaidModule.default
 
         if (isCancelled) return
+
+        // Built here rather than during render because it reads the page's
+        // registered web fonts, which a theme change can update.
+        const themeConfig = getMermaidThemeConfig(theme)
 
         // Re-initialize mermaid when theme config changes.
         // We store our tracking key on the mermaid module itself since mermaid
@@ -576,7 +603,7 @@ const MermaidChart = memo(function MermaidChart({
     return () => {
       isCancelled = true
     }
-  }, [source, themeConfig, uniqueId])
+  }, [source, theme, uniqueId])
 
   // Clean up blob URL when component unmounts or URL changes.
   // Skips revocation if the URL is currently being used for PNG download.
@@ -722,20 +749,24 @@ const MermaidChart = memo(function MermaidChart({
           onCollapse={collapse}
           labelContext={labelContext}
         >
-          <ToolbarAction
-            label="Download as PNG"
-            icon={FileDownload}
-            onClick={handleDownloadPng}
-            labelContext={labelContext}
-          />
-          <ToolbarAction
-            label={copyLabel}
-            icon={isCopied ? Check : ContentCopy}
-            onClick={handleCopySource}
-            // Skip context while on the transient copied label so the name
-            // stays "Copied" rather than "Copied: {context}".
-            labelContext={isCopied ? undefined : labelContext}
-          />
+          {!disableDataExport && (
+            <>
+              <ToolbarAction
+                label="Download as PNG"
+                icon={FileDownload}
+                onClick={handleDownloadPng}
+                labelContext={labelContext}
+              />
+              <ToolbarAction
+                label={copyLabel}
+                icon={isCopied ? Check : ContentCopy}
+                onClick={handleCopySource}
+                // Skip context while on the transient copied label so the name
+                // stays "Copied" rather than "Copied: {context}".
+                labelContext={isCopied ? undefined : labelContext}
+              />
+            </>
+          )}
         </Toolbar>
         <StyledMermaidContainer
           hasError={false}

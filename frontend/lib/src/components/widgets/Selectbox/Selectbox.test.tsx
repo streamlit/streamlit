@@ -751,12 +751,9 @@ describe("on_change='ignore' mode", () => {
 
   it("does not change form batching when ignoreRerun is true", async () => {
     const sendRerunBackMsg = vi.fn()
-    let pendingFormIds = new Set<string>()
     const widgetMgr = new WidgetStateManager({
       sendRerunBackMsg,
-      formsDataChanged: vi.fn(newData => {
-        pendingFormIds = newData.formsWithPendingChanges
-      }),
+      formsDataChanged: vi.fn(),
     })
     const props = getProps(
       {
@@ -782,7 +779,7 @@ describe("on_change='ignore' mode", () => {
     })
     await flushScheduledRerun()
     expect(sendRerunBackMsg).not.toHaveBeenCalled()
-    expect(pendingFormIds).toEqual(new Set(["testForm"]))
+    expect(widgetMgr.getStringValue(props.element)).toBe("b")
   })
 
   it("does not commit on keystroke outside a form when ignoreRerun is true", async () => {

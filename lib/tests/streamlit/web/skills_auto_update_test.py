@@ -480,6 +480,40 @@ def test_shipped_skills_declare_license_and_author(skill_file: Path) -> None:
     )
 
 
+def _extract_skill_description(skill_file: Path) -> str:
+    _, frontmatter, _ = skill_file.read_text(encoding="utf-8").split("---\n", 2)
+    match = re.search(r'^description: "(.*)"$', frontmatter, flags=re.MULTILINE)
+    assert match is not None
+    return match.group(1)
+
+
+@pytest.mark.parametrize(
+    "skill_file",
+    [_SHIPPED_META_SKILL / "SKILL.md", _SHIPPED_SKILL / "SKILL.md"],
+    ids=["meta-skill", "bundled-skill"],
+)
+def test_shipped_skill_descriptions_fit_agent_skills_limits(
+    skill_file: Path,
+) -> None:
+    """Both shipped skill descriptions stay within the 1,024-character Agent
+    Skills limit and contain no angle brackets, which some agent harnesses
+    reject in frontmatter.
+    """
+    description = _extract_skill_description(skill_file)
+    assert 1 <= len(description) <= 1024
+    assert "<" not in description
+    assert ">" not in description
+
+
+def test_shipped_skill_descriptions_are_identical() -> None:
+    """Both shipped skills share one frontmatter description so agents activate
+    the skill consistently whichever copy a harness loads.
+    """
+    assert _extract_skill_description(_SHIPPED_META_SKILL / "SKILL.md") == (
+        _extract_skill_description(_SHIPPED_SKILL / "SKILL.md")
+    )
+
+
 def test_bundled_skill_declares_its_release_version() -> None:
     """The bundled skill has one major.minor version line, which
     ``scripts/update_version.py`` rewrites, and it does not lag the package.

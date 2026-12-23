@@ -37,6 +37,10 @@ export const StyledPopoverBody = styled.div<{
       ? `max(${$calculatedWidth}px, 10rem)`
       : theme.sizes.minPopupWidth,
     backgroundColor: theme.colors.bgColor,
+    // The body renders in a portal under document.body, so without this it
+    // inherits the page's text color instead of its own theme's (such as the
+    // sidebar's).
+    color: theme.colors.bodyText,
     zIndex: getOverlayZIndex(theme),
     [`@media (max-width: ${theme.breakpoints.sm})`]: {
       maxWidth: `calc(100% - ${theme.spacing.threeXL})`,

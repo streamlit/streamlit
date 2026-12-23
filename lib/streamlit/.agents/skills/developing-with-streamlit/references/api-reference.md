@@ -33,7 +33,7 @@ Run this command with the Streamlit installation relevant to the code being edit
 | API | Summary |
 |-----|---------|
 | **Top-level commands** | |
-| `st.App` | ASGI-compatible Streamlit application. Use it for advanced server configuration, including custom routes, startup and shutdown lifecycle hooks, custom middleware, custom exception handlers, FastAPI integration, and programmatic secrets. |
+| `st.App` | ASGI-compatible Streamlit application. Use it for advanced server configuration (custom routes, startup and shutdown lifecycle hooks, custom middleware, custom exception handlers, FastAPI integration, programmatic secrets) and for single-file executable apps (`App.run()`). |
 | `st.Page` | Configure a page for `st.navigation` in a multipage app. It creates a page object from a Python file or callable with optional title, icon, URL path, default status, and visibility. |
 | `st.altair_chart` | Display a chart using the Vega-Altair library. Use it for Vega-Lite features that ECharts lacks, such as faceting, or for an existing Altair chart. |
 | `st.area_chart` | Display an area chart. Use it for a quick area chart from a dataframe without customization. |
@@ -184,7 +184,7 @@ from streamlit.typing import DataframeState, UploadedFile
 
 | Type | Produced by |
 |------|-------------|
-| `UploadedFile` | `st.file_uploader`, `st.camera_input`, `st.audio_input`, and file/audio fields from `st.chat_input` |
+| `UploadedFile` | `st.file_uploader`, `st.camera_input`, `st.audio_input`, and file/audio fields from `st.chat_input`. Pass it directly to libraries that accept file-like objects. Reading its `path` attribute writes a temporary server-side copy, so use it only for libraries that require a file path. |
 | `ChatInputValue` | `st.chat_input` when file or audio input is enabled |
 | `DataframeState` | `st.dataframe` when selection events are enabled |
 | `PlotlyState` | `st.plotly_chart` when selection events are enabled |

@@ -116,13 +116,26 @@ describe("PlotlyChart CustomTheme", () => {
       expect(result).not.toContain("#000021")
     })
 
-    it("replaces graph-object colors for the streamlit theme", () => {
-      // #000032 is INCREASING
-      const spec = JSON.stringify({ color: "#000032" })
-      const result = replaceTemporaryColors(spec, theme, "streamlit")
+    it("maps rising and falling placeholders to the theme's green and red", () => {
+      // #000032 is INCREASING and #000033 is DECREASING.
+      const spec = JSON.stringify({
+        increasing: { line: { color: "#000032" } },
+        decreasing: { line: { color: "#000033" } },
+      })
+      const customColorsTheme = {
+        ...theme,
+        colors: {
+          ...theme.colors,
+          greenColor: "#1a7f37",
+          redColor: "#cf222e",
+        },
+      }
+      const result = JSON.parse(
+        replaceTemporaryColors(spec, customColorsTheme, "streamlit")
+      )
 
-      // getIncreasingGreen(theme) -> usually equals theme.colors.green80 or similar logic
-      expect(result).not.toContain("#000032")
+      expect(result.increasing.line.color).toBe("#1a7f37")
+      expect(result.decreasing.line.color).toBe("#cf222e")
     })
 
     it("maps text placeholders to theme text colors", () => {

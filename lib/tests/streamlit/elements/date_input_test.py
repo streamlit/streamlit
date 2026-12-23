@@ -47,6 +47,7 @@ from streamlit.proto.DateInput_pb2 import DateInput as DateInputProto
 from streamlit.proto.LabelVisibility_pb2 import LabelVisibility
 from streamlit.runtime.state import get_session_state
 from streamlit.testing.v1.app_test import AppTest
+from tests import testutil
 from tests.delta_generator_test_case import DeltaGeneratorTestCase
 from tests.streamlit.elements.layout_test_utils import WidthConfigFields
 
@@ -700,6 +701,39 @@ def test_None_session_state_value_retained():
     at = AppTest.from_function(script).run()
     at = at.button[0].click().run()
     assert at.date_input[0].value is None
+
+
+def _prefilled_date_input_script(value: "Any", prefill: "Any") -> None:
+    import streamlit as st
+
+    if "d" not in st.session_state:
+        st.session_state.d = prefill
+
+    st.date_input("Date", value=value, key="d")
+
+
+@pytest.mark.parametrize(
+    ("value", "prefill", "warns"),
+    [
+        (None, date(2026, 1, 15), False),
+        ([], (date(2026, 1, 1), date(2026, 1, 31)), False),
+        ((), (date(2026, 1, 1), date(2026, 1, 31)), False),
+        ([date(2026, 1, 1)], (date(2026, 1, 1), date(2026, 1, 31)), True),
+    ],
+)
+@patch("streamlit.elements.lib.policies._shown_default_value_warning", new=False)
+@patch("streamlit.elements.lib.policies._LOGGER")
+@testutil.patch_config_options({"global.disableWidgetStateDuplicationWarning": False})
+def test_session_state_prefill_warns_only_for_non_empty_value(
+    patched_logger: MagicMock, value: Any, prefill: Any, warns: bool
+) -> None:
+    """Prefilling through Session State warns only when ``value`` is a non-empty default."""
+    at = AppTest.from_function(
+        _prefilled_date_input_script, args=(value, prefill)
+    ).run()
+
+    assert at.date_input(key="d").value == prefill
+    assert patched_logger.warning.called is warns
 
 
 def test_dynamic_min_value_resets_value_when_below_new_min():
@@ -2270,3 +2304,305 @@ def test_apptest_exposes_availability(
     at = AppTest.from_function(script, kwargs=script_kwargs).run()
     assert at.date_input[0].enabled_dates == enabled
     assert at.date_input[0].disabled_dates == disabled
+
+
+class DateInputQuickSelectOptionsTest(DeltaGeneratorTestCase):
+    """Tests for the quick_select_options parameter."""
+
+    def test_default_keeps_built_in_behavior(self) -> None:
+        """None leaves the mode at DEFAULT and sends no presets."""
+        st.date_input("day")
+        c = self.get_delta_from_queue().new_element.date_input
+        assert c.quick_select_mode == DateInputProto.QuickSelectMode.DEFAULT
+        assert len(c.quick_select_options) == 0
+
+    @parameterized.expand([("false", False), ("empty_mapping", {})])
+    def test_false_and_empty_mapping_hide_quick_select(
+        self, _name: str, options: Any
+    ) -> None:
+        """False and an empty mapping hide the row in single and range mode."""
+        st.date_input("single", quick_select_options=options)
+        single = self.get_delta_from_queue().new_element.date_input
+        st.date_input("range", value=(), quick_select_options=options)
+        range_ = self.get_delta_from_queue().new_element.date_input
+        for c in (single, range_):
+            assert c.quick_select_mode == DateInputProto.QuickSelectMode.HIDDEN
+            assert len(c.quick_select_options) == 0
+
+    def test_single_date_presets_proto(self) -> None:
+        """Single-date presets keep mapping order and resolve every date form."""
+        st.date_input(
+            "day",
+            value=date(2026, 8, 25),
+            quick_select_options={
+                "Zeta": date(2026, 8, 24),
+                "Alpha": datetime(2026, 8, 26, 13, 30),
+                "ISO": "2026-08-27",
+                "Today": "today",
+            },
+        )
+        c = self.get_delta_from_queue().new_element.date_input
+        assert c.quick_select_mode == DateInputProto.QuickSelectMode.CUSTOM
+        assert [(o.label, list(o.dates)) for o in c.quick_select_options] == [
+            ("Zeta", ["2026-08-24"]),
+            ("Alpha", ["2026-08-26"]),
+            ("ISO", ["2026-08-27"]),
+            ("Today", [datetime.now().date().isoformat()]),
+        ]
+
+    def test_range_presets_proto(self) -> None:
+        """Range presets accept tuples and lists with two dates."""
+        st.date_input(
+            "period",
+            value=(date(2026, 8, 24), date(2026, 8, 25)),
+            quick_select_options={
+                "Tuple": (date(2026, 8, 1), date(2026, 8, 7)),
+                "List": ["2026-08-10", datetime(2026, 8, 12)],
+            },
+        )
+        c = self.get_delta_from_queue().new_element.date_input
+        assert c.is_range is True
+        assert [(o.label, list(o.dates)) for o in c.quick_select_options] == [
+            ("Tuple", ["2026-08-01", "2026-08-07"]),
+            ("List", ["2026-08-10", "2026-08-12"]),
+        ]
+
+    def test_empty_range_value_implies_range_presets(self) -> None:
+        """An empty list value is range mode, so presets need two dates."""
+        st.date_input(
+            "period",
+            value=[],
+            quick_select_options={"Week": ("2026-08-01", "2026-08-07")},
+        )
+        c = self.get_delta_from_queue().new_element.date_input
+        assert c.is_range is True
+        assert len(c.quick_select_options) == 1
+
+    def test_value_none_implies_single_presets(self) -> None:
+        """value=None is single-date mode."""
+        st.date_input("day", value=None, quick_select_options={"A": "2026-08-01"})
+        c = self.get_delta_from_queue().new_element.date_input
+        assert c.is_range is False
+        assert list(c.quick_select_options[0].dates) == ["2026-08-01"]
+
+    @parameterized.expand(
+        [
+            ("true", True),
+            ("list", ["2026-08-01"]),
+            ("string", "today"),
+        ]
+    )
+    def test_invalid_top_level_raises(self, _name: str, options: Any) -> None:
+        """Anything other than None, False, or a mapping is rejected."""
+        with pytest.raises(StreamlitInvalidParameterTypeError) as exc:
+            st.date_input("day", quick_select_options=options)
+        assert "quick_select_options" in str(exc.value)
+
+    @parameterized.expand([("empty", ""), ("blank", "  "), ("non_string", 1)])
+    def test_invalid_label_raises(self, _name: str, label: Any) -> None:
+        """Labels must be non-empty strings."""
+        with pytest.raises(StreamlitValueError) as exc:
+            st.date_input("day", quick_select_options={label: "2026-08-01"})
+        assert "quick_select_options" in str(exc.value)
+
+    def test_single_mode_rejects_sequence_preset(self) -> None:
+        """A single-date input needs one date per preset and names the label."""
+        with pytest.raises(StreamlitValueError) as exc:
+            st.date_input(
+                "day",
+                value=date(2026, 8, 1),
+                quick_select_options={"Pair": ("2026-08-01", "2026-08-02")},
+            )
+        assert "'Pair'" in str(exc.value)
+
+    @parameterized.expand(
+        [
+            ("scalar", "2026-08-01"),
+            ("one_date", ("2026-08-01",)),
+            ("three_dates", ("2026-08-01", "2026-08-02", "2026-08-03")),
+        ]
+    )
+    def test_range_mode_requires_two_dates(self, _name: str, preset: Any) -> None:
+        """A range input needs exactly two dates; a str is a scalar here."""
+        with pytest.raises(StreamlitValueError) as exc:
+            st.date_input(
+                "period",
+                value=(date(2026, 8, 1), date(2026, 8, 2)),
+                quick_select_options={"Bad": preset},
+            )
+        assert "'Bad'" in str(exc.value)
+
+    @parameterized.expand(
+        [
+            ("none", None),
+            ("unparseable", "not a date"),
+            ("int", 5),
+        ]
+    )
+    def test_invalid_date_raises(self, _name: str, preset: Any) -> None:
+        """None and unparseable dates raise, naming the parameter and label."""
+        with pytest.raises(StreamlitInvalidParameterTypeError) as exc:
+            st.date_input("day", quick_select_options={"Bad": preset})
+        message = str(exc.value)
+        assert "quick_select_options" in message
+        assert "'Bad'" in message
+
+    def test_range_mode_invalid_date_raises(self) -> None:
+        """An unparseable endpoint in a range preset raises."""
+        with pytest.raises(StreamlitInvalidParameterTypeError):
+            st.date_input(
+                "period",
+                value=(),
+                quick_select_options={"Bad": ("2026-08-01", "nope")},
+            )
+
+    def test_unselectable_presets_do_not_raise(self) -> None:
+        """Bounds, availability, inverted ranges, and duplicates are not errors."""
+        st.date_input(
+            "period",
+            value=(date(2026, 8, 24), date(2026, 8, 28)),
+            min_value=date(2026, 8, 1),
+            max_value=date(2026, 8, 31),
+            disabled_dates=["saturday", "sunday"],
+            quick_select_options={
+                "Out of bounds": (date(2020, 1, 1), date(2020, 1, 7)),
+                "Weekend": (date(2026, 8, 22), date(2026, 8, 23)),
+                "Inverted": (date(2026, 8, 20), date(2026, 8, 10)),
+                "Same": (date(2026, 8, 10), date(2026, 8, 12)),
+                "Same again": (date(2026, 8, 10), date(2026, 8, 12)),
+            },
+        )
+        c = self.get_delta_from_queue().new_element.date_input
+        assert c.quick_select_mode == DateInputProto.QuickSelectMode.CUSTOM
+        # Presets are sent exactly as given, never snapped or dropped.
+        assert [o.label for o in c.quick_select_options] == [
+            "Out of bounds",
+            "Weekend",
+            "Inverted",
+            "Same",
+            "Same again",
+        ]
+        assert list(c.quick_select_options[0].dates) == ["2020-01-01", "2020-01-07"]
+        assert list(c.quick_select_options[2].dates) == ["2026-08-20", "2026-08-10"]
+
+    def test_unkeyed_id_depends_on_presets(self) -> None:
+        """Changing the presets changes the identity of an unkeyed widget."""
+        st.date_input("day", quick_select_options={"A": "2026-08-01"})
+        id_a = self.get_delta_from_queue().new_element.date_input.id
+        st.date_input("day", quick_select_options={"A": "2026-08-02"})
+        id_b = self.get_delta_from_queue().new_element.date_input.id
+        st.date_input("day", quick_select_options={"B": "2026-08-01"})
+        id_c = self.get_delta_from_queue().new_element.date_input.id
+        st.date_input("day")
+        id_default = self.get_delta_from_queue().new_element.date_input.id
+        st.date_input("day", quick_select_options=False)
+        id_hidden = self.get_delta_from_queue().new_element.date_input.id
+        assert len({id_a, id_b, id_c, id_default, id_hidden}) == 5
+
+    def test_false_and_empty_mapping_share_identity(self) -> None:
+        """False and {} both hide the row, so they are the same widget."""
+        with patch(
+            "streamlit.elements.lib.utils._register_element_id",
+            return_value=MagicMock(),
+        ):
+            st.date_input("day", quick_select_options=False)
+            id_false = self.get_delta_from_queue().new_element.date_input.id
+            st.date_input("day", quick_select_options={})
+            id_empty = self.get_delta_from_queue().new_element.date_input.id
+        assert id_false == id_empty
+
+    def test_today_preset_keeps_unkeyed_id_stable_across_days(self) -> None:
+        """A "today" preset is hashed symbolically, so midnight does not remount."""
+
+        def fixed_datetime(day: int) -> type[datetime]:
+            class FixedDateTime(datetime):
+                @classmethod
+                def now(cls, tz: Any = None) -> datetime:
+                    return datetime(2026, 8, day, 12, 0, 0)
+
+            return FixedDateTime
+
+        date_input_protos = []
+        for day in (10, 11):
+            with (
+                patch(
+                    "streamlit.elements.lib.utils._register_element_id",
+                    return_value=MagicMock(),
+                ),
+                patch(
+                    "streamlit.elements.widgets.time_widgets.datetime",
+                    fixed_datetime(day),
+                ),
+            ):
+                st.date_input("day", quick_select_options={"Today": "today"})
+            date_input_protos.append(self.get_delta_from_queue().new_element.date_input)
+        assert date_input_protos[0].id == date_input_protos[1].id
+        # The payload still resolves "today" for the browser.
+        assert list(date_input_protos[0].quick_select_options[0].dates) == [
+            "2026-08-10"
+        ]
+        assert list(date_input_protos[1].quick_select_options[0].dates) == [
+            "2026-08-11"
+        ]
+
+    def test_keyed_widget_keeps_id_when_presets_change(self) -> None:
+        """A keyed widget keeps its identity when the presets change."""
+        with patch(
+            "streamlit.elements.lib.utils._register_element_id",
+            return_value=MagicMock(),
+        ):
+            st.date_input("day", key="k", quick_select_options={"A": "2026-08-01"})
+            id1 = self.get_delta_from_queue().new_element.date_input.id
+            st.date_input("day", key="k", quick_select_options=False)
+            id2 = self.get_delta_from_queue().new_element.date_input.id
+        assert id1 == id2
+
+    def test_keyed_session_state_range_hides_single_presets(self) -> None:
+        """A single-mode "today" default that Session State turned into a range
+        hides the presets for that run instead of raising."""
+        st.session_state.period = (date(2024, 3, 8), date(2024, 3, 9))
+        st.date_input(
+            "period",
+            key="period",
+            min_value=date(2024, 1, 1),
+            max_value=date(2024, 12, 31),
+            quick_select_options={"Mar 1": "2024-03-01"},
+        )
+        c = self.get_delta_from_queue().new_element.date_input
+        assert c.is_range is True
+        assert c.quick_select_mode == DateInputProto.QuickSelectMode.HIDDEN
+        assert len(c.quick_select_options) == 0
+
+
+@pytest.mark.parametrize(
+    ("script_kwargs", "expected"),
+    [
+        ({}, None),
+        ({"quick_select_options": False}, False),
+        ({"quick_select_options": {}}, False),
+        (
+            {"quick_select_options": {"A": date(2026, 8, 1), "B": "2026-08-02"}},
+            {"A": "2026-08-01", "B": "2026-08-02"},
+        ),
+        (
+            {
+                "value": (date(2026, 8, 3), date(2026, 8, 4)),
+                "quick_select_options": {"Week": ("2026-08-01", date(2026, 8, 7))},
+            },
+            {"Week": ["2026-08-01", "2026-08-07"]},
+        ),
+    ],
+)
+def test_apptest_exposes_quick_select_options(
+    script_kwargs: dict[str, object],
+    expected: object,
+) -> None:
+    """AppTest surfaces quick_select_options as None, False, or a label dict."""
+
+    def script(**widget_kwargs: object) -> None:
+        import streamlit as st
+
+        st.date_input("day", **widget_kwargs)
+
+    at = AppTest.from_function(script, kwargs=script_kwargs).run()
+    assert at.date_input[0].quick_select_options == expected

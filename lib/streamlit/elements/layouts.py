@@ -174,6 +174,8 @@ class LayoutsMixin:
             border is shown if the container is set to a fixed height and not
             shown otherwise.
 
+            For a titled panel, use ``st.card`` instead.
+
         key : str or None
             An optional string to give this element a stable identity. If
             this is ``None`` (default), the element's identity will be
@@ -772,7 +774,9 @@ class LayoutsMixin:
         border : bool
             Whether to show a border around the column containers. If this is
             ``False`` (default), no border is shown. If this is ``True``, a
-            border is shown around each column.
+            border is shown around each column. For a titled panel in a
+            column, use ``st.card`` inside it, and pass ``border=False`` to
+            the card if the columns have borders.
 
         divider : bool
             Whether to show a vertical line between adjacent columns. If this
@@ -1156,7 +1160,9 @@ class LayoutsMixin:
                 ``st.metric(..., border=True)`` instead of a bordered grid so
                 the metric's sparkline chart can extend to the edges of the
                 border. Never combine cell borders with elements that have
-                their own border, because this creates double borders.
+                their own border, because this creates double borders. For a
+                titled panel in a cell, use ``st.card``, and pass
+                ``border=False`` to it if the grid has cell borders.
 
         row_height : "content" or int
             The height of each row. This can be one of the following:
@@ -2509,24 +2515,23 @@ class LayoutsMixin:
             ``help`` is set, hovering reveals the full label. The icon and
             chevron remain visible.
 
-        size : "xsmall", "small", "medium", "large", or None
+        size : "small", "medium", "large", or None
             The minimum height of the popover button. This can be one of
             the following:
 
             - ``None`` (default): The popover button uses the standard
-              height, which looks the same as ``"large"``.
-            - ``"xsmall"``: 1.5rem.
-            - ``"small"``: 1.75rem.
-            - ``"medium"``: 2rem.
+              height, which looks the same as ``"large"``, or ``"small"``
+              inside a card's ``header_extras``.
+            - ``"small"``: 1.5rem, matching checkboxes and toggles.
+            - ``"medium"``: 2rem, matching pills and segmented controls.
             - ``"large"``: 2.5rem, matching text inputs and select boxes.
 
             Each size also sets its own padding. The label font size doesn't
             change, and a label that wraps onto several lines makes the
             popover button taller. ``size`` doesn't change what ``width``
-            means, but with ``width="content"`` smaller sizes make the
-            popover button narrower. Use ``"xsmall"`` and ``"small"`` for
-            dense desktop toolbars, because touch screens need larger
-            targets.
+            means, but with ``width="content"`` ``"small"`` makes the
+            popover button narrower. Use ``"small"`` for dense desktop
+            toolbars, because touch screens need larger targets.
 
         key : str, int, or None
             An optional string or integer to use as the unique key for

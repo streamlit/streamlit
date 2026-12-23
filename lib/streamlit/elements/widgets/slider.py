@@ -67,6 +67,7 @@ from streamlit.runtime.state import (
     register_widget,
     validate_on_change_mode,
 )
+from streamlit.runtime.state.session_state import MISSING_SESSION_STATE_VALUE
 from streamlit.string_util import to_help_str
 
 if TYPE_CHECKING:
@@ -932,10 +933,8 @@ class SliderMixin:
 
             single_value = True
 
-            session_state = get_session_state().filtered_state
-
-            if key is not None and key in session_state:
-                state_value = session_state[key]
+            state_value = get_session_state().get_filtered_value(key)
+            if state_value is not MISSING_SESSION_STATE_VALUE:
                 single_value = isinstance(state_value, tuple(SUPPORTED_TYPES.keys()))
 
             if single_value:

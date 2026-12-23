@@ -50,6 +50,8 @@ Add a logo to the sidebar/header:
 st.logo("logo.png")
 ```
 
+`st.logo` has no `width`. Use `size=` to set its maximum height: `"small"`, `"medium"` (default), `"large"`, or an integer in pixels.
+
 ## Icons over emojis
 
 Use Material Symbols for a cleaner, more professional look. Streamlit uses the [Material Symbols](https://fonts.google.com/icons) icon set (not the older Material Icons).

@@ -118,7 +118,6 @@ if TYPE_CHECKING:
 
     # Check size parameter
     assert_type(pills("foo", options, size=None), int | None)
-    assert_type(pills("foo", options, size="xsmall"), int | None)
     assert_type(pills("foo", options, size="small"), int | None)
     assert_type(pills("foo", options, size="medium"), int | None)
     assert_type(pills("foo", options, size="large"), int | None)

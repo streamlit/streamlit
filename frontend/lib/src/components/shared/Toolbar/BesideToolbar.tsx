@@ -35,10 +35,12 @@
  *   focus. A mouse press must not move the fixed bar before the click ends.
  * - A bar without actions renders only the in-tree anchor.
  * - Placement: the bar never covers its own element. It flips to the opposite
- *   side before overlapping it and shifts only along its alignment axis. While
- *   the element is in view, every action stays in the viewport (and below the
- *   app header on the main page), even if that briefly overlaps neighboring
- *   content such as a card header.
+ *   side before overlapping it and shifts only along its alignment axis. The
+ *   bar shifts vertically toward the visible area. A card can provide its
+ *   scroll body as the vertical limit; if the bar is taller than that area, it
+ *   can extend past it.
+ *   Main-page bars without a custom boundary also stay below the app header.
+ *   The bar may briefly overlap neighboring content such as a card header.
  * - In element fullscreen the same bar stays mounted. It stacks at `popup` and
  *   becomes a horizontal bar at the top-end of the frame.
  */
@@ -95,6 +97,14 @@ export type BesideToolbarTooltipSide = "left" | "right" | null
 export const BesideToolbarTooltipContext =
   createContext<BesideToolbarTooltipSide>(null)
 BesideToolbarTooltipContext.displayName = "BesideToolbarTooltipContext"
+
+/**
+ * Scroll container that limits where a beside bar may sit vertically and when
+ * it hides. `null` keeps the default clipping ancestors and the viewport.
+ * Fixed-height cards provide their scroll body.
+ */
+export const ToolbarBesideBoundaryContext = createContext<Element | null>(null)
+ToolbarBesideBoundaryContext.displayName = "ToolbarBesideBoundaryContext"
 
 /**
  * Delay before hiding a beside toolbar after the pointer leaves the element
@@ -207,6 +217,7 @@ export function BesideToolbar({
   const theme = useEmotionTheme()
   const isInDialog = useContext(IsDialogContext)
   const isInSidebar = useContext(IsSidebarContext)
+  const clippingBoundary = useContext(ToolbarBesideBoundaryContext)
   const generatedToolbarId = useId()
   const toolbarId = toolbarIdProp ?? generatedToolbarId
   const anchorRef = useRef<HTMLSpanElement>(null)
@@ -251,12 +262,18 @@ export function BesideToolbar({
   // Dialogs, popovers, and expanded fullscreen stack above the app chrome.
   const isAboveAppChrome =
     isInDialog || isInOverlayRoot || isInExpandedFullscreen
-  // Main-page bars stay below the fixed app header, so their visible area (for
-  // `shift` and `hide`) starts under it. Sidebar, dialog, popover, and
-  // fullscreen bars stack above it. The inset assumes a visible header: in a
-  // bare embed the header band is transparent, which costs at most a slightly
-  // lower bar.
-  const shouldClearAppHeader = !isAboveAppChrome && !isInSidebar
+  // Fullscreen frames and portaled overlays (popovers, dialogs) ignore the
+  // custom boundary so their bars stay reachable above the frame or overlay.
+  const activeBoundary = isAboveAppChrome ? null : clippingBoundary
+  // Top inset for `shift` and `hide`:
+  // - Main page: clear the fixed app header (in a bare embed the header band
+  //   is transparent, which costs at most a slightly lower bar).
+  // - Sidebar, dialogs, popovers, fullscreen: stack above the header, so only
+  //   the gap applies.
+  // - Custom boundary (card scroll body): Floating UI measures the padding from
+  //   the boundary's edges, so only the gap applies.
+  const shouldClearAppHeader =
+    !activeBoundary && !isAboveAppChrome && !isInSidebar
   const visibleAreaPadding = useMemo(
     () => ({
       top: shouldClearAppHeader ? headerPx + gapPx : gapPx,
@@ -265,6 +282,13 @@ export function BesideToolbar({
       left: gapPx,
     }),
     [gapPx, headerPx, shouldClearAppHeader]
+  )
+  const overflowOptions = useMemo(
+    () =>
+      activeBoundary
+        ? { padding: visibleAreaPadding, boundary: activeBoundary }
+        : { padding: visibleAreaPadding },
+    [activeBoundary, visibleAreaPadding]
   )
 
   const { clear: clearClose, restart: scheduleClose } = useTimeout(
@@ -289,19 +313,23 @@ export function BesideToolbar({
       whileElementsMounted: isShown ? autoUpdate : undefined,
       middleware: [
         offset(gapPx),
-        // Prefer the opposite side before shifting over the element (narrow /
-        // right-edge layouts must not cover map/DF chrome).
+        // Flip to the opposite side before shifting over the element, so narrow
+        // or right-edge layouts don't cover map or dataframe controls. Keep
+        // flip on the viewport rather than the custom boundary: the bar sits
+        // outside a card's scroll body, so measuring against it would block
+        // flipping left.
         flip({
           fallbackPlacements: isInExpandedFullscreen
             ? ["top-start", "bottom-end"]
             : ["left-start"],
+          padding: visibleAreaPadding,
         }),
         // Shift only on the alignment axis. crossAxis would pull the bar over
         // the reference when space is tight. limitShift keeps the bar within
         // one bar length of its element instead of pinning it beside other
         // content once the element is mostly scrolled out of view.
-        shift({ padding: visibleAreaPadding, limiter: limitShift() }),
-        hide({ strategy: "referenceHidden", padding: visibleAreaPadding }),
+        shift({ ...overflowOptions, limiter: limitShift() }),
+        hide({ strategy: "referenceHidden", ...overflowOptions }),
       ],
     })
   // Open tooltips on the bar's outer side, away from the element, for vertical
@@ -694,11 +722,13 @@ export function BesideToolbar({
               style={{
                 ...floatingStyles,
                 zIndex: shownZIndex,
-                // Clip-hide only while shown and unfocused. Hiding a focused
-                // bar drops keyboard focus when the element was below the fold
-                // at mount (`referenceHidden` stays true until autoUpdate runs).
+                // Hide a shown bar whose element is clipped, unless focus is in
+                // the bar. Hiding a focused bar drops keyboard focus
+                // (`referenceHidden` can stay true until autoUpdate runs).
+                // Focus on the element alone, such as a selected dataframe
+                // cell, doesn't keep a clipped bar visible.
                 visibility:
-                  isShown && referenceHidden && !isFocusWithin
+                  isShown && referenceHidden && !isKeyboardInToolbar
                     ? "hidden"
                     : "visible",
               }}
