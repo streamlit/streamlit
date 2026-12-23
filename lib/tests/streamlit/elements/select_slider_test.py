@@ -982,3 +982,30 @@ class SelectSliderOnChangeModeTest(DeltaGeneratorTestCase):
 
         c = self.get_delta_from_queue(1).new_element.slider
         assert c.ignore_rerun is True
+
+
+@pytest.mark.parametrize(
+    ("value", "url_value", "expected_value", "expected_param"),
+    [
+        # format_func reads "2" as the label "02", which is another option's.
+        ("1", "2", 1, None),
+        ("(1, 3)", ["02", "2"], (2, 3), ["02", "03"]),
+    ],
+)
+def test_apptest_select_slider_checks_url_labels_as_sent(
+    value: str, url_value: Any, expected_value: Any, expected_param: Any
+) -> None:
+    """A URL label that names no option is refused as it was sent."""
+    script = (
+        "import streamlit as st\n"
+        f'st.select_slider("Pick", [1, 2, 3], value={value}, '
+        'format_func=lambda x: f"{int(x):02d}", key="pick", '
+        'bind="query-params")\n'
+    )
+    at = AppTest.from_string(script)
+    at.query_params["pick"] = url_value
+    at.run()
+
+    assert not at.exception
+    assert at.select_slider[0].value == expected_value
+    assert at.query_params.get("pick") == expected_param
