@@ -118,8 +118,10 @@ function ToolbarActions({
           // Host messages are untrusted: fall back to the array index when key
           // is missing, empty, or non-string so React still gets a key. The
           // prefixes keep host keys and index fallbacks from colliding.
-          // eslint-disable-next-line @eslint-react/no-array-index-key
-          key={typeof key === "string" && key ? `key:${key}` : `index:${index}`}
+          key={
+            // eslint-disable-next-line @eslint-react/no-array-index-key
+            typeof key === "string" && key ? `key:${key}` : `index:${index}`
+          }
           label={label}
           icon={icon}
           itemKey={key}
