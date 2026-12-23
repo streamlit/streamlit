@@ -454,7 +454,7 @@ class TextAreaTest(DeltaGeneratorTestCase):
         _name: str,
         session_value: str | None,
     ) -> None:
-        """Updating ``st.text_area`` via ``st.session_state`` sets proto ``value`` and ``set_value``."""
+        """Updating ``st.text_area`` via ``st.session_state`` sets ``set_value`` and a non-``None`` ``value``."""
         st.session_state["updated_text_area"] = session_value
         val = st.text_area("the label", key="updated_text_area")
 
@@ -467,7 +467,7 @@ class TextAreaTest(DeltaGeneratorTestCase):
             assert c.HasField("value")
             assert c.value == session_value
 
-    def test_unchanged_session_state_does_not_set_proto_value(self) -> None:
+    def test_without_session_state_update_does_not_set_proto_value(self) -> None:
         """Without a ``st.session_state`` update, ``set_value`` is ``False`` and ``value`` is unset."""
         val = st.text_area("the label", key="unchanged_text_area")
 

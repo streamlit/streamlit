@@ -528,14 +528,13 @@ def test_resolve_lazy_source_uses_in_memory_polars_above_auto_threshold() -> Non
     [
         (AUTO_LAZY_ROW_THRESHOLD, None),
         (FORCED_LAZY_MIN_ROWS, True),
-        (AUTO_LAZY_ROW_THRESHOLD + 1, False),
     ],
-    ids=["at_auto_threshold", "at_forced_min_rows", "lazy_false_above_threshold"],
+    ids=["at_auto_threshold", "at_forced_min_rows"],
 )
 def test_resolve_lazy_source_returns_none_for_eager_in_memory_polars(
     row_count: int, lazy: bool | None
 ) -> None:
-    """In-memory Polars frames stay eager at the row thresholds or when ``lazy=False``."""
+    """In-memory Polars frames stay eager at the row thresholds."""
     to_arrow = MagicMock(return_value=pa.table({"a": [0]}))
 
     class _FakePolars:

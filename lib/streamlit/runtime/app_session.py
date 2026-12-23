@@ -1568,11 +1568,6 @@ def _set_run_identity(msg: ForwardMsg, run_descriptor: RunDescriptor) -> None:
     msg.metadata.run.fragment_ids.extend(run_descriptor.fragment_ids)
 
 
-# Config.ToolbarMode.ValueType does not exist at runtime (only in the pyi stubs), so
-# we need to use quotes.
-# This field will be available at runtime as of protobuf 3.20.1, but
-# we are using an older version.
-# For details, see: https://github.com/protocolbuffers/protobuf/issues/8175
 def _get_toolbar_mode() -> Config.ToolbarMode.ValueType:
     config_key = "client.toolbarMode"
     config_value = config.get_option(config_key)

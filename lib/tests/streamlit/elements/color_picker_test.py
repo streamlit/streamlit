@@ -285,7 +285,7 @@ class ColorPickerTest(DeltaGeneratorTestCase):
         assert c.set_value is True
         assert c.default == "#000000"
 
-    def test_unchanged_session_state_does_not_set_proto_value(self) -> None:
+    def test_without_session_state_update_does_not_set_proto_value(self) -> None:
         """Without a ``st.session_state`` update, ``set_value`` is ``False`` and ``value`` is empty."""
         val = st.color_picker("the label", key="unchanged_color")
 

@@ -367,7 +367,7 @@ class TimeInputTest(DeltaGeneratorTestCase):
         step: int,
         expected_proto_value: str | None,
     ) -> None:
-        """Updating ``st.time_input`` via ``st.session_state`` serializes ``value`` and sets ``set_value``."""
+        """Updating ``st.time_input`` via ``st.session_state`` sets ``set_value`` and a non-``None`` ``value``."""
         st.session_state["updated_time"] = session_value
         val = st.time_input("the label", key="updated_time", step=step)
 
@@ -380,7 +380,7 @@ class TimeInputTest(DeltaGeneratorTestCase):
             assert c.HasField("value")
             assert c.value == expected_proto_value
 
-    def test_unchanged_session_state_does_not_set_proto_value(self) -> None:
+    def test_without_session_state_update_does_not_set_proto_value(self) -> None:
         """Without a ``st.session_state`` update, ``set_value`` is ``False`` and ``value`` is unset."""
         val = st.time_input("the label", value=time(8, 45), key="unchanged_time")
 

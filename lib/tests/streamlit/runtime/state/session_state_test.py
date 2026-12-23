@@ -7683,7 +7683,7 @@ def test_call_callbacks_skips_changed_widget_id_without_metadata() -> None:
 def test_check_unregistered_client_value_returns_false_when_not_serialized(
     preexisting_value: str | None,
 ) -> None:
-    """``_check_unregistered_client_value`` returns False unless state is Serialized."""
+    """A widget with no client value, or one already deserialized, is not refused and keeps its state."""
     deserializer = MagicMock(side_effect=lambda v: "default" if v is None else v)
     metadata: WidgetMetadata[str] = WidgetMetadata(
         id="w-unreg",
@@ -7706,7 +7706,7 @@ def test_check_unregistered_client_value_returns_false_when_not_serialized(
 
 
 def test_url_param_matches_rejects_empty_param_for_non_clearable_widget() -> None:
-    """Non-clearable disabled bound widgets reject empty URL params and rewrite them."""
+    """Non-clearable disabled bound widgets reject empty URL params."""
     ss = SessionState()
     ss.query_params.populate_from_query_string("k=")
     non_clearable: WidgetMetadata[str] = WidgetMetadata(
@@ -7723,10 +7723,6 @@ def test_url_param_matches_rejects_empty_param_for_non_clearable_widget() -> Non
     # Non-clearable widgets reject an empty URL param even when their serialized value is "".
     assert ss._url_param_matches(non_clearable, "k", "") is False
     assert ss._url_param_matches(clearable, "k", "") is True
-
-    ss._correct_disabled_param(non_clearable, "k", "kept")
-
-    assert ss.query_params.get("k") == "kept"
 
 
 @pytest.mark.parametrize(

@@ -375,8 +375,8 @@ def test_get_favicon_string_reraises_streamlit_errors_for_string_icon() -> None:
         _get_favicon_string("icon.eps")
 
 
-def test_run_every_unset_repr() -> None:
-    """``_RUN_EVERY_UNSET`` renders as ``<unset>`` for ``help(st.set_page_config)``."""
+def test_run_every_signature_shows_unset_default() -> None:
+    """The ``run_every`` default shows as ``<unset>`` in ``help(st.set_page_config)``."""
     assert repr(_RUN_EVERY_UNSET) == "<unset>"
     assert (
         inspect.signature(st.set_page_config).parameters["run_every"].default
