@@ -26,10 +26,13 @@ env:
   FINAL_AI_PR_REVIEW_MODELS: "gpt-6.2-sol-max,claude-opus-5-5-xhigh,gemini-4-neon-high"
 
 jobs:
-  # Job 1: Parse model list and check for API key
+  # Job 1: Parse model list, check for API key, and determine if AI QA must run first
   parse-models:
     if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'ai-review' || github.event.label.name == 'ai-final-review'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       models_json: ${{ steps.parse.outputs.models_json }}
       model_count: ${{ steps.parse.outputs.model_count }}
@@ -37,6 +40,8 @@ jobs:
       judge_model_id: ${{ steps.parse.outputs.judge_model_id }}
       trigger_label: ${{ steps.parse.outputs.trigger_label }}
       has_key: ${{ steps.check-key.outputs.has_key }}
+      needs_qa: ${{ steps.check-qa.outputs.needs_qa }}
+      pr_number: ${{ steps.check-qa.outputs.pr_number }}
     steps:
       - name: Check for API key
         id: check-key
@@ -100,10 +105,64 @@ jobs:
           echo "Judge model ID: $JUDGE_MODEL_ID"
           echo "Trigger label: ${REVIEW_LABEL:-manual}"
 
+      - name: Check if AI QA testing is required first
+        id: check-qa
+        if: steps.check-key.outputs.has_key == 'true' && steps.parse.outputs.trigger_label == 'ai-final-review'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          PR_NUMBER_ENV: ${{ env.PR_NUMBER }}
+        run: |
+          echo "needs_qa=false" >> "$GITHUB_OUTPUT"
+          echo "pr_number=$PR_NUMBER_ENV" >> "$GITHUB_OUTPUT"
+          if ! PR_JSON=$(gh api "repos/$REPOSITORY/pulls/$PR_NUMBER_ENV"); then
+            echo "::warning::Failed to fetch PR metadata; skipping automatic AI QA check"
+            exit 0
+          fi
+
+          HEAD_REPO_ID=$(echo "$PR_JSON" | jq -r 'if (.head.repo.id | type) == "number" then .head.repo.id else empty end')
+          BASE_REPO_ID=$(echo "$PR_JSON" | jq -r 'if (.base.repo.id | type) == "number" then .base.repo.id else empty end')
+          if [ -z "$HEAD_REPO_ID" ] || [ "$HEAD_REPO_ID" != "$BASE_REPO_ID" ]; then
+            echo "Skipping automatic AI QA: fork PR"
+            exit 0
+          fi
+
+          if jq -e '
+            [.labels[].name] as $labels |
+            ($labels | index("change:feature") != null) and
+            ($labels | index("impact:users") != null) and
+            ($labels | index("change:spec") == null) and
+            ($labels | index("qa-approved") == null)
+          ' <<< "$PR_JSON" >/dev/null; then
+            echo "User-facing feature PR lacks qa-approved; running AI QA testing before final review"
+            echo "needs_qa=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  # Job 1b: Run AI QA testing first for unapproved user-facing feature PRs on ai-final-review
+  run-ai-qa:
+    needs: parse-models
+    if: needs.parse-models.outputs.needs_qa == 'true'
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: read
+      actions: read
+    uses: ./.github/workflows/ai-qa-testing.yml
+    with:
+      pr_number: ${{ fromJson(needs.parse-models.outputs.pr_number || '0') }}
+    secrets: inherit
+
   # Job 2: AI performs the review with READ-ONLY access (matrix for multi-model)
   ai-pr-review:
-    needs: parse-models
-    if: needs.parse-models.outputs.has_key == 'true'
+    needs: [parse-models, run-ai-qa]
+    if: >-
+      always() &&
+      needs.parse-models.result == 'success' &&
+      needs.parse-models.outputs.has_key == 'true' &&
+      (
+        needs.run-ai-qa.result == 'skipped' ||
+        (needs.run-ai-qa.result == 'success' && needs.run-ai-qa.outputs.verdict == 'PASS')
+      )
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -422,7 +481,7 @@ jobs:
 
   # Job 4: Post the review with WRITE access (no agent)
   ai-pr-post-review:
-    needs: [parse-models, ai-pr-review, consolidate-reviews]
+    needs: [parse-models, run-ai-qa, ai-pr-review, consolidate-reviews]
     # Run on success or failure, but NOT when skipped (i.e., label wasn't an AI review label)
     if: always() && needs.parse-models.result != 'skipped'
     runs-on: ubuntu-latest
@@ -460,7 +519,7 @@ jobs:
         id: download-single
         # When consolidation fails or wasn't run, fall back to posting just the judge model's review.
         # This provides a deterministic fallback rather than randomly selecting from multiple reviews.
-        if: steps.download-consolidated.outcome != 'success' && needs.parse-models.outputs.has_key == 'true'
+        if: steps.download-consolidated.outcome != 'success' && needs.parse-models.outputs.has_key == 'true' && needs.ai-pr-review.result != 'skipped'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         continue-on-error: true
         with:
@@ -572,8 +631,20 @@ jobs:
             { cat review.md; echo "$INLINE_SUMMARY"; } | gh pr comment "$PR_NUMBER_ENV" --body-file - --repo "$REPOSITORY"
           fi
 
+      - name: Post QA-blocked skip notice
+        if: needs.parse-models.outputs.has_key == 'true' && needs.run-ai-qa.result != 'skipped' && needs.run-ai-qa.result != 'cancelled' && needs.ai-pr-review.result == 'skipped'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER_ENV: ${{ env.PR_NUMBER }}
+          REPOSITORY: ${{ github.repository }}
+          QA_VERDICT: ${{ needs.run-ai-qa.outputs.verdict || 'UNKNOWN' }}
+        run: |
+          gh pr comment "$PR_NUMBER_ENV" --body "ℹ️ **AI Final Review Skipped**
+
+          AI QA testing ran first for this user-facing feature PR and returned \`$QA_VERDICT\`. Address the QA findings above and re-apply \`ai-final-review\` once ready." --repo "$REPOSITORY"
+
       - name: Post failure notice
-        if: needs.parse-models.outputs.has_key == 'true' && (steps.post_review.outcome == 'failure' || (steps.download-consolidated.outcome != 'success' && steps.download-single.outcome != 'success'))
+        if: needs.parse-models.outputs.has_key == 'true' && needs.ai-pr-review.result != 'skipped' && (steps.post_review.outcome == 'failure' || (steps.download-consolidated.outcome != 'success' && steps.download-single.outcome != 'success'))
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER_ENV: ${{ env.PR_NUMBER }}
