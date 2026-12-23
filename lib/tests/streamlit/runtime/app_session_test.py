@@ -128,6 +128,16 @@ def _create_test_session(
         )
 
 
+def _finalize_leftover_sessions() -> None:
+    """Run pending AppSession finalizers before installing shared mocks.
+
+    ``AppSession.__del__`` calls ``shutdown()``, so collecting unreachable
+    sessions from earlier tests first prevents their finalizers from hitting
+    mocks in the current test.
+    """
+    gc.collect()
+
+
 class AppSessionTest(unittest.TestCase):
     def setUp(self) -> None:
         super().setUp()
@@ -162,10 +172,7 @@ class AppSessionTest(unittest.TestCase):
         mock_file_mgr = MagicMock(spec=UploadedFileManager)
         session._uploaded_file_mgr = mock_file_mgr
 
-        # Collect unreachable AppSession instances from earlier tests before
-        # patching shared shutdown targets, since AppSession.__del__ calls
-        # shutdown().
-        gc.collect()
+        _finalize_leftover_sessions()
 
         with (
             patch.object(
@@ -793,11 +800,9 @@ class AppSessionTest(unittest.TestCase):
 
     def test_disconnect_file_watchers(self):
         session = _create_test_session()
+        self.addCleanup(session.shutdown)
 
-        # Collect unreachable AppSession instances from earlier tests before
-        # patching the shared secrets listener, since AppSession.__del__ calls
-        # shutdown() -> disconnect_file_watchers().
-        gc.collect()
+        _finalize_leftover_sessions()
 
         with (
             patch.object(
@@ -1012,10 +1017,7 @@ class AppSessionTest(unittest.TestCase):
 
         test_session = _create_test_session()
 
-        # Collect unreachable AppSession instances from earlier tests before
-        # patching shared cache-clearing helpers, since AppSession.__del__
-        # calls shutdown() -> clear_session_caches().
-        gc.collect()
+        _finalize_leftover_sessions()
 
         with patch.object(app_session, "caching") as mock_caching:
             test_session.clear_session_caches()
@@ -1957,6 +1959,9 @@ class AppSessionScriptEventTest(unittest.IsolatedAsyncioTestCase):
                 finish_script_run(reconnected)
             finally:
                 for session in sessions:
+                    # Clear the mock ScriptRunner so shutdown() closes
+                    # _script_event_loop immediately instead of waiting for a
+                    # SHUTDOWN runner event.
                     session._scriptrunner = None
                     session.shutdown()
 
