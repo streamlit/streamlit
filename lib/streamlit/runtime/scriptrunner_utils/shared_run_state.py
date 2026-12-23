@@ -33,7 +33,8 @@ class SharedRunState:
 
     A single instance is shared across the main thread and all worker threads.
     Callers access state only through synchronized methods — direct field
-    access to the underlying data structures is not exposed.
+    access to the underlying data structures is not exposed. The exception is
+    ``fragment_rerun_ids``, which only the script thread uses.
     """
 
     def __init__(self) -> None:

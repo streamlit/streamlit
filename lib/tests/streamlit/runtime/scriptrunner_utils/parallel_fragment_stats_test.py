@@ -41,6 +41,7 @@ def test_recording_run_records_its_span_and_stats() -> None:
         thread_stats.cache.cache_data.calls = 1
 
     assert thread_stats is run.stats
+    assert run.fragment_id == "fragment_id"
     assert run.end is not None
     assert run.end >= run.start
     assert stats.runs == (run,)
