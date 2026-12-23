@@ -724,10 +724,12 @@ def test_treemap_selection_addresses_series_data(app: Page):
     wait_for_app_run(app)
     expect(app.get_by_text("echarts treemap selection: ['Small']")).to_be_visible()
 
-    click_button(app, "rerun helper")
+    # Re-theming drops ECharts' own selection, so the chart restores the stored one.
+    _select_theme(app, "Dark")
+    wait_for_app_run(app)
     expect(app.get_by_text("echarts treemap selection: ['Small']")).to_be_visible()
 
-    # Toggling off only works if the rerun restored the item ECharts selected.
+    # Toggling off only works if the same item was restored.
     chart.click(position=small_item)
     wait_for_app_run(app)
     expect(app.get_by_text("echarts treemap selection: []")).to_be_visible()

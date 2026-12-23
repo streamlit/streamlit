@@ -456,8 +456,9 @@ function compareDataTypes(left: string, right: string): number {
 }
 
 /**
- * Convert raw ECharts indices, which restoring a selection needs, to sorted
- * public ``data_indices``.
+ * Convert a group's raw ECharts indices to sorted public ``data_indices``,
+ * leaving out the virtual root of tree-type series. Only the public payload is
+ * converted, because restoring a selection needs the raw indices.
  */
 function getPublicDataIndices(
   resolvedOption: Record<string, unknown> | null,
