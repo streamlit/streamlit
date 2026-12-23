@@ -1756,7 +1756,7 @@ class ButtonGroup(Widget, Generic[T]):
 
     @property
     def format_func(self) -> Callable[[Any], Any]:
-        """The widget's formatting function for displaying options. (callable)"""  # noqa: D400
+        """The function that converts an option to the label the widget sends. (callable)"""  # noqa: D400
         ss = self.root.session_state
         return cast("Callable[[Any], Any]", ss[TESTING_KEY][self.id])
 

@@ -98,8 +98,8 @@ SelectionMode: TypeAlias = Literal["single", "multi"]
 def _option_proto(label: str) -> ButtonGroupProto.Option:
     """Build an option, moving a leading material icon or emoji into its own field.
 
-    The icon is only extracted if it's followed by a space or is the entire
-    label (icon-only).
+    The icon is extracted from the first space-delimited token, or from an
+    icon-only label. An emoji token may end with ``-`` or ``_``, which is dropped.
     """
     parts = label.split(" ", 1)
     icon, remaining = extract_leading_icon(parts[0].strip())
@@ -112,7 +112,7 @@ def _option_proto(label: str) -> ButtonGroupProto.Option:
 
 
 def _sent_label(option: ButtonGroupProto.Option) -> str:
-    """The label the browser sends for an option, as `getOptionBaseContent` builds it.
+    """The label the browser sends for an option, as ``getOptionBaseContent`` builds it.
 
     The server matches what the client sends against this label, not the raw
     ``format_func`` output: the two differ when the icon split drops a
@@ -121,8 +121,9 @@ def _sent_label(option: ButtonGroupProto.Option) -> str:
     """
     if not option.content_icon:
         return option.content
-    # The label starts with the icon, so the browser's trim() only removes
-    # trailing whitespace, which rstrip() matches for any real label.
+    # The label starts with the icon, so the browser's trim() can only remove
+    # trailing whitespace. rstrip() matches it except for U+FEFF and the
+    # U+001C-U+001F/U+0085 controls, which labels don't end with in practice.
     return f"{option.content_icon} {option.content}".rstrip()
 
 
@@ -1323,16 +1324,19 @@ class ButtonGroupMixin:
         indexable_options = convert_to_sequence_and_check_comparable(options)
         default_values = get_default_indices(indexable_options, default)
 
-        # Build each option once: the proto option goes into the element ID and
-        # the proto, and the label the browser sends for it is what the serde,
-        # URL binding, AppTest, and the agent API match against. If labels are
-        # duplicated, the last one wins, mirroring radio/selectbox/multiselect.
+        # Build each option's proto once and derive the label the browser sends
+        # back for it (see _sent_label). The element ID and proto use the protos;
+        # the serde, URL binding, AppTest, and the agent API match the sent labels.
+        # Duplicate sent labels resolve to the last option, mirroring
+        # radio/selectbox/multiselect and the frontend's findOptionIndex.
         raw_labels = [actual_format_func(option) for option in indexable_options]
         option_protos = [_option_proto(label) for label in raw_labels]
         formatted_options = [_sent_label(option) for option in option_protos]
         formatted_option_to_option_index = {
             label: index for index, label in enumerate(formatted_options)
         }
+        # Cache sent labels by raw label, so sent_format_func only re-runs the
+        # icon extraction for values that aren't current options.
         sent_label_by_raw_label = dict(zip(raw_labels, formatted_options, strict=True))
 
         def sent_format_func(option: Any) -> str:
@@ -1417,7 +1421,8 @@ class ButtonGroupMixin:
             width=width,
             wrap=wrap,
             size=size,
-            options_format_func=sent_format_func,
+            options_format_func=actual_format_func,
+            sent_format_func=sent_format_func,
             bind=bind,
             persist_state=persist_state,
             string_formatted_options=formatted_options,
@@ -1458,6 +1463,7 @@ class ButtonGroupMixin:
         wrap: bool | None = None,
         size: ButtonLikeSize | None = None,
         options_format_func: Callable[[Any], str] | None = None,
+        sent_format_func: Callable[[Any], str] | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
         string_formatted_options: list[str] | None = None,
@@ -1612,8 +1618,11 @@ class ButtonGroupMixin:
             proto.set_value = True
 
         if ctx:
-            # Save format function for AppTest to serialize values as strings
-            save_for_app_testing(ctx, element_id, options_format_func or str)
+            # Save the label the browser sends, so AppTest serializes values as
+            # the browser would.
+            save_for_app_testing(
+                ctx, element_id, sent_format_func or options_format_func or str
+            )
 
         self.dg._enqueue(
             "button_group",

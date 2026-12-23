@@ -62,8 +62,9 @@ export interface Props {
 }
 
 /**
- * Get the base content string for an option. This is the label sent to the
- * server; keep it in sync with `_sent_label` in `button_group.py`.
+ * The label the browser sends to the server for an option: the icon and
+ * content joined by a space, then trimmed. Keep in sync with `_sent_label`
+ * in `button_group.py`.
  */
 function getOptionBaseContent(
   option: ButtonGroupProto.Option.$Properties

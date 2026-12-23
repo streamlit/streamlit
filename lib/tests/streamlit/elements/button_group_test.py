@@ -2596,12 +2596,13 @@ _ICON_LABELS = {"fire": "🔥 Fire ", "hot": "🔥- Hot", "ice": " Ice "}
 class SentLabelTest(DeltaGeneratorTestCase):
     """A click arrives with the browser's label and selects its option."""
 
-    def _click(
+    def _rerun_with_client_selection(
         self, command: Callable[..., Any], ui_value: list[str], **kwargs: Any
     ) -> Any:
         """Render the widget, then rerun it with `ui_value` as the client state."""
         command("label", list(_ICON_LABELS), format_func=_ICON_LABELS.get, **kwargs)
         element_id = self.get_delta_from_queue().new_element.button_group.id
+        # Start a new run so the second render isn't a duplicate element ID.
         self.script_run_ctx.shared.widget_ids_this_run.clear()
         state = WidgetState(id=element_id)
         state.string_array_value.data[:] = ui_value
@@ -2625,16 +2626,21 @@ class SentLabelTest(DeltaGeneratorTestCase):
         self, command: Callable[..., Any], ui_label: str, expected: str
     ) -> None:
         """The browser's label for a single-select option resolves to it."""
-        assert self._click(command, [ui_label]) == expected
+        assert self._rerun_with_client_selection(command, [ui_label]) == expected
+        # The server agrees with the browser's label, so it sends no correction.
+        assert not self.get_delta_from_queue().new_element.button_group.set_value
 
     @parameterized.expand([(st.pills,), (st.segmented_control,)])
     def test_multi_select_click(self, command: Callable[..., Any]) -> None:
         """The browser's labels for multi-select options resolve to them."""
-        value = self._click(command, ["🔥 Hot", "🔥 Fire"], selection_mode="multi")
+        value = self._rerun_with_client_selection(
+            command, ["🔥 Hot", "🔥 Fire"], selection_mode="multi"
+        )
         assert value == ["hot", "fire"]
+        assert not self.get_delta_from_queue().new_element.button_group.set_value
 
     def test_element_id_uses_the_split_options(self) -> None:
-        """The element ID is computed from the proto options, as before."""
+        """The element ID is computed from the split proto options."""
         with patch(
             "streamlit.elements.widgets.button_group.compute_and_register_element_id",
             wraps=compute_and_register_element_id,
@@ -2681,4 +2687,62 @@ def test_apptest_selects_an_option_with_an_icon_label(selection_mode: str) -> No
     ).run()
     assert not at.exception
     expected = ["hot"] if selection_mode == "multi" else "hot"
+    assert at.button_group("pills").value == expected
+
+
+@pytest.mark.parametrize("selection_mode", ["single", "multi"])
+def test_stale_session_state_value_is_not_matched_by_its_sent_label(
+    selection_mode: str,
+) -> None:
+    """A stored value that's no longer an option resets.
+
+    The browser would send "🔥 Fire" for both the stored "🔥 Fire " and the
+    current "🔥 Fire", so validation compares the ``format_func`` labels.
+    """
+
+    def script() -> None:
+        import streamlit as st
+
+        st.pills(
+            "label",
+            ["🔥 Fire", "💧 Water"],
+            selection_mode=st.session_state.get("mode", "single"),
+            key="pills",
+        )
+
+    at = AppTest.from_function(script)
+    at.session_state["mode"] = selection_mode
+    at.session_state["pills"] = (
+        "🔥 Fire " if selection_mode == "single" else ["🔥 Fire "]
+    )
+    at.run()
+
+    assert not at.exception
+    expected: Any = None if selection_mode == "single" else []
+    assert at.session_state["pills"] == expected
+
+
+@pytest.mark.parametrize(
+    ("query_value", "expected"), [("🔥 Fire", "fire"), ("🔥 Fire ", None)]
+)
+def test_bound_url_uses_the_sent_label(query_value: str, expected: str | None) -> None:
+    """A bound URL selects an option by the label the browser writes for it."""
+
+    def script() -> None:
+        import streamlit as st
+
+        labels = {"fire": "🔥 Fire ", "ice": "Ice"}
+        st.pills(
+            "label",
+            list(labels),
+            format_func=labels.get,
+            key="pills",
+            bind="query-params",
+        )
+
+    at = AppTest.from_function(script)
+    at.query_params["pills"] = query_value
+    at.run()
+
+    assert not at.exception
     assert at.button_group("pills").value == expected
