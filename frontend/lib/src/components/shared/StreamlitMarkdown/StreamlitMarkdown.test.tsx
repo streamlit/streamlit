@@ -1092,6 +1092,7 @@ describe("StreamlitMarkdown", () => {
       />
     )
     expect(await screen.findByTestId("stMarkdownPre")).toBeVisible()
+    expect(await screen.findByTestId("stCode")).toBeVisible()
   })
 
   it("keeps truncated label markdown on one line when the source has blocks", () => {
@@ -1848,7 +1849,9 @@ describe("mermaid code blocks", () => {
     render(<StreamlitMarkdown source={mermaidSource} allowHTML={false} />)
 
     // The lazy-loaded MermaidChart renders with the stMermaidChart test id.
-    expect(await screen.findByTestId("stMermaidChart")).toBeVisible()
+    await waitFor(() => {
+      expect(screen.getByTestId("stMermaidChart")).toBeVisible()
+    })
     // It must not fall back to a syntax-highlighted code block.
     expect(screen.queryByTestId("stCode")).not.toBeInTheDocument()
   })

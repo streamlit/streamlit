@@ -113,9 +113,12 @@ function ToolbarActions({
       className="stToolbarActions"
       data-testid="stToolbarActions"
     >
-      {hostToolbarItems.map(({ key, label, icon }) => (
+      {hostToolbarItems.map(({ key, label, icon }, index) => (
         <ActionButton
-          key={key}
+          // Host messages are untrusted: fall back to the array index when key
+          // is missing or non-string so React still gets a unique key.
+          // eslint-disable-next-line @eslint-react/no-array-index-key
+          key={trimHostString(key) || `toolbar-action-${index}`}
           label={label}
           icon={icon}
           itemKey={key}
