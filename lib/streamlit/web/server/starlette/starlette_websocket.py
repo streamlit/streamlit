@@ -430,9 +430,10 @@ def _warn_if_close_stops_script_run(
         "The browser connection closed (code %s) after %ds while a script "
         "run was in progress. Streamlit asked the run to stop, which takes effect "
         "at its next Streamlit command, and the script reruns from the top when "
-        "the browser reconnects. If connections close after the same "
-        "duration each time, check the idle and total-duration timeouts of each "
-        "proxy or load balancer in front of Streamlit.",
+        "the browser reconnects. If a button click, form submit, or chat input "
+        "started the run, that rerun doesn't include it. If connections close "
+        "after the same duration each time, check the idle and total-duration "
+        "timeouts of each proxy or load balancer in front of Streamlit.",
         close_code,
         connected_seconds,
     )

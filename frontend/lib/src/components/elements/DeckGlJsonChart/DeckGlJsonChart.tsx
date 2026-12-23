@@ -37,6 +37,10 @@ import { MapContext, NavigationControl, StaticMap } from "react-map-gl"
 import { DeckGlJsonChart as DeckGlJsonChartProto } from "@streamlit/protobuf"
 import { isNullOrEmptyString } from "@streamlit/utils"
 
+import {
+  FlexContext,
+  hasStretchHeightFallback,
+} from "~lib/components/core/Layout/FlexContext"
 import { LibConfigContext } from "~lib/components/core/LibConfigContext"
 import { ElementFullscreenContext } from "~lib/components/shared/ElementFullscreen/ElementFullscreenContext"
 import withFullScreenWrapper from "~lib/components/shared/FullScreenWrapper/withFullScreenWrapper"
@@ -85,6 +89,11 @@ export const DeckGlJsonChart: FC<DeckGLProps> = props => {
   } = useRequiredContext(ElementFullscreenContext)
 
   const isStretchHeight = heightConfig?.useStretch === true
+  const flexContext = useContext(FlexContext)
+  // The fullscreen frame centers its content, so on a short screen the default
+  // map height would push the top of the map out of reach.
+  const hasFallbackHeight =
+    !isFullScreen && hasStretchHeightFallback(flexContext)
 
   const {
     createTooltip,
@@ -245,6 +254,7 @@ export const DeckGlJsonChart: FC<DeckGLProps> = props => {
       className="stDeckGlJsonChart"
       data-testid="stDeckGlJsonChart"
       isStretchHeight={isStretchHeight}
+      hasFallbackHeight={hasFallbackHeight}
       role={accessibleName !== undefined ? "figure" : undefined}
       aria-label={accessibleName}
     >

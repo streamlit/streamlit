@@ -31,6 +31,9 @@ DEFAULT_CHART_WIDTH_PX = 400
 PLOTLY_FIGURE_HEIGHT_PX = 320
 # Match the dataframe's default height (defaultTableHeight, 25rem).
 DEFAULT_DATAFRAME_HEIGHT_PX = 400
+# Match theme.sizes.defaultMapHeight (31.25rem) and minElementHeight (2.5rem).
+DEFAULT_MAP_HEIGHT_PX = 500
+DEFAULT_SKELETON_HEIGHT_PX = 40
 
 CONTAINER_KEYS = [
     "container-horizontal-align-left",
@@ -271,6 +274,47 @@ def test_stretch_dataframe_default_height(app: Page):
         )
 
     wait_until(app, _dataframe_fits)
+
+
+def test_stretch_map_and_skeleton_default_height(app: Page):
+    """Stretch maps and skeletons keep default heights and shrink in fixed cards."""
+    plain = get_element_by_key(app, "stretch-map-and-skeleton-plain")
+    expect(plain.get_by_test_id("stDeckGlJsonChart")).to_have_css(
+        "height", f"{DEFAULT_MAP_HEIGHT_PX}px"
+    )
+    expect(plain.get_by_test_id("stSkeletonElement")).to_have_css(
+        "height", f"{DEFAULT_SKELETON_HEIGHT_PX}px"
+    )
+
+    # The map sets the row height, and the skeleton in the other card grows to
+    # match it instead of staying at its default height.
+    card_map = get_element_by_key(app, "stretch-map-card").get_by_test_id(
+        "stDeckGlJsonChart"
+    )
+    card_skeleton = get_element_by_key(app, "stretch-skeleton-card").get_by_test_id(
+        "stSkeletonElement"
+    )
+    wait_until(
+        app,
+        lambda: _height(card_map) == _height(card_skeleton) == DEFAULT_MAP_HEIGHT_PX,
+    )
+
+    # In a definite-height card, both shrink to the space below the title
+    # instead of claiming their default heights and scrolling the card.
+    fixed_map_card = get_element_by_key(app, "fixed-card-title-and-map")
+    fixed_map = fixed_map_card.get_by_test_id("stDeckGlJsonChart")
+    fixed_skeleton_card = get_element_by_key(app, "fixed-card-title-and-skeleton")
+    fixed_skeleton = fixed_skeleton_card.get_by_test_id("stSkeletonElement")
+
+    def _map_and_skeleton_fit() -> bool:
+        return (
+            _content_fits(fixed_map_card)
+            and _content_fits(fixed_skeleton_card)
+            and 0 < (_height(fixed_map) or 0) < DEFAULT_MAP_HEIGHT_PX
+            and 0 < (_height(fixed_skeleton) or 0) < DEFAULT_SKELETON_HEIGHT_PX
+        )
+
+    wait_until(app, _map_and_skeleton_fit)
 
 
 def _bottom(locator: Locator) -> float:

@@ -30,9 +30,11 @@ import streamlit as st
 from streamlit.delta_generator_singletons import get_dg_singleton_instance
 from streamlit.elements.lib import agent_spec
 from streamlit.proto.ForwardMsg_pb2 import ForwardMsg
+from streamlit.proto.WidgetStates_pb2 import WidgetState
 from streamlit.runtime.agent import widget_writes
 from streamlit.runtime.agent.errors import AgentRequestError
-from streamlit.runtime.state.session_state import WStates
+from streamlit.runtime.state.common import WidgetMetadata
+from streamlit.runtime.state.session_state import SessionState, WStates
 from streamlit.runtime.state.widget_checks import Violation, ViolationKind
 from tests.streamlit.runtime.agent.snapshot_test_case import (
     SnapshotCase,
@@ -44,7 +46,7 @@ from tests.streamlit.runtime.agent.snapshot_test_case import (
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
-    from streamlit.proto.WidgetStates_pb2 import WidgetState, WidgetStates
+    from streamlit.proto.WidgetStates_pb2 import WidgetStates
     from streamlit.runtime.agent.snapshot import Snapshot
 
 _BERLIN: Final = ZoneInfo("Europe/Berlin")
@@ -1452,3 +1454,45 @@ class WidgetWritesTest(SnapshotCase):
 
         assert raised.value.code == "invalid_value"
         assert "day_slider" in raised.value.message
+
+
+def test_check_with_widget_falls_back_to_none_when_no_stored_value() -> None:
+    """``_check_with_widget`` passes ``previous=None`` when no stored value exists yet."""
+    session_state = SessionState()
+    observed_previous: list[Any] = []
+    serializer = MagicMock(side_effect=lambda v: v)
+
+    def validator(
+        _ui_value: Any, *, previous: Any = None, value: Any = None
+    ) -> Violation | None:
+        observed_previous.append(previous)
+        return Violation("unreadable") if value == "bad" else None
+
+    metadata: WidgetMetadata[str] = WidgetMetadata(
+        id="w-missing",
+        deserializer=lambda v: "" if v is None else v,
+        serializer=serializer,
+        value_type="string_value",
+        validator=validator,
+    )
+    sent = widget_writes._Sent(key="my_input")
+
+    widget_writes._check_with_widget(
+        session_state,
+        metadata,
+        WidgetState(id="w-missing", string_value="good"),
+        sent,
+    )
+    assert observed_previous == [None]
+
+    with pytest.raises(AgentRequestError) as raised:
+        widget_writes._check_with_widget(
+            session_state,
+            metadata,
+            WidgetState(id="w-missing", string_value="bad"),
+            sent,
+        )
+    assert raised.value.code == "invalid_value"
+    assert "'my_input'" in raised.value.message
+    assert observed_previous == [None, None]
+    serializer.assert_not_called()

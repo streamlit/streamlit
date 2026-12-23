@@ -354,6 +354,42 @@ class TimeInputTest(DeltaGeneratorTestCase):
             id2 = c2.id
             assert id1 != id2
 
+    @parameterized.expand(
+        [
+            ("minute_step", time(14, 30), 900, "14:30"),
+            ("sub_minute_step", time(14, 30, 45), 30, "14:30:45"),
+            ("none_value", None, 900, None),
+        ]
+    )
+    def test_session_state_update_sets_proto_value(
+        self,
+        _name: str,
+        session_value: time | None,
+        step: int,
+        expected_proto_value: str | None,
+    ) -> None:
+        """Updating ``st.time_input`` via ``st.session_state`` serializes ``value`` and sets ``set_value``."""
+        st.session_state["updated_time"] = session_value
+        val = st.time_input("the label", key="updated_time", step=step)
+
+        c = self.get_delta_from_queue().new_element.time_input
+        assert val == session_value
+        assert c.set_value is True
+        if expected_proto_value is None:
+            assert not c.HasField("value")
+        else:
+            assert c.HasField("value")
+            assert c.value == expected_proto_value
+
+    def test_unchanged_session_state_does_not_set_proto_value(self) -> None:
+        """Without a ``st.session_state`` update, ``set_value`` is ``False`` and ``value`` is unset."""
+        val = st.time_input("the label", value=time(8, 45), key="unchanged_time")
+
+        c = self.get_delta_from_queue().new_element.time_input
+        assert val == time(8, 45)
+        assert c.set_value is False
+        assert not c.HasField("value")
+
 
 def test_time_input_interaction():
     """Test interactions with an empty time_input widget."""

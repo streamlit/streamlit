@@ -198,10 +198,15 @@ class MapMixin:
             - An integer specifying the height in pixels: The element has a
               fixed height. If the content is larger than the specified
               height, scrolling is enabled. This is ``500`` by default.
-            - ``"stretch"``: The height of the element matches the height of
-              its content or the height of the parent container, whichever is
-              larger. If the element is not in a parent container, the height
-              of the element matches the height of its content.
+            - ``"stretch"``: The height of the element expands to fill the
+              available vertical space in its parent container. When multiple
+              elements with stretch height are in the same vertical container,
+              they share the available vertical space evenly. In a fixed-height
+              container, or a stretch container that fills one, the map
+              keeps a minimum height of about 100 pixels and shrinks to the
+              remaining space when that minimum fits. Without such a
+              container, the map uses its default height (500 pixels at the
+              default font size) and still grows to match a taller sibling.
 
         use_container_width : bool or None
             Whether to override the map's native width with the width of
