@@ -232,11 +232,14 @@ with st.card("Live orders"):
 
 Each block covers the runs that enter it, and the inner skeleton doesn't end the outer one. The inner block needs no height when it's the body's first element: on a full-app run, the outer skeleton covers it, and on the fragment's own rerun, the previous content keeps its size under the skeleton.
 
-To let users pause a live section, leave its function undecorated and apply `st.fragment` where you call it, with `run_every=None` while paused. Keep the toggle outside the fragment, so changing it reruns the app and updates the timer:
+To let users pause a live section, draw a toggle before the fragment's definition and set `run_every=None` while paused. The toggle is outside the fragment, so changing it reruns the app and updates the timer:
 
 ```python
 live = st.toggle("Live", value=True)
-st.fragment(live_orders, parallel=True, run_every="15s" if live else None)()
+
+
+@st.fragment(parallel=True, run_every="15s" if live else None)
+def live_orders(): ...
 ```
 
 A card with its own controls must draw them inside the fragment, so it draws its frame, title, and controls there, followed by `with st.skeleton(height=...)` around the slow part. A skeleton around the call can't hold this card's slot, because the visible controls end it at once. The card paints when its fragment runs, and the inner block also shows on the first load, so it needs the content's height, as in the `dashboard-metrics` chart cards.
