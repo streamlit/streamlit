@@ -19,6 +19,7 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 import plotly.express as px
+import pydeck as pdk
 
 import streamlit as st
 
@@ -383,3 +384,38 @@ with st.container(
     with st.container(border=True):
         for line in range(8):
             st.write(f"Line {line}")
+
+# Without a definite parent height, a stretch map and skeleton keep their
+# default heights as a minimum and still grow to match a taller sibling. In a
+# definite-height card, they shrink to fit below the title. The deck has no
+# base map, so it loads no tiles.
+deck = pdk.Deck(
+    map_provider=None,
+    initial_view_state=pdk.ViewState(latitude=37.76, longitude=-122.4, zoom=11),
+    layers=[
+        pdk.Layer(
+            "ScatterplotLayer",
+            data=pd.DataFrame({"lat": [37.76], "lon": [-122.4]}),
+            get_position="[lon, lat]",
+            get_radius=500,
+        )
+    ],
+)
+with st.container(key="stretch-map-and-skeleton-plain"):
+    st.pydeck_chart(deck, height="stretch")
+    st.skeleton(height="stretch")
+
+map_column, skeleton_column = st.columns(2)
+with map_column.container(border=True, height="stretch", key="stretch-map-card"):
+    st.pydeck_chart(deck, height="stretch")
+with skeleton_column.container(
+    border=True, height="stretch", key="stretch-skeleton-card"
+):
+    st.skeleton(height="stretch")
+
+with st.container(height=300, border=True, key="fixed-card-title-and-map"):
+    st.subheader("Stores")
+    st.pydeck_chart(deck, height="stretch")
+with st.container(height=100, border=True, key="fixed-card-title-and-skeleton"):
+    st.markdown("Loading")
+    st.skeleton(height="stretch")
