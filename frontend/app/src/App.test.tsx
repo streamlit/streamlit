@@ -98,6 +98,8 @@ import {
   type SessionStatus,
   type StopAutoRerun,
   TextInput,
+  WidgetState,
+  WidgetStates,
 } from "@streamlit/protobuf"
 
 import { App, LOG, type Props } from "./App"
@@ -6415,6 +6417,44 @@ describe("App", () => {
         expect(screen.getByTestId("stAppSkeleton")).toBeVisible()
       })
     })
+  })
+
+  describe("App.handleFreshnessRerun", () => {
+    it.each([
+      ["the full app", [], undefined],
+      [
+        "multiple fragments",
+        ["fragment-a", "fragment-b"],
+        ["fragment-a", "fragment-b"],
+      ],
+    ])(
+      "sends current widget state for %s",
+      (_name, fragmentIds, expectedFragmentIds) => {
+        renderApp(getProps())
+        const connectionManager = getMockConnectionManager(true)
+        const widgetStateManager =
+          getStoredValue<WidgetStateManager>(WidgetStateManager)
+        vi.spyOn(widgetStateManager, "createWidgetStatesMsg").mockReturnValue(
+          new WidgetStates({
+            widgets: [new WidgetState({ id: "current-widget" })],
+          })
+        )
+
+        sendForwardMessage("freshnessRerun", { fragmentIds })
+
+        const rerunScript = vi
+          .mocked(connectionManager.sendMessage)
+          .mock.calls.at(-1)?.[0]
+          .toJSON().rerunScript
+        expect(rerunScript?.isAutoRerun).toBe(true)
+        expect(rerunScript?.isFreshnessRerun).toBe(true)
+        expect(rerunScript?.fragmentIds).toEqual(expectedFragmentIds)
+        expect(rerunScript?.fragmentId).toBeUndefined()
+        expect(rerunScript?.widgetStates?.widgets).toEqual([
+          { id: "current-widget" },
+        ])
+      }
+    )
   })
 
   describe("App.handleAutoRerun and autoRerun interval handling", () => {

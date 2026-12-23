@@ -789,6 +789,11 @@ class ScriptRunner:
                 is_history_navigation=rerun_data.is_history_navigation,
                 yield_check=self._maybe_handle_execution_control_request,
             )
+            from streamlit.runtime import freshness
+
+            freshness.begin_session_run(
+                self._session_id, is_full_run=fragment_ids_this_run is None
+            )
             self._has_reset_context = True
             with self._join_wake_lock:
                 self._join_wake_coordinator = ctx.parallel_coordinator

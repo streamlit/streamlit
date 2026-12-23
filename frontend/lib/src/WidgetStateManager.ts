@@ -886,6 +886,10 @@ export class WidgetStateManager {
     )
   }
 
+  public createWidgetStatesMsg(): WidgetStates {
+    return this.widgetStates.createWidgetStatesMsg()
+  }
+
   public getActiveWidgetStates(activeIds: Set<string>): WidgetStates {
     const msg = new WidgetStates()
     this.widgetStates.forEach(widgetState => {

@@ -24,7 +24,7 @@ import os
 import sys
 from typing import TYPE_CHECKING, Any, Final, Literal, cast
 
-from streamlit import logger
+from streamlit import logger, util
 from streamlit.connections import BaseConnection, query_telemetry
 from streamlit.connections.util import running_in_sis
 from streamlit.errors import StreamlitAPIException
@@ -33,6 +33,7 @@ from streamlit.runtime.caching import cache_data
 _LOGGER: Final = logger.get_logger(__name__)
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from datetime import timedelta
     from types import FrameType
     from uuid import UUID
@@ -44,6 +45,7 @@ if TYPE_CHECKING:
     from snowflake.connector import (  # type:ignore[import] # isort: skip
         SnowflakeConnection as InternalSnowflakeConnection,
     )
+    from streamlit.runtime.freshness import FreshnessSignal
 
 # the ANSI-compliant SQL code for "connection was not established"
 # (see docs: https://docs.snowflake.com/en/developer-guide/python-connector/python-connector-api#id6)
@@ -67,6 +69,71 @@ class BaseSnowflakeConnection(BaseConnection["InternalSnowflakeConnection"]):
     information. The docstring for ``SnowflakeConnection`` provides an overall
     description of the Snowflake connection types.
     """
+
+    def last_change(self, objects: str | Sequence[str]) -> FreshnessSignal:
+        """Create a freshness signal for Snowflake objects.
+
+        Parameters
+        ----------
+        objects : str or sequence of str
+            A table, view, or dynamic table name, or a sequence of names.
+
+        Returns
+        -------
+        streamlit.runtime.freshness.FreshnessSignal
+            A signal that changes when any named object changes.
+        """
+        from streamlit.runtime import freshness
+
+        if self.scope() != "global":
+            raise StreamlitAPIException(
+                "A caller's rights Snowflake connection can't be polled from a "
+                "background thread. Use a service connection or a zero-argument "
+                "lookup function.",
+                error_id="freshness-session-scoped-snowflake-connection",
+            )
+
+        object_names = (objects,) if isinstance(objects, str) else tuple(objects)
+        if not object_names or any(
+            not isinstance(object_name, str) or not object_name
+            for object_name in object_names
+        ):
+            raise StreamlitAPIException(
+                "`last_change()` requires one or more nonempty Snowflake object names.",
+                error_id="freshness-invalid-snowflake-object-name",
+            )
+
+        signal_id = "snowflake:" + util.calc_hash(
+            repr(
+                (
+                    self._connection_name,
+                    self._config_section_hash,
+                    object_names,
+                )
+            )
+        )
+
+        def read_last_change() -> tuple[Any, ...]:
+            values: list[Any] = []
+            for object_name in object_names:
+                cursor = self._instance.cursor()
+                try:
+                    with query_telemetry.record_query(cursor):
+                        cursor.execute(
+                            "SELECT SYSTEM$LAST_CHANGE_COMMIT_TIME(?)",
+                            params=(object_name,),
+                        )
+                    row = cursor.fetchone()
+                finally:
+                    cursor.close()
+                if row is None:
+                    raise RuntimeError(
+                        "Snowflake returned no last-change value for an object."
+                    )
+                values.append(row[0])
+            return tuple(values)
+
+        return freshness.create_signal(signal_id, read_last_change)
 
     def query(
         self,

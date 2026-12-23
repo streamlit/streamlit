@@ -27,6 +27,7 @@ from google.protobuf.json_format import ParseDict
 
 import streamlit.elements.exception as exception_utils
 from streamlit import config, env_util, runtime
+from streamlit.errors import StreamlitAPIException
 from streamlit.logger import get_logger
 from streamlit.proto.ClientState_pb2 import ClientState
 from streamlit.proto.Common_pb2 import FileURLs, FileURLsRequest
@@ -294,6 +295,11 @@ class AppSession:
         self._user_info_lock = threading.Lock()
 
         self._fragment_storage: FragmentStorage = MemoryFragmentStorage()
+        self._pending_freshness_updates: dict[str, int] = {}
+        self._freshness_precompute_plan: Any | None = None
+        self._freshness_precompute_updates: dict[str, int] | None = None
+        self._freshness_rerun_outstanding = False
+        self._freshness_rerun_acknowledged = False
 
         self._backend_operation_dispatcher = self._create_backend_operation_dispatcher()
 
@@ -390,6 +396,9 @@ class AppSession:
         """Release this session's cached data and resources at shutdown, which
         frees their memory and runs their release hooks.
         """
+        from streamlit.runtime import freshness
+
+        freshness.clear_session(self.id)
         caching.clear_session_data_cache(self.id)
         caching.clear_session_resource_cache(self.id)
 
@@ -672,7 +681,15 @@ class AppSession:
             return
 
         if client_state:
+            if client_state.is_freshness_rerun:
+                if not self._freshness_rerun_outstanding:
+                    return
+                self._freshness_rerun_acknowledged = True
+
+            fragment_ids = list(client_state.fragment_ids)
             fragment_id = client_state.fragment_id
+            if fragment_id:
+                fragment_ids.insert(0, fragment_id)
 
             # Early check whether this fragment still exists in the fragment storage or
             # might have been removed by a full app run. This is not merely a
@@ -689,12 +706,24 @@ class AppSession:
             # example app described in
             # https://github.com/streamlit/streamlit/issues/9921, where the dialog
             # sometimes stays open.
-            if fragment_id and not self.has_fragment(fragment_id):
+            missing_fragment_id = next(
+                (
+                    candidate
+                    for candidate in fragment_ids
+                    if not self.has_fragment(candidate)
+                ),
+                None,
+            )
+            if missing_fragment_id is not None:
                 _LOGGER.info(
                     "The fragment with id %s does not exist anymore - "
                     "it might have been removed during a preceding full-app rerun.",
-                    fragment_id,
+                    missing_fragment_id,
                 )
+                if client_state.is_freshness_rerun:
+                    self._freshness_rerun_outstanding = False
+                    self._freshness_rerun_acknowledged = False
+                    self._process_pending_freshness_updates()
                 return
 
             if client_state.HasField("context_info"):
@@ -706,7 +735,7 @@ class AppSession:
                 widget_states=client_state.widget_states,
                 page_script_hash=client_state.page_script_hash,
                 page_name=client_state.page_name,
-                fragment_id=fragment_id or None,
+                fragment_id_queue=list(dict.fromkeys(fragment_ids)),
                 is_auto_rerun=client_state.is_auto_rerun,
                 is_history_navigation=client_state.is_history_navigation,
                 cached_message_hashes=frozenset(client_state.cached_message_hashes),
@@ -723,6 +752,7 @@ class AppSession:
             if (
                 bool(config.get_option("runner.fastReruns"))
                 and not rerun_data.fragment_id
+                and not rerun_data.fragment_id_queue
             ):
                 # If fastReruns is enabled and this is *not* a rerun of a fragment,
                 # we don't send rerun requests to our existing ScriptRunner. Instead, we
@@ -857,6 +887,92 @@ class AppSession:
         Threading: SAFE. The fragment storage takes its own lock.
         """
         return self._fragment_storage.contains(fragment_id)
+
+    def resolve_freshness_fragment_keys(
+        self, fragment_keys: tuple[str, ...]
+    ) -> list[str]:
+        """Resolve the fragment keys that currently exist in this session."""
+        resolved: dict[str, None] = {}
+        for key in fragment_keys:
+            try:
+                for fragment_id in self._fragment_storage.resolve_target(key):
+                    resolved[fragment_id] = None
+            except StreamlitAPIException:
+                continue
+        return list(resolved)
+
+    def request_freshness_update(self, signal_id: str, generation: int) -> None:
+        """Queue a live update after a process-level signal moves."""
+        self._call_soon_on_event_loop(
+            lambda: self._handle_freshness_update(signal_id, generation)
+        )
+
+    def _handle_freshness_update(self, signal_id: str, generation: int) -> None:
+        current = self._pending_freshness_updates.get(signal_id, 0)
+        self._pending_freshness_updates[signal_id] = max(current, generation)
+        self._process_pending_freshness_updates()
+
+    def _process_pending_freshness_updates(self) -> None:
+        if (
+            not self._pending_freshness_updates
+            or self._state != AppSessionState.APP_NOT_RUNNING
+            or self._freshness_precompute_plan is not None
+            or self._freshness_rerun_outstanding
+        ):
+            return
+
+        from streamlit.runtime import freshness
+
+        updates = dict(self._pending_freshness_updates)
+        plan = freshness.prepare_session_update(self, updates)
+        if plan is None or plan.fragment_ids == ():
+            self._pending_freshness_updates.clear()
+            return
+
+        if plan.precompute_calls:
+            self._freshness_precompute_plan = plan
+            self._freshness_precompute_updates = updates
+            scheduled = freshness.schedule_session_precompute(
+                plan,
+                lambda success: self._call_soon_on_event_loop(
+                    lambda: self._finish_freshness_precompute(success)
+                ),
+            )
+            if scheduled:
+                return
+            self._freshness_precompute_plan = None
+            self._freshness_precompute_updates = None
+
+        self._pending_freshness_updates.clear()
+        self._enqueue_freshness_rerun(plan.fragment_ids)
+
+    def _finish_freshness_precompute(self, success: bool) -> None:  # noqa: ARG002
+        """Send the live update, falling back to foreground cache misses on failure."""
+        plan = self._freshness_precompute_plan
+        updates = self._freshness_precompute_updates
+        self._freshness_precompute_plan = None
+        self._freshness_precompute_updates = None
+        if plan is None or updates is None:
+            return
+        if (
+            self._state != AppSessionState.APP_NOT_RUNNING
+            or updates != self._pending_freshness_updates
+        ):
+            self._process_pending_freshness_updates()
+            return
+
+        self._pending_freshness_updates.clear()
+        self._enqueue_freshness_rerun(plan.fragment_ids)
+
+    def _enqueue_freshness_rerun(self, fragment_ids: tuple[str, ...] | None) -> None:
+        self._freshness_rerun_outstanding = True
+        self._freshness_rerun_acknowledged = False
+        msg = ForwardMsg()
+        if fragment_ids:
+            msg.freshness_rerun.fragment_ids.extend(fragment_ids)
+        else:
+            msg.freshness_rerun.SetInParent()
+        self._enqueue_forward_msg(msg)
 
     def set_run_on_save(self, enabled: bool) -> None:
         """Set whether a change to a source file reruns the script.
@@ -1222,6 +1338,15 @@ class AppSession:
         app_is_running = self._state == AppSessionState.APP_IS_RUNNING
         if app_is_running != app_was_running:
             self._enqueue_forward_msg(self._create_session_status_changed_message())
+        if self._freshness_rerun_acknowledged and event in {
+            ScriptRunnerEvent.SCRIPT_STOPPED_WITH_SUCCESS,
+            ScriptRunnerEvent.SCRIPT_STOPPED_WITH_COMPILE_ERROR,
+            ScriptRunnerEvent.FRAGMENT_STOPPED_WITH_SUCCESS,
+        }:
+            self._freshness_rerun_outstanding = False
+            self._freshness_rerun_acknowledged = False
+        if not app_is_running and event != ScriptRunnerEvent.SCRIPT_STOPPED_FOR_RERUN:
+            self._process_pending_freshness_updates()
 
     def _create_session_status_changed_message(self) -> ForwardMsg:
         """Create and return a session_status_changed ForwardMsg."""

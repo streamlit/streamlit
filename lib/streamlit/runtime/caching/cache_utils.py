@@ -85,6 +85,7 @@ if TYPE_CHECKING:
     from types import FunctionType
 
     from streamlit.runtime.caching.cache_type import CacheType
+    from streamlit.runtime.freshness import FreshnessBinding
 
 _LOGGER: Final = get_logger(__name__)
 
@@ -794,6 +795,7 @@ class CachedFunc(Generic[P, R]):
     def __init__(self, info: CachedFuncInfo[P, R]) -> None:
         self._info = info
         self._function_key = _make_function_key(info.cache_type, info.func)
+        self._freshness_binding: FreshnessBinding | None = None
         self._metrics = cache_metrics.get_cache_metrics().get_function_metrics(
             info.cache_type, info.display_name
         )
@@ -802,6 +804,10 @@ class CachedFunc(Generic[P, R]):
 
     def __repr__(self) -> str:
         return f"<CachedFunc: {self._info.func}>"
+
+    def _set_freshness_binding(self, binding: FreshnessBinding) -> None:
+        """Attach an internal freshness binding to this wrapper."""
+        self._freshness_binding = binding
 
     def __get__(self: CachedFunc[P, R], instance: Any, owner: Any | None = None) -> Any:
         """CachedFunc implements descriptor protocol to support cache methods."""
@@ -857,12 +863,21 @@ class CachedFunc(Generic[P, R]):
 
         # Generate the key for the cached value. This is based on the
         # arguments passed to the function.
+        additional_hash_data, signal_generation = self._get_freshness_cache_key()
         value_key = _make_value_key(
             cache_type=self._info.cache_type,
             func=self._info.func,
             func_args=func_args,
             func_kwargs=func_kwargs,
             hash_funcs=self._info.hash_funcs,
+            additional_hash_data=additional_hash_data,
+        )
+        self._record_freshness_call(
+            cache,
+            value_key,
+            func_args,
+            func_kwargs,
+            signal_generation,
         )
 
         # Only a hit is recorded here. `_handle_cache_miss` records a miss just before
@@ -904,7 +919,12 @@ class CachedFunc(Generic[P, R]):
         )
         with spinner_or_no_context:
             return self._handle_cache_miss(
-                cache, value_key, func_args, func_kwargs, call_timer
+                cache,
+                value_key,
+                func_args,
+                func_kwargs,
+                call_timer,
+                signal_generation,
             )
 
     def _handle_cache_hit(self, result: CachedResult[R]) -> R:
@@ -928,6 +948,7 @@ class CachedFunc(Generic[P, R]):
         func_args: tuple[Any, ...],
         func_kwargs: dict[str, Any],
         call_timer: cache_call_timer.CacheCallTimer,
+        signal_generation: int,
     ) -> R:
         """Handle a cache miss: compute a new cached value, write it back to the cache,
         and return that newly-computed value.
@@ -969,6 +990,11 @@ class CachedFunc(Generic[P, R]):
 
             # We acquired the lock before any other thread. Compute the value!
             # Classify before the write below drops this key's removal record.
+            invalidation_token = (
+                cache.capture_invalidation_token(value_key)
+                if self._freshness_binding is not None
+                else None
+            )
             call_timer.begin_compute(functools.partial(cache.classify_miss, value_key))
             try:
                 with self._info.cached_message_replay_ctx.calling_cached_function(
@@ -981,7 +1007,13 @@ class CachedFunc(Generic[P, R]):
             _reject_awaitable_return_value(
                 self._info.cache_type, self._info.func, computed_value
             )
-            return self._store_computed_value(cache, value_key, computed_value)
+            return self._store_computed_value(
+                cache,
+                value_key,
+                computed_value,
+                invalidation_token=invalidation_token,
+                signal_generation=signal_generation,
+            )
 
     def _store_computed_value(
         self,
@@ -990,6 +1022,7 @@ class CachedFunc(Generic[P, R]):
         computed_value: R,
         *,
         invalidation_token: CacheInvalidationToken | None = None,
+        signal_generation: int | None = None,
     ) -> R:
         """Write a freshly computed value back to the cache and return it.
 
@@ -1012,7 +1045,23 @@ class CachedFunc(Generic[P, R]):
         else:
             messages = captured_messages
         try:
-            if invalidation_token is None:
+            if (
+                self._freshness_binding is not None
+                and invalidation_token is not None
+                and signal_generation is not None
+            ):
+                from streamlit.runtime import freshness
+
+                was_written = freshness.write_cache_result_if_current(
+                    self._freshness_binding,
+                    signal_generation,
+                    cache=cache,
+                    value_key=value_key,
+                    value=computed_value,
+                    messages=messages,
+                    invalidation_token=invalidation_token,
+                )
+            elif invalidation_token is None:
                 cache.write_result(value_key, computed_value, messages)
                 was_written = True
             else:
@@ -1080,12 +1129,21 @@ class CachedFunc(Generic[P, R]):
     ) -> R:
         cache = self._info.get_function_cache(self._function_key)
 
+        additional_hash_data, signal_generation = self._get_freshness_cache_key()
         value_key = _make_value_key(
             cache_type=self._info.cache_type,
             func=self._info.func,
             func_args=func_args,
             func_kwargs=func_kwargs,
             hash_funcs=self._info.hash_funcs,
+            additional_hash_data=additional_hash_data,
+        )
+        self._record_freshness_call(
+            cache,
+            value_key,
+            func_args,
+            func_kwargs,
+            signal_generation,
         )
 
         # As in the sync path, a call is a miss only once it runs the function.
@@ -1108,7 +1166,12 @@ class CachedFunc(Generic[P, R]):
         )
         with spinner_or_no_context:
             return await self._handle_cache_miss_async(
-                cache, value_key, func_args, func_kwargs, call_timer
+                cache,
+                value_key,
+                func_args,
+                func_kwargs,
+                call_timer,
+                signal_generation,
             )
 
     async def _handle_cache_miss_async(
@@ -1118,6 +1181,7 @@ class CachedFunc(Generic[P, R]):
         func_args: tuple[Any, ...],
         func_kwargs: dict[str, Any],
         call_timer: cache_call_timer.CacheCallTimer,
+        signal_generation: int,
     ) -> R:
         """Await the underlying coroutine on a miss and cache its awaited result.
 
@@ -1184,6 +1248,7 @@ class CachedFunc(Generic[P, R]):
                     value_key,
                     computed_value,
                     invalidation_token=invalidation_token,
+                    signal_generation=signal_generation,
                 )
             finally:
                 cache.complete_async_compute(value_key, compute_future)
@@ -1315,6 +1380,78 @@ class CachedFunc(Generic[P, R]):
         _LOGGER.warning("%s", warning, stack_info=True)
         exception(warning)
 
+    def _get_freshness_cache_key(self) -> tuple[Any | None, int]:
+        """Return the internal key component for this function's signal."""
+        if self._freshness_binding is None:
+            return None, 0
+        from streamlit.runtime import freshness
+
+        return freshness.get_cache_key(self._freshness_binding)
+
+    def _record_freshness_call(
+        self,
+        cache: Cache[R],
+        value_key: str,
+        func_args: tuple[Any, ...],
+        func_kwargs: dict[str, Any],
+        signal_generation: int,
+    ) -> None:
+        """Record a freshness-enabled call for the active session."""
+        if self._freshness_binding is None:
+            return
+        from streamlit.runtime import freshness
+
+        freshness.record_cached_call(
+            self._freshness_binding,
+            cache=cache,
+            value_key=value_key,
+            args=func_args,
+            kwargs=func_kwargs,
+            signal_generation=signal_generation,
+        )
+
+    def _precompute_freshness_call(
+        self,
+        *,
+        cache: Cache[R],
+        args: tuple[Any, ...],
+        kwargs: dict[str, Any],
+    ) -> None:
+        """Populate one current-signal entry before a live rerun."""
+        additional_hash_data, signal_generation = self._get_freshness_cache_key()
+        value_key = _make_value_key(
+            cache_type=self._info.cache_type,
+            func=self._info.func,
+            func_args=args,
+            func_kwargs=kwargs,
+            hash_funcs=self._info.hash_funcs,
+            additional_hash_data=additional_hash_data,
+        )
+        with _hold_compute_lock(cache.compute_value_lock(value_key)):
+            try:
+                cache.read_result(value_key)
+                return
+            except CacheKeyNotFoundError:
+                pass
+
+            invalidation_token = cache.capture_invalidation_token(value_key)
+            computed_value = self._info.func(*args, **kwargs)
+            _reject_awaitable_return_value(
+                self._info.cache_type, self._info.func, computed_value
+            )
+            from streamlit.runtime import freshness
+
+            if self._freshness_binding is not None:
+                freshness.write_cache_result_if_current(
+                    self._freshness_binding,
+                    signal_generation,
+                    cache=cache,
+                    value_key=value_key,
+                    value=computed_value,
+                    messages=[],
+                    invalidation_token=invalidation_token,
+                )
+
     @overload
     def clear(self) -> None: ...
 
@@ -1362,12 +1499,14 @@ class CachedFunc(Generic[P, R]):
         """
         cache = self._info.get_function_cache(self._function_key)
         if args or kwargs:
+            additional_hash_data, _ = self._get_freshness_cache_key()
             key = _make_value_key(
                 cache_type=self._info.cache_type,
                 func=self._info.func,
                 func_args=args,
                 func_kwargs=kwargs,
                 hash_funcs=self._info.hash_funcs,
+                additional_hash_data=additional_hash_data,
             )
         else:
             key = None
@@ -1380,6 +1519,8 @@ def _make_value_key(
     func_args: tuple[Any, ...],
     func_kwargs: dict[str, Any],
     hash_funcs: HashFuncsDict | None,
+    *,
+    additional_hash_data: Any | None = None,
 ) -> str:
     """Create the key for a value within a cache.
 
@@ -1434,6 +1575,15 @@ def _make_value_key(
             )
         except UnhashableTypeError as exc:
             raise UnhashableParamError(cache_type, func, arg_name, arg_value, exc)
+
+    if additional_hash_data is not None:
+        update_hash(
+            additional_hash_data,
+            hasher=args_hasher,
+            cache_type=cache_type,
+            hash_source=func,
+            hash_funcs=hash_funcs,
+        )
 
     value_key = args_hasher.hexdigest()
     _LOGGER.debug("Cache key: %s", value_key)

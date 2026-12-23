@@ -34,6 +34,7 @@ if TYPE_CHECKING:
         SQLConnection,
     )
     from streamlit.runtime.connection_factory import connection_factory as connection
+    from streamlit.runtime.freshness import FreshnessSignal
 
     class _CustomConnection(BaseConnection[object]):
         def _connect(self, **kwargs: Any) -> object:
@@ -46,6 +47,11 @@ if TYPE_CHECKING:
     # Name "sql", "snowflake", or "snowflake-callers-rights" infers the class.
     assert_type(connection("sql"), SQLConnection)
     assert_type(connection("snowflake"), SnowflakeConnection)
+    assert_type(connection("snowflake").last_change("DB.SCHEMA.TABLE"), FreshnessSignal)
+    assert_type(
+        connection("snowflake").last_change(["DB.SCHEMA.A", "DB.SCHEMA.B"]),
+        FreshnessSignal,
+    )
     assert_type(
         connection("snowflake-callers-rights"), SnowflakeCallersRightsConnection
     )
