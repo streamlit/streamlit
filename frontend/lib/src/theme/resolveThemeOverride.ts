@@ -216,35 +216,19 @@ function dropUnusableColors(
   return result
 }
 
-/** Cache of a single custom theme rebuilt for the other mode, per theme and mode. */
-const rebuiltForModeCache = new WeakMap<
-  ThemeConfig,
-  Map<boolean, ThemeConfig>
->()
-
 /**
  * The single custom theme's config applied to a mode's preset, the way the page
  * applies shared `[theme]` values when a `[theme.light]` or `[theme.dark]`
  * section exists.
  */
 function rebuildForMode(theme: ThemeConfig, isLight: boolean): ThemeConfig {
-  let byMode = rebuiltForModeCache.get(theme)
-  if (byMode === undefined) {
-    byMode = new Map()
-    rebuiltForModeCache.set(theme, byMode)
-  }
-  let rebuilt = byMode.get(isLight)
-  if (rebuilt === undefined) {
-    rebuilt = createTheme(
-      theme.name,
-      handleSectionInheritance(
-        (theme.themeInput ?? {}) as CustomThemeConfig,
-        isLight ? "light" : "dark"
-      )
+  return createTheme(
+    theme.name,
+    handleSectionInheritance(
+      (theme.themeInput ?? {}) as CustomThemeConfig,
+      isLight ? "light" : "dark"
     )
-    byMode.set(isLight, rebuilt)
-  }
-  return rebuilt
+  )
 }
 
 /**
