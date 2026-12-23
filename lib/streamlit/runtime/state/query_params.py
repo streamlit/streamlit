@@ -300,6 +300,11 @@ def _coerce_value_for_query_url(value: Any, value_type: str) -> str | list[str]:
         "double_array_value",
     }:
         if isinstance(value, (list, tuple)):
+            if not value:
+                # `urlencode(doseq=True)` omits a key mapped to an empty list,
+                # so an empty array is written as ``?key=``, the cleared state,
+                # as the frontend writes it.
+                return ""
             return [
                 _format_number_for_query_url(v)
                 if value_type == "double_array_value"

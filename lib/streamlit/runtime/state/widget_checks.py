@@ -14,18 +14,21 @@
 
 """Check a widget value a client sent before the session acts on it.
 
-A browser sends ``WidgetState`` protos. Before any callback runs,
-``SessionState`` checks the last entry a message holds for each widget, once,
-against the metadata of the run that rendered the widget. A value for a widget
-the session has no metadata for is left unchecked. ``check_client_value`` reports
-a violation and never acts on it: a browser session drops the value.
+A browser and the agent API both send ``WidgetState`` protos. Before any
+callback runs, ``SessionState`` checks the last entry a message holds for
+each widget, once, against the widget's latest registration, which can be
+newer than the run the client shows. A value for a widget the session has no
+metadata for is checked when that widget registers. ``check_client_value``
+reports a violation and never acts on it: a browser session drops the value
+(``SessionState``), and the agent API refuses the request.
 
 The checks run in this order, and the first violation wins:
 
 1. The wire field is one the widget accepts (``wrong_type``).
 2. The widget's deserializer can read the value (``unreadable``).
 3. An unchanged value passes.
-4. The widget's own validator, ``WidgetMetadata.validator``.
+4. The widget is not disabled (``disabled``).
+5. The widget's own validator, ``WidgetMetadata.validator``.
 """
 
 from __future__ import annotations
@@ -59,6 +62,8 @@ ViolationKind: TypeAlias = Literal[
     "wrong_type",
     # Unpacking, deserializing, or validating the value failed or raised.
     "unreadable",
+    # The widget was disabled at its latest registration.
+    "disabled",
 ]
 
 
@@ -89,7 +94,13 @@ _DEFAULT_FIELDS: Final[Mapping[ValueFieldName, frozenset[ValueFieldName]]] = {
     value_type: frozenset({value_type}) for value_type in get_args(ValueFieldName)
 }
 
+# Kinds a correct browser can cause in a sync race, such as a rerun that
+# disables a widget just before the user's change arrives. They are logged at
+# debug level, because a forged value of these kinds looks the same as a race.
+_RACE_KINDS: Final[frozenset[ViolationKind]] = frozenset({"disabled"})
+
 _UNREADABLE: Final = Violation("unreadable")
+_DISABLED: Final = Violation("disabled")
 
 # The fixed text that starts every refusal log line. The e2e parity gate looks
 # for it in the server output, through copies in e2e_playwright/conftest.py and
@@ -113,6 +124,10 @@ _EXPLANATIONS: Final[Mapping[ViolationKind, str]] = {
         "logged just before this, the message was forged or came from a "
         "different frontend version."
     ),
+    "disabled": (
+        "The widget was disabled at its latest registration. A change from an "
+        "older view can arrive after the widget becomes disabled."
+    ),
 }
 
 
@@ -133,6 +148,8 @@ def check_client_value(
     *,
     metadata: WidgetMetadata[Any],
     previous: Any,
+    compare_wire: bool = False,
+    stored_state: WidgetStateProto | None = None,
 ) -> CheckResult:
     """Check one ``WidgetState`` a client sent against a widget's metadata.
 
@@ -144,10 +161,25 @@ def check_client_value(
     state : WidgetState
         The state the client sent.
     metadata : WidgetMetadata
-        The metadata of the run that rendered the widget.
+        The widget's latest registration.
     previous : Any
-        The widget's stored value, deserialized. A value that equals it after
-        deserializing is unchanged and passes.
+        The widget's stored value, deserialized.
+    compare_wire : bool
+        How an unchanged value is recognized.
+
+        - ``False``, for a browser session: "unchanged" means the deserialized
+          value equals ``previous``.
+        - ``True``, for the agent API: "unchanged" means the wire form equals
+          ``stored_state``. This is stricter: a value the deserializer converts
+          onto the stored one, such as ``2.5`` for an integer input holding
+          ``2``, still reaches the validator.
+
+        A ``state`` with no value field reads as the default without a
+        conversion, so it is compared deserialized either way.
+    stored_state : WidgetState or None
+        The serialized stored value, used when ``compare_wire`` is true. Pass
+        ``None`` when no serialized stored value is available, in which case
+        any state carrying a value field counts as changed.
 
     Returns
     -------
@@ -176,10 +208,21 @@ def check_client_value(
     except Exception:
         return CheckResult(_UNREADABLE)
 
-    # An unchanged value passes. An active trigger always differs, because the
-    # stored trigger was reset before the client's states arrived.
-    if _unchanged(value, previous):
+    # An unchanged value passes. An active trigger always differs,
+    # because the stored trigger was reset before the client's states arrived.
+    # A state without a value field is the unset form, which reads as the
+    # default without a conversion, so the wire comparison does not apply.
+    if compare_wire and field is not None:
+        if stored_state is not None and _wire_equal(state, stored_state):
+            return CheckResult(None, value)
+    elif _unchanged(value, previous):
         return CheckResult(None, value)
+
+    # A disabled widget accepts no client input. `metadata` is the widget's
+    # latest registration, so a widget whose own callback disables it still
+    # keeps the interaction that ran the callback.
+    if metadata.disabled:
+        return CheckResult(_DISABLED, value)
 
     # The widget's own rules.
     violation: Violation | None = None
@@ -205,9 +248,11 @@ def check_client_value(
 def log_violation(widget_id: str, violation: Violation, *, warned: set[str]) -> None:
     """Log a value a browser session dropped, without the value itself.
 
-    A refusal is logged at warning level, once per widget in ``warned``, which
-    the caller keeps per session. Under ``global.e2eTest`` every refusal is
-    logged and never deduplicated, so the e2e parity gate sees each one.
+    A kind a correct browser can cause in a sync race is logged at debug level.
+    Any other kind is logged at warning level, once per widget in ``warned``,
+    which the caller keeps per session. Under ``global.e2eTest`` every refusal
+    is logged at warning level and never deduplicated, so the e2e parity gate
+    sees each one.
 
     Parameters
     ----------
@@ -218,13 +263,18 @@ def log_violation(widget_id: str, violation: Violation, *, warned: set[str]) -> 
     warned : set of str
         The widgets this session already warned about. It is updated in place.
     """
-    if not config.get_option("global.e2eTest"):
-        if widget_id in warned:
-            return
+    if config.get_option("global.e2eTest"):
+        log = _LOGGER.warning
+    elif violation.kind in _RACE_KINDS:
+        log = _LOGGER.debug
+    elif widget_id in warned:
+        return
+    else:
         warned.add(widget_id)
+        log = _LOGGER.warning
     # The detail holds wire field names and other facts, never the sent value.
     detail = "".join(f", {name}={fact}" for name, fact in violation.detail.items())
-    _LOGGER.warning(
+    log(
         "%s %s (%s%s). %s The value was dropped.",
         REFUSAL_LOG_MARKER,
         widget_id,
@@ -244,3 +294,24 @@ def _unchanged(value: Any, previous: Any) -> bool:
         return not bool(value != previous)
     except Exception:
         return False
+
+
+def _wire_equal(sent: WidgetStateProto, stored: WidgetStateProto) -> bool:
+    """Whether two states carry the same value on the wire.
+
+    A missing value field and an empty array both mean empty, so they are equal.
+    """
+    sent_field = sent.WhichOneof("value")
+    stored_field = stored.WhichOneof("value")
+    if _is_empty_wire(sent, sent_field) and _is_empty_wire(stored, stored_field):
+        return True
+    if sent_field != stored_field or sent_field is None:
+        return False
+    return bool(getattr(sent, sent_field) == getattr(stored, sent_field))
+
+
+def _is_empty_wire(state: WidgetStateProto, field: str | None) -> bool:
+    """Whether a state carries no value: no field, or an empty array."""
+    if field is None:
+        return True
+    return field.endswith("_array_value") and not getattr(state, field).data
