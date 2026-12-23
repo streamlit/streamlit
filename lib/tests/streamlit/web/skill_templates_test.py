@@ -83,8 +83,11 @@ _ALTERNATE_STATES: list[tuple[str, dict[str, Any]]] = [
         "dashboard-companies",
         {"types": [], "ranking": "growth_asc", "window": "All time"},
     ),
-    # The MRR chart's share view, with its forecast range.
-    ("dashboard-revenue", {"growth_view": "%", "mrr_forecast": True}),
+    # The MRR chart's share view, with its forecast range and one plan filtered out.
+    (
+        "dashboard-revenue",
+        {"growth_view": "%", "mrr_forecast": True, "plans": ["Pro", "Starter"]},
+    ),
     ("dashboard-seattle-weather", {"years": [2015]}),
     ("dashboard-stock-peers", {"stocks": ["AAPL"], "horizon": "1 Year"}),
     # GOOG has no prices before 2004, so its normalization needs bfill().

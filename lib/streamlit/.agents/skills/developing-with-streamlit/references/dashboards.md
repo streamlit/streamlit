@@ -101,8 +101,6 @@ with st.grid(4, row_height=160, gap="medium"):
 
 The default `min_column_width` (about 200px) fits most metrics. A metric that's too narrow cuts off its value, not only its label, so raise the width for long values, or shorten them and put units in the label or `help`.
 
-A grid drops one column at a time, so in `layout="centered"`, `st.grid(4)` wraps four metrics as three plus one. Use `st.grid(2)` there.
-
 For a side-by-side comparison of `st.columns`, `st.grid`, and horizontal containers, see "Side by side: columns vs grid vs horizontal container" in `layouts.md`.
 
 ## Zero deltas
@@ -238,7 +236,7 @@ To let users pause a live section, leave its function undecorated and apply `st.
 
 ```python
 live = st.toggle("Live", value=True)
-st.fragment(live_orders_body, run_every="15s" if live else None)()
+st.fragment(live_orders, parallel=True, run_every="15s" if live else None)()
 ```
 
 A card with its own controls must draw them inside the fragment, so it draws its frame, title, and controls there, followed by `with st.skeleton(height=...)` around the slow part. A skeleton around the call can't hold this card's slot, because the visible controls end it at once. The card paints when its fragment runs, and the inner block also shows on the first load, so it needs the content's height, as in the `dashboard-metrics` chart cards.
