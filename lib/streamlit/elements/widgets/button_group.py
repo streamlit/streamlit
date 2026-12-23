@@ -96,15 +96,15 @@ SelectionMode: TypeAlias = Literal["single", "multi"]
 
 
 def _option_proto(label: str) -> ButtonGroupProto.Option:
-    """Build an option, moving a leading material icon or emoji into its own field.
+    """Build an option, moving a leading Material icon or emoji into its own field.
 
-    The icon is extracted from the first space-delimited token, or from an
-    icon-only label. An emoji token may end with ``-`` or ``_``, which is dropped.
+    Extracts a leading icon only when it occupies the entire first
+    space-delimited token after stripping (or an icon-only label), and
+    drops a trailing ``-`` or ``_`` on an emoji token.
     """
     parts = label.split(" ", 1)
     icon, remaining = extract_leading_icon(parts[0].strip())
     if icon and not remaining:
-        # Use the remaining part as content, or an empty string if icon-only.
         return ButtonGroupProto.Option(
             content=parts[1] if len(parts) > 1 else "", content_icon=icon
         )
@@ -1335,15 +1335,14 @@ class ButtonGroupMixin:
         formatted_option_to_option_index = {
             label: index for index, label in enumerate(formatted_options)
         }
-        # Cache sent labels by raw label, so sent_format_func only re-runs the
-        # icon extraction for values that aren't current options.
+        # A value that isn't a current option keeps its format_func label, so
+        # AppTest rejects it instead of trimming it into a valid option.
         sent_label_by_raw_label = dict(zip(raw_labels, formatted_options, strict=True))
 
         def sent_format_func(option: Any) -> str:
             """Format a value as the label the browser sends for it."""
             label = actual_format_func(option)
-            sent = sent_label_by_raw_label.get(label)
-            return sent if sent is not None else _sent_label(_option_proto(label))
+            return sent_label_by_raw_label.get(label, label)
 
         # Look up the currently-stored session-state value to use as a stale-wire
         # fallback in the serde. When format_func changes dynamically and no default
@@ -1463,7 +1462,7 @@ class ButtonGroupMixin:
         wrap: bool | None = None,
         size: ButtonLikeSize | None = None,
         options_format_func: Callable[[Any], str] | None = None,
-        sent_format_func: Callable[[Any], str] | None = None,
+        sent_format_func: Callable[[Any], str],
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
         string_formatted_options: list[str] | None = None,
@@ -1618,11 +1617,9 @@ class ButtonGroupMixin:
             proto.set_value = True
 
         if ctx:
-            # Save the label the browser sends, so AppTest serializes values as
-            # the browser would.
-            save_for_app_testing(
-                ctx, element_id, sent_format_func or options_format_func or str
-            )
+            # Give AppTest the function that formats a value as the browser's
+            # label, so the widget state it builds matches what the browser sends.
+            save_for_app_testing(ctx, element_id, sent_format_func)
 
         self.dg._enqueue(
             "button_group",

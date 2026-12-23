@@ -45,6 +45,7 @@ from streamlit.proto.LabelVisibility_pb2 import LabelVisibility
 from streamlit.proto.WidgetStates_pb2 import WidgetState, WidgetStates
 from streamlit.runtime.state.session_state import get_script_run_ctx
 from streamlit.testing.v1.app_test import AppTest
+from streamlit.testing.v1.errors import AppTestError
 from tests.delta_generator_test_case import DeltaGeneratorTestCase
 from tests.streamlit.elements.layout_test_utils import WidthConfigFields
 
@@ -2640,7 +2641,7 @@ class SentLabelTest(DeltaGeneratorTestCase):
         assert not self.get_delta_from_queue().new_element.button_group.set_value
 
     def test_element_id_uses_the_split_options(self) -> None:
-        """The element ID is computed from the split proto options."""
+        """The element ID hashes the same split options that the proto sends."""
         with patch(
             "streamlit.elements.widgets.button_group.compute_and_register_element_id",
             wraps=compute_and_register_element_id,
@@ -2688,6 +2689,20 @@ def test_apptest_selects_an_option_with_an_icon_label(selection_mode: str) -> No
     assert not at.exception
     expected = ["hot"] if selection_mode == "multi" else "hot"
     assert at.button_group("pills").value == expected
+
+
+def test_apptest_rejects_a_value_whose_trimmed_label_is_an_option() -> None:
+    """AppTest doesn't trim a value that isn't an option into one."""
+
+    def script() -> None:
+        import streamlit as st
+
+        st.pills("label", ["🔥 Fire"], key="pills")
+
+    at = AppTest.from_function(script).run()
+
+    with pytest.raises(AppTestError, match="not one of the options"):
+        at.button_group("pills").set_value("🔥 Fire ")
 
 
 @pytest.mark.parametrize("selection_mode", ["single", "multi"])

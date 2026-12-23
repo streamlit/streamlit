@@ -913,7 +913,8 @@ def test_pills_select_options_with_normalized_icon_labels(app: Page):
     """A label the browser rebuilds around its icon still selects its option.
 
     The browser sends "🔥 Fire" for the label "🔥 Fire " and "🔥 Hot" for
-    "🔥- Hot", and the server reads each as its option.
+    "🔥- Hot", and the server reads each as its option. " Ice" has no icon, so
+    the browser sends it unchanged.
     """
     pills = get_button_group(app, "icon_label_pills")
     expect_text(app, "icon_label_pills: None")

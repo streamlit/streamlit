@@ -546,7 +546,7 @@ st.pills(
 )
 
 
-# --- Labels the browser sends differently from format_func ---
+# --- Icon labels the browser rewrites before sending, plus a no-icon control ---
 
 _icon_labels = {"fire": "🔥 Fire ", "hot": "🔥- Hot", "ice": " Ice"}
 icon_label_pills = st.pills(
