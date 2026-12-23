@@ -52,5 +52,25 @@ st.write("Is app embedded: ", st.context.is_embedded)
 
 st.write(f"Theme type: {st.context.theme.type}")
 
+# Scoped container themes, rendered only when the test asks for them so the
+# other tests' screenshots of this app stay unchanged.
+if st.query_params.get("scoped_themes"):
+    st.session_state.scoped_theme_runs = (
+        st.session_state.get("scoped_theme_runs", 0) + 1
+    )
+    st.write(f"Scoped theme runs: {st.session_state.scoped_theme_runs}")
+    with st.container(theme={"base": "dark"}, key="scope_base_dark"):
+        st.write("Explicit dark base")
+    with st.container(theme={"base": "light"}, key="scope_base_light"):
+        st.write("Explicit light base")
+    with st.container(
+        theme={
+            "light": {"background_color": "#ffe4e6", "text_color": "#111111"},
+            "dark": {"background_color": "#4c0519", "text_color": "#eeeeee"},
+        },
+        key="scope_mode_aware",
+    ):
+        st.write("Mode-aware scope")
+
 # Allows for testing of script re-run / stop behavior
 time.sleep(3)

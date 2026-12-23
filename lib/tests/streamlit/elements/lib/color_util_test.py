@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import unittest
+from typing import Any
 
 import pytest
 
@@ -297,3 +298,68 @@ class ColorUtilTest(unittest.TestCase):
         """_float_formatter raises when the component is neither int nor float."""
         with pytest.raises(errors.StreamlitInvalidColorError):
             color_util._float_formatter("x", "x")  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "color",
+    [
+        "#123",
+        "#1234",
+        "#ff4b4b",
+        "#FF4B4B80",
+        "rgb(255, 75, 75)",
+        "rgba(0,0,0,0.5)",
+        "RGB(1, 2, 3)",
+        "rgb(1, 2, 3, 1)",
+        "hsl(240, 100%, 50%)",
+        "hsl(720.5, 0%, 100%)",
+        "hsla(0, 50%, 50%, .25)",
+    ],
+)
+def test_is_theme_api_color_accepts(color: str) -> None:
+    """Accepted hex, rgb, and hsl colors are recognized."""
+    assert color_util.is_theme_api_color(color)
+
+
+@pytest.mark.parametrize(
+    "color",
+    [
+        "",
+        "green",
+        "transparent",
+        "currentColor",
+        "primary",
+        "#GGG",
+        "#12",
+        "#12345",
+        " #fff",
+        "rgb(foo",
+        "rgb(256, 0, 0)",
+        "rgb(1.5, 0, 0)",
+        "rgb(10%, 0%, 0%)",
+        "rgb(0, 0, 0, 1.5)",
+        "rgba(0, 0, 0, 1.)",
+        "rgb(\u0661, 0, 0)",
+        "rgb(0,\u00a00, 0)",
+        "hsl(0,\u00a050%, 50%)",
+        "rgb(0, 0, 0, 50%)",
+        "rgb(-1, 0, 0)",
+        "rgb(0 0 0)",
+        "rgb(0 0 0 / 50%)",
+        "hsl(240deg, 100%, 50%)",
+        "hsl(240, 101%, 50%)",
+        "hsl(240, 50, 50)",
+        "hsl(-10, 50%, 50%)",
+        "hsl(0, 50%, 50%, 2)",
+        "oklch(0.5 0.2 30)",
+        "lab(50% 40 59)",
+        "color-mix(in srgb, red, blue)",
+        "var(--x)",
+        None,
+        123,
+        ("#fff",),
+    ],
+)
+def test_is_theme_api_color_rejects(color: Any) -> None:
+    """Keywords, other color functions, and out-of-range values are rejected."""
+    assert not color_util.is_theme_api_color(color)
