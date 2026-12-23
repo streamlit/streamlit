@@ -199,18 +199,12 @@ def _prepare_chart_page(app: Page) -> None:
 
 
 def _select_theme(app: Page, theme_name: str) -> None:
-    """Select Light or Dark from the main menu theme radios.
-
-    After selecting, the page is reloaded so that Plotly charts re-resolve
-    placeholder colors against the newly active theme.
-    """
+    """Switch themes without reloading so the snapshots exercise in-place recoloring."""
     app.get_by_test_id("stMainMenu").click()
     menu = app.get_by_role("menu", name="Main menu")
     menu.get_by_role("menuitemradio", name=theme_name).click()
     app.keyboard.press("Escape")
     expect(app.get_by_test_id("stMainMenuPopover")).not_to_be_visible()
-    # Reload so Plotly charts re-resolve placeholders with the new theme.
-    app.reload()
     expect_no_skeletons(app, timeout=25000)
     # Allow chart libraries / fonts to settle before snapshotting.
     app.wait_for_timeout(10000)
