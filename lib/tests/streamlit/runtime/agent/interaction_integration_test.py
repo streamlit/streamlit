@@ -1267,9 +1267,8 @@ async def test_sending_back_a_reported_option_changes_nothing(
 ) -> None:
     """Sending back what the snapshot reports runs no `on_change`.
 
-    Each widget but "typed" holds "a", which it shows as "A", as it shows the
-    option "A", and keeps "a". "typed" holds the text "US ", which shows as its
-    option "US", so choosing "US" is a change.
+    Each widget but "typed" keeps "a", shown as "A" like the option "A".
+    "typed" holds "US ", shown as its option "US", so choosing "US" is a change.
     """
     script = """
     import streamlit as st
@@ -1286,9 +1285,8 @@ async def test_sending_back_a_reported_option_changes_nothing(
         command(key, ["a", "A", "b"], format_func=str.upper, key=key, on_change=changed, args=(key,), **held)
     open_options = {"format_func": str.strip, "accept_new_options": True}
     st.selectbox("typed", ["US"], key="typed", on_change=changed, args=("typed",), **open_options)
-    keys = ("select", "radio", "pills", "size", "many", "typed")
     st.text(f"changed={st.session_state.changed}")
-    st.text(f"held={[st.session_state[key] for key in keys]}")
+    st.text(f"held={[st.session_state[k] for k in ('select', 'radio', 'pills', 'size', 'many', 'typed')]}")
     """
     async with _running_app(tmp_path, options, script) as app:
         first = await app.call()
