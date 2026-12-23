@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Final, get_args
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -27,6 +27,7 @@ from streamlit.proto.ForwardMsg_pb2 import ForwardMsg
 from streamlit.proto.WidgetStates_pb2 import WidgetStates
 from streamlit.runtime.agent import interaction, tree, usage
 from streamlit.runtime.agent.errors import AgentRequestError
+from streamlit.runtime.runtime import RuntimeState
 from streamlit.runtime.state.query_params import (
     CLIENT_STATE_QUERY_STRING_MAX_FIELDS,
     CLIENT_STATE_QUERY_STRING_MAX_LENGTH,
@@ -1139,3 +1140,103 @@ def test_a_creation_that_fails_counts_no_session(
         counts = usage_counts.reported()
 
     assert counts == {}
+
+
+def test_client_keeps_all_deltas_when_every_running_fragment_was_dropped() -> None:
+    """A fragment run whose every fragment was dropped does not clear the app."""
+    client = interaction.AgentSessionClient()
+    finished = _finished(ForwardMsg.FINISHED_FRAGMENT_RUN_SUCCESSFULLY)
+    finished.metadata.delivery.dropped_fragment_ids.append("frag")
+    _write_all(
+        client,
+        _new_session("r1"),
+        _markdown([0, 0], "app"),
+        _markdown([0, 1], "fragment v1", fragment_id="frag"),
+        _finished(ForwardMsg.FINISHED_SUCCESSFULLY),
+        _new_session("r2", fragment_ids=["frag"]),
+        finished,
+    )
+
+    assert _bodies(client) == ["app", "fragment v1"]
+
+
+@pytest.mark.anyio
+async def test_sweep_stops_when_runtime_stops_during_sleep() -> None:
+    """``_sweep`` exits cleanly if the runtime stops while sleeping."""
+    runtime = MagicMock()
+    runtime.state = RuntimeState.NO_SESSIONS_CONNECTED
+    registry = interaction.AgentSessionRegistry(runtime)
+    session = _session()
+    registry._sessions[session.handle] = session
+
+    async def stop_runtime(_seconds: float) -> None:
+        assert runtime.state != RuntimeState.STOPPED, "unexpected extra sleep"
+        runtime.state = RuntimeState.STOPPED
+
+    with (
+        patch.object(interaction.asyncio, "sleep", side_effect=stop_runtime),
+        patch.object(registry, "_reclaim_idle") as mock_reclaim,
+    ):
+        await registry._sweep()
+
+    mock_reclaim.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_sweep_logs_and_continues_when_reclaim_idle_raises() -> None:
+    """``_sweep`` logs exceptions from ``_reclaim_idle`` and continues running."""
+    runtime = MagicMock()
+    runtime.state = RuntimeState.NO_SESSIONS_CONNECTED
+    registry = interaction.AgentSessionRegistry(runtime)
+    session = _session()
+    registry._sessions[session.handle] = session
+    attempts = 0
+
+    def fail_once_then_clear() -> None:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise RuntimeError("reclaim failed")
+        registry._sessions.clear()
+
+    with (
+        patch.object(
+            interaction.asyncio, "sleep", new=AsyncMock(side_effect=[None, None])
+        ),
+        patch.object(registry, "_reclaim_idle", side_effect=fail_once_then_clear),
+        patch.object(interaction._LOGGER, "exception") as mock_log,
+    ):
+        await registry._sweep()
+
+    assert attempts == 2
+    mock_log.assert_called_once_with("Failed to reclaim idle agent sessions.")
+
+
+@pytest.mark.anyio
+async def test_interact_attaches_session_id_on_request_error_for_new_session() -> None:
+    """``interact`` attaches the new session handle to an ``AgentRequestError`` that lacks one."""
+    session = _session()
+    registry = MagicMock()
+    registry.create.return_value = session
+    registry.app_session.return_value = MagicMock()
+
+    with (
+        patch.object(
+            interaction,
+            "_run_interaction",
+            new=AsyncMock(side_effect=AgentRequestError("invalid_value", "bad input")),
+        ),
+        pytest.raises(AgentRequestError) as raised,
+    ):
+        await interaction.interact(
+            registry,
+            {},
+            transport="http",
+            user_info={},
+            headers=[],
+            encode=MagicMock(),
+        )
+
+    assert raised.value.code == "invalid_value"
+    assert raised.value.session_id == "s_test"
+    assert session.busy is False

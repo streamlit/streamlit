@@ -33,17 +33,15 @@ jobs:
         uses: ./.github/actions/make_init
         with:
           python_version: ${{ env.PYTHON_MAX_VERSION }}
-      - name: Fix apt mirrors
-        if: ${{ runner.os == 'Linux' }}
-        uses: ./.github/actions/apt_mirror_fix
-      - name: Build Package - Fast
+      - name: Build production package
         timeout-minutes: 120
         run: |
-          sudo apt install rsync
-          make package
+          make frontend
+          make package-from-build
       - name: Install streamlit in production mode
-        run: |
-          uv pip install -U ./lib
+        run: uv pip install --reinstall-package streamlit lib/dist/streamlit-*.whl
       - name: Run CLI regression tests
-        run: |
-          export SKIP_VERSION_CHECK=true; pytest scripts/cli_regression_tests.py
+        env:
+          SKIP_VERSION_CHECK: "true"
+        # Skip syncing so uv keeps the wheel this job installs.
+        run: uv run --no-sync pytest scripts/cli_regression_tests.py

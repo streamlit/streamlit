@@ -10,7 +10,6 @@
     "@playwright/cli",
     "@swc/plugin-emotion",
     "eslint-plugin-streamlit-custom",
-    "oxfmt",
     "protobufjs",
     "protobufjs-cli",
     "typescript-v7"

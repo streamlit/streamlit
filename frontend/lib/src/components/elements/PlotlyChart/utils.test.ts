@@ -35,6 +35,7 @@ import {
 vi.mock("./CustomTheme", () => ({
   replaceTemporaryColors: vi.fn().mockReturnValue("{}"),
   applyStreamlitTheme: vi.fn(),
+  applyTemporaryColorLocations: vi.fn(),
 }))
 
 describe("PlotlyChart utils", () => {

@@ -170,6 +170,15 @@ class CameraInputTest(DeltaGeneratorTestCase):
             st.write(return_val)
         assert str(e.value) == "Invalid file extension: `.png`. Allowed: ['.jpg']"
 
+    @patch("streamlit.elements.widgets.camera_input._get_upload_files")
+    def test_deleted_file_returns_none(self, get_upload_files_patch: MagicMock) -> None:
+        """``st.camera_input`` returns ``None`` when the widget value is a ``DeletedFile``."""
+        get_upload_files_patch.return_value = [DeletedFile("deleted-snapshot")]
+
+        result = st.camera_input("the label")
+        get_upload_files_patch.assert_called()
+        assert result is None
+
 
 class CameraInputWidthTest(DeltaGeneratorTestCase):
     def test_camera_input_with_width_pixels(self):

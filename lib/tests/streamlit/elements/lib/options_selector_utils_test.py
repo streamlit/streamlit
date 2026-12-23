@@ -1108,3 +1108,31 @@ class TestResolveValueAgainstOptions:
         )
         assert value is None
         assert reset is True
+
+
+@pytest.mark.parametrize(
+    ("default_index", "expected_value"),
+    [
+        pytest.param(1, "b", id="with_default_index"),
+        pytest.param(None, None, id="without_default_index"),
+    ],
+)
+def test_validate_and_sync_value_resets_when_format_func_raises(
+    default_index: int | None,
+    expected_value: str | None,
+) -> None:
+    """``validate_and_sync_value_with_options`` resets to the default option when ``format_func`` raises."""
+
+    def format_func(value: Any) -> str:
+        return value.upper()
+
+    result, was_reset = validate_and_sync_value_with_options(
+        current_value=object(),
+        opt=["a", "b"],
+        default_index=default_index,
+        key=None,
+        format_func=format_func,
+    )
+
+    assert result == expected_value
+    assert was_reset is True

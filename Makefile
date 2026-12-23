@@ -105,7 +105,11 @@ clean:
 
 .PHONY: protobuf
 # Recompile Protobufs for Python and the frontend.
-protobuf:
+protobuf: protobuf-python protobuf-frontend
+
+.PHONY: protobuf-python
+# Generate Python protobufs.
+protobuf-python:
   # Ensure protoc is installed and is >= MIN_PROTOC_VERSION.
 	@if ! command -v protoc &> /dev/null ; then \
 		echo "protoc not installed."; \
@@ -126,7 +130,9 @@ protobuf:
 		--mypy_out=lib \
 		proto/streamlit/proto/*.proto
 
-	@# JS/TS protobuf generation
+.PHONY: protobuf-frontend
+# Generate frontend protobufs.
+protobuf-frontend:
 	@if [ ! -d "frontend/node_modules" ]; then \
 		echo "frontend/node_modules not found. Running 'make frontend-init' first..."; \
 		$(MAKE) frontend-init; \
@@ -601,6 +607,13 @@ run-e2e-test:
 		exit 1 \
 	)
 
+.PHONY: playwright-tests
+# Run the browser suite used by CI.
+playwright-tests:
+	@cd e2e_playwright && uv run pytest --ignore ./custom_components \
+		--ignore ./load_testing --browser webkit --browser chromium \
+		--browser firefox -m "not performance" $(E2E_TEST_ARGS)
+
 .PHONY: trace-e2e-test
 # Run e2e test with tracing and view it. Use via `make trace-e2e-test <test_file.py>::<test_func>`.
 trace-e2e-test:
@@ -832,6 +845,11 @@ autofix:
 .PHONY: package
 # Create Python wheel files in `dist/`.
 package: init frontend
+	$(MAKE) package-from-build
+
+.PHONY: package-from-build
+# Create Python wheel files after building the frontend and protobufs.
+package-from-build:
 	# Get rid of the old build and dist folders to make sure that we clean old js and css.
 	rm -rfv lib/build lib/dist
 	# Copy README.md to lib/ for the package build (pyproject.toml expects it there)

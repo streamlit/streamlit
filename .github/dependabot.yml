@@ -42,7 +42,10 @@ updates:
         # Updating react will need some extra work.
         versions: [">=19.0.0"]
       - dependency-name: "jsdom"
-        # Breaks some of our RTL unit tests
+        # Breaks some of our RTL unit tests.
+        # `frontend/package.json` resolves jsdom's parse5 to ^8, because jsdom
+        # 24-27.0.0 depend on a parse5 7.x with a known DoS advisory. Remove that
+        # `jsdom/parse5` resolution once we upgrade to jsdom 27.0.1 or later.
         versions: [">=25.0.0"]
       - dependency-name: "@types/node"
         # Our types should match the version of node we're using as defined in `.nvmrc`

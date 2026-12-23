@@ -22,6 +22,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react"
 
@@ -49,11 +50,13 @@ import { useCalculatedDimensions } from "~lib/hooks/useCalculatedDimensions"
 import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
 import { useRequiredContext } from "~lib/hooks/useRequiredContext"
 import useTimeout from "~lib/hooks/useTimeout"
+import type { EmotionTheme } from "~lib/theme/types"
 import Plot, {
   type Figure as PlotlyFigureType,
 } from "~lib/util/reactPlotlyCompat"
 import type { WidgetStateManager } from "~lib/WidgetStateManager"
 
+import { findTemporaryColorLocations } from "./CustomTheme"
 import {
   migratePlotlyMapboxConfig,
   migratePlotlyMapboxFigure,
@@ -166,6 +169,11 @@ export function PlotlyChart({
   const hasFallbackHeight = hasStretchHeightFallback(useContext(FlexContext))
   const fallbackHeight = plotlyLayoutHeight(initialFigureSpec.layout.height)
 
+  const temporaryColorLocations = useMemo(
+    () => findTemporaryColorLocations(initialFigureSpec),
+    [initialFigureSpec]
+  )
+
   const [plotlyFigure, setPlotlyFigure] = useState<PlotlyFigureType>(() => {
     // If there was already a state with a figure using the same id,
     // use that to recover the state. This happens in some situations
@@ -175,10 +183,29 @@ export function PlotlyChart({
       "figure"
     )
     if (initialFigureState) {
-      return migratePlotlyMapboxFigure(initialFigureState)
+      // The theme may have changed while the chart was unmounted.
+      return applyTheming(
+        migratePlotlyMapboxFigure(initialFigureState),
+        element.theme,
+        theme,
+        temporaryColorLocations,
+        widgetMgr.getElementState<EmotionTheme>(element.id, "figureTheme")
+      )
     }
     return applyTheming(initialFigureSpec, element.theme, theme)
   })
+  /** The theme that last colored the live figure, saved as `"figureTheme"`. */
+  const figureThemeRef = useRef(theme)
+
+  /** Saves the live figure with its theme so remounts can restore and recolor it. */
+  const saveFigureState = (figure: PlotlyFigureType): void => {
+    widgetMgr.setElementState(element.id, "figure", figure)
+    widgetMgr.setElementState(
+      element.id,
+      "figureTheme",
+      figureThemeRef.current
+    )
+  }
 
   const isSelectionActivated = element.selectionMode.length > 0 && !disabled
   const isLassoSelectionActivated =
@@ -279,11 +306,21 @@ export function PlotlyChart({
   ])
 
   useEffect(() => {
-    // If the theme changes, we need to reapply the theming to the figure
+    // Recolor Plotly's live figure using the original stand-in paths so user
+    // interactions (zoom, legend, selections) survive a theme change. Keep
+    // colors that chart controls changed since the last theme.
+    const previousTheme = figureThemeRef.current
+    figureThemeRef.current = theme
     setPlotlyFigure((prevState: PlotlyFigureType) => {
-      return applyTheming(prevState, element.theme, theme)
+      return applyTheming(
+        prevState,
+        element.theme,
+        theme,
+        temporaryColorLocations,
+        previousTheme
+      )
     })
-  }, [element.id, theme, element.theme])
+  }, [element.id, theme, element.theme, temporaryColorLocations])
 
   useEffect(() => {
     let updatedClickMode: typeof initialFigureSpec.layout.clickmode =
@@ -607,13 +644,10 @@ export function PlotlyChart({
               }
             : undefined
         }
-        onInitialized={figure => {
-          widgetMgr.setElementState(element.id, "figure", figure)
-        }}
+        onInitialized={saveFigureState}
         // Update the figure state on every change to the figure itself:
         onUpdate={figure => {
-          // Save the updated figure state to allow it to be recovered
-          widgetMgr.setElementState(element.id, "figure", figure)
+          saveFigureState(figure)
           setPlotlyFigure(figure)
         }}
       />

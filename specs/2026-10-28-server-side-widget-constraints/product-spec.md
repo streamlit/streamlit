@@ -29,7 +29,9 @@ There are two motivations, weighted equally:
   hear about a violation instead of reading a silent correction as success.
 
 The full per-widget research is in [constraint-inventory.md](constraint-inventory.md). The
-mechanism is in the tech spec, which lands with the Phase 1 implementation in #17782.
+mechanism is in the
+[tech spec](https://issues.streamlit.app/agent_wiki_explorer?file=pull-requests/17782/tech-spec.md)
+on the agent wiki, which describes Phase 1 as built.
 
 ## Problem
 

@@ -258,7 +258,9 @@ def _do_with_retries(
                 ) from ex
             # Continue with loop to either retry or raise MaxRetriesError.
 
-    raise StreamlitMaxRetriesError(f"Unable to access file or folder: {path}")
+    raise StreamlitMaxRetriesError(  # pragma: no cover - defensive
+        f"Unable to access file or folder: {path}"
+    )
 
 
 def _retry_dance() -> Generator[int, None, None]:

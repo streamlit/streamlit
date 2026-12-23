@@ -1167,3 +1167,17 @@ def test_removal_callback_does_not_pin_resource_cache() -> None:
     del cache
 
     assert cache_ref() is None
+
+
+def test_resource_cache_get_stats_returns_empty_dict_when_empty() -> None:
+    """An empty ``ResourceCache`` reports no memory stats."""
+    cache: ResourceCache[int] = ResourceCache(
+        key="empty",
+        max_entries=float("inf"),
+        ttl_seconds=float("inf"),
+        validate=None,
+        display_name="empty",
+        on_release=None,
+    )
+
+    assert cache.get_stats() == {}

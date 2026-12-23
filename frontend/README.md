@@ -28,11 +28,12 @@ The dependency diagram below describes the interaction between the packages in o
 
 ```mermaid
 graph LR;
-  app -->|side loads| lib
+  app -->|depends on| lib
   app -->|depends on| connection
   app -->|depends on| protobuf
   app -->|depends on| utils
 
+  lib -->|depends on| component-v2-lib
   lib -->|depends on| protobuf
   lib -->|depends on| connection
   lib -->|depends on| utils
@@ -40,11 +41,13 @@ graph LR;
   connection -->|depends on| protobuf
   connection -->|depends on| utils
 
-  lib -.->|dev dep| typescript-config
-  connection -.->|dev dep| typescript-config
-  protobuf -.->|dev dep| typescript-config
-  utils -.->|dev dep| typescript-config
-  app -.->|dev dep| typescript-config
+  app -.->|tsconfig| typescript-config
+  lib -.->|tsconfig| typescript-config
+  connection -.->|tsconfig| typescript-config
+  utils -.->|tsconfig| typescript-config
+  component-lib -.->|tsconfig| typescript-config
+  component-v2-lib -.->|tsconfig| typescript-config
+  eslint-plugin-streamlit-custom -.->|tsconfig| typescript-config
 ```
 
 ## License

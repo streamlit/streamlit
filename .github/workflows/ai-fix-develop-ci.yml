@@ -494,9 +494,9 @@ jobs:
     if: needs.ai-fix-develop-ci.outputs.action == 'fix'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # publish-bot-prs.yml pushes the branch and opens the PR, so this job only reads.
     permissions:
-      contents: write
-      pull-requests: write
+      contents: read
 
     defaults:
       run:
@@ -509,7 +509,7 @@ jobs:
           # Use the exact SHA from the ai-fix-develop-ci job so the patch applies cleanly.
           ref: ${{ needs.ai-fix-develop-ci.outputs.develop_sha }}
           fetch-depth: 0
-          persist-credentials: true
+          persist-credentials: false
 
       - name: Download artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -536,29 +536,23 @@ jobs:
           echo "branch_name=$BRANCH_NAME" >> $GITHUB_OUTPUT
           git checkout -b "$BRANCH_NAME"
 
-      - name: Commit and push
+      - name: Commit changes
         if: inputs.dry_run != true
-        env:
-          BRANCH_NAME: ${{ steps.create-branch.outputs.branch_name }}
         run: |
           git add -A
           git commit -m "[fix] AI-assisted develop CI fix"
-          git push origin "$BRANCH_NAME"
 
-      - name: Create PR
-        id: create_pr
+      - name: Prepare PR details
+        id: pr_details
         if: inputs.dry_run != true
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
-          BRANCH_NAME: ${{ steps.create-branch.outputs.branch_name }}
           MODEL_NAME: ${{ env.MODEL }}
           HEAD_SHA: ${{ needs.prepare.outputs.sha }}
           RUNS: ${{ needs.prepare.outputs.runs }}
         with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
           script: |
             const fs = require('fs');
-            const head = process.env.BRANCH_NAME;
             const model = process.env.MODEL_NAME;
             const sha = process.env.HEAD_SHA;
             const runs = JSON.parse(process.env.RUNS);
@@ -590,8 +584,6 @@ jobs:
               ...runs.map((run) => `- ${run.name}: ${run.url} (attempt ${run.attempt})`),
               '',
               `This PR was created by the \`ai-fix-develop-ci\` workflow using \`${model}\`.`,
-              // Events from GITHUB_TOKEN do not start workflows, so the PR has no checks yet.
-              'CI does not start on its own for PRs that GitHub Actions opens. Close and reopen this PR to run it.',
               '',
               '## Analysis',
               '',
@@ -602,26 +594,21 @@ jobs:
               `*This is an automated develop CI fix by \`${model}\`.*`,
             ].join('\n');
 
-            const { data: pr } = await github.rest.pulls.create({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              title,
-              head,
-              base: 'develop',
-              body,
-            });
-            core.setOutput('pr_url', pr.html_url);
+            core.setOutput('title', title);
+            core.setOutput('body', body);
+            core.setOutput('labels', [changeLabel, impactLabel, 'bot-pr'].join(','));
 
-            await github.rest.issues.addLabels({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              issue_number: pr.number,
-              labels: [changeLabel, impactLabel, 'bot-pr'],
-            });
+      - name: Request PR
+        if: inputs.dry_run != true
+        uses: ./.github/actions/request_bot_pr
+        with:
+          branch: ${{ steps.create-branch.outputs.branch_name }}
+          title: ${{ steps.pr_details.outputs.title }}
+          body: ${{ steps.pr_details.outputs.body }}
+          labels: ${{ steps.pr_details.outputs.labels }}
 
       - name: Write step summary
         env:
-          PR_URL: ${{ steps.create_pr.outputs.pr_url }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
           {
@@ -629,6 +616,6 @@ jobs:
             if [ "${DRY_RUN}" = "true" ]; then
               echo "- Dry run: true (no PR created)";
             else
-              echo "- PR: ${PR_URL:-n/a}";
+              echo "- PR: requested; Publish Bot PRs opens it after this run";
             fi
           } >> "$GITHUB_STEP_SUMMARY"

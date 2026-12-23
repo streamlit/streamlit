@@ -16,6 +16,11 @@
 
 import { screen } from "@testing-library/react"
 
+import {
+  FlexContext,
+  type IFlexContext,
+} from "~lib/components/core/Layout/FlexContext"
+import { Direction } from "~lib/components/core/Layout/utils"
 import { render } from "~lib/test_util"
 
 import { Skeleton } from "./Skeleton"
@@ -32,11 +37,51 @@ describe("Skeleton element", () => {
     expect(skeletonElement).toHaveStyle({ height: "2.5rem", width: "100%" })
   })
 
-  it("fills the container height when an explicit height is provided", () => {
-    render(<Skeleton fillContainerHeight={true} />)
+  it.each([
+    { description: "pixel", heightConfig: { pixelHeight: 10 } },
+    { description: "rem", heightConfig: { remHeight: 1 } },
+  ])(
+    "fills a $description height without a minimum height",
+    ({ heightConfig }) => {
+      render(<Skeleton heightConfig={heightConfig} />)
 
-    const skeletonElement = screen.getByTestId("stSkeletonElement")
-    expect(skeletonElement).toHaveStyle({ height: "100%", width: "100%" })
+      const skeletonElement = screen.getByTestId("stSkeletonElement")
+      expect(skeletonElement).toHaveStyle({ height: "100%", width: "100%" })
+      expect(skeletonElement).not.toHaveStyle("min-height: 2.5rem")
+    }
+  )
+
+  describe("stretch height", () => {
+    it("keeps the default element height as a minimum without a definite parent height", () => {
+      render(<Skeleton heightConfig={{ useStretch: true }} />)
+
+      // The 100% height still lets it grow to match a taller sibling.
+      expect(screen.getByTestId("stSkeletonElement")).toHaveStyle({
+        height: "100%",
+        minHeight: "2.5rem",
+      })
+    })
+
+    it("has no minimum height in a parent with a definite height", () => {
+      const definiteHeightContext: IFlexContext = {
+        direction: Direction.VERTICAL,
+        isInHorizontalLayout: false,
+        isDirectlyInColumn: false,
+        isInRoot: false,
+        isInContentWidthContainer: false,
+        hasDefiniteHeight: true,
+      }
+
+      render(
+        <FlexContext.Provider value={definiteHeightContext}>
+          <Skeleton heightConfig={{ useStretch: true }} />
+        </FlexContext.Provider>
+      )
+
+      const skeletonElement = screen.getByTestId("stSkeletonElement")
+      expect(skeletonElement).toHaveStyle({ height: "100%" })
+      expect(skeletonElement).not.toHaveStyle("min-height: 2.5rem")
+    })
   })
 
   it("is hidden from assistive technologies (decorative placeholder)", () => {

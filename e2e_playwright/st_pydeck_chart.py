@@ -406,7 +406,7 @@ def height_parameter_subtest():
         ),
     )
 
-    st.write("**Chart with height='stretch' (default to minimum height of 6.25rem):**")
+    st.write("**Chart with height='stretch' (default height outside a container):**")
     st.pydeck_chart(
         pdk.Deck(
             map_style="light",

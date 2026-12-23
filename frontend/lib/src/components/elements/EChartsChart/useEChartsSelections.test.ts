@@ -1343,6 +1343,33 @@ describe("useEChartsSelections", () => {
     expect(widgetMgr.setStringValue).toHaveBeenCalledTimes(1)
   })
 
+  it("persists raw treemap indices but reports data positions", () => {
+    const element = createElement()
+    element.spec = JSON.stringify({ series: [{ type: "treemap" }] })
+    const { result } = renderHook(() =>
+      useEChartsSelections(element, widgetMgr)
+    )
+    const chart = createFakeChart()
+    const selected = [{ seriesIndex: 0, dataIndex: [2] }]
+    act(() => {
+      result.current.bindSelections(chart)
+      chart.trigger("selectchanged", { selected })
+    })
+    flush()
+
+    // Restoring dispatches the persisted indices back to ECharts.
+    expect(widgetMgr.setElementState).toHaveBeenCalledWith(
+      "chart-id",
+      "selectedPoints",
+      selected
+    )
+    expect(widgetMgr.setStringValue).toHaveBeenCalledWith(
+      "chart-id",
+      expect.stringContaining('"data_indices":[1]'),
+      expect.anything()
+    )
+  })
+
   it("emits the deduplicated union of native and brush selections", () => {
     const { result } = renderHook(() =>
       useEChartsSelections(createElement(), widgetMgr)

@@ -1,6 +1,8 @@
 ---
 name: finalizing-pr
 description: Finalizes branch changes for merging by simplifying code, running checks, reviewing changes, and creating a PR if needed. Use when ready to merge changes into the target branch.
+metadata:
+  internal: "true"
 ---
 
 # Finalizing PR
@@ -112,14 +114,7 @@ Do not start another iteration after an `APPROVED` verdict, even if `fixing-pr` 
 
 ### 12. Final AI review
 
-When the PR has both `change:feature` and `impact:users` (and `qa-approved` is not already set), apply `ai-qa-test` first and wait for `ai-qa-testing.yml` to finish so `qa-approved` is applied before `ai-final-review` checks auto-approval eligibility. If AI QA does not pass, address the QA findings before applying `ai-final-review` (or stop and report them if human input is needed):
-
-```bash
-# Only when the PR has both change:feature and impact:users (and qa-approved is not already set):
-gh pr edit --add-label "ai-qa-test"
-```
-
-After the review loop (and AI QA, when applicable), apply `ai-final-review` once. Wait until a `queued` or `in_progress` `ai-pr-review.yml` run shows up for this branch, then start `/fixing-pr` — it returns immediately if nothing is queued yet:
+After the review loop, apply `ai-final-review` once. For non-fork `change:feature` + `impact:users` PRs without `qa-approved`, `ai-pr-review.yml` automatically runs AI QA testing (`ai-qa-testing.yml`) first and proceeds to the final review once QA passes. Wait until a `queued` or `in_progress` `ai-pr-review.yml` run shows up for this branch, then start `/fixing-pr` — it returns immediately if nothing is queued yet:
 
 ```bash
 gh pr edit --add-label "ai-final-review"
@@ -128,4 +123,4 @@ gh run list --branch "$(git branch --show-current)" --workflow ai-pr-review.yml 
 gh run list --branch "$(git branch --show-current)" --workflow ai-pr-review.yml --status in_progress
 ```
 
-Run `/fixing-pr` exactly once, whether step 11 was approved or ran out of iterations, so it can wait for CI and address comments. Do not re-apply `ai-final-review`. After `/fixing-pr`, commit and push remaining changes.
+Run `/fixing-pr` exactly once, whether step 11 was approved or ran out of iterations, so it can wait for CI (and AI QA / final review) and address any comments or QA findings. Do not request a second final review while one is pending; if AI QA stopped the final review, address the QA findings or failure before re-applying `ai-final-review`. After `/fixing-pr`, commit and push remaining changes.

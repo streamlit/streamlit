@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -34,7 +35,7 @@ from e2e_playwright.shared.app_utils import (
     goto_app,
 )
 
-NUM_FILE_UPLOADERS = 22
+NUM_FILE_UPLOADERS = 23
 
 
 def create_temp_directory_with_files(
@@ -1147,3 +1148,40 @@ def test_file_uploader_on_change_ignore(app: Page):
     expect(
         app.get_by_text("Applied ignore file value: None", exact=True)
     ).to_be_visible()
+
+
+def test_uploaded_file_path(app: Page):
+    """Test that UploadedFile.path gives a stable copy with the upload's name and bytes."""
+    path_uploader = get_element_by_key(app, "path_file")
+
+    with app.expect_file_chooser() as fc_info:
+        path_uploader.get_by_test_id("stFileUploaderDropzone").click()
+    fc_info.value.set_files(
+        files=[
+            FilePayload(
+                name="report.final.CSV", mimeType="text/csv", buffer=b"a,b\n1,2\n"
+            )
+        ]
+    )
+    wait_for_app_run(app)
+
+    expect_prefixed_markdown(app, "Path name:", "report.final.CSV")
+    expect_prefixed_markdown(app, "Path matches upload:", "True")
+    expect_prefixed_markdown(app, "Path stable across reruns:", "True")
+
+    rerun_app(app)
+
+    expect_prefixed_markdown(app, "Path stable across reruns:", "True")
+    expect(app.get_by_test_id("stException")).not_to_be_attached()
+
+    # The test runs on the server's machine, so it can check the copy on disk.
+    copy_path = Path(
+        get_element_by_key(app, "path_copy").get_by_test_id("stText").inner_text()
+    )
+    assert copy_path.is_file()
+
+    path_uploader.get_by_test_id("stFileChipDeleteBtn").click()
+    wait_for_app_run(app)
+
+    # Removing the file deletes the copy together with its directory.
+    wait_until(app, lambda: not copy_path.parent.exists())

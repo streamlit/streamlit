@@ -4509,3 +4509,33 @@ def test_callable_entrypoint_skips_local_sources_watcher_and_wires_session() -> 
             assert new_session_msg.new_session.config.allow_run_on_save is False
         finally:
             session.shutdown()
+
+
+@pytest.mark.parametrize(
+    ("config_value", "expected"),
+    [
+        ("auto", Config.ToolbarMode.AUTO),
+        ("developer", Config.ToolbarMode.DEVELOPER),
+        ("viewer", Config.ToolbarMode.VIEWER),
+        ("minimal", Config.ToolbarMode.MINIMAL),
+    ],
+    ids=["auto", "developer", "viewer", "minimal"],
+)
+def test_get_toolbar_mode_valid_values(
+    config_value: str, expected: Config.ToolbarMode.ValueType
+) -> None:
+    """Valid ``client.toolbarMode`` values resolve to their protobuf enum."""
+    with patch_config_options({"client.toolbarMode": config_value}):
+        assert app_session._get_toolbar_mode() == expected
+
+
+def test_get_toolbar_mode_invalid_value_raises() -> None:
+    """An invalid ``client.toolbarMode`` raises ValueError listing allowed values."""
+    with (
+        patch_config_options({"client.toolbarMode": "invalid"}),
+        pytest.raises(
+            ValueError,
+            match=r"client\.toolbarMode.*auto, developer, viewer, minimal.*invalid",
+        ),
+    ):
+        app_session._get_toolbar_mode()

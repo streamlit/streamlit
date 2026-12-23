@@ -1809,6 +1809,8 @@ _META_SKILL_DIGESTS: Final[dict[str, frozenset[str]]] = {
             "e6a7880da2778ac4f86cea79c333fd5b0798fa8a03cf6a9939cd1945c6d7b5e2",
             # Streamlit 1.69.
             "e92ac0972d71fed2cef47a12c7074ae95764373c7d5c3efa04de26a93ee87028",
+            # Streamlit 1.70.
+            "0f19b9cf5ba2c1aa156d0ecff06a05303c6e9a86931283dd9098ed0273c4c7fa",
         }
     ),
     "scripts/discover.py": frozenset(
@@ -1823,6 +1825,8 @@ _META_SKILL_DIGESTS: Final[dict[str, frozenset[str]]] = {
             "a6959d8d38e30ab5cbf7f3582a2b56e46504abe9505f685db77f2cc3d73d252f",
             # Streamlit 1.69.
             "8b0bbc64abe53c777c82a6855edda919da30de4367a6c6735d95f62d9e502a65",
+            # Streamlit 1.70.
+            "9cd07b58dbe45161200760bd63707679328d9d0ea5e3cd6d5bdd362fe4d0962c",
         }
     ),
 }

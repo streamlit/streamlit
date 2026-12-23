@@ -1010,9 +1010,39 @@ def test_serde_resets_out_of_range_to_default(ui_value, expected):
     [float("nan"), float("inf"), -float("inf")],
     ids=["nan", "positive_inf", "negative_inf"],
 )
-def test_serde_resets_non_finite_float_to_default(ui_value: float) -> None:
-    """Test that NumberInputSerde.deserialize resets non-finite floats to default."""
+@pytest.mark.parametrize(
+    ("data_type", "default"),
+    [(NumberInput.FLOAT, 0.5), (NumberInput.INT, 1), (NumberInput.INT, None)],
+    ids=["float", "int", "int_without_default"],
+)
+def test_serde_resets_non_finite_value_to_default(
+    ui_value: float, data_type: int, default: int | float | None
+) -> None:
+    """Test that NumberInputSerde.deserialize resets non-finite values to default.
+
+    INT inputs receive doubles too, so a NaN or infinity must not reach int().
+    """
     serde = NumberInputSerde(
-        value=0.5, data_type=NumberInput.FLOAT, min_value=0.0, max_value=1.0
+        value=default, data_type=data_type, min_value=0, max_value=1
     )
-    assert serde.deserialize(ui_value) == 0.5
+    assert serde.deserialize(ui_value) == default
+
+
+@pytest.mark.parametrize("raw_value", ["inf", "-inf"])
+def test_bound_int_input_resets_non_finite_query_param(raw_value: str) -> None:
+    """Test that ?key=inf resets a URL-bound INT input and clears the param."""
+
+    def script():
+        import streamlit as st
+
+        st.number_input(
+            "n", min_value=0, max_value=100, value=50, key="n", bind="query-params"
+        )
+
+    at = AppTest.from_function(script)
+    at.query_params["n"] = raw_value
+    at.run()
+
+    assert not at.exception
+    assert at.number_input(key="n").value == 50
+    assert "n" not in at.query_params

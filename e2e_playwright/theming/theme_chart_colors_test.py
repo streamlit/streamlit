@@ -199,18 +199,12 @@ def _prepare_chart_page(app: Page) -> None:
 
 
 def _select_theme(app: Page, theme_name: str) -> None:
-    """Select Light or Dark from the main menu theme radios.
-
-    After selecting, the page is reloaded so that Plotly charts re-resolve
-    placeholder colors against the newly active theme.
-    """
+    """Switch themes without reloading so the snapshots exercise in-place recoloring."""
     app.get_by_test_id("stMainMenu").click()
     menu = app.get_by_role("menu", name="Main menu")
     menu.get_by_role("menuitemradio", name=theme_name).click()
     app.keyboard.press("Escape")
     expect(app.get_by_test_id("stMainMenuPopover")).not_to_be_visible()
-    # Reload so Plotly charts re-resolve placeholders with the new theme.
-    app.reload()
     expect_no_skeletons(app, timeout=25000)
     # Allow chart libraries / fonts to settle before snapshotting.
     app.wait_for_timeout(10000)
@@ -313,5 +307,38 @@ def test_tooltip_follows_hovered_chart_theme(app: Page):
         # Firefox can drop the first move onto a chart while its hover toolbar
         # appears, so move again to make Vega report the hovered mark.
         graphics.hover(position={"x": 102, "y": 102}, force=True)
+        expect(tooltip).to_be_visible()
+        expect(tooltip).to_have_css("background-color", background)
+
+
+@pytest.mark.usefixtures("configure_section_chart_colors")
+def test_tooltip_follows_hovered_metric_sparkline_theme(app: Page):
+    """`st.metric` sparklines style the shared Vega tooltip from their own theme."""
+    _prepare_chart_page(app)
+    expand_sidebar(app)
+    app.get_by_test_id("stSidebarNav").get_by_text("Page 2").click()
+
+    sidebar_chart = app.get_by_test_id("stSidebar").get_by_test_id("stMetricChart")
+    main_chart = app.get_by_test_id("stMain").get_by_test_id("stMetricChart")
+    expect(sidebar_chart).to_be_visible()
+    expect(main_chart).to_be_visible()
+
+    sidebar_background = _expected_tooltip_background(sidebar_chart)
+    main_background = _expected_tooltip_background(main_chart)
+    assert sidebar_background != main_background
+
+    tooltip = app.locator("#vg-tooltip-element")
+    expect(tooltip).not_to_be_visible()
+    for chart, background in (
+        (sidebar_chart, sidebar_background),
+        (main_chart, main_background),
+        (sidebar_chart, sidebar_background),
+    ):
+        graphics = get_vega_graphics_document(chart)
+        graphics.hover(force=True)
+        # Move away and back so Vega receives a pointer move over the line and
+        # shows the tooltip for the nearest point.
+        graphics.hover(position={"x": 5, "y": 5}, force=True)
+        graphics.hover(force=True)
         expect(tooltip).to_be_visible()
         expect(tooltip).to_have_css("background-color", background)

@@ -84,18 +84,17 @@ class NumberInputSerde:
         val: Number | None = ui_value if ui_value is not None else self.value
 
         if val is not None:
+            # Reset non-finite or out-of-range values to the default (the UI
+            # enforces bounds itself). Check finiteness before int(), which
+            # raises on NaN and infinity from URL query params (e.g. ?key=inf)
+            # or Session State values echoed back by the browser. Returning the
+            # default triggers _seed_widget_from_url's "deserialized == default"
+            # check, which clears the URL param.
+            if not math.isfinite(val):
+                return self.value
             if self.data_type == NumberInputProto.INT:
                 val = int(val)
-            # Reset to default if outside [min_value, max_value]. This
-            # rejects out-of-range values seeded from URL query params;
-            # a no-op for frontend values since the UI enforces bounds.
-            # Returning the default triggers _seed_widget_from_url's
-            # "deserialized == default" check, which clears the URL param.
-            if (
-                (self.data_type == NumberInputProto.FLOAT and not math.isfinite(val))
-                or val < self.min_value
-                or val > self.max_value
-            ):
+            if val < self.min_value or val > self.max_value:
                 return self.value
 
         return val

@@ -15,13 +15,20 @@
  */
 
 import { screen, waitFor } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
 import { getLogger } from "loglevel"
 import embed from "vega-embed"
 import { expressionInterpreter } from "vega-interpreter"
 import { version as vegaLiteVersion } from "vega-lite"
 
+import ThemeProvider from "~lib/components/core/ThemeProvider"
 import { loadVegaEmbed } from "~lib/components/elements/ArrowVegaLiteChart/loadVegaEmbed"
+import {
+  getLastTooltipRuleTextColor,
+  normalizeCssColor,
+} from "~lib/components/elements/ArrowVegaLiteChart/testUtils"
 import { render } from "~lib/test_util"
+import { darkTheme, lightTheme } from "~lib/theme/themeConfigs"
 
 import StatisticsChart from "./StatisticsChart"
 import type {
@@ -359,6 +366,33 @@ describe("StatisticsChart", () => {
     })
     expect(screen.getByRole("img")).toBeEmptyDOMElement()
     expect(mockEmbed).not.toHaveBeenCalled()
+  })
+
+  it("styles the shared tooltip from the hovered chart's theme", async () => {
+    const user = userEvent.setup()
+    render(
+      <>
+        <ThemeProvider theme={lightTheme.emotion}>
+          <StatisticsChart statistics={numericStats} />
+        </ThemeProvider>
+        <ThemeProvider theme={darkTheme.emotion}>
+          <StatisticsChart statistics={numericStats} />
+        </ThemeProvider>
+      </>
+    )
+    const lightColor = normalizeCssColor(lightTheme.emotion.colors.bodyText)
+    const darkColor = normalizeCssColor(darkTheme.emotion.colors.bodyText)
+    const [lightChart, darkChart] = screen.getAllByTestId(
+      "stDataFrameStatisticsChart"
+    )
+
+    expect(getLastTooltipRuleTextColor()).toBe(darkColor)
+
+    await user.hover(lightChart)
+    expect(getLastTooltipRuleTextColor()).toBe(lightColor)
+
+    await user.hover(darkChart)
+    expect(getLastTooltipRuleTextColor()).toBe(darkColor)
   })
 
   it("calls finalize on unmount", async () => {

@@ -1,6 +1,8 @@
 ---
 name: fixing-ci-annotations
 description: Investigates the check-run annotations (deprecation warnings, resource warnings, logged errors, tool notices) from the latest successful py-unit-tests (max) and js-unit-tests jobs on develop, separates real problems from informational notices, and fixes the causes of the real ones. Use when asked to clean up CI warnings or annotations from passing unit-test jobs, or when the ai-fix-ci-annotations workflow runs.
+metadata:
+  internal: "true"
 ---
 
 # Fixing CI annotations
@@ -39,7 +41,7 @@ GitHub's REST run filters (`--branch`, `--status`) can return stale results. Che
 
 ### 2. Find the trigger
 
-- Reproduce locally. For Python, turn the warning into an error and run the suite: `uv run pytest lib/tests -W "error:<start of message>:<Category>"`. Run it serially like CI: some warnings come from process-wide state, and `-n auto` can hide them or the test that triggers them. The failing tests are the triggers. Warnings logged through `logging` don't respond to `-W`; search the log for the test that ran when they appeared.
+- Reproduce locally. For Python, turn the warning into an error and run the suite: `uv run pytest lib/tests -W "error:<start of message>:<Category>"`. Run it serially first: some warnings come from process-wide state, and parallel runs can hide them or the test that triggers them. If a warning only shows up in CI, retry with CI's `-n logical --dist worksteal`. The failing tests are the triggers. Warnings logged through `logging` don't respond to `-W`; search the log for the test that ran when they appeared.
 - For JavaScript, run the affected test files with Vitest and check the console output, or `make frontend-knip` for Knip notices.
 - Some warnings only show up on Linux, on the newest Python, or with the newest dependency versions. The CI runner is Linux. If a warning doesn't reproduce, reason from the message, the code, and the dependency version in `uv.lock`.
 
@@ -72,7 +74,7 @@ Keep it short and factual:
 
 ## Running in CI
 
-The `ai-fix-ci-annotations` workflow (`.github/workflows/ai-fix-ci-annotations.yml`) runs this skill weekly with a read-only token, and a later job opens the PR. In that mode, do not commit, push, or create PRs. Leave the fixes as uncommitted changes and write the decision and summary files the workflow prompt asks for. Choose **fix** when at least one group is fixed and verified, otherwise **report**, including when every group is informational. `GITHUB_TOKEN` lacks the `workflows` permission, so the later job cannot push changes under `.github/workflows/`. Leave those to the summary.
+The `ai-fix-ci-annotations` workflow (`.github/workflows/ai-fix-ci-annotations.yml`) runs this skill weekly with a read-only token, and a later job opens the PR. In that mode, do not commit, push, or create PRs. Leave the fixes as uncommitted changes and write the decision and summary files the workflow prompt asks for. Choose **fix** when at least one group is fixed and verified, otherwise **report**, including when every group is informational. The bot that opens the PR lacks the `workflows` permission, so the PR cannot include changes under `.github/workflows/`. Leave those to the summary.
 
 ## Rules
 

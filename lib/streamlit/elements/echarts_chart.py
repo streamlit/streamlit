@@ -213,7 +213,9 @@ class EChartsSelectionState(ReadOnlyAttributeDictionary):
         ``data_indices`` is sorted and series-local. For a dataset without
         transforms, it addresses ``dataset.source`` rows. With a ``filter``
         transform, it gives positions among the filtered rows, which keep their
-        source order. For inline series, it addresses ``series.data``. For
+        source order. For inline series, it addresses ``series.data``. In
+        tree, treemap, and sunburst series with nested ``children``, items are
+        numbered depth-first from zero, each parent before its children. For
         graph series, ``data_type="node"`` addresses ``data`` and
         ``data_type="edge"`` addresses ``links``.
 

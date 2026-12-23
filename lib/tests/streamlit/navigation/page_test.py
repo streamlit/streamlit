@@ -28,7 +28,12 @@ from streamlit.errors import (
     StreamlitPageNotFoundError,
     StreamlitValueError,
 )
-from streamlit.navigation.page import Page, StreamlitPage, _create_page
+from streamlit.navigation.page import (
+    Page,
+    StreamlitPage,
+    _create_page,
+    _validate_registered_page,
+)
 from tests.conftest import enable_mpa_v2_mode
 from tests.delta_generator_test_case import DeltaGeneratorTestCase
 
@@ -599,3 +604,13 @@ class TestExternalUrlSupport(DeltaGeneratorTestCase):
         """
         with pytest.raises(StreamlitAPIException):
             st.Page(url, title="Malicious")
+
+    def test_validate_registered_page_skips_external_page(self) -> None:
+        """``_validate_registered_page`` returns immediately for external URL pages."""
+        external_page = st.Page("https://docs.streamlit.io", title="Docs")
+        assert external_page.is_external
+
+        with patch("streamlit.navigation.page.get_script_run_ctx") as mock_get_ctx:
+            _validate_registered_page(external_page)
+
+        mock_get_ctx.assert_not_called()

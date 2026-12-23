@@ -1,0 +1,917 @@
+# Opens the PRs that bot workflows request with .github/actions/request_bot_pr, and pushes
+# PR autofix commits requested by ai-autofix.yml, as streamlit-automation[bot].
+#
+# A PR or commit pushed with GITHUB_TOKEN starts no CI, and github-actions[bot] can't
+# approve its own PRs. Commits, PRs, and trigger labels applied by the streamlit-automation
+# GitHub App start CI and label-triggered workflows like any other contributor action.
+#
+# Source workflows need no write access to code. Bot workflows upload a `bot-pr-request-*`
+# artifact; ai-autofix.yml uploads a `pr-push-request-*` artifact. When one finishes, this
+# workflow verifies the source run and request, pushes the commit/branch, and performs the
+# requested GitHub actions (opening/labeling a bot PR, or replying to review threads,
+# resolving bot-only threads, and applying allowlisted labels on the target PR).
+#
+# The App token comes from OIDC workload federation, so there is no private key to store.
+# Only this workflow can create one: a federation policy on the App trusts this file on
+# develop for the workflow_run and workflow_dispatch events, so renaming the file or
+# adding a trigger breaks it. The job that holds the token runs only first-party actions,
+# github-script, git, and gh, and restores no caches. The App has no workflows
+# permission, so this workflow refuses bundles that change .github/workflows/.
+name: Publish Bot PRs
+
+on:
+  workflow_run:
+    # workflow_run matches workflows by their `name:`. Keep this list in sync with
+    # botWorkflowPaths and prPushWorkflowPaths below.
+    workflows:
+      - AI Autofix
+      - AI Fix CI Annotations
+      - AI Fix Develop CI
+      - AI Fix Flaky E2E Tests
+      - AI Fix Nightly
+      - AI Test Coverage
+      - AI Update Docs
+      - Update Browserslist DB
+      - Update Emojis and Material Icons
+      - Update Python Lock
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "ID of a workflow run whose publish requests (bot PRs or AI autofix pushes) to publish, for example after a failed publish. Leave empty to only check that the App token works."
+        type: string
+        required: false
+        default: ""
+
+permissions: {}
+
+concurrency:
+  # Give each source run its own group: a shared group keeps only one pending run and
+  # cancels the rest.
+  group: publish-bot-prs-${{ github.event.workflow_run.id || inputs.run_id || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    # Ignore only skipped runs: a failed or cancelled run can still have requested PRs, for
+    # example when one of AI Test Coverage's two jobs times out.
+    if: >-
+      github.repository == 'streamlit/streamlit' &&
+      (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion != 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      # Read the bot workflow run and download its PR requests.
+      actions: read
+      contents: read
+      # Exchange the job's OIDC token for an App installation token.
+      id-token: write
+    env:
+      SOURCE_RUN_ID: ${{ github.event.workflow_run.id || inputs.run_id }}
+
+    steps:
+      - name: Find publish requests and verify the source run
+        id: find
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            // Keep in sync with the workflow_run trigger above.
+            const botWorkflowPaths = [
+              '.github/workflows/ai-fix-ci-annotations.yml',
+              '.github/workflows/ai-fix-develop-ci.yml',
+              '.github/workflows/ai-fix-flaky-e2e-tests.yml',
+              '.github/workflows/ai-fix-nightly.yml',
+              '.github/workflows/ai-test-coverage.yml',
+              '.github/workflows/ai-update-docs.yml',
+              '.github/workflows/update-emojis-material-icons.yml',
+              '.github/workflows/update-browserslist-db.yml',
+              '.github/workflows/update-python-lock.yml',
+            ];
+            const prPushWorkflowPaths = ['.github/workflows/ai-autofix.yml'];
+
+            core.setOutput('count', '0');
+            core.setOutput('request_type', '');
+            core.setOutput('artifact_pattern', '');
+            const rawRunId = process.env.SOURCE_RUN_ID || '';
+            if (!rawRunId) {
+              core.info('No run ID given, so this run only checks the App token.');
+              return;
+            }
+            if (!/^[0-9]+$/.test(rawRunId)) {
+              core.setFailed(`The run ID must be a number, not ${JSON.stringify(rawRunId)}.`);
+              return;
+            }
+            const runId = Number(rawRunId);
+
+            // Most source runs—such as triage-only bot runs or skipped AI Autofix runs—request nothing.
+            const artifacts = await github.paginate(github.rest.actions.listWorkflowRunArtifacts, {
+              owner,
+              repo,
+              run_id: runId,
+              per_page: 100,
+            });
+            const botPrRequests = artifacts.filter(
+              (artifact) => artifact.name.startsWith('bot-pr-request-') && !artifact.expired
+            );
+            const prPushRequests = artifacts.filter(
+              (artifact) => artifact.name.startsWith('pr-push-request-') && !artifact.expired
+            );
+            if (botPrRequests.length === 0 && prPushRequests.length === 0) {
+              core.info(`Run ${runId} requested no publications.`);
+              return;
+            }
+            if (botPrRequests.length > 0 && prPushRequests.length > 0) {
+              core.setFailed(`Run ${runId} cannot mix bot-pr-request-* and pr-push-request-* artifacts.`);
+              return;
+            }
+
+            const requestType = prPushRequests.length > 0 ? 'pr-push' : 'bot-pr';
+            const requests = requestType === 'pr-push' ? prPushRequests : botPrRequests;
+            const artifactPattern = requestType === 'pr-push' ? 'pr-push-request-*' : 'bot-pr-request-*';
+
+            const { data: run } = await github.rest.actions.getWorkflowRun({ owner, repo, run_id: runId });
+            const problems = [];
+            if (run.head_repository?.full_name !== `${owner}/${repo}`) {
+              problems.push(`it ran in ${run.head_repository?.full_name}`);
+            }
+            if (run.status !== 'completed') {
+              problems.push(`it is still ${run.status}`);
+            }
+
+            let requireDevelopAncestry = false;
+            if (requestType === 'bot-pr') {
+              // Only the develop version of a bot workflow may request bot PRs. A dispatch on
+              // another branch runs that branch's copy of the workflow file.
+              if (!botWorkflowPaths.includes(run.path)) {
+                problems.push(`${run.path} is not a bot workflow`);
+              }
+              if (run.head_branch !== 'develop') {
+                problems.push(`it ran on ${run.head_branch}, not develop`);
+              }
+              if (!['schedule', 'workflow_dispatch', 'workflow_run'].includes(run.event)) {
+                problems.push(`a ${run.event} event started it`);
+              }
+              requireDevelopAncestry = true;
+            } else {
+              // A pull_request run executes the PR's own copy of ai-autofix.yml, so publishPrPush
+              // only lets it push to that PR's branch. A manual run must come from develop.
+              if (!prPushWorkflowPaths.includes(run.path)) {
+                problems.push(`${run.path} is not a PR push workflow`);
+              }
+              if (!['pull_request', 'workflow_dispatch'].includes(run.event)) {
+                problems.push(`a ${run.event} event started it`);
+              }
+              if (run.event === 'workflow_dispatch') {
+                if (run.head_branch !== 'develop') {
+                  problems.push(`workflow_dispatch ran on ${run.head_branch}, not develop`);
+                }
+                requireDevelopAncestry = true;
+              }
+            }
+
+            if (problems.length === 0 && requireDevelopAncestry) {
+              // Confirm head_sha is on develop: a run on a tag named develop also reports
+              // develop as its head_branch.
+              const { data: ancestry } = await github.rest.repos.compareCommitsWithBasehead({
+                owner,
+                repo,
+                basehead: `${run.head_sha}...refs/heads/develop`,
+                per_page: 1,
+              });
+              if (!['ahead', 'identical'].includes(ancestry.status)) {
+                problems.push(`${run.head_sha} is not on the develop branch`);
+              }
+            }
+            if (problems.length > 0) {
+              core.setFailed(`Run ${runId} can't publish (${requestType}): ${problems.join('; ')}.`);
+              return;
+            }
+
+            core.info(`${run.name} run ${runId} requested ${requests.length} ${requestType} publication(s).`);
+            core.setOutput('count', String(requests.length));
+            core.setOutput('request_type', requestType);
+            core.setOutput('artifact_pattern', artifactPattern);
+            core.setOutput('workflow_name', run.name);
+            core.setOutput('run_url', run.html_url);
+            core.setOutput('source_event', run.event);
+            core.setOutput('source_head_branch', run.head_branch || '');
+            core.setOutput('source_display_title', run.display_title || '');
+
+      - name: Download publish requests
+        if: steps.find.outputs.count != '0'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          run-id: ${{ env.SOURCE_RUN_ID }}
+          github-token: ${{ github.token }}
+          pattern: ${{ steps.find.outputs.artifact_pattern }}
+          path: ${{ runner.temp }}/publish-requests
+
+      - name: Create App token
+        id: app-token
+        if: steps.find.outputs.count != '0' || (github.event_name == 'workflow_dispatch' && inputs.run_id == '')
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.BOT_APP_CLIENT_ID }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Show App token access
+        if: github.event_name == 'workflow_dispatch' && inputs.run_id == ''
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+        run: |
+          echo "Created a token for ${APP_SLUG}[bot] with access to:"
+          gh api /installation/repositories --jq '.repositories[].full_name'
+
+      - name: Checkout develop
+        if: steps.find.outputs.count != '0'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: develop
+          fetch-depth: 1
+          # git push in the next step uses the App token.
+          token: ${{ steps.app-token.outputs.token }}
+          persist-credentials: true
+
+      - name: Publish requests
+        id: publish
+        if: steps.find.outputs.count != '0'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          REQUESTS_DIR: ${{ runner.temp }}/publish-requests
+          REQUEST_TYPE: ${{ steps.find.outputs.request_type }}
+          WORKFLOW_NAME: ${{ steps.find.outputs.workflow_name }}
+          RUN_URL: ${{ steps.find.outputs.run_url }}
+          SOURCE_EVENT: ${{ steps.find.outputs.source_event }}
+          SOURCE_HEAD_BRANCH: ${{ steps.find.outputs.source_head_branch }}
+          SOURCE_DISPLAY_TITLE: ${{ steps.find.outputs.source_display_title }}
+        with:
+          github-token: ${{ steps.app-token.outputs.token }}
+          script: |
+            const fs = require('fs');
+            const path = require('path');
+            const { owner, repo } = context.repo;
+            const {
+              REQUESTS_DIR,
+              REQUEST_TYPE,
+              WORKFLOW_NAME,
+              RUN_URL,
+              SOURCE_RUN_ID,
+              SOURCE_EVENT,
+              SOURCE_HEAD_BRANCH,
+              SOURCE_DISPLAY_TITLE,
+            } = process.env;
+            const appLogin = 'streamlit-automation[bot]';
+            // Bot workflows may set only change:*, impact:*, bot-pr, and update-snapshots.
+            // This workflow adds the autofix and ai-final-review trigger labels itself.
+            const isAllowedBotPrLabel = (label) =>
+              typeof label === 'string' &&
+              (/^(change|impact):[a-z-]+$/.test(label) || ['bot-pr', 'update-snapshots'].includes(label));
+            const allowedPrPushLabels = new Set(['update-snapshots', 'ai-final-review']);
+            const allowedBotPrefixes = ['github-actions', 'copilot', 'cursor', 'greptile', 'graphite'];
+            const isAllowedBotLogin = (login) => {
+              if (typeof login !== 'string') {
+                return false;
+              }
+              const normalized = login.toLowerCase();
+              return allowedBotPrefixes.some(
+                (prefix) => normalized === prefix || normalized.startsWith(`${prefix}-`)
+              );
+            };
+            const isProtectedTargetBranch = (branch) =>
+              ['develop', 'main', 'master'].includes(branch) || branch.startsWith('release/');
+            const isFullSha = (value) => typeof value === 'string' && /^[0-9a-f]{40}$/.test(value);
+            const isValidInlineReply = (reply) =>
+              Boolean(reply) &&
+              Number.isInteger(reply.comment_id) &&
+              reply.comment_id > 0 &&
+              typeof reply.body === 'string' &&
+              reply.body.trim().length > 0 &&
+              reply.body.length <= 10000;
+
+            async function git(...args) {
+              const { exitCode, stdout, stderr } = await exec.getExecOutput('git', args, {
+                ignoreReturnCode: true,
+                silent: true,
+              });
+              if (exitCode !== 0) {
+                throw new Error(`git ${args[0]} failed: ${stderr.trim() || stdout.trim()}`);
+              }
+              return stdout.trim();
+            }
+
+            async function fetchAndVerifyBundle(dir, baseSha, headSha) {
+              // Fetch baseSha and the bundle's prerequisite commits (-<sha> headers). A shallow
+              // checkout can lack a parent from either side of a merge.
+              const bundle = path.join(dir, 'changes.bundle');
+              if (!fs.existsSync(bundle)) {
+                throw new Error('changes.bundle is missing');
+              }
+              const bundleHeader = fs.readFileSync(bundle, 'latin1').split('\n\n', 1)[0];
+              const prerequisites = [...bundleHeader.matchAll(/^-([0-9a-f]{40})/gm)].map((match) => match[1]);
+              const refsToFetch = [...new Set([baseSha, ...prerequisites])];
+              await git('fetch', '--no-tags', '--quiet', '--depth=1', 'origin', ...refsToFetch);
+              await git('bundle', 'verify', '--quiet', bundle);
+              await git('fetch', '--no-tags', '--quiet', bundle, 'HEAD');
+              const fetchedSha = await git('rev-parse', 'FETCH_HEAD');
+              if (fetchedSha !== headSha) {
+                throw new Error(`the bundle contains ${fetchedSha}, not ${headSha}`);
+              }
+              const ancestry = await exec.getExecOutput('git', ['merge-base', '--is-ancestor', baseSha, headSha], {
+                ignoreReturnCode: true,
+                silent: true,
+              });
+              if (ancestry.exitCode !== 0) {
+                throw new Error(`${headSha} is not based on ${baseSha}`);
+              }
+              // Fail early with a clear message: the App has no workflows permission, so
+              // GitHub would refuse the push. --no-renames also lists the old path of a
+              // file moved out of .github/workflows/.
+              const changedFiles = (await git('diff', '--name-only', '--no-renames', baseSha, headSha))
+                .split('\n')
+                .filter(Boolean);
+              const workflowFiles = changedFiles.filter((file) => file.startsWith('.github/workflows/'));
+              if (workflowFiles.length > 0) {
+                throw new Error(`the App can't push changes to ${workflowFiles.join(', ')}`);
+              }
+            }
+
+            // Any job in the bot run, including an AI agent's, can upload this artifact, so
+            // check every field before using it.
+            function readValidatedBotPrRequest(dir) {
+              const request = JSON.parse(fs.readFileSync(path.join(dir, 'request.json'), 'utf8'));
+              const problems = [];
+              if (request.version !== 1) {
+                problems.push(`unsupported version ${request.version}`);
+              }
+              if (
+                typeof request.branch !== 'string' ||
+                !/^[a-z0-9][a-z0-9._-]{0,99}$/.test(request.branch) ||
+                ['develop', 'main', 'master'].includes(request.branch)
+              ) {
+                problems.push(`invalid branch ${JSON.stringify(request.branch)}`);
+              }
+              if (
+                typeof request.base !== 'string' ||
+                !/^[A-Za-z0-9._/-]{1,200}$/.test(request.base) ||
+                request.base.includes('..')
+              ) {
+                problems.push(`invalid base ${JSON.stringify(request.base)}`);
+              }
+              for (const key of ['base_sha', 'head_sha']) {
+                if (!isFullSha(request[key])) {
+                  problems.push(`invalid ${key}`);
+                }
+              }
+              const title = typeof request.title === 'string' ? request.title.replace(/\s+/g, ' ').trim() : '';
+              if (!title || title.length > 256) {
+                problems.push('the title must have 1 to 256 characters');
+              }
+              // GitHub rejects PR bodies above 65,536 characters; leave room for the footer.
+              if (typeof request.body !== 'string' || request.body.length > 65000) {
+                problems.push('the body must be a string of at most 65,000 characters');
+              }
+              if (!Array.isArray(request.labels) || !request.labels.every(isAllowedBotPrLabel)) {
+                problems.push(`labels must be change:*, impact:*, bot-pr, or update-snapshots: ${JSON.stringify(request.labels)}`);
+              }
+              const prefix = request.supersedes_branch_prefix;
+              if (typeof prefix !== 'string' || (prefix && (prefix.length < 8 || !request.branch.startsWith(prefix)))) {
+                problems.push('supersedes_branch_prefix must be empty, or a prefix of the branch with at least 8 characters');
+              }
+              if (problems.length > 0) {
+                throw new Error(problems.join('; '));
+              }
+              return { ...request, title };
+            }
+
+            async function publishBotPr(dir) {
+              const request = readValidatedBotPrRequest(dir);
+              const { branch, base, base_sha: baseSha, head_sha: headSha } = request;
+
+              // Publishing a run again must not open a second PR, or bring back one that a
+              // maintainer closed. When an earlier attempt opened the PR but failed to label
+              // it, close the superseded PRs and label that PR instead.
+              const existingPrs = await github.rest.pulls.list({ owner, repo, state: 'all', head: `${owner}:${branch}` });
+              const existingPr = existingPrs.data.find((pr) => pr.state === 'open') ?? existingPrs.data[0];
+              if (existingPr) {
+                if (
+                  existingPr.state === 'open' &&
+                  existingPr.user.login === appLogin &&
+                  existingPr.head.sha === headSha &&
+                  existingPr.labels.length === 0
+                ) {
+                  return closeSupersededAndLabel(request, existingPr);
+                }
+                return { target: branch, result: `Skipped: ${existingPr.html_url} is already ${existingPr.state}` };
+              }
+
+              const { data: comparison } = await github.rest.repos.compareCommitsWithBasehead({
+                owner,
+                repo,
+                basehead: `${baseSha}...refs/heads/${base}`,
+                per_page: 1,
+              });
+              if (!['ahead', 'identical'].includes(comparison.status)) {
+                throw new Error(`${baseSha} is not on ${base}`);
+              }
+
+              await fetchAndVerifyBundle(dir, baseSha, headSha);
+
+              // A failed publish may have pushed the branch already. Reuse it only when it
+              // points at the requested commit.
+              const remoteBranch = await git('ls-remote', '--heads', 'origin', `refs/heads/${branch}`);
+              if (!remoteBranch) {
+                await git('push', '--quiet', 'origin', `${headSha}:refs/heads/${branch}`);
+              } else if (remoteBranch.split(/\s+/)[0] !== headSha) {
+                throw new Error(`branch ${branch} already exists at a different commit`);
+              }
+
+              const body = [request.body, '', '---', `*Requested by [${WORKFLOW_NAME}](${RUN_URL}).*`].join('\n');
+              const { data: pr } = await github.rest.pulls.create({
+                owner,
+                repo,
+                title: request.title,
+                head: branch,
+                base,
+                body,
+              });
+              return closeSupersededAndLabel(request, pr);
+            }
+
+            // Labels come last, so a retry that finds the PR unlabeled also redoes any closing
+            // that failed.
+            async function closeSupersededAndLabel(request, pr) {
+              const { branch, base } = request;
+              const superseded = [];
+              if (request.supersedes_branch_prefix) {
+                const openPrs = await github.paginate(github.rest.pulls.list, {
+                  owner,
+                  repo,
+                  state: 'open',
+                  base,
+                  per_page: 100,
+                });
+                for (const old of openPrs) {
+                  // Close only lower-numbered PRs, so neither a retry that finishes an older PR
+                  // nor a publisher running at the same time closes a newer one.
+                  if (
+                    old.number < pr.number &&
+                    old.user.login === appLogin &&
+                    old.labels.some((label) => label.name === 'bot-pr') &&
+                    old.head.ref.startsWith(request.supersedes_branch_prefix) &&
+                    old.head.repo?.full_name === `${owner}/${repo}`
+                  ) {
+                    await github.rest.issues.createComment({
+                      owner,
+                      repo,
+                      issue_number: old.number,
+                      body: `Superseded by #${pr.number}.`,
+                    });
+                    await github.rest.pulls.update({ owner, repo, pull_number: old.number, state: 'closed' });
+                    superseded.push(`#${old.number}`);
+                  }
+                }
+              }
+
+              // `autofix` makes autofix.yml open a PR with formatter fixes into this branch,
+              // and `ai-final-review` starts the AI final review, which only bot PRs get.
+              // Labels added with the App token start those workflows; labels added with
+              // GITHUB_TOKEN wouldn't.
+              const triggerLabels = request.labels.includes('bot-pr') ? ['autofix', 'ai-final-review'] : ['autofix'];
+              await github.rest.issues.addLabels({
+                owner,
+                repo,
+                issue_number: pr.number,
+                labels: [...new Set([...request.labels, ...triggerLabels])],
+              });
+
+              const closed = superseded.length > 0 ? `, closed ${superseded.join(', ')}` : '';
+              return { target: branch, result: `Opened ${pr.html_url}${closed}` };
+            }
+
+            function readValidatedPrPushRequest(dir) {
+              const request = JSON.parse(fs.readFileSync(path.join(dir, 'request.json'), 'utf8'));
+              const problems = [];
+              if (request.version !== 1) {
+                problems.push(`unsupported version ${request.version}`);
+              }
+              if (!Number.isInteger(request.pr_number) || request.pr_number <= 0) {
+                problems.push(`invalid pr_number ${JSON.stringify(request.pr_number)}`);
+              }
+              if (
+                typeof request.target_branch !== 'string' ||
+                !/^[A-Za-z0-9._/-]{1,200}$/.test(request.target_branch) ||
+                request.target_branch.includes('..') ||
+                request.target_branch.startsWith('/') ||
+                request.target_branch.endsWith('/') ||
+                request.target_branch.startsWith('.') ||
+                request.target_branch.endsWith('.') ||
+                request.target_branch.endsWith('.lock') ||
+                isProtectedTargetBranch(request.target_branch)
+              ) {
+                problems.push(`invalid target_branch ${JSON.stringify(request.target_branch)}`);
+              }
+              if (!isFullSha(request.expected_head_sha)) {
+                problems.push('invalid expected_head_sha');
+              }
+              if (typeof request.has_changes !== 'boolean') {
+                problems.push('has_changes must be a boolean');
+              } else if (request.has_changes) {
+                if (!isFullSha(request.new_head_sha)) {
+                  problems.push('invalid new_head_sha');
+                } else if (request.new_head_sha === request.expected_head_sha) {
+                  problems.push('new_head_sha must differ from expected_head_sha when has_changes is true');
+                }
+              } else if (
+                request.new_head_sha !== '' &&
+                request.new_head_sha !== request.expected_head_sha
+              ) {
+                problems.push('invalid new_head_sha when has_changes is false');
+              }
+              const model = typeof request.model === 'string' ? request.model.trim() : '';
+              if (!model || model.length > 100) {
+                problems.push('invalid model');
+              }
+              if (typeof request.summary !== 'string' || request.summary.length > 60000) {
+                problems.push('summary must be a string of at most 60,000 characters');
+              }
+              if (!Array.isArray(request.inline_replies) || request.inline_replies.length > 50) {
+                problems.push('inline_replies must be an array of at most 50 entries');
+              } else if (!request.inline_replies.every(isValidInlineReply)) {
+                problems.push('each inline_replies entry must have a positive integer comment_id and non-empty body');
+              }
+              if (!Array.isArray(request.resolve_thread_ids) || request.resolve_thread_ids.length > 50) {
+                problems.push('resolve_thread_ids must be an array of at most 50 entries');
+              } else if (
+                !request.resolve_thread_ids.every(
+                  (id) => typeof id === 'string' && /^[A-Za-z0-9_=-]{1,200}$/.test(id)
+                )
+              ) {
+                problems.push('resolve_thread_ids must contain valid GraphQL node IDs');
+              }
+              if (
+                !Array.isArray(request.add_labels) ||
+                !request.add_labels.every((label) => typeof label === 'string' && allowedPrPushLabels.has(label))
+              ) {
+                problems.push(
+                  `add_labels must only contain update-snapshots or ai-final-review: ${JSON.stringify(request.add_labels)}`
+                );
+              }
+              if (problems.length > 0) {
+                throw new Error(problems.join('; '));
+              }
+              return { ...request, model };
+            }
+
+            async function hasRunMarkerComment(prNumber, marker) {
+              const comments = await github.paginate(github.rest.issues.listComments, {
+                owner,
+                repo,
+                issue_number: prNumber,
+                per_page: 100,
+              });
+              return comments.some(
+                (comment) =>
+                  comment.user?.login === appLogin &&
+                  typeof comment.body === 'string' &&
+                  comment.body.trimEnd().endsWith(marker)
+              );
+            }
+
+            async function postInlineReplies(prNumber, replies, marker) {
+              let repliesPosted = 0;
+              const failedCommentIds = new Set();
+              if (replies.length === 0) {
+                return { repliesPosted, failedCommentIds };
+              }
+              const existingComments = await github.paginate(github.rest.pulls.listReviewComments, {
+                owner,
+                repo,
+                pull_number: prNumber,
+                per_page: 100,
+              });
+              const alreadyReplied = new Set(
+                existingComments
+                  .filter(
+                    (comment) =>
+                      comment.user?.login === appLogin &&
+                      Number.isInteger(comment.in_reply_to_id) &&
+                      typeof comment.body === 'string' &&
+                      comment.body.trimEnd().endsWith(marker)
+                  )
+                  .map((comment) => comment.in_reply_to_id)
+              );
+              for (const reply of replies) {
+                if (alreadyReplied.has(reply.comment_id)) {
+                  core.info(`Skipping reply to review comment ${reply.comment_id}: already posted by this run`);
+                  continue;
+                }
+                try {
+                  await github.rest.pulls.createReplyForReviewComment({
+                    owner,
+                    repo,
+                    pull_number: prNumber,
+                    comment_id: reply.comment_id,
+                    body: `${reply.body}\n\n${marker}`,
+                  });
+                  alreadyReplied.add(reply.comment_id);
+                  repliesPosted += 1;
+                } catch (error) {
+                  failedCommentIds.add(reply.comment_id);
+                  core.warning(`Failed to reply to review comment ${reply.comment_id}: ${error.message}`);
+                }
+              }
+              return { repliesPosted, failedCommentIds };
+            }
+
+            async function resolveBotThreads(prNumber, threadIds, failedCommentIds = new Set()) {
+              let threadsResolved = 0;
+              let failedResolutions = 0;
+              for (const threadId of [...new Set(threadIds)]) {
+                try {
+                  const queryResult = await github.graphql(
+                    `query($threadId: ID!) {
+                      node(id: $threadId) {
+                        ... on PullRequestReviewThread {
+                          id
+                          isResolved
+                          pullRequest {
+                            number
+                            repository { nameWithOwner }
+                          }
+                          comments(first: 100) {
+                            pageInfo { hasNextPage }
+                            nodes {
+                              databaseId
+                              author {
+                                __typename
+                                login
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }`,
+                    { threadId }
+                  );
+                  const thread = queryResult?.node;
+                  const commentNodes = thread?.comments?.nodes || [];
+                  const rootAuthor = commentNodes[0]?.author;
+                  if (
+                    !thread ||
+                    thread.pullRequest?.number !== prNumber ||
+                    thread.pullRequest?.repository?.nameWithOwner !== `${owner}/${repo}`
+                  ) {
+                    core.info(`Skipping thread ${threadId}: not found on ${owner}/${repo}#${prNumber}`);
+                    continue;
+                  }
+                  if (thread.isResolved) {
+                    core.info(`Skipping thread ${threadId}: already resolved`);
+                    continue;
+                  }
+                  if (commentNodes.some((comment) => failedCommentIds.has(comment?.databaseId))) {
+                    core.info(`Skipping thread ${threadId}: its inline reply failed to post`);
+                    continue;
+                  }
+                  if (
+                    commentNodes.length === 0 ||
+                    thread.comments?.pageInfo?.hasNextPage ||
+                    rootAuthor?.__typename !== 'Bot' ||
+                    !isAllowedBotLogin(rootAuthor.login) ||
+                    !commentNodes.every((comment) => comment?.author?.__typename === 'Bot')
+                  ) {
+                    core.info(
+                      `Skipping thread ${threadId}: not an auto-resolvable bot-only thread (root=${rootAuthor?.login ?? 'unknown'})`
+                    );
+                    continue;
+                  }
+                  await github.graphql(
+                    `mutation($threadId: ID!) {
+                      resolveReviewThread(input: { threadId: $threadId }) {
+                        thread { isResolved }
+                      }
+                    }`,
+                    { threadId }
+                  );
+                  threadsResolved += 1;
+                } catch (error) {
+                  failedResolutions += 1;
+                  core.warning(`Failed to resolve review thread ${threadId}: ${error.message}`);
+                }
+              }
+              return { threadsResolved, failedResolutions };
+            }
+
+            async function publishPrPush(dir, failureNotice) {
+              const request = readValidatedPrPushRequest(dir);
+              const {
+                pr_number: prNumber,
+                target_branch: targetBranch,
+                expected_head_sha: expectedHeadSha,
+                new_head_sha: newHeadSha,
+                has_changes: hasChanges,
+                model,
+              } = request;
+              const target = `PR #${prNumber} (${targetBranch})`;
+              const marker = `<!-- streamlit-ai-autofix run_id="${SOURCE_RUN_ID}" -->`;
+
+              const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: prNumber });
+              if (pr.state !== 'open') {
+                return { target, result: `Skipped: PR #${prNumber} is ${pr.state}` };
+              }
+              if (pr.head.repo?.full_name !== `${owner}/${repo}`) {
+                throw new Error(`PR #${prNumber} originates from ${pr.head.repo?.full_name}, not ${owner}/${repo}`);
+              }
+              if (pr.head.ref !== targetBranch) {
+                throw new Error(`PR #${prNumber} head branch is ${pr.head.ref}, not ${targetBranch}`);
+              }
+              if (isProtectedTargetBranch(pr.head.ref)) {
+                throw new Error(`refusing to push to protected branch ${pr.head.ref}`);
+              }
+              if (SOURCE_EVENT === 'pull_request' && SOURCE_HEAD_BRANCH !== pr.head.ref) {
+                throw new Error(
+                  `pull_request run from ${SOURCE_HEAD_BRANCH} cannot publish to PR #${prNumber} (${pr.head.ref})`
+                );
+              }
+              if (SOURCE_EVENT === 'workflow_dispatch' && SOURCE_DISPLAY_TITLE !== `AI Autofix PR #${prNumber}`) {
+                throw new Error(
+                  `workflow_dispatch run "${SOURCE_DISPLAY_TITLE}" cannot publish to PR #${prNumber}`
+                );
+              }
+              // Record the PR number only after all source, branch, and title checks pass so the
+              // caller's catch block never posts a failure notice on an unverified PR.
+              failureNotice.verifiedPrNumber = prNumber;
+
+              // Skip if a previous attempt already published this run (e.g., on manual retry).
+              if (await hasRunMarkerComment(prNumber, marker)) {
+                return { target, result: `Skipped: run ${SOURCE_RUN_ID} was already published` };
+              }
+
+              const alreadyPushedOnRetry = hasChanges && pr.head.sha === newHeadSha;
+              if (pr.head.sha !== expectedHeadSha && !alreadyPushedOnRetry) {
+                const movedBody = [
+                  '⚠️ **AI Autofix skipped publishing changes**',
+                  '',
+                  `New commits landed on \`${targetBranch}\` while [${WORKFLOW_NAME}](${RUN_URL}) was running ` +
+                    `(expected \`${expectedHeadSha.slice(0, 10)}\`, current head is \`${pr.head.sha.slice(0, 10)}\`). ` +
+                    'No commits, replies, or labels were applied to avoid overwriting newer work.',
+                  '',
+                  'Re-apply the `ai-autofix` label to run against the latest commit.',
+                  '',
+                  marker,
+                ].join('\n');
+                await github.rest.issues.createComment({ owner, repo, issue_number: prNumber, body: movedBody });
+                return {
+                  target,
+                  result: `Skipped: PR head moved (${expectedHeadSha.slice(0, 10)} -> ${pr.head.sha.slice(0, 10)})`,
+                };
+              }
+
+              let pushedCommitSha = alreadyPushedOnRetry ? newHeadSha : '';
+              if (hasChanges && !alreadyPushedOnRetry) {
+                await fetchAndVerifyBundle(dir, expectedHeadSha, newHeadSha);
+                // Non-force push: GitHub rejects if another commit landed after pulls.get.
+                await git('push', '--quiet', 'origin', `${newHeadSha}:refs/heads/${targetBranch}`);
+                pushedCommitSha = newHeadSha;
+              }
+
+              const { repliesPosted, failedCommentIds } = await postInlineReplies(
+                prNumber,
+                request.inline_replies,
+                marker
+              );
+              const { threadsResolved, failedResolutions } = await resolveBotThreads(
+                prNumber,
+                request.resolve_thread_ids,
+                failedCommentIds
+              );
+
+              const existingLabels = new Set((pr.labels || []).map((label) => label.name));
+              const labelsToAdd = [];
+              for (const label of [...new Set(request.add_labels)]) {
+                if (existingLabels.has(label)) {
+                  continue;
+                }
+                if (label === 'ai-final-review' && !existingLabels.has('do-not-merge')) {
+                  core.info('Skipping ai-final-review label: PR does not have do-not-merge');
+                  continue;
+                }
+                labelsToAdd.push(label);
+              }
+              if (labelsToAdd.length > 0) {
+                await github.rest.issues.addLabels({
+                  owner,
+                  repo,
+                  issue_number: prNumber,
+                  labels: labelsToAdd,
+                });
+              }
+
+              const statusParts = [];
+              if (pushedCommitSha) {
+                statusParts.push(`Pushed commit \`${pushedCommitSha.slice(0, 10)}\``);
+              } else {
+                statusParts.push('No code changes pushed');
+              }
+              if (repliesPosted > 0) {
+                statusParts.push(`posted ${repliesPosted} review repl${repliesPosted === 1 ? 'y' : 'ies'}`);
+              }
+              if (threadsResolved > 0) {
+                statusParts.push(`resolved ${threadsResolved} bot thread${threadsResolved === 1 ? '' : 's'}`);
+              }
+              if (labelsToAdd.length > 0) {
+                statusParts.push(`added label${labelsToAdd.length === 1 ? '' : 's'}: ${labelsToAdd.map((l) => `\`${l}\``).join(', ')}`);
+              }
+
+              const warningParts = [];
+              if (failedCommentIds.size > 0) {
+                warningParts.push(`${failedCommentIds.size} review repl${failedCommentIds.size === 1 ? 'y' : 'ies'}`);
+              }
+              if (failedResolutions > 0) {
+                warningParts.push(`${failedResolutions} thread resolution${failedResolutions === 1 ? '' : 's'}`);
+              }
+              const publishRunUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
+              const warningBlock =
+                warningParts.length > 0
+                  ? [
+                      '',
+                      `> **Note:** Failed to apply ${warningParts.join(' and ')} (see [Publish Bot PRs run](${publishRunUrl})).`,
+                    ]
+                  : [];
+
+              const summaryBody = [
+                '## AI Autofix Summary',
+                '',
+                `${statusParts.join(' · ')}.`,
+                ...warningBlock,
+                '',
+                request.summary.trim() || 'No additional summary provided.',
+                '',
+                '---',
+                `*Automated PR autofix by \`${model}\` ([${WORKFLOW_NAME}](${RUN_URL})).*`,
+                marker,
+              ].join('\n');
+              await github.rest.issues.createComment({ owner, repo, issue_number: prNumber, body: summaryBody });
+
+              return { target, result: statusParts.join('; ') };
+            }
+
+            // download-artifact extracts a single matching artifact directly into
+            // REQUESTS_DIR, and several into one folder per artifact.
+            const requestDirs = fs.existsSync(path.join(REQUESTS_DIR, 'request.json'))
+              ? [REQUESTS_DIR]
+              : fs
+                  .readdirSync(REQUESTS_DIR)
+                  .sort()
+                  .map((name) => path.join(REQUESTS_DIR, name));
+
+            const rows = [];
+            let errors = 0;
+            for (const dir of requestDirs) {
+              const failureNotice = { verifiedPrNumber: null };
+              try {
+                const outcome =
+                  REQUEST_TYPE === 'pr-push' ? await publishPrPush(dir, failureNotice) : await publishBotPr(dir);
+                rows.push([outcome.target, outcome.result]);
+              } catch (error) {
+                errors += 1;
+                rows.push([path.basename(dir), `Error: ${error.message}`]);
+                core.error(`${path.basename(dir)}: ${error.message}`);
+                if (REQUEST_TYPE === 'pr-push' && failureNotice.verifiedPrNumber) {
+                  const publishRunUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
+                  try {
+                    await github.rest.issues.createComment({
+                      owner,
+                      repo,
+                      issue_number: failureNotice.verifiedPrNumber,
+                      body: [
+                        '⚠️ **AI Autofix Publish Failed**',
+                        '',
+                        `[${WORKFLOW_NAME}](${RUN_URL}) produced a result, but [Publish Bot PRs](${publishRunUrl}) failed while applying it:`,
+                        '',
+                        `> ${error.message}`,
+                      ].join('\n'),
+                    });
+                  } catch (commentError) {
+                    core.warning(`Failed to post publish failure notice on PR #${failureNotice.verifiedPrNumber}: ${commentError.message}`);
+                  }
+                }
+              }
+            }
+
+            await core.summary
+              .addHeading(REQUEST_TYPE === 'pr-push' ? 'Publish PR autofix' : 'Publish bot PRs')
+              .addRaw(`Requests from [${WORKFLOW_NAME}](${RUN_URL}).`, true)
+              .addTable([
+                [
+                  { data: 'Request', header: true },
+                  { data: 'Result', header: true },
+                ],
+                ...rows,
+              ])
+              .write();
+            if (errors > 0) {
+              core.setFailed(`${errors} publication request(s) could not be completed.`);
+            }
