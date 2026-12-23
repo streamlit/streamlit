@@ -6447,6 +6447,7 @@ describe("App", () => {
           .mock.calls.at(-1)?.[0]
           .toJSON().rerunScript
         expect(rerunScript?.isAutoRerun).toBe(true)
+        expect(rerunScript?.isFreshnessRerun).toBe(true)
         expect(rerunScript?.fragmentIds).toEqual(expectedFragmentIds)
         expect(rerunScript?.fragmentId).toBeUndefined()
         expect(rerunScript?.widgetStates?.widgets).toEqual([

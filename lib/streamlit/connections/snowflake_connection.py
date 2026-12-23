@@ -117,12 +117,15 @@ class BaseSnowflakeConnection(BaseConnection["InternalSnowflakeConnection"]):
             values: list[Any] = []
             for object_name in object_names:
                 cursor = self._instance.cursor()
-                with query_telemetry.record_query(cursor):
-                    cursor.execute(
-                        "SELECT SYSTEM$LAST_CHANGE_COMMIT_TIME(?)",
-                        params=(object_name,),
-                    )
-                row = cursor.fetchone()
+                try:
+                    with query_telemetry.record_query(cursor):
+                        cursor.execute(
+                            "SELECT SYSTEM$LAST_CHANGE_COMMIT_TIME(?)",
+                            params=(object_name,),
+                        )
+                    row = cursor.fetchone()
+                finally:
+                    cursor.close()
                 if row is None:
                     raise RuntimeError(
                         "Snowflake returned no last-change value for an object."

@@ -24,7 +24,10 @@ from streamlit.errors import StreamlitAPIException
 from streamlit.runtime import freshness
 from streamlit.runtime.caching import cache_data
 from streamlit.runtime.caching.cache_type import CacheType
-from streamlit.runtime.caching.cache_utils import _make_value_key
+from streamlit.runtime.caching.cache_utils import (
+    CacheInvalidationToken,
+    _make_value_key,
+)
 
 
 class _FakeCache:
@@ -113,6 +116,44 @@ def test_additional_cache_key_data_changes_value_key() -> None:
     )
 
     assert first != second
+
+
+def test_shared_signal_uses_shortest_poll_interval(
+    manager: freshness._FreshnessManager,
+) -> None:
+    """Functions sharing one signal also share its fastest requested poll."""
+    signal = freshness.create_signal("signal", lambda: "current")
+    freshness.configure_cached_function(
+        _FakeCachedFunc("slow"),  # type: ignore[arg-type]
+        signal=signal,
+        poll=60,
+    )
+    freshness.configure_cached_function(
+        _FakeCachedFunc("fast"),  # type: ignore[arg-type]
+        signal=signal,
+        poll=5,
+    )
+
+    assert manager._signals["signal"].poll_seconds == 5
+
+
+def test_redefined_function_releases_old_short_poll_interval(
+    manager: freshness._FreshnessManager,
+) -> None:
+    """A replaced declaration no longer pins its signal to an obsolete interval."""
+    signal = freshness.create_signal("signal", lambda: "current")
+    freshness.configure_cached_function(
+        _FakeCachedFunc("function"),  # type: ignore[arg-type]
+        signal=signal,
+        poll=5,
+    )
+    freshness.configure_cached_function(
+        _FakeCachedFunc("function"),  # type: ignore[arg-type]
+        signal=signal,
+        poll=60,
+    )
+
+    assert manager._signals["signal"].poll_seconds == 60
 
 
 def test_signal_move_clears_function_caches(
@@ -328,3 +369,41 @@ def test_background_plan_keeps_each_argument_set(
 
     assert plan is not None
     assert {call.args for call in plan.precompute_calls} == {(1,), (2,)}
+
+
+def test_stale_signal_generation_cannot_write_cache_result(
+    manager: freshness._FreshnessManager,
+) -> None:
+    """A computation for an old signal key cannot repopulate it after a move."""
+    cached_func = _FakeCachedFunc("function")
+    binding = freshness.configure_cached_function(
+        cached_func,  # type: ignore[arg-type]
+        signal=freshness.create_signal("signal", lambda: "current"),
+        poll=60,
+    )
+    freshness.get_cache_key(binding)
+    cache = MagicMock()
+    cache.write_result_if_current.return_value = True
+    token = CacheInvalidationToken(generation=0, key_generation=0)
+
+    assert freshness.write_cache_result_if_current(
+        binding,
+        1,
+        cache=cache,
+        value_key="old-key",
+        value="value",
+        messages=[],
+        invalidation_token=token,
+    )
+
+    manager._signals["signal"].generation = 2
+    assert not freshness.write_cache_result_if_current(
+        binding,
+        1,
+        cache=cache,
+        value_key="old-key",
+        value="value",
+        messages=[],
+        invalidation_token=token,
+    )
+    cache.write_result_if_current.assert_called_once()

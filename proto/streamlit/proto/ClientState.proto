@@ -43,4 +43,6 @@ message ClientState {
   bool is_history_navigation = 9;
   // Fragment IDs for a single rerun that targets multiple fragments.
   repeated string fragment_ids = 10;
+  // True when the rerun acknowledges a FreshnessRerun server message.
+  bool is_freshness_rerun = 11;
 }

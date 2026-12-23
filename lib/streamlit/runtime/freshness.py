@@ -33,7 +33,12 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Hashable, Mapping, Sequence
 
     from streamlit.runtime.app_session import AppSession
-    from streamlit.runtime.caching.cache_utils import Cache, CachedFunc
+    from streamlit.runtime.caching.cache_utils import (
+        Cache,
+        CachedFunc,
+        CacheInvalidationToken,
+    )
+    from streamlit.runtime.caching.cached_message_replay import MsgData
 
 _LOGGER: Final = get_logger(__name__)
 _IDLE_POLL_WAIT_SECONDS: Final = 0.25
@@ -83,6 +88,7 @@ class _FunctionState:
     binding: FreshnessBinding
     cached_func_ref: weakref.ReferenceType[CachedFunc[Any, Any]]
     refresh_in_background: bool
+    poll_seconds: float
     caches: weakref.WeakSet[Cache[Any]] = field(default_factory=weakref.WeakSet)
 
 
@@ -197,7 +203,7 @@ def get_cached_function_binding(cached_func: Any) -> FreshnessBinding | None:
 def register_fragment_dependency(
     binding_or_func: FreshnessBinding | Any, fragment_id: str | None = None
 ) -> None:
-    """Record a Version A fragment dependency for the current session."""
+    """Record an explicit fragment dependency for the current session."""
     binding = (
         binding_or_func
         if isinstance(binding_or_func, FreshnessBinding)
@@ -266,6 +272,28 @@ def record_cached_call(
     )
 
 
+def write_cache_result_if_current(
+    binding: FreshnessBinding,
+    signal_generation: int,
+    *,
+    cache: Cache[Any],
+    value_key: str,
+    value: Any,
+    messages: list[MsgData],
+    invalidation_token: CacheInvalidationToken,
+) -> bool:
+    """Write only while both the signal and cache invalidation tokens are current."""
+    return _manager.write_cache_result_if_current(
+        binding,
+        signal_generation,
+        cache=cache,
+        value_key=value_key,
+        value=value,
+        messages=messages,
+        invalidation_token=invalidation_token,
+    )
+
+
 def prepare_session_update(
     app_session: AppSession, updates: Mapping[str, int]
 ) -> SessionUpdatePlan | None:
@@ -303,9 +331,6 @@ class _FreshnessManager:
                 self._signals[signal.signal_id] = signal_state
             else:
                 signal_state.signal = signal
-                if poll_seconds < signal_state.poll_seconds:
-                    signal_state.poll_seconds = poll_seconds
-                    signal_state.wake_event.set()
 
             old_function = self._functions.get(binding.function_id)
             if old_function is not None:
@@ -320,6 +345,7 @@ class _FreshnessManager:
                     cached_func._info.refresh_mode == "background"
                     and not cached_func._info.is_async
                 ),
+                poll_seconds=poll_seconds,
                 caches=old_function.caches
                 if old_function is not None
                 else weakref.WeakSet(),
@@ -327,6 +353,24 @@ class _FreshnessManager:
             self._functions_by_signal.setdefault(signal.signal_id, set()).add(
                 binding.function_id
             )
+            if old_function is not None:
+                self._update_signal_poll_seconds(old_function.binding.signal_id)
+            self._update_signal_poll_seconds(signal.signal_id)
+
+    def _update_signal_poll_seconds(self, signal_id: str) -> None:
+        signal_state = self._signals.get(signal_id)
+        if signal_state is None:
+            return
+        intervals = [
+            function_state.poll_seconds
+            for function_id in self._functions_by_signal.get(signal_id, ())
+            if (function_state := self._functions.get(function_id)) is not None
+        ]
+        if intervals:
+            poll_seconds = min(intervals)
+            if poll_seconds != signal_state.poll_seconds:
+                signal_state.poll_seconds = poll_seconds
+                signal_state.wake_event.set()
 
     def begin_session_run(self, session_id: str, *, is_full_run: bool) -> None:
         with self._lock:
@@ -504,6 +548,28 @@ class _FreshnessManager:
             return SessionUpdatePlan(
                 fragment_ids=None if full_app else tuple(fragment_ids),
                 precompute_calls=tuple(precompute_calls.values()),
+            )
+
+    def write_cache_result_if_current(
+        self,
+        binding: FreshnessBinding,
+        signal_generation: int,
+        *,
+        cache: Cache[Any],
+        value_key: str,
+        value: Any,
+        messages: list[MsgData],
+        invalidation_token: CacheInvalidationToken,
+    ) -> bool:
+        with self._lock:
+            signal_state = self._signals.get(binding.signal_id)
+            if signal_state is None or signal_state.generation != signal_generation:
+                return False
+            return cache.write_result_if_current(
+                value_key,
+                value,
+                messages,
+                invalidation_token=invalidation_token,
             )
 
     def schedule_session_precompute(

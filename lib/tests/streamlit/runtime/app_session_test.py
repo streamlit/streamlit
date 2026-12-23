@@ -376,7 +376,7 @@ class AppSessionTest(unittest.TestCase):
         mock_create_scriptrunner.assert_not_called()
 
     def test_freshness_update_waits_for_running_script(self) -> None:
-        """A live update is sent only after the current run is settled."""
+        """A live update is sent only after the current run stops."""
         session = _create_test_session()
         session._state = AppSessionState.APP_IS_RUNNING
         session._enqueue_forward_msg = MagicMock()
@@ -397,6 +397,32 @@ class AppSessionTest(unittest.TestCase):
             "fragment-a",
             "fragment-b",
         ]
+
+    def test_freshness_updates_coalesce_until_browser_acknowledges(self) -> None:
+        """A second signal move does not enqueue a second browser request."""
+        session = _create_test_session()
+        session._state = AppSessionState.APP_NOT_RUNNING
+        session._enqueue_forward_msg = MagicMock()
+        plan = freshness.SessionUpdatePlan(fragment_ids=None, precompute_calls=())
+
+        with patch.object(freshness, "prepare_session_update", return_value=plan):
+            session._handle_freshness_update("signal", 2)
+            session._handle_freshness_update("signal", 3)
+
+        session._enqueue_forward_msg.assert_called_once()
+        assert session._freshness_rerun_outstanding
+        assert session._pending_freshness_updates == {"signal": 3}
+
+    @patch("streamlit.runtime.app_session.AppSession._create_scriptrunner")
+    def test_stale_freshness_browser_ack_is_ignored(
+        self, mock_create_scriptrunner: MagicMock
+    ) -> None:
+        """An already-satisfied one-shot request cannot start another run."""
+        session = _create_test_session()
+
+        session.request_rerun(ClientState(is_freshness_rerun=True))
+
+        mock_create_scriptrunner.assert_not_called()
 
     @patch_config_options({"runner.fastReruns": True})
     @patch("streamlit.runtime.app_session.AppSession._create_scriptrunner")
@@ -721,6 +747,30 @@ class AppSessionTest(unittest.TestCase):
 
             assert session._state == AppSessionState.APP_NOT_RUNNING
             session._process_pending_freshness_updates.assert_not_called()
+
+    @patch("streamlit.runtime.app_session.ScriptRunner", MagicMock(spec=ScriptRunner))
+    @patch("streamlit.runtime.app_session.AppSession._enqueue_forward_msg", MagicMock())
+    def test_completed_freshness_run_releases_coalesced_updates(self) -> None:
+        """Only the final run in the acknowledged chain releases pending updates."""
+        session = _create_test_session()
+        session._create_scriptrunner(initial_rerun_data=RerunData())
+        session._state = AppSessionState.APP_IS_RUNNING
+        session._freshness_rerun_outstanding = True
+        session._freshness_rerun_acknowledged = True
+        session._process_pending_freshness_updates = MagicMock()
+
+        with patch(
+            "streamlit.runtime.app_session.asyncio.get_running_loop",
+            return_value=session._event_loop,
+        ):
+            session._handle_scriptrunner_event_on_event_loop(
+                sender=session._scriptrunner,
+                event=ScriptRunnerEvent.SCRIPT_STOPPED_WITH_SUCCESS,
+            )
+
+        assert not session._freshness_rerun_outstanding
+        assert not session._freshness_rerun_acknowledged
+        session._process_pending_freshness_updates.assert_called_once()
 
     def test_passes_client_state_on_run_on_save(self):
         session = _create_test_session()

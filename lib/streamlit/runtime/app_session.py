@@ -298,6 +298,8 @@ class AppSession:
         self._pending_freshness_updates: dict[str, int] = {}
         self._freshness_precompute_plan: Any | None = None
         self._freshness_precompute_updates: dict[str, int] | None = None
+        self._freshness_rerun_outstanding = False
+        self._freshness_rerun_acknowledged = False
 
         self._backend_operation_dispatcher = self._create_backend_operation_dispatcher()
 
@@ -679,6 +681,11 @@ class AppSession:
             return
 
         if client_state:
+            if client_state.is_freshness_rerun:
+                if not self._freshness_rerun_outstanding:
+                    return
+                self._freshness_rerun_acknowledged = True
+
             fragment_ids = list(client_state.fragment_ids)
             fragment_id = client_state.fragment_id
             if fragment_id:
@@ -713,6 +720,10 @@ class AppSession:
                     "it might have been removed during a preceding full-app rerun.",
                     missing_fragment_id,
                 )
+                if client_state.is_freshness_rerun:
+                    self._freshness_rerun_outstanding = False
+                    self._freshness_rerun_acknowledged = False
+                    self._process_pending_freshness_updates()
                 return
 
             if client_state.HasField("context_info"):
@@ -906,6 +917,7 @@ class AppSession:
             not self._pending_freshness_updates
             or self._state != AppSessionState.APP_NOT_RUNNING
             or self._freshness_precompute_plan is not None
+            or self._freshness_rerun_outstanding
         ):
             return
 
@@ -935,6 +947,7 @@ class AppSession:
         self._enqueue_freshness_rerun(plan.fragment_ids)
 
     def _finish_freshness_precompute(self, success: bool) -> None:  # noqa: ARG002
+        """Send the live update, falling back to foreground cache misses on failure."""
         plan = self._freshness_precompute_plan
         updates = self._freshness_precompute_updates
         self._freshness_precompute_plan = None
@@ -952,6 +965,8 @@ class AppSession:
         self._enqueue_freshness_rerun(plan.fragment_ids)
 
     def _enqueue_freshness_rerun(self, fragment_ids: tuple[str, ...] | None) -> None:
+        self._freshness_rerun_outstanding = True
+        self._freshness_rerun_acknowledged = False
         msg = ForwardMsg()
         if fragment_ids:
             msg.freshness_rerun.fragment_ids.extend(fragment_ids)
@@ -1323,6 +1338,13 @@ class AppSession:
         app_is_running = self._state == AppSessionState.APP_IS_RUNNING
         if app_is_running != app_was_running:
             self._enqueue_forward_msg(self._create_session_status_changed_message())
+        if self._freshness_rerun_acknowledged and event in {
+            ScriptRunnerEvent.SCRIPT_STOPPED_WITH_SUCCESS,
+            ScriptRunnerEvent.SCRIPT_STOPPED_WITH_COMPILE_ERROR,
+            ScriptRunnerEvent.FRAGMENT_STOPPED_WITH_SUCCESS,
+        }:
+            self._freshness_rerun_outstanding = False
+            self._freshness_rerun_acknowledged = False
         if not app_is_running and event != ScriptRunnerEvent.SCRIPT_STOPPED_FOR_RERUN:
             self._process_pending_freshness_updates()
 

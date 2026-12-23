@@ -597,6 +597,7 @@ class SnowflakeConnectionTest(unittest.TestCase):
                 params=("DB.SCHEMA.SECOND",),
             ),
         ]
+        assert cursor.close.call_count == 2
 
     @patch(
         "streamlit.connections.snowflake_connection.SnowflakeConnection._connect",

@@ -1625,7 +1625,8 @@ export class App extends PureComponent<Props, State> {
       undefined,
       undefined,
       undefined,
-      freshnessRerun.fragmentIds
+      freshnessRerun.fragmentIds,
+      true
     )
   }
 
@@ -2949,7 +2950,8 @@ export class App extends PureComponent<Props, State> {
     queryStringOverride?: string,
     preserveQueryParams?: boolean,
     isHistoryNavigation?: boolean,
-    fragmentIds?: string[]
+    fragmentIds?: string[],
+    isFreshnessRerun?: boolean
   ): void => {
     const baseUriParts = this.getBaseUriParts()
     if (!baseUriParts) {
@@ -3074,6 +3076,7 @@ export class App extends PureComponent<Props, State> {
           fragmentId,
           fragmentIds,
           isAutoRerun,
+          isFreshnessRerun,
           isHistoryNavigation,
           cachedMessageHashes,
           contextInfo,
