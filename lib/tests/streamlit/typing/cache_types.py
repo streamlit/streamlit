@@ -45,6 +45,21 @@ if TYPE_CHECKING:
 
     assert_type(cached_data_fn_background(1, "2"), bool)
 
+    def freshness_lookup() -> int:
+        return 1
+
+    @st.cache_data(freshness=freshness_lookup, poll="30s")
+    def freshness_cached_data_fn(arg1: int) -> str:
+        return str(arg1)
+
+    assert_type(freshness_cached_data_fn(1), str)
+
+    @st.cache_data(freshness=["db.schema.table", "db.schema.view"])
+    def snowflake_freshness_cached_data_fn() -> int:
+        return 1
+
+    assert_type(snowflake_freshness_cached_data_fn(), int)
+
     assert_type(cached_data_fn(1, "2"), bool)
     assert_type(cached_data_fn.clear(), None)
     assert_type(cached_data_fn.clear(1), None)

@@ -1203,6 +1203,101 @@ class RecordingMaxSizeStorageManager(CacheStorageManager):
         self.checked_contexts.append(context)
 
 
+class CacheDataFreshnessAPITest(unittest.TestCase):
+    """Tests for the public Version A freshness declaration."""
+
+    def setUp(self) -> None:
+        add_script_run_ctx(threading.current_thread(), create_mock_script_run_ctx())
+        mock_runtime = MagicMock(spec=Runtime)
+        mock_runtime.cache_storage_manager = MemoryCacheStorageManager()
+        Runtime._instance = mock_runtime
+
+    def tearDown(self) -> None:
+        st.cache_data.clear()
+
+    @patch("streamlit.runtime.freshness.configure_cached_function")
+    def test_lookup_and_poll_configure_cached_function(
+        self, configure_cached_function: MagicMock
+    ) -> None:
+        """A lookup function and poll interval reach the shared freshness base."""
+        configure_cached_function.side_effect = lambda cached_func, **_: cached_func
+
+        def lookup() -> int:
+            return 1
+
+        @st.cache_data(freshness=lookup, poll=2)
+        def load() -> str:
+            return "data"
+
+        configure_cached_function.assert_called_once_with(
+            load,
+            signal=lookup,
+            poll=2,
+        )
+
+    @patch("streamlit.runtime.freshness.configure_cached_function")
+    @patch("streamlit.runtime.freshness.create_snowflake_object_signal")
+    def test_snowflake_names_use_default_connection_signal(
+        self,
+        create_snowflake_object_signal: MagicMock,
+        configure_cached_function: MagicMock,
+    ) -> None:
+        """Snowflake names use the default connection and default one-minute poll."""
+        signal = Mock()
+        create_snowflake_object_signal.return_value = signal
+        configure_cached_function.side_effect = lambda cached_func, **_: cached_func
+
+        @st.cache_data(freshness=["db.schema.first", "db.schema.second"])
+        def load() -> str:
+            return "data"
+
+        create_snowflake_object_signal.assert_called_once_with(
+            ["db.schema.first", "db.schema.second"]
+        )
+        configure_cached_function.assert_called_once_with(
+            load,
+            signal=signal,
+            poll="1m",
+        )
+
+    def test_poll_without_freshness_raises(self) -> None:
+        """An explicit poll interval is meaningless without a signal."""
+        with pytest.raises(
+            StreamlitAPIException,
+            match="`poll` can only be used together with `freshness`",
+        ):
+
+            @st.cache_data(poll="2m")
+            def load() -> str:
+                return "data"
+
+    def test_invalid_freshness_raises(self) -> None:
+        """Unsupported freshness values fail at decoration time."""
+        with pytest.raises(
+            StreamlitAPIException,
+            match="`freshness` must be a Snowflake object name",
+        ):
+
+            @st.cache_data(freshness=42)  # type: ignore[arg-type]
+            def load() -> str:
+                return "data"
+
+    def test_lookup_with_arguments_raises(self) -> None:
+        """A lookup that can never be polled fails at decoration time."""
+
+        def lookup(version: int) -> int:
+            return version
+
+        with pytest.raises(
+            StreamlitAPIException,
+            match="freshness lookup must take no arguments",
+        ):
+
+            @st.cache_data(freshness=lookup)
+            def load() -> str:
+                return "data"
+
+
 class CacheDataBackgroundRefreshTest(unittest.TestCase):
     """st.cache_data refresh_mode="background" tests."""
 

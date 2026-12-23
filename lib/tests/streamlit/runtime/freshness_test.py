@@ -334,6 +334,150 @@ def test_session_update_targeting(
     assert plan.fragment_ids == expected_fragments
 
 
+def test_session_update_targets_all_rendered_explicit_fragments(
+    manager: freshness._FreshnessManager,
+) -> None:
+    """Multiple declarations coalesce and removed fragments are skipped."""
+    signal = freshness.create_signal("signal", lambda: "current")
+    binding = freshness.configure_cached_function(
+        _FakeCachedFunc("function"),  # type: ignore[arg-type]
+        signal=signal,
+        poll=60,
+    )
+    cache = _FakeCache()
+    manager._sessions["session"] = freshness._SessionState(
+        calls_by_fragment={
+            "fragment-a": {
+                ("function", id(cache), "old-key"): freshness._RecordedCall(
+                    function_id="function",
+                    signal_generation=1,
+                    cache=cache,  # type: ignore[arg-type]
+                    value_key="old-key",
+                    args=(),
+                    kwargs={},
+                )
+            }
+        },
+        explicit_fragments={
+            "function": {"fragment-a", "fragment-b", "removed-fragment"}
+        },
+    )
+
+    plan = freshness.prepare_session_update(
+        _FakeAppSession(
+            "session",
+            {"rendered": ["fragment-a", "fragment-b"]},
+        ),  # type: ignore[arg-type]
+        {binding.signal_id: 2},
+    )
+
+    assert plan is not None
+    assert plan.fragment_ids is not None
+    assert set(plan.fragment_ids) == {"fragment-a", "fragment-b"}
+
+
+def test_fragment_registration_warns_for_earlier_outside_reads(
+    manager: freshness._FreshnessManager,
+) -> None:
+    """Listing a function detects reads that happened earlier in the full run."""
+    cache = _FakeCache()
+    recorded_call = freshness._RecordedCall(
+        function_id="function",
+        signal_generation=1,
+        cache=cache,  # type: ignore[arg-type]
+        value_key="key",
+        args=(),
+        kwargs={},
+    )
+    manager._sessions["session"] = freshness._SessionState(
+        calls_by_fragment={
+            None: {("function", id(cache), "main"): recorded_call},
+            "already-listed": {
+                ("function", id(cache), "listed"): recorded_call,
+            },
+            "unlisted": {("function", id(cache), "unlisted"): recorded_call},
+        },
+        explicit_fragments={"function": {"already-listed"}},
+    )
+
+    with (
+        patch(
+            "streamlit.runtime.freshness.config.get_option",
+            return_value=True,
+        ),
+        patch(
+            "streamlit.runtime.scriptrunner_utils.script_run_context."
+            "get_script_run_ctx",
+            return_value=SimpleNamespace(session_id="session"),
+        ),
+        patch.object(freshness._LOGGER, "warning") as warning,
+    ):
+        binding = freshness.FreshnessBinding(
+            function_id="function",
+            signal_id="signal",
+        )
+        freshness.register_fragment_dependency(binding, "newly-listed")
+        freshness.register_fragment_dependency(binding, "newly-listed")
+
+    assert warning.call_count == 2
+    assert all(
+        "outside its listed fragments" in call.args[0]
+        for call in warning.call_args_list
+    )
+    assert manager._sessions["session"].warned_locations == {
+        ("function", None),
+        ("function", "unlisted"),
+    }
+
+
+def test_outside_read_after_fragment_registration_warns(
+    manager: freshness._FreshnessManager,
+) -> None:
+    """A read after the fragment declaration keeps the existing warning path."""
+    cached_func = _FakeCachedFunc("function")
+    binding = freshness.configure_cached_function(
+        cached_func,  # type: ignore[arg-type]
+        signal=freshness.create_signal("signal", lambda: "current"),
+        poll=60,
+    )
+    manager._sessions["session"] = freshness._SessionState(
+        explicit_fragments={"function": {"listed"}},
+    )
+    cache = _FakeCache()
+
+    with (
+        patch(
+            "streamlit.runtime.freshness.config.get_option",
+            return_value=True,
+        ),
+        patch(
+            "streamlit.runtime.scriptrunner_utils.script_run_context."
+            "get_script_run_ctx",
+            return_value=SimpleNamespace(
+                session_id="session",
+                fragment_storage=MagicMock(),
+            ),
+        ),
+        patch(
+            "streamlit.runtime.scriptrunner_utils.script_run_context.ThreadState.get",
+            return_value=SimpleNamespace(fragment_id=None),
+        ),
+        patch.object(freshness._LOGGER, "warning") as warning,
+    ):
+        manager.record_cached_call(
+            binding,
+            cache=cache,  # type: ignore[arg-type]
+            value_key="key",
+            args=(),
+            kwargs={},
+            signal_generation=1,
+        )
+
+    warning.assert_called_once()
+    assert "outside its listed fragments" in warning.call_args.args[0]
+    assert manager._sessions["session"].warned_locations == {("function", None)}
+
+
 def test_background_plan_keeps_each_argument_set(
     manager: freshness._FreshnessManager,
 ) -> None:

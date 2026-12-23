@@ -632,6 +632,7 @@ def _fragment(
     func: F | None = None,
     *,
     run_every: int | float | timedelta | str | None = None,
+    rerun_on: Sequence[Callable[..., Any]] | None = None,
     parallel: bool = False,
     key: str | int | None = None,
     additional_hash_info: str = "",
@@ -643,6 +644,21 @@ def _fragment(
     under-the-hood, so that fragment metrics are not tracked for those elements
     (note that the @gather_metrics annotation is only on the publicly exposed function)
     """
+
+    from streamlit.runtime import freshness
+
+    rerun_functions = tuple(rerun_on) if rerun_on is not None else ()
+    rerun_bindings = tuple(
+        binding
+        for dependency in rerun_functions
+        if (binding := freshness.get_cached_function_binding(dependency)) is not None
+    )
+    if len(rerun_bindings) != len(rerun_functions):
+        raise StreamlitAPIException(
+            "Every function in `rerun_on` must be decorated with "
+            "`st.cache_data(freshness=...)`.",
+            error_id="fragment-rerun-on-function-without-freshness",
+        )
 
     if key is not None:
         from streamlit.elements.lib.utils import to_key
@@ -665,6 +681,7 @@ def _fragment(
             return fragment(
                 func=f,
                 run_every=run_every,
+                rerun_on=rerun_on,
                 parallel=parallel,
                 key=key,
             )
@@ -777,9 +794,9 @@ def _fragment(
                 delta_path=None,
                 run_location=RunLocation.FRAGMENT,
             ):
-                from streamlit.runtime import freshness
-
                 freshness.begin_fragment_run(ctx.session_id, fragment_id)
+                for binding in rerun_bindings:
+                    freshness.register_fragment_dependency(binding, fragment_id)
                 result = None
                 with active_hash_context:
                     container_ctx = (
@@ -863,6 +880,7 @@ def fragment(
     func: F,
     *,
     run_every: int | float | timedelta | str | None = None,
+    rerun_on: Sequence[Callable[..., Any]] | None = None,
     parallel: bool = False,
     key: str | int | None = None,
 ) -> F: ...
@@ -875,6 +893,7 @@ def fragment(
     func: None = None,
     *,
     run_every: int | float | timedelta | str | None = None,
+    rerun_on: Sequence[Callable[..., Any]] | None = None,
     parallel: bool = False,
     key: str | int | None = None,
 ) -> Callable[[F], F]: ...
@@ -885,6 +904,7 @@ def fragment(
     func: F | None = None,
     *,
     run_every: int | float | timedelta | str | None = None,
+    rerun_on: Sequence[Callable[..., Any]] | None = None,
     parallel: bool = False,
     key: str | int | None = None,
 ) -> Callable[[F], F] | F:
@@ -895,7 +915,8 @@ def fragment(
     Streamlit only reruns the fragment instead of the full app. If
     ``run_every`` is set, Streamlit will also rerun the fragment at the
     specified interval while the session is active, even if the user is not
-    interacting with your app.
+    interacting with your app. If ``rerun_on`` lists freshness-enabled cached
+    functions, Streamlit reruns the fragment when their data changes.
 
     To trigger an app rerun from inside a fragment, call ``st.rerun()``
     directly. To trigger a fragment rerun from within itself, call
@@ -945,6 +966,19 @@ def fragment(
 
         If ``run_every`` is ``None``, the fragment will only rerun from
         user-triggered events.
+
+    rerun_on : sequence of callable or None
+        Freshness-enabled cached functions whose data should rerun this fragment
+        when it changes. Every function in the sequence must be decorated with
+        ``@st.cache_data(freshness=...)``.
+
+        For each freshness-enabled function, Streamlit reruns the whole app
+        unless at least one currently rendered fragment lists the function. If
+        one or more fragments list it, Streamlit reruns all those fragments and
+        doesn't rerun the rest of the app. Therefore, only list a function when
+        every part of the page that reads it is inside a listed fragment.
+        In development mode, Streamlit warns about reads outside the listed
+        fragments because that content won't update when the data changes.
 
     parallel : bool
         Whether to execute the fragment in parallel during full app reruns.
@@ -1085,7 +1119,13 @@ def fragment(
     >>> )
 
     """
-    return _fragment(func, run_every=run_every, parallel=parallel, key=key)
+    return _fragment(
+        func,
+        run_every=run_every,
+        rerun_on=rerun_on,
+        parallel=parallel,
+        key=key,
+    )
 
 
 def _prepare_dg_stack_for_worker(
