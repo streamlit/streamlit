@@ -101,7 +101,7 @@ SelectionMode: TypeAlias = Literal["single", "multi"]
 
 
 def _split_leading_icon(label: str) -> tuple[str, str]:
-    """Split an option's label into the icon the frontend shows apart, and the rest.
+    """Split a leading icon, which the frontend shows separately, from a label.
 
     The icon is extracted only if it's followed by a space or is the entire
     label (icon-only). Without one, the icon is empty and the rest is the label.
@@ -121,9 +121,14 @@ def _browser_label(label: str) -> str:
     icon arrives as it is.
     """
     first = label.split(" ", 1)[0]
-    if first == first.strip() and browser_text.browser_trim(label) == label:
+    if (
+        first == first.strip()
+        and not first.endswith(("_", "-"))
+        and browser_text.browser_trim(label) == label
+    ):
         # Rebuilding the label around its first space changes nothing, so the
-        # icon lookup, which is slow for emoji, is skipped.
+        # icon lookup, which is slow for emoji, is skipped. An icon extraction
+        # drops a `_` or `-` after the icon, so "🔥- Hot" arrives as "🔥 Hot".
         return label
     icon, rest = _split_leading_icon(label)
     if not icon:

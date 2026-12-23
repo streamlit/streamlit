@@ -83,8 +83,8 @@ _WITHOUT_VALIDATOR: dict[str, str] = {
 }
 
 
-_BOUNDS_PR = "pending: numbers, dates, and times, the fourth stacked PR"
-_TEXT_PR = "pending: text, chat, and colors, the fifth stacked PR"
+_BOUNDS_PR = "pending: bounds for numbers, dates, and times (#16203)"
+_TEXT_PR = "pending: text, chat, and colors (#16203)"
 
 # The widgets whose validator a later pull request of the stack adds, which
 # removes their entries.
