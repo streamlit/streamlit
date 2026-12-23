@@ -22,7 +22,6 @@ import {
   FlexContext,
   hasStretchHeightFallback,
 } from "~lib/components/core/Layout/FlexContext"
-import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
 
 import { SquareSkeleton } from "./styled-components"
 
@@ -37,9 +36,9 @@ interface SkeletonProps {
 /**
  * User-facing skeleton element for st.skeleton().
  *
- * When the container is sized via the layout config (pixel, rem, or stretch
- * height), the skeleton fills it (100% height). A stretch skeleton whose parent
- * has no definite height keeps the default element height as its minimum, so it
+ * When the layout config sets a pixel, rem, or stretch height, the skeleton
+ * fills its container (100% height). A stretch skeleton whose parent has no
+ * definite height keeps the default element height as its minimum, so it
  * doesn't collapse to 0. Without a height, it uses the default element height.
  * The width always stretches to fill the container, which is sized via the
  * layout config.
@@ -56,8 +55,7 @@ interface SkeletonProps {
  * fallbacks) that use the "stSkeleton" test ID.
  */
 const RawSkeleton: FC<SkeletonProps> = ({ heightConfig }) => {
-  const theme = useEmotionTheme()
-  const hasFallbackHeight = hasStretchHeightFallback(useContext(FlexContext))
+  const flexContext = useContext(FlexContext)
   const isStretchHeight = heightConfig?.useStretch === true
   const fillsContainerHeight =
     isStretchHeight || !!heightConfig?.pixelHeight || !!heightConfig?.remHeight
@@ -67,10 +65,8 @@ const RawSkeleton: FC<SkeletonProps> = ({ heightConfig }) => {
       className="stSkeleton"
       data-testid="stSkeletonElement"
       height={fillsContainerHeight ? "100%" : undefined}
-      minHeight={
-        isStretchHeight && hasFallbackHeight
-          ? theme.sizes.minElementHeight
-          : undefined
+      hasFallbackHeight={
+        isStretchHeight && hasStretchHeightFallback(flexContext)
       }
       width="100%"
       aria-hidden="true"

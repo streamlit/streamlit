@@ -247,6 +247,9 @@ def test_height_parameter(app: Page, assert_snapshot: ImageCompareFunction) -> N
 
     # Without a container to fill, height="stretch" uses the default height.
     expect(pydeck_charts.nth(1)).to_have_css("height", "500px")
+    expect(pydeck_charts.nth(1).locator("canvas").first).to_have_css(
+        "height", "500px", timeout=15000
+    )
 
     # For height="stretch", snapshot the entire container to verify stretching
 
