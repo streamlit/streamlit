@@ -106,8 +106,8 @@ button heights. The color picker applies them to its swatch (square).
 Inner padding, icons, and built-in buttons (clear, chevron, password toggle, number steppers,
 calendar icon) shrink with the control. Dropdown menus and calendars that open from the widget
 use the matching size, so a compact select doesn't open a full-size menu. Font size in those
-popovers is unchanged. The color picker's popover is a separate decision; see
-[Color picker popover](#color-picker-popover).
+popovers is unchanged. The color picker's popover keeps today's canvas and scales
+only its hex inputs; see [Color picker popover](#color-picker-popover).
 
 ![Single-line inputs at small, medium, and large (left to right)](single-line-inputs.png)
 
