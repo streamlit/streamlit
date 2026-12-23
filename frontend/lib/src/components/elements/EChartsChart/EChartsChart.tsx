@@ -439,6 +439,7 @@ export function EChartsChart({
     configureSelectionOption,
     bindSelections,
     restoreSelection,
+    applyProgrammaticSelection,
     runWithoutSelectionEvents,
     onFormCleared,
     prunePixelOnlyBrushAfterResize,
@@ -704,6 +705,20 @@ export function EChartsChart({
     }
     return bindSelections(chartInstance)
   }, [chartInstance, bindSelections])
+
+  // Apply a selection set from Python when the option itself did not change. A
+  // new option applies it through `restoreSelection` in the option effect above.
+  useEffect(() => {
+    if (
+      !chartInstance ||
+      chartInstance.isDisposed() ||
+      appliedOptionRef.current === null ||
+      failedInstanceRef.current === chartInstance
+    ) {
+      return
+    }
+    applyProgrammaticSelection(chartInstance)
+  }, [chartInstance, element, applyProgrammaticSelection])
 
   // Resize the chart when its container dimensions change. Entering/exiting
   // fullscreen changes the measured width/height, so this covers it too.

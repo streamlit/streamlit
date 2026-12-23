@@ -1,0 +1,414 @@
+/**
+ * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { act, renderHook } from "@testing-library/react"
+import * as echarts from "echarts"
+import type { Mock } from "vitest"
+
+import { EChartsChart as EChartsChartProto } from "@streamlit/protobuf"
+
+import { WidgetStateManager } from "~lib/WidgetStateManager"
+
+import {
+  type EChartsSelectionInstance,
+  useEChartsSelections,
+} from "./useEChartsSelections"
+
+type Group = [seriesIndex: number, dataType: string, dataIndices: number[]]
+type Area = [brushIndex: number, brushType: string, coordRange: unknown]
+
+const SCATTER = {
+  animation: false,
+  xAxis: { min: 0, max: 5 },
+  yAxis: { min: 0, max: 5 },
+  brush: { xAxisIndex: "all", throttleType: "debounce", throttleDelay: 300 },
+  series: [
+    {
+      type: "scatter",
+      selectedMode: "multiple",
+      data: [
+        [1, 1],
+        [2, 2],
+        [4, 4],
+      ],
+    },
+  ],
+}
+
+function toJson(selected: Group[] = [], areas: Area[] = []): string {
+  return JSON.stringify({
+    selection: {
+      selected: selected.map(([seriesIndex, dataType, dataIndices]) => ({
+        series_index: seriesIndex,
+        series_id: null,
+        series_name: null,
+        data_type: dataType,
+        data_indices: dataIndices,
+      })),
+      areas: areas.map(([brushIndex, brushType, coordRange]) => ({
+        brush_index: brushIndex,
+        brush_type: brushType,
+        coord_range: coordRange,
+      })),
+    },
+  })
+}
+
+/** Uses the real ECharts, because a fake can't hit-test a brush. */
+describe("selections set from Python", () => {
+  let sendRerunBackMsg: Mock
+  let widgetMgr: WidgetStateManager
+  const charts: echarts.ECharts[] = []
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    sendRerunBackMsg = vi.fn()
+    widgetMgr = new WidgetStateManager({
+      sendRerunBackMsg,
+      formsDataChanged: vi.fn(),
+    })
+  })
+
+  afterEach(() => {
+    charts.splice(0).forEach(chart => chart.dispose())
+    vi.useRealTimers()
+  })
+
+  const setup = (
+    option: Record<string, unknown>,
+    props: EChartsChartProto.$Properties = {},
+    disabled = false
+  ): {
+    chart: echarts.ECharts
+    instance: EChartsSelectionInstance
+    result: { current: ReturnType<typeof useEChartsSelections> }
+    update: (nextProps: EChartsChartProto.$Properties) => void
+  } => {
+    const chart = echarts.init(null, null, {
+      renderer: "svg",
+      ssr: true,
+      width: 600,
+      height: 400,
+    })
+    charts.push(chart)
+    chart.setOption(option as echarts.EChartsOption)
+    const createElement = (
+      elementProps: EChartsChartProto.$Properties
+    ): EChartsChartProto =>
+      new EChartsChartProto({
+        id: "chart-id",
+        selectionActivated: true,
+        spec: JSON.stringify(option),
+        ...elementProps,
+      })
+    const { result, rerender } = renderHook(
+      ({ element }) =>
+        useEChartsSelections(element, widgetMgr, undefined, disabled),
+      { initialProps: { element: createElement(props) } }
+    )
+    const instance = chart as unknown as EChartsSelectionInstance
+    act(() => {
+      result.current.restoreSelection(instance)
+      result.current.bindSelections(instance)
+    })
+    /** Deliver a new message for the same chart, as a rerun does. */
+    const update = (nextProps: EChartsChartProto.$Properties): void => {
+      rerender({ element: createElement(nextProps) })
+      act(() => {
+        result.current.applyProgrammaticSelection(instance)
+      })
+    }
+    return { chart, instance, result, update }
+  }
+
+  const flushTimers = (): void => {
+    act(() => {
+      vi.advanceTimersByTime(1000)
+    })
+  }
+
+  const getValue = (formId = ""): { selected: Group[]; areas: unknown[] } => {
+    const { selection } = JSON.parse(
+      widgetMgr.getStringValue({ id: "chart-id", formId }) ?? toJson()
+    )
+    return {
+      selected: selection.selected.map(
+        (group: Record<string, unknown>): Group => [
+          group.series_index as number,
+          group.data_type as string,
+          group.data_indices as number[],
+        ]
+      ),
+      areas: selection.areas,
+    }
+  }
+
+  /** Whether the backend skips the ``on_select`` callback for the value. */
+  const isHitReport = (): boolean =>
+    JSON.parse(
+      widgetMgr.getStringValue({ id: "chart-id", formId: "" }) ?? "{}"
+    ).is_hit_report === true
+
+  const getHighlighted = (chart: echarts.ECharts): number[] => {
+    const series = (
+      chart as unknown as {
+        getModel: () => {
+          getSeriesByIndex: (index: number) => {
+            getSelectedDataIndices: () => number[]
+          }
+        }
+      }
+    )
+      .getModel()
+      .getSeriesByIndex(0)
+    return series.getSelectedDataIndices()
+  }
+
+  it("selects points without a rerun, then clears them", () => {
+    const { chart, update } = setup(SCATTER)
+
+    update({ selectionState: toJson([[0, "main", [2]]]) })
+    flushTimers()
+    expect(getHighlighted(chart)).toEqual([2])
+    expect(getValue().selected).toEqual([[0, "main", [2]]])
+
+    update({ selectionState: toJson() })
+    flushTimers()
+    expect(getHighlighted(chart)).toEqual([])
+    expect(getValue().selected).toEqual([])
+    expect(sendRerunBackMsg).not.toHaveBeenCalled()
+  })
+
+  it.each<[string, Area[1], Area[2]]>([
+    ["rect", "rect", [[0.5, 2.5], [0.5, 2.5]]], // prettier-ignore
+    ["lineX", "lineX", [0.5, 2.5]],
+    ["lineY", "lineY", [0.5, 2.5]],
+    ["polygon", "polygon", [[0.5, 0.5], [2.5, 0.5], [2.5, 2.5], [0.5, 2.5]]], // prettier-ignore
+  ])("draws a %s area and reports its items once", (_, type, range) => {
+    const { update } = setup(SCATTER)
+
+    update({ selectionState: toJson([], [[0, type, range]]) })
+    flushTimers()
+
+    expect(getValue()).toEqual({
+      selected: [[0, "main", [0, 1]]],
+      areas: [{ brush_index: 0, brush_type: type, coord_range: range }],
+    })
+    expect(isHitReport()).toBe(true)
+    expect(sendRerunBackMsg).toHaveBeenCalledTimes(1)
+  })
+
+  it("applies a returned value without a rerun and keeps clicks apart", () => {
+    const { chart, update } = setup(SCATTER)
+
+    update({
+      selectionState: toJson(
+        [[0, "main", [0, 1, 2]]],
+        [[0, "lineX", [0.5, 2.5]]]
+      ),
+    })
+    flushTimers()
+
+    expect(getValue().selected).toEqual([[0, "main", [0, 1, 2]]])
+    expect(sendRerunBackMsg).not.toHaveBeenCalled()
+    // Only the item outside the area was clicked. Moving the brush away must
+    // not leave the brushed items selected.
+    expect(getHighlighted(chart)).toEqual([2])
+  })
+
+  it("applies one message once, and an equal later message again", () => {
+    const { chart, instance, result, update } = setup(SCATTER)
+    const selectionState = toJson([[0, "main", [1]]])
+    update({ selectionState })
+
+    // The user changes the selection before the app sends anything new.
+    act(() => {
+      chart.dispatchAction({ type: "select", seriesIndex: 0, dataIndex: 2 })
+    })
+    act(() => {
+      result.current.restoreSelection(instance)
+    })
+    flushTimers()
+    expect(getHighlighted(chart)).toEqual([1, 2])
+    expect(getValue().selected).toEqual([[0, "main", [1, 2]]])
+
+    update({ selectionState })
+    expect(getHighlighted(chart)).toEqual([1])
+  })
+
+  it("drops a user gesture that is still waiting to be written", () => {
+    const { chart, update } = setup(SCATTER)
+    act(() => {
+      chart.dispatchAction({ type: "select", seriesIndex: 0, dataIndex: 2 })
+    })
+
+    update({ selectionState: toJson() })
+    flushTimers()
+
+    expect(getValue().selected).toEqual([])
+    expect(sendRerunBackMsg).not.toHaveBeenCalled()
+  })
+
+  it("keeps the set points when the user clicks another one", () => {
+    const { chart, update } = setup(SCATTER)
+    update({ selectionState: toJson([[0, "main", [0]]]) })
+
+    act(() => {
+      chart.dispatchAction({
+        type: "toggleSelect",
+        seriesIndex: 0,
+        dataIndex: 2,
+      })
+    })
+    flushTimers()
+
+    expect(getValue().selected).toEqual([[0, "main", [0, 2]]])
+    expect(isHitReport()).toBe(false)
+    expect(sendRerunBackMsg).toHaveBeenCalledTimes(1)
+  })
+
+  it("applies the default only when no selection is stored", () => {
+    const selectionDefault = toJson([[0, "main", [1]]])
+    const { chart, update } = setup(SCATTER, { selectionDefault })
+    expect(getHighlighted(chart)).toEqual([1])
+    expect(getValue().selected).toEqual([[0, "main", [1]]])
+
+    update({ selectionDefault, selectionState: toJson() })
+    update({ selectionDefault })
+    expect(getHighlighted(chart)).toEqual([])
+    expect(sendRerunBackMsg).not.toHaveBeenCalled()
+  })
+
+  it("replaces an unsubmitted form value and resets to the default", () => {
+    const formId = "form"
+    const selectionDefault = toJson([[0, "main", [1]]])
+    const { chart, result, update } = setup(SCATTER, {
+      formId,
+      selectionDefault,
+    })
+    act(() => {
+      chart.dispatchAction({ type: "select", seriesIndex: 0, dataIndex: 2 })
+    })
+    expect(getValue(formId).selected).toEqual([[0, "main", [1, 2]]])
+
+    update({
+      formId,
+      selectionDefault,
+      selectionState: toJson([[0, "main", [0]]]),
+    })
+    expect(getValue(formId).selected).toEqual([[0, "main", [0]]])
+
+    act(() => {
+      result.current.onFormCleared()
+    })
+    expect(getHighlighted(chart)).toEqual([1])
+    expect(getValue(formId).selected).toEqual([[0, "main", [1]]])
+    // The app keeps the last submitted value until the next submit.
+    expect(getValue().selected).toEqual([[0, "main", [0]]])
+    expect(sendRerunBackMsg).not.toHaveBeenCalled()
+  })
+
+  it("shows a selection on a disabled chart without a rerun", () => {
+    const { update } = setup(SCATTER, {}, true)
+    update({ selectionState: toJson([], [[0, "lineX", [0.5, 2.5]]]) })
+    flushTimers()
+
+    expect(getValue().selected).toEqual([[0, "main", [0, 1]]])
+    expect(sendRerunBackMsg).not.toHaveBeenCalled()
+  })
+
+  it("shifts tree indices to the ones ECharts uses", () => {
+    const { chart, update } = setup({
+      animation: false,
+      series: [
+        {
+          type: "treemap",
+          selectedMode: "multiple",
+          data: [
+            { name: "A", children: [{ name: "A1", value: 1 }] },
+            { name: "B", value: 2 },
+          ],
+        },
+      ],
+    })
+    update({ selectionState: toJson([[0, "main", [2]]]) })
+
+    expect(getHighlighted(chart)).toEqual([3])
+    expect(getValue().selected).toEqual([[0, "main", [2]]])
+  })
+
+  it("keeps graph nodes and edges separate", () => {
+    const { update } = setup({
+      animation: false,
+      series: [
+        {
+          type: "graph",
+          layout: "circular",
+          selectedMode: "multiple",
+          data: [{ name: "a" }, { name: "b" }, { name: "c" }],
+          links: [
+            { source: "a", target: "b" },
+            { source: "b", target: "c" },
+          ],
+        },
+      ],
+    })
+    const selected: Group[] = [
+      [0, "node", [2]],
+      [0, "edge", [0]],
+    ]
+    update({ selectionState: toJson(selected) })
+    flushTimers()
+
+    expect(getValue().selected).toEqual(selected)
+    expect(sendRerunBackMsg).not.toHaveBeenCalled()
+  })
+
+  it("reports the corrected value when items don't exist", () => {
+    const { update } = setup(SCATTER)
+    update({ selectionState: toJson([[0, "main", [1, 99]]]) })
+    flushTimers()
+
+    expect(getValue().selected).toEqual([[0, "main", [1]]])
+    expect(sendRerunBackMsg).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ["a single grid of several", { xAxisIndex: 1 }, [[1, "main", [0]]], 1],
+    ["several grids", { xAxisIndex: "all" }, [], 0],
+    ["no component", {}, [], 0],
+  ])("places an area for a brush on %s", (_, brush, selected, areaCount) => {
+    const { update } = setup({
+      animation: false,
+      grid: [{ width: 200 }, { left: 320, width: 200 }],
+      xAxis: [
+        { min: 0, max: 5 },
+        { gridIndex: 1, min: 0, max: 5 },
+      ],
+      yAxis: [{}, { gridIndex: 1 }],
+      brush,
+      series: [
+        { type: "scatter", data: [[1, 1]] },
+        { type: "scatter", xAxisIndex: 1, yAxisIndex: 1, data: [[1, 1]] },
+      ],
+    })
+    update({ selectionState: toJson([], [[0, "lineX", [0.5, 2.5]]]) })
+    flushTimers()
+
+    expect(getValue().selected).toEqual(selected)
+    expect(getValue().areas).toHaveLength(areaCount)
+  })
+})

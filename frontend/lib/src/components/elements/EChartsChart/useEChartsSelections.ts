@@ -44,14 +44,17 @@ import {
   type BrushSelection,
   buildSelectionState,
   type EChartsSelectionState,
+  excludeBrushHits,
   findBrushSelectionForEnd,
   hasNoBrushAreas,
   normalizeNativeSelection,
   parseOptionSpec,
+  parseProgrammaticSelection,
   prunePixelOnlyBrushAreas,
   resolveSelectionOption,
   type SelectChangedParams,
   type SelectedEntry,
+  selectionsMatch,
 } from "./selectionModel"
 
 const LOG = getLogger("useEChartsSelections")
@@ -89,6 +92,14 @@ interface RestoreRerun {
  * manager so the record outlives a chart's remount.
  */
 const restoreReruns = new WeakMap<WidgetStateManager, RestoreRerun>()
+
+/**
+ * Elements whose ``selectionState`` was applied. The app sends that field once,
+ * but the element stays in the tree, so a remount or theme change must not
+ * apply it over a later user selection. Each message has its own element
+ * object, so setting the same selection again still applies.
+ */
+const appliedSelectionElements = new WeakSet<EChartsChartProto>()
 
 /** A minimal view of the ECharts instance used for selection wiring. */
 export interface EChartsSelectionInstance {
@@ -213,9 +224,16 @@ export interface UseEChartsSelectionsOutput {
    * Re-apply the persisted selection (natively selected points and brush areas)
    * after an option-replacing ``setOption`` or a remount, keeping the visible
    * selection in sync with the widget state. When new data moves which points
-   * a restored brush hits, it commits the new hits.
+   * a restored brush hits, it commits the new hits. A selection set from
+   * Python that is still waiting for the chart is applied instead.
    */
   restoreSelection: (chart: EChartsSelectionInstance) => void
+  /**
+   * Apply a selection set from Python (``selectionState``, or
+   * ``selectionDefault`` when nothing is stored). Returns ``false`` when there
+   * is none to apply.
+   */
+  applyProgrammaticSelection: (chart: EChartsSelectionInstance) => boolean
   /**
    * Run ``run`` without treating the selection events it fires as user
    * gestures. ``setTheme`` rebuilds the brush model and fires
@@ -223,7 +241,10 @@ export interface UseEChartsSelectionsOutput {
    * cleared brush before ``restoreSelection`` redraws it.
    */
   runWithoutSelectionEvents: (run: () => void) => void
-  /** Clear the selection (widget state + persisted selection element state). */
+  /**
+   * Reset the selection to ``selectionDefault``, or clear it (widget state +
+   * persisted selection element state).
+   */
   onFormCleared: () => void
   /**
    * Drop pixel-only brush overlays after a container resize. Regions without
@@ -238,6 +259,15 @@ const EMPTY_SELECTION: EChartsSelectionState = {
   areas: [],
 }
 const EMPTY_SELECTION_JSON = JSON.stringify({ selection: EMPTY_SELECTION })
+
+/**
+ * Serialize a selection that completes one set from Python. The backend
+ * removes the mark and doesn't call ``on_select``. Otherwise, two charts that
+ * set each other's selection in callbacks would keep triggering each other.
+ */
+function toHitReportJson(selection: EChartsSelectionState): string {
+  return JSON.stringify({ selection, is_hit_report: true })
+}
 
 /**
  * Dispatch a native ``select``/``unselect`` action for each persisted point
@@ -262,6 +292,18 @@ function dispatchPointSelection(
     } catch (error) {
       LOG.warn(`Failed to ${action} persisted point selection`, error)
     }
+  }
+}
+
+/** Draw brush areas, or clear them when ``areas`` is empty. */
+function dispatchBrush(
+  chart: EChartsSelectionInstance,
+  brush: { brushIndex?: number; areas?: BrushSelection["areas"] }
+): void {
+  try {
+    chart.dispatchAction({ type: "brush", ...brush })
+  } catch (error) {
+    LOG.warn("Failed to draw brush areas", error)
   }
 }
 
@@ -308,6 +350,11 @@ export function useEChartsSelections(
     parsedOptionRef.current = parsedOption
   }, [parsedOption])
 
+  const elementRef = useRef(element)
+  useLayoutEffect(() => {
+    elementRef.current = element
+  }, [element])
+
   // Tracks the current script run for the restore rerun guard:
   // - A ref keeps ``restoreSelection`` (and the bound handlers) stable across
   //   runs.
@@ -332,11 +379,18 @@ export function useEChartsSelections(
   }, [chartId, element.selectionActivated, scriptRunId, widgetMgr])
 
   const clearBoundSelectionRef = useRef<(() => void) | null>(null)
+  // Applies a selection to the bound chart, for a form clear that returns to
+  // ``selectionDefault``.
+  const applyToBoundChartRef = useRef<((json: string) => void) | null>(null)
+  // Drops a user gesture that is not written yet, so it can't replace a newer
+  // selection from Python.
+  const cancelPendingSelectionRef = useRef<(() => void) | null>(null)
   // True while Streamlit dispatches selection actions or re-themes the chart
   // (restore, clear, resize prune, `setTheme`). The bound handlers ignore the
   // events ECharts fires meanwhile, so they don't commit as user gestures or
   // make a data-only rerun loop.
   const isRestoringRef = useRef(false)
+  const latestNativeSelectionRef = useRef<SelectedEntry[]>([])
   const latestBrushSelectionRef = useRef<BrushSelection[]>([])
   const committedBrushSelectionRef = useRef<BrushSelection[]>([])
   const flushPendingBrushForSubmitRef = useRef<(() => boolean) | null>(null)
@@ -355,10 +409,11 @@ export function useEChartsSelections(
     (selection: EChartsSelectionState, fromUser = true): void => {
       const json = JSON.stringify({ selection })
       // Skip no-op updates to avoid needless reruns. A user commit still
-      // goes out when the matching JSON was stored without a rerun.
+      // goes out when the matching selection was stored without a rerun.
       const currentValue = widgetMgr.getStringValue(widgetInfo)
       const sameValue =
         currentValue === json ||
+        currentValue === toHitReportJson(selection) ||
         (currentValue === undefined && json === EMPTY_SELECTION_JSON)
       if (sameValue && !(fromUser && pendingUserRerunRef.current)) {
         return
@@ -390,8 +445,160 @@ export function useEChartsSelections(
     [element.selectionActivated]
   )
 
+  /**
+   * Whether a selection that the chart changed without a user gesture may rerun
+   * the app, so the app reads the items the chart now highlights. Exceptions:
+   * - In the run that followed the previous such request of any chart, the value
+   *   is stored without a rerun (see ``RestoreRerun``).
+   * - A disabled widget stores the value without a rerun.
+   * - Inside a form, the value waits for submit.
+   */
+  const claimSelectionRerun = useCallback((): boolean => {
+    const runId = scriptRunIdRef.current
+    const canRerun =
+      isSelectionActivated &&
+      !formId &&
+      restoreReruns.get(widgetMgr)?.nextRunId !== runId
+    if (canRerun) {
+      restoreReruns.set(widgetMgr, { requestedInRunId: runId })
+    }
+    return canRerun
+  }, [isSelectionActivated, formId, widgetMgr])
+
+  const applySelection = useCallback(
+    (
+      chart: EChartsSelectionInstance,
+      json: string,
+      isFormReset = false
+    ): void => {
+      const requested = (
+        JSON.parse(json) as { selection: typeof EMPTY_SELECTION }
+      ).selection
+      const liveOption = resolveSelectionOption(null, chart)
+      const { points, brushes } = parseProgrammaticSelection(
+        requested,
+        liveOption
+      )
+      cancelPendingSelectionRef.current?.()
+
+      let nativeSelection: SelectedEntry[] = []
+      let brushSelection: BrushSelection[] = []
+      const captureNative = (raw: unknown): void => {
+        nativeSelection = normalizeNativeSelection(
+          nativeSelection,
+          raw as SelectChangedParams,
+          () => liveOption
+        )
+      }
+      const captureHitTest = (raw: unknown): void => {
+        brushSelection = (raw as BrushSelectedParams).batch ?? []
+      }
+      isRestoringRef.current = true
+      try {
+        dispatchPointSelection(
+          chart,
+          widgetMgr.getElementState<SelectedEntry[]>(
+            chartId,
+            SELECTED_POINTS_STATE_KEY
+          ) ?? [],
+          "unselect"
+        )
+        chart.on("brushSelected", captureHitTest)
+        const scheduledHitTest = brushSelectDispatcher(chart)
+        runWithSynchronousBrushHitTest(chart, () => {
+          // Without a ``brushIndex``, this clears the areas of every brush.
+          dispatchBrush(chart, { areas: [] })
+          for (const brush of brushes) {
+            dispatchBrush(chart, { ...brush })
+          }
+        })
+        scheduledHitTest?.clear?.()
+        // A returned selection lists brushed items too. Selecting those would
+        // keep them selected after the user moves the brush away.
+        chart.on("selectchanged", captureNative)
+        dispatchPointSelection(
+          chart,
+          excludeBrushHits(points, brushSelection),
+          "select"
+        )
+      } finally {
+        isRestoringRef.current = false
+        chart.off("brushSelected", captureHitTest)
+        chart.off("selectchanged", captureNative)
+      }
+
+      latestNativeSelectionRef.current = nativeSelection
+      latestBrushSelectionRef.current = brushSelection
+      committedBrushSelectionRef.current = brushSelection
+      widgetMgr.setElementState(
+        chartId,
+        SELECTED_POINTS_STATE_KEY,
+        nativeSelection
+      )
+      widgetMgr.setElementState(
+        chartId,
+        BRUSH_SELECTION_STATE_KEY,
+        brushSelection
+      )
+
+      const applied = buildSelectionState(
+        resolveSelectionOption(parsedOptionRef.current, chart),
+        nativeSelection,
+        brushSelection
+      )
+      // The app already has the requested value. Only a difference, such as
+      // the items under a new area, is news to it.
+      const isAsRequested = selectionsMatch(applied, requested)
+      const nextJson = isAsRequested
+        ? JSON.stringify({ selection: requested })
+        : toHitReportJson(applied)
+      const fromUser = isFormReset || (!isAsRequested && claimSelectionRerun())
+      pendingUserRerunRef.current = !fromUser && !isAsRequested
+      const update = { formId, fragmentId, fromUser }
+      widgetMgr.setStringValue(chartId, nextJson, update)
+      if (widgetMgr.getStringValue(widgetInfo) !== nextJson) {
+        // An unsubmitted form value would otherwise replace this one on submit.
+        widgetMgr.setStringValue(chartId, nextJson, {
+          ...update,
+          fromUser: true,
+        })
+      }
+    },
+    [chartId, claimSelectionRerun, formId, fragmentId, widgetInfo, widgetMgr]
+  )
+
+  const applyProgrammaticSelection = useCallback(
+    (chart: EChartsSelectionInstance): boolean => {
+      const currentElement = elementRef.current
+      const { selectionState, selectionDefault } = currentElement
+      if (!chartId || !currentElement.selectionActivated) {
+        return false
+      }
+      if (
+        !isNullOrEmptyString(selectionState) &&
+        !appliedSelectionElements.has(currentElement)
+      ) {
+        appliedSelectionElements.add(currentElement)
+        applySelection(chart, selectionState)
+        return true
+      }
+      if (
+        !isNullOrEmptyString(selectionDefault) &&
+        widgetMgr.getStringValue(widgetInfo) === undefined
+      ) {
+        applySelection(chart, selectionDefault)
+        return true
+      }
+      return false
+    },
+    [applySelection, chartId, widgetInfo, widgetMgr]
+  )
+
   const restoreSelection = useCallback(
     (chart: EChartsSelectionInstance): void => {
+      if (applyProgrammaticSelection(chart)) {
+        return
+      }
       // Keyed display-only charts also have an element ID (CSS class + remount
       // identity). Restoring against that ID would re-apply leftover widget
       // state after ``on_select`` is turned off, with no handlers bound to
@@ -438,15 +645,10 @@ export function useEChartsSelections(
         dispatchPointSelection(chart, nativeSelection, "select")
         runWithSynchronousBrushHitTest(chart, () => {
           for (const brush of brushesToRestore) {
-            try {
-              chart.dispatchAction({
-                type: "brush",
-                brushIndex: brush.brushIndex,
-                areas: brush.areas,
-              })
-            } catch (error) {
-              LOG.warn("Failed to restore persisted brush areas", error)
-            }
+            dispatchBrush(chart, {
+              brushIndex: brush.brushIndex,
+              areas: brush.areas,
+            })
           }
         })
       } finally {
@@ -496,28 +698,16 @@ export function useEChartsSelections(
       ) {
         return
       }
-      // Rerun so the app reads the rows the chart now highlights, except:
-      // - In the run that followed the previous restore rerun request of any
-      //   chart, the write stores the value without a rerun (see
-      //   ``RestoreRerun``).
-      // - A disabled widget stores the value without a rerun.
-      // - Inside a form, the write waits in the pending dict for submit.
-      const runId = scriptRunIdRef.current
-      const shouldRerun =
-        isSelectionActivated &&
-        !formId &&
-        restoreReruns.get(widgetMgr)?.nextRunId !== runId
-      if (shouldRerun) {
-        restoreReruns.set(widgetMgr, { requestedInRunId: runId })
-      }
-      const fromUser = shouldRerun || Boolean(formId)
+      // Inside a form, the write waits in the pending dict for submit.
+      const fromUser = claimSelectionRerun() || Boolean(formId)
       writeSelection(nextSelection, fromUser)
     },
     [
+      applyProgrammaticSelection,
       chartId,
+      claimSelectionRerun,
       formId,
       element.selectionActivated,
-      isSelectionActivated,
       widgetMgr,
       writeSelection,
     ]
@@ -571,7 +761,13 @@ export function useEChartsSelections(
     // Match Plotly/Vega/basic widgets: ``fromUser: true`` writes into the
     // form's pending dict. Python keeps the last submitted selection until
     // the next submit.
-    if (clearBoundSelectionRef.current) {
+    const { selectionDefault } = elementRef.current
+    if (
+      !isNullOrEmptyString(selectionDefault) &&
+      applyToBoundChartRef.current
+    ) {
+      applyToBoundChartRef.current(selectionDefault)
+    } else if (clearBoundSelectionRef.current) {
       clearBoundSelectionRef.current()
     } else {
       // No chart is bound yet, so only the stored selection needs clearing.
@@ -686,7 +882,7 @@ export function useEChartsSelections(
 
       // Native and brush selection are independent ECharts channels. Cache their
       // full snapshots separately, then expose a deterministic grouped union.
-      let latestNativeSelection: SelectedEntry[] = []
+      latestNativeSelectionRef.current = []
       let pendingBrushEnd: BrushEndParams | undefined
       latestBrushSelectionRef.current = []
       committedBrushSelectionRef.current = []
@@ -699,7 +895,7 @@ export function useEChartsSelections(
           SELECTED_POINTS_STATE_KEY
         )
         if (Array.isArray(persistedPoints)) {
-          latestNativeSelection = persistedPoints
+          latestNativeSelectionRef.current = persistedPoints
         }
 
         const persistedBrushSelection = widgetMgr.getElementState<
@@ -732,7 +928,7 @@ export function useEChartsSelections(
         writeSelection(
           buildSelectionState(
             resolveLiveOption(),
-            latestNativeSelection,
+            latestNativeSelectionRef.current,
             committedBrushSelectionRef.current
           )
         )
@@ -825,11 +1021,11 @@ export function useEChartsSelections(
         }
         const params = raw as SelectChangedParams
         const selected = normalizeNativeSelection(
-          latestNativeSelection,
+          latestNativeSelectionRef.current,
           params,
           resolveLiveOption
         )
-        latestNativeSelection = selected
+        latestNativeSelectionRef.current = selected
         // Persist the dispatchable native selection so it can be re-applied
         // visually after an option-replacing setOption or a remount.
         if (chartId) {
@@ -923,15 +1119,23 @@ export function useEChartsSelections(
         }
       }
 
-      const clearBoundSelection = (): void => {
+      const cancelPendingSelection = (): void => {
         emitSelectionDebounced.cancel()
-        latestNativeSelection = []
+        pendingBrushEnd = undefined
+      }
+      cancelPendingSelectionRef.current = cancelPendingSelection
+
+      const clearBoundSelection = (): void => {
+        cancelPendingSelection()
+        latestNativeSelectionRef.current = []
         latestBrushSelectionRef.current = []
         committedBrushSelectionRef.current = []
-        pendingBrushEnd = undefined
         clearSelection(chart)
       }
       clearBoundSelectionRef.current = clearBoundSelection
+      const applyToBoundChart = (json: string): void =>
+        applySelection(chart, json, true)
+      applyToBoundChartRef.current = applyToBoundChart
 
       const handleDoubleClick = (): void => {
         if (deferredClearTimer !== undefined) {
@@ -982,6 +1186,12 @@ export function useEChartsSelections(
         if (clearBoundSelectionRef.current === clearBoundSelection) {
           clearBoundSelectionRef.current = null
         }
+        if (applyToBoundChartRef.current === applyToBoundChart) {
+          applyToBoundChartRef.current = null
+        }
+        if (cancelPendingSelectionRef.current === cancelPendingSelection) {
+          cancelPendingSelectionRef.current = null
+        }
         if (
           flushPendingBrushForSubmitRef.current === flushPendingBrushForSubmit
         ) {
@@ -1005,6 +1215,7 @@ export function useEChartsSelections(
       formId,
       widgetMgr,
       writeSelection,
+      applySelection,
       clearSelection,
       restoreSelection,
     ]
@@ -1027,6 +1238,7 @@ export function useEChartsSelections(
     configureSelectionOption,
     bindSelections,
     restoreSelection,
+    applyProgrammaticSelection,
     runWithoutSelectionEvents,
     onFormCleared,
     prunePixelOnlyBrushAfterResize,

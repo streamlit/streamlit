@@ -1113,3 +1113,58 @@ _treemap_names = [
     for index in group["data_indices"]
 ]
 st.write(f"echarts treemap selection: {_treemap_names}")
+
+# Selections set from Python. Appended last so that the charts above keep their
+# position. The default selects a point, because an area would add a rerun.
+if "echarts_set_callbacks" not in st.session_state:
+    st.session_state.echarts_set_callbacks = 0
+
+
+def _count_set_callback() -> None:
+    st.session_state.echarts_set_callbacks += 1
+
+
+def _set_selection(**selection: Any) -> None:
+    st.session_state.set_selection_chart = {"selection": selection}
+
+
+with st.container(horizontal=True):
+    st.button(
+        "Select third",
+        on_click=_set_selection,
+        kwargs={"selected": [{"series_index": 0, "data_indices": [2]}]},
+    )
+    st.button(
+        "Brush first two",
+        on_click=_set_selection,
+        kwargs={"areas": [{"brush_type": "lineX", "coord_range": [-0.4, 1.4]}]},
+    )
+    st.button("Clear selection", on_click=_set_selection)
+
+set_event = st.echarts_chart(
+    {
+        "xAxis": {"type": "category", "data": ["A", "B", "C"]},
+        "yAxis": {"type": "value"},
+        "brush": {"xAxisIndex": "all", "toolbox": ["lineX", "clear"]},
+        "series": [
+            {
+                "type": "bar",
+                "selectedMode": "multiple",
+                "barWidth": "90%",
+                "data": [80, 80, 80],
+            }
+        ],
+        **_NO_ANIM,
+    },
+    key="set_selection_chart",
+    on_select=_count_set_callback,
+    selection_default={
+        "selection": {"selected": [{"series_index": 0, "data_indices": [1]}]}
+    },
+    height=_HEIGHT,
+)
+set_indices = [i for g in set_event.selection.selected for i in g["data_indices"]]
+st.write(
+    f"echarts set: {set_indices}, areas: {len(set_event.selection.areas)}, "
+    f"callbacks: {st.session_state.echarts_set_callbacks}"
+)

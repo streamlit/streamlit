@@ -549,6 +549,163 @@ export function buildSelectionState(
   }
 }
 
+/** A selection set from Python, converted to values ECharts can dispatch. */
+export interface ProgrammaticSelection {
+  points: SelectedEntry[]
+  brushes: Array<{ brushIndex: number; areas: BrushArea[] }>
+}
+
+/** Normalize an option value that is one object or a list of them. */
+function toComponentList(value: unknown): Array<Record<string, unknown>> {
+  return (Array.isArray(value) ? value : [value]).filter(
+    (item): item is Record<string, unknown> => isPlainObject(item)
+  )
+}
+
+/** Resolve a brush target, such as ``xAxisIndex``, to component indices. */
+function resolveTargetIndices(target: unknown, count: number): number[] {
+  return target === "all"
+    ? Array.from({ length: count }, (_, index) => index)
+    : getNumberArray(target)
+}
+
+/**
+ * Find the one grid or geo component that a brush covers.
+ *
+ * ECharts can only place an area that names its component, and the public
+ * payload has no field for it. Returns ``null`` for a brush that covers
+ * several components, where the area could belong to any of them, or none.
+ */
+function getBrushBinding(
+  liveOption: Record<string, unknown> | null,
+  brushIndex: number
+): { gridIndex: number } | { geoIndex: number } | null {
+  const brush = toComponentList(liveOption?.brush)[brushIndex]
+  if (isNullOrUndefined(brush)) {
+    return null
+  }
+  const getGridsOfAxes = (axisKey: "xAxis" | "yAxis"): number[] => {
+    const axes = toComponentList(liveOption?.[axisKey])
+    return resolveTargetIndices(brush[`${axisKey}Index`], axes.length)
+      .filter(index => index < axes.length)
+      .map(index => {
+        const gridIndex = axes[index].gridIndex
+        return typeof gridIndex === "number" ? gridIndex : 0
+      })
+  }
+  const grids = new Set([
+    ...resolveTargetIndices(
+      brush.gridIndex,
+      toComponentList(liveOption?.grid).length
+    ),
+    ...getGridsOfAxes("xAxis"),
+    ...getGridsOfAxes("yAxis"),
+  ])
+  const geos = new Set(
+    resolveTargetIndices(
+      brush.geoIndex,
+      toComponentList(liveOption?.geo).length
+    )
+  )
+  if (grids.size + geos.size !== 1) {
+    return null
+  }
+  const [gridIndex] = grids
+  const [geoIndex] = geos
+  return grids.size === 1 ? { gridIndex } : { geoIndex }
+}
+
+/**
+ * Convert a public selection payload into ECharts selections. This inverts
+ * ``buildSelectionState``, except that ``points`` still includes the items
+ * the brushes cover: only a hit-test can tell those apart.
+ */
+export function parseProgrammaticSelection(
+  selection: EChartsSelectionState,
+  liveOption: Record<string, unknown> | null
+): ProgrammaticSelection {
+  const points = selection.selected.map(entry => {
+    const seriesIndex = entry.series_index as number
+    const dataType = entry.data_type as string
+    const isTree = TREE_SERIES_TYPES.has(
+      getSeriesOption(liveOption, seriesIndex)?.type
+    )
+    return {
+      seriesIndex,
+      // ECharts rejects "main" on series with typed data, such as graphs, and
+      // treats a missing type as "main" everywhere else.
+      ...(dataType === "main" ? {} : { dataType }),
+      dataIndex: (entry.data_indices as number[]).map(index =>
+        isTree ? index + 1 : index
+      ),
+    }
+  })
+
+  const brushes = new Map<number, BrushArea[]>()
+  for (const area of selection.areas) {
+    const brushIndex = area.brush_index as number
+    const binding = getBrushBinding(liveOption, brushIndex)
+    if (binding === null) {
+      continue
+    }
+    const areas = brushes.get(brushIndex) ?? []
+    areas.push({
+      brushType: area.brush_type as string,
+      coordRange: area.coord_range,
+      ...binding,
+    })
+    brushes.set(brushIndex, areas)
+  }
+  return {
+    points,
+    brushes: Array.from(brushes, ([brushIndex, areas]) => ({
+      brushIndex,
+      areas,
+    })),
+  }
+}
+
+/** Leave out the points that the brushes already cover. */
+export function excludeBrushHits(
+  points: SelectedEntry[],
+  brushSelection: BrushSelection[]
+): SelectedEntry[] {
+  const hits = new Map<string, SelectionGroup>()
+  for (const brush of brushSelection) {
+    appendSelectedEntries(hits, brush.selected ?? [])
+  }
+  return points
+    .map(entry => {
+      const hitIndices = hits.get(
+        JSON.stringify([entry.seriesIndex, normalizeDataType(entry.dataType)])
+      )?.dataIndices
+      return {
+        ...entry,
+        dataIndex: entry.dataIndex.filter(
+          index => hitIndices?.has(index) !== true
+        ),
+      }
+    })
+    .filter(entry => entry.dataIndex.length > 0)
+}
+
+/** True when both selections cover the same items and number of areas. */
+export function selectionsMatch(
+  left: EChartsSelectionState,
+  right: EChartsSelectionState
+): boolean {
+  const getItems = (selection: EChartsSelectionState): unknown[] =>
+    selection.selected.map(group => [
+      group.series_index,
+      group.data_type,
+      group.data_indices,
+    ])
+  return (
+    left.areas.length === right.areas.length &&
+    isEqual(getItems(left), getItems(right))
+  )
+}
+
 export function prunePixelOnlyBrushAreas(
   brushSelection: BrushSelection[]
 ): BrushSelection[] {
