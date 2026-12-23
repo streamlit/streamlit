@@ -25,9 +25,12 @@ import pytest
 from parameterized import parameterized
 
 import streamlit as st
+from streamlit.elements.lib.utils import compute_and_register_element_id
 from streamlit.elements.widgets.button_group import (
     ButtonGroupMixin,
     _MultiSelectButtonGroupSerde,
+    _option_proto,
+    _sent_label,
     _SingleSelectButtonGroupSerde,
 )
 from streamlit.errors import (
@@ -39,8 +42,10 @@ from streamlit.errors import (
 from streamlit.proto.ButtonGroup_pb2 import ButtonGroup as ButtonGroupProto
 from streamlit.proto.ButtonLikeSize_pb2 import ButtonLikeSize as ButtonLikeSizeProto
 from streamlit.proto.LabelVisibility_pb2 import LabelVisibility
+from streamlit.proto.WidgetStates_pb2 import WidgetState, WidgetStates
 from streamlit.runtime.state.session_state import get_script_run_ctx
 from streamlit.testing.v1.app_test import AppTest
+from streamlit.testing.v1.errors import AppTestError
 from tests.delta_generator_test_case import DeltaGeneratorTestCase
 from tests.streamlit.elements.layout_test_utils import WidthConfigFields
 
@@ -2557,3 +2562,202 @@ def test_pills_resets_invalid_session_state_value_to_default() -> None:
     assert not at.exception
     assert at.session_state["pills_key"] == "b"
     assert at.markdown[0].value == "result=b"
+
+
+@pytest.mark.parametrize(
+    ("label", "expected"),
+    [
+        ("Fire", "Fire"),
+        # Without an extracted icon, the browser sends the label as it is.
+        (" Ice ", " Ice "),
+        ("Fire\u00a0", "Fire\u00a0"),
+        ("🔥Fire ", "🔥Fire "),
+        # With one, it sends `${icon} ${content}`.trim().
+        ("🔥 Fire", "🔥 Fire"),
+        ("🔥 Fire ", "🔥 Fire"),
+        ("🔥 Fire\n", "🔥 Fire"),
+        ("🔥  Fire", "🔥  Fire"),
+        ("🔥", "🔥"),
+        ("🔥 ", "🔥"),
+        ("\t🔥 Fire", "🔥 Fire"),
+        (":material/home: Home\u3000", ":material/home: Home"),
+        # The icon extraction drops a `_` or `-` right after the icon.
+        ("🔥- Hot", "🔥 Hot"),
+        ("🔥_", "🔥"),
+    ],
+)
+def test_sent_label_is_what_the_frontend_sends(label: str, expected: str) -> None:
+    """The label matches `getOptionBaseContent` in `ButtonGroup.tsx`."""
+    assert _sent_label(_option_proto(label)) == expected
+
+
+_ICON_LABELS = {"fire": "🔥 Fire ", "hot": "🔥- Hot", "ice": " Ice "}
+
+
+class SentLabelTest(DeltaGeneratorTestCase):
+    """A click arrives with the browser's label and selects its option."""
+
+    def _rerun_with_client_selection(
+        self, command: Callable[..., Any], ui_value: list[str], **kwargs: Any
+    ) -> Any:
+        """Render the widget, then rerun it with `ui_value` as the client state."""
+        command("label", list(_ICON_LABELS), format_func=_ICON_LABELS.get, **kwargs)
+        element_id = self.get_delta_from_queue().new_element.button_group.id
+        # Start a new run so the second render isn't a duplicate element ID.
+        self.script_run_ctx.shared.widget_ids_this_run.clear()
+        state = WidgetState(id=element_id)
+        state.string_array_value.data[:] = ui_value
+        self.script_run_ctx.session_state.on_script_will_rerun(
+            WidgetStates(widgets=[state])
+        )
+        return command(
+            "label", list(_ICON_LABELS), format_func=_ICON_LABELS.get, **kwargs
+        )
+
+    @parameterized.expand(
+        [
+            (st.pills, "🔥 Fire", "fire"),
+            (st.pills, "🔥 Hot", "hot"),
+            (st.pills, " Ice ", "ice"),
+            (st.segmented_control, "🔥 Fire", "fire"),
+            (st.segmented_control, "🔥 Hot", "hot"),
+        ]
+    )
+    def test_single_select_click(
+        self, command: Callable[..., Any], ui_label: str, expected: str
+    ) -> None:
+        """The browser's label for a single-select option resolves to it."""
+        assert self._rerun_with_client_selection(command, [ui_label]) == expected
+        # The server agrees with the browser's label, so it sends no correction.
+        assert not self.get_delta_from_queue().new_element.button_group.set_value
+
+    @parameterized.expand([(st.pills,), (st.segmented_control,)])
+    def test_multi_select_click(self, command: Callable[..., Any]) -> None:
+        """The browser's labels for multi-select options resolve to them."""
+        value = self._rerun_with_client_selection(
+            command, ["🔥 Hot", "🔥 Fire"], selection_mode="multi"
+        )
+        assert value == ["hot", "fire"]
+        assert not self.get_delta_from_queue().new_element.button_group.set_value
+
+    def test_element_id_uses_the_split_options(self) -> None:
+        """The element ID hashes the same split options that the proto sends."""
+        with patch(
+            "streamlit.elements.widgets.button_group.compute_and_register_element_id",
+            wraps=compute_and_register_element_id,
+        ) as compute_id:
+            st.pills("label", list(_ICON_LABELS), format_func=_ICON_LABELS.get)
+
+        assert compute_id.call_args.kwargs["options"] == [
+            ButtonGroupProto.Option(content="Fire ", content_icon="🔥"),
+            ButtonGroupProto.Option(content="Hot", content_icon="🔥"),
+            ButtonGroupProto.Option(content=" Ice "),
+        ]
+        proto = self.get_delta_from_queue().new_element.button_group
+        assert list(proto.options) == compute_id.call_args.kwargs["options"]
+
+
+@pytest.mark.parametrize("selection_mode", ["single", "multi"])
+def test_apptest_selects_an_option_with_an_icon_label(selection_mode: str) -> None:
+    """AppTest sends the label a browser sends, so selecting the option works."""
+
+    def script() -> None:
+        import streamlit as st
+
+        labels = {"fire": "🔥 Fire ", "hot": "🔥- Hot"}
+        st.pills(
+            "label",
+            list(labels),
+            format_func=labels.get,
+            selection_mode=st.session_state.get("mode", "single"),
+            key="pills",
+        )
+
+    at = AppTest.from_function(script)
+    at.session_state["mode"] = selection_mode
+    at.run()
+    assert at.button_group("pills").options == ["🔥 Fire", "🔥 Hot"]
+
+    at.button_group("pills").select("fire").run()
+    assert not at.exception
+    expected: Any = ["fire"] if selection_mode == "multi" else "fire"
+    assert at.button_group("pills").value == expected
+
+    at.button_group("pills").set_value(
+        ["hot"] if selection_mode == "multi" else "hot"
+    ).run()
+    assert not at.exception
+    expected = ["hot"] if selection_mode == "multi" else "hot"
+    assert at.button_group("pills").value == expected
+
+
+def test_apptest_rejects_a_value_whose_trimmed_label_is_an_option() -> None:
+    """AppTest doesn't trim a value that isn't an option into one."""
+
+    def script() -> None:
+        import streamlit as st
+
+        st.pills("label", ["🔥 Fire"], key="pills")
+
+    at = AppTest.from_function(script).run()
+
+    with pytest.raises(AppTestError, match="not one of the options"):
+        at.button_group("pills").set_value("🔥 Fire ")
+
+
+@pytest.mark.parametrize("selection_mode", ["single", "multi"])
+def test_stale_session_state_value_is_not_matched_by_its_sent_label(
+    selection_mode: str,
+) -> None:
+    """A stored value that's no longer an option resets.
+
+    The browser would send "🔥 Fire" for both the stored "🔥 Fire " and the
+    current "🔥 Fire", so validation compares the ``format_func`` labels.
+    """
+
+    def script() -> None:
+        import streamlit as st
+
+        st.pills(
+            "label",
+            ["🔥 Fire", "💧 Water"],
+            selection_mode=st.session_state.get("mode", "single"),
+            key="pills",
+        )
+
+    at = AppTest.from_function(script)
+    at.session_state["mode"] = selection_mode
+    at.session_state["pills"] = (
+        "🔥 Fire " if selection_mode == "single" else ["🔥 Fire "]
+    )
+    at.run()
+
+    assert not at.exception
+    expected: Any = None if selection_mode == "single" else []
+    assert at.session_state["pills"] == expected
+
+
+@pytest.mark.parametrize(
+    ("query_value", "expected"), [("🔥 Fire", "fire"), ("🔥 Fire ", None)]
+)
+def test_bound_url_uses_the_sent_label(query_value: str, expected: str | None) -> None:
+    """A bound URL selects an option by the label the browser writes for it."""
+
+    def script() -> None:
+        import streamlit as st
+
+        labels = {"fire": "🔥 Fire ", "ice": "Ice"}
+        st.pills(
+            "label",
+            list(labels),
+            format_func=labels.get,
+            key="pills",
+            bind="query-params",
+        )
+
+    at = AppTest.from_function(script)
+    at.query_params["pills"] = query_value
+    at.run()
+
+    assert not at.exception
+    assert at.button_group("pills").value == expected
