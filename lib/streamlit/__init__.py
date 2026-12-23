@@ -135,6 +135,7 @@ from streamlit.runtime.caching import (
 from streamlit.runtime.connection_factory import (
     connection_factory as _connection,
 )
+from streamlit.runtime.data import data as _data
 from streamlit.runtime.fragment import fragment as _fragment
 from streamlit.runtime.metrics_util import gather_metrics as _gather_metrics
 from streamlit.runtime.secrets import secrets_singleton as _secrets_singleton
@@ -299,6 +300,7 @@ context = _ContextProxy()
 # Caching
 cache_data = _cache_data
 cache_resource = _cache_resource
+data = _data
 
 # Namespaces
 column_config = _column_config

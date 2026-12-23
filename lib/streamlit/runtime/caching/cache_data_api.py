@@ -33,7 +33,11 @@ from typing_extensions import ParamSpec
 
 import streamlit as st
 from streamlit import byte_util, runtime, util
-from streamlit.errors import StreamlitIncompatibleParametersError, StreamlitValueError
+from streamlit.errors import (
+    StreamlitAPIException,
+    StreamlitIncompatibleParametersError,
+    StreamlitValueError,
+)
 from streamlit.logger import get_logger
 from streamlit.runtime.caching import cache_utils
 from streamlit.runtime.caching.cache_errors import CacheError, CacheKeyNotFoundError
@@ -864,6 +868,12 @@ class CacheDataAPI:
             )
 
         def wrapper(f: Callable[P, R]) -> CachedFunc[P, R]:
+            if getattr(f, "_streamlit_data_node", False):
+                raise StreamlitAPIException(
+                    "`st.data` must be outside `st.cache_data`. Swap the decorator "
+                    "order so `@st.data(...)` appears first.",
+                    error_id="data-inside-cache-data",
+                )
             return make_cached_func_wrapper(
                 CachedDataFuncInfo(
                     func=f,
@@ -882,20 +892,7 @@ class CacheDataAPI:
         if func is None:
             return wrapper
 
-        return make_cached_func_wrapper(
-            CachedDataFuncInfo(
-                func=func,
-                persist=persist_string,
-                show_spinner=show_spinner,
-                show_time=show_time,
-                max_entries=max_entries,
-                max_size_bytes=max_size_bytes,
-                ttl=ttl,
-                hash_funcs=hash_funcs,
-                scope=scope,
-                refresh_mode=refresh_mode,
-            )
-        )
+        return wrapper(func)
 
     @gather_metrics("clear_data_caches")
     def clear(self) -> None:

@@ -334,6 +334,40 @@ def test_session_update_targeting(
     assert plan.fragment_ids == expected_fragments
 
 
+def test_static_fragment_keys_identify_calls_outside_targets(
+    manager: freshness._FreshnessManager,
+) -> None:
+    """Static fragment keys distinguish listed and unlisted readers."""
+    binding = freshness.configure_cached_function(
+        _FakeCachedFunc("function"),  # type: ignore[arg-type]
+        signal=freshness.create_signal("signal", lambda: "current"),
+        poll=60,
+        fragment_keys=["charts"],
+    )
+    fragment_storage = MagicMock()
+    fragment_storage.resolve_target.return_value = ["fragment-a", "fragment-b"]
+
+    with patch.object(freshness.config, "get_option", return_value=True):
+        assert not manager._call_is_outside_listed_fragments(
+            session=freshness._SessionState(),
+            binding=binding,
+            fragment_id="fragment-a",
+            fragment_storage=fragment_storage,
+        )
+        assert manager._call_is_outside_listed_fragments(
+            session=freshness._SessionState(),
+            binding=binding,
+            fragment_id=None,
+            fragment_storage=fragment_storage,
+        )
+        assert manager._call_is_outside_listed_fragments(
+            session=freshness._SessionState(),
+            binding=binding,
+            fragment_id="unlisted",
+            fragment_storage=fragment_storage,
+        )
+
+
 def test_background_plan_keeps_each_argument_set(
     manager: freshness._FreshnessManager,
 ) -> None:
