@@ -70,12 +70,12 @@ export const computeDerivedColors = (
   }
 }
 
-function _isLightBackground(bgColor: string): boolean {
+export function isLightBackgroundColor(bgColor: string): boolean {
   return getLuminance(bgColor) > 0.5
 }
 
 export function hasLightBackgroundColor(theme: EmotionTheme): boolean {
-  return _isLightBackground(theme.colors.bgColor)
+  return isLightBackgroundColor(theme.colors.bgColor)
 }
 
 export const createEmotionColors = (
@@ -267,7 +267,7 @@ function defaultDivergingColorsArray(genericColors: GenericColors): string[] {
 }
 
 function defaultSequentialColorsArray(genericColors: GenericColors): string[] {
-  return _isLightBackground(genericColors.bgColor)
+  return isLightBackgroundColor(genericColors.bgColor)
     ? getBlueArrayAsc(genericColors)
     : getBlueArrayDesc(genericColors)
 }
@@ -275,7 +275,7 @@ function defaultSequentialColorsArray(genericColors: GenericColors): string[] {
 function defaultCategoricalColorsArray(
   genericColors: GenericColors
 ): string[] {
-  return _isLightBackground(genericColors.bgColor)
+  return isLightBackgroundColor(genericColors.bgColor)
     ? [
         genericColors.blue80,
         genericColors.blue40,

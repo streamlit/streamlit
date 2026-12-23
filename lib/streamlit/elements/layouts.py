@@ -468,7 +468,7 @@ class LayoutsMixin:
         >>>
         >>> with st.container(
         ...     border=True,
-        ...     theme={"base": "dark", "primary_color": "#16A34A"},
+        ...     theme={"base": "dark", "primary_color": "#15803D"},
         ... ):
         ...     st.write("This container is dark.")
         ...     st.button("Primary", type="primary")

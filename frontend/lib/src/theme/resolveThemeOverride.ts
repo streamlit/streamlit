@@ -14,14 +14,18 @@
  * limitations under the License.
  */
 
-import { getLuminance, parseToRgba, toHex } from "color2k"
-import { isEqual } from "lodash-es"
+import { parseToRgba, toHex } from "color2k"
+import { isEqual, pick } from "lodash-es"
 import { getLogger } from "loglevel"
 
 import { CustomThemeConfig, type ThemeOverride } from "@streamlit/protobuf"
 import { isNullOrUndefined, notNullOrUndefined } from "@streamlit/utils"
 
-import { createEmotionColors, hasLightBackgroundColor } from "./getColors"
+import {
+  createEmotionColors,
+  hasLightBackgroundColor,
+  isLightBackgroundColor,
+} from "./getColors"
 import { createShadows } from "./getShadows"
 import type { EmotionTheme, EmotionThemeColors, ThemeConfig } from "./types"
 import {
@@ -194,7 +198,7 @@ function mergeOverrideValues(
   }
 }
 
-/** Drops colors that cannot be painted, with a warning. */
+/** Drops colors that cannot be painted, with a warning, and collapses whitespace in the rest. */
 function dropUnusableColors(
   input: Partial<CustomThemeConfig.$Properties>
 ): Partial<CustomThemeConfig.$Properties> {
@@ -202,10 +206,14 @@ function dropUnusableColors(
   Object.entries(input).forEach(([key, value]) => {
     if (
       COLOR_KEYS.some(colorKey => colorKey === key) &&
-      typeof value === "string" &&
-      !isUsableColor(value)
+      typeof value === "string"
     ) {
-      LOG.warn(`Ignoring invalid theme override color for ${key}: ${value}`)
+      if (!isUsableColor(value)) {
+        LOG.warn(`Ignoring invalid theme override color for ${key}: ${value}`)
+        return
+      }
+      // Line breaks inside a color would break consumers that embed it in JSON.
+      Object.assign(result, { [key]: value.replaceAll(/\s+/g, " ") })
       return
     }
     Object.assign(result, { [key]: value })
@@ -214,33 +222,47 @@ function dropUnusableColors(
 }
 
 /**
- * The single custom theme's config applied to a mode's preset, the way the page
- * applies shared `[theme]` values when a `[theme.light]` or `[theme.dark]`
- * section exists.
+ * Settings a single custom theme shares with a mode it doesn't define. Colors
+ * are left out, because a color chosen for one mode can be unreadable in the
+ * other.
  */
+const MODE_INDEPENDENT_KEYS = [
+  "baseRadius",
+  "buttonRadius",
+  "showWidgetBorder",
+  "linkUnderline",
+  "showSidebarBorder",
+] as const
+
+/** The Light or Dark preset, including colors a host such as SiS injects. */
+const mergedPreset = (isLight: boolean): ThemeConfig =>
+  isLight ? getMergedLightTheme() : getMergedDarkTheme()
+
+/** A mode's preset with the single custom theme's mode-independent settings. */
 function rebuildForMode(theme: ThemeConfig, isLight: boolean): ThemeConfig {
+  const shared = pick(theme.themeInput ?? {}, MODE_INDEPENDENT_KEYS)
   return createTheme(
     theme.name,
     handleSectionInheritance(
-      (theme.themeInput ?? {}) as CustomThemeConfig,
+      shared as CustomThemeConfig,
       isLight ? "light" : "dark"
-    )
+    ),
+    mergedPreset(isLight)
   )
 }
 
 /**
- * The page's theme for a mode, resolved the way the page resolves its own: the
- * first of these whose appearance matches the mode.
- * 1. The app's Custom Theme Light or Dark.
- * 2. The single custom theme, or a host-pushed active theme that replaces it.
- * 3. That single theme's config applied to the mode's preset, as the page does
- *    for shared `[theme]` values when a light or dark section exists.
- * 4. The Light or Dark preset, including colors a host such as SiS injects.
+ * The page's theme for a mode, resolved the way the page resolves its own:
+ * 1. The app's Custom Theme Light or Dark, or the single custom theme (or a
+ *    host-pushed active theme that replaces it), whichever has the mode's
+ *    appearance first. A theme built from shared light `[theme]` colors is
+ *    light even when named Dark.
+ * 2. Otherwise, the mode's preset, including colors a host such as SiS injects,
+ *    with the single theme's radii, widget border, and link settings but none
+ *    of its colors.
  *
- * The appearance check matters because a theme built from shared light
- * `[theme]` colors is light even when named Dark. Inside the sidebar, this
- * returns that theme's sidebar theme when its appearance matches the mode, and
- * the main theme otherwise.
+ * Inside the sidebar, this returns that theme's sidebar theme when its
+ * appearance matches the mode, and the main theme otherwise.
  */
 function resolvePageTheme(
   isLight: boolean,
@@ -257,8 +279,7 @@ function resolvePageTheme(
       named(isLight ? CUSTOM_THEME_LIGHT_NAME : CUSTOM_THEME_DARK_NAME),
       single,
     ].find(matchesMode) ??
-    [single && rebuildForMode(single, isLight)].find(matchesMode) ??
-    (isLight ? getMergedLightTheme() : getMergedDarkTheme())
+    (single ? rebuildForMode(single, isLight) : mergedPreset(isLight))
   if (!inSidebar) {
     return resolved
   }
@@ -295,7 +316,7 @@ function compositeOver(color: string, under: string): string {
 }
 
 /**
- * Applies a scope's tokens on top of `base` and keeps every token the scope
+ * Applies a scope's tokens on top of `startTheme` and keeps every token the scope
  * doesn't affect.
  *
  * This recomputes a derived color only while the base still holds its default,
@@ -308,12 +329,12 @@ function compositeOver(color: string, under: string): string {
  * translucent background colors composite over.
  */
 function patchEmotionTheme(
-  base: EmotionTheme,
+  startTheme: EmotionTheme,
   values: Partial<CustomThemeConfig.$Properties>,
   variantColors: (isLight: boolean) => EmotionThemeColors,
   backdrop: string
 ): EmotionTheme {
-  const colors: EmotionThemeColors = { ...base.colors }
+  const colors: EmotionThemeColors = { ...startTheme.colors }
 
   // Composite translucent surface colors over what they render on, so
   // luminance, derived colors, and color-scheme match the rendered color. The
@@ -327,7 +348,7 @@ function patchEmotionTheme(
   )
     ? compositeOver(
         values.secondaryBackgroundColor,
-        backgroundColor ?? base.colors.bgColor
+        backgroundColor ?? startTheme.colors.bgColor
       )
     : undefined
   const tokens = { ...values, backgroundColor, secondaryBackgroundColor }
@@ -341,25 +362,30 @@ function patchEmotionTheme(
   })
   // A scope that flips between light and dark surfaces takes unset text and
   // secondary background from the matching variant so the surface stays readable.
-  const nextBg = sources.bgColor ?? base.colors.bgColor
-  const nextIsLight = getLuminance(nextBg) > 0.5
-  const flips = nextIsLight !== hasLightBackgroundColor(base)
+  const nextBg = sources.bgColor ?? startTheme.colors.bgColor
+  const nextIsLight = isLightBackgroundColor(nextBg)
+  const flips = nextIsLight !== hasLightBackgroundColor(startTheme)
   const variant = flips ? variantColors(nextIsLight) : undefined
   if (variant !== undefined) {
     sources.bodyText ??= variant.bodyText
     sources.secondaryBg ??= variant.secondaryBg
   }
   if (Object.keys(sources).length > 0) {
-    // Take a derived token only when the new sources change it and the base
-    // still holds the derived default, so tokens the base customized are kept.
-    const before = derivedDefaults(base.colors)
-    const after = createEmotionColors({ ...base.colors, ...sources })
-    ;(Object.keys(after) as (keyof EmotionThemeColors)[]).forEach(key => {
+    // Take a derived token only when the new sources change it and the start
+    // theme still holds the derived default, so tokens it customized are kept.
+    const baseDerivedDefaults = derivedDefaults(startTheme.colors)
+    const nextDerivedDefaults = createEmotionColors({
+      ...startTheme.colors,
+      ...sources,
+    })
+    ;(
+      Object.keys(nextDerivedDefaults) as (keyof EmotionThemeColors)[]
+    ).forEach(key => {
       if (
-        !isEqual(before[key], after[key]) &&
-        isEqual(base.colors[key], before[key])
+        !isEqual(baseDerivedDefaults[key], nextDerivedDefaults[key]) &&
+        isEqual(startTheme.colors[key], baseDerivedDefaults[key])
       ) {
-        Object.assign(colors, { [key]: after[key] })
+        Object.assign(colors, { [key]: nextDerivedDefaults[key] })
       }
     })
   }
@@ -370,13 +396,14 @@ function patchEmotionTheme(
   // A flip also takes accent colors, the link while it follows blue, and
   // uncustomized chart palettes from the variant.
   if (variant !== undefined) {
-    const linkFollowsBlue = base.colors.link === base.colors.blueTextColor
-    const baseDefaults = derivedDefaults(base.colors)
+    const linkFollowsBlue =
+      startTheme.colors.link === startTheme.colors.blueTextColor
+    const baseDefaults = derivedDefaults(startTheme.colors)
     ;(Object.keys(variant) as (keyof EmotionThemeColors)[]).forEach(key => {
       if (
         ACCENT_TOKEN.test(key) ||
         (CHART_PALETTE_KEYS.has(key) &&
-          isEqual(base.colors[key], baseDefaults[key]))
+          isEqual(startTheme.colors[key], baseDefaults[key]))
       ) {
         Object.assign(colors, { [key]: variant[key] })
       }
@@ -403,7 +430,7 @@ function patchEmotionTheme(
           secondaryBg: tokens.secondaryBackgroundColor ?? undefined,
           primary: tokens.primaryColor ?? undefined,
         },
-        base.colors
+        startTheme.colors
       )
     )
   )
@@ -419,7 +446,8 @@ function patchEmotionTheme(
       tokens.dataframeHeaderTextColor ?? colors.fadedText70
     colors.codeTextColor = tokens.codeTextColor ?? colors.bodyText
   } else {
-    colors.codeTextColor = tokens.codeTextColor ?? base.colors.codeTextColor
+    colors.codeTextColor =
+      tokens.codeTextColor ?? startTheme.colors.codeTextColor
   }
 
   // Widget borders stay on or off as set, or as the parent had them, and
@@ -431,15 +459,15 @@ function patchEmotionTheme(
   }
 
   return {
-    ...base,
+    ...startTheme,
     colors,
     shadows: createShadows(colors),
     radii: applyRadiiOverrides(
-      base.radii,
+      startTheme.radii,
       tokens.baseRadius,
       tokens.buttonRadius
     ),
-    linkUnderline: tokens.linkUnderline ?? base.linkUnderline,
+    linkUnderline: tokens.linkUnderline ?? startTheme.linkUnderline,
   }
 }
 
@@ -478,15 +506,19 @@ export function resolveThemeOverride(
   const isLight = isLightOverrideMode(override, parent)
   const values = dropUnusableColors(mergeOverrideValues(override, isLight))
   const explicitBase = notNullOrUndefined(override.base)
+  if (!explicitBase && Object.keys(values).length === 0) {
+    // Only an inactive section or unusable colors: nothing to patch.
+    return { theme: parent, surface: NO_SURFACE }
+  }
   const pageTheme = (light: boolean): EmotionTheme =>
     resolvePageTheme(light, pageThemes, parent.inSidebar).emotion
   // Fonts load page-wide, so a scope keeps the parent's typography even when
   // an explicit `base` starts from another theme.
-  const base = explicitBase
+  const startTheme = explicitBase
     ? { ...pageTheme(isLight), ...pickTypography(parent) }
     : parent
   const patched = patchEmotionTheme(
-    base,
+    startTheme,
     values,
     light => pageTheme(light).colors,
     parent.colors.bgColor

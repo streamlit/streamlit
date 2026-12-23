@@ -240,21 +240,16 @@ def test_theme_paints_only_scopes_that_set_a_surface(app: Page):
     expect(nested).to_have_css("background-color", "rgba(0, 0, 0, 0)")
 
 
-def test_theme_applies_to_popovers_opened_inside_the_scope(app: Page):
-    """A popover body renders in a portal and still uses the scope's text color."""
+def test_theme_applies_to_portals_opened_inside_the_scope(app: Page):
+    """A popover body and a select menu render in portals and use the scope's colors."""
     custom = get_element_by_key(app, "container_theme_custom")
     custom.get_by_test_id("stPopover").get_by_role("button").click()
-
     popover_body = app.get_by_test_id("stPopoverBody")
-    expect(popover_body).to_be_visible()
     expect(popover_body).to_have_css("color", "rgb(59, 47, 30)")
+    app.keyboard.press("Escape")
+    expect(popover_body).not_to_be_visible()
 
-
-def test_theme_applies_to_select_menus_opened_inside_the_scope(app: Page):
-    """A select menu renders in a portal and still uses the scope's colors."""
-    custom = get_element_by_key(app, "container_theme_custom")
     custom.get_by_role("combobox").press("ArrowDown")
-
     expect(app.get_by_test_id("stSelectboxVirtualDropdown")).to_have_css(
         "background-color", "rgb(255, 247, 230)"
     )

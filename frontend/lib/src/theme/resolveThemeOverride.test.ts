@@ -240,6 +240,20 @@ describe("resolveThemeOverride", () => {
     expect(theme.colors.widgetBorderColor).toBe(expected)
   })
 
+  it("collapses line breaks inside a color", () => {
+    expect(
+      patch({ values: { textColor: "rgb(1,\n2,\t3)" } }).colors.bodyText
+    ).toBe("rgb(1, 2, 3)")
+  })
+
+  it("keeps the parent theme when only an inactive section is set", () => {
+    const parent = lightTheme.emotion
+    const dark = { values: { dark: { primaryColor: "#ff0000" } } }
+
+    expect(resolve(dark, parent).theme).toBe(parent)
+    expect(resolve(dark, darkTheme.emotion).theme).not.toBe(darkTheme.emotion)
+  })
+
   it("ignores a color it cannot paint, with a warning", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
     const theme = patch({
@@ -344,7 +358,7 @@ describe("resolveThemeOverride", () => {
       EmotionTheme["colors"],
       "bgColor" | "bodyText" | "primary"
     >
-    const of = ({ colors }: EmotionTheme): Expected => ({
+    const pickKeyColors = ({ colors }: EmotionTheme): Expected => ({
       bgColor: colors.bgColor,
       bodyText: colors.bodyText,
       primary: colors.primary,
@@ -359,7 +373,7 @@ describe("resolveThemeOverride", () => {
       if (theme === null) {
         throw new Error("The page has no theme for the mode")
       }
-      return of(theme.emotion)
+      return pickKeyColors(theme.emotion)
     }
 
     type Row = [
@@ -373,38 +387,38 @@ describe("resolveThemeOverride", () => {
       [
         "a host theme",
         withHost([lightTheme, darkTheme]),
-        of(lightTheme.emotion),
-        of(host.emotion),
+        pickKeyColors(lightTheme.emotion),
+        pickKeyColors(host.emotion),
       ],
       [
         "a primary-only [theme]",
         appPage(primaryOnly),
-        of(primaryOnly[0].emotion),
-        { ...of(darkTheme.emotion), primary: "#ff0000" },
+        pickKeyColors(primaryOnly[0].emotion),
+        pickKeyColors(darkTheme.emotion),
       ],
       [
         "a light [theme]",
         appPage(lightSingle),
-        of(lightSingle[0].emotion),
-        of(darkTheme.emotion),
+        pickKeyColors(lightSingle[0].emotion),
+        pickKeyColors(darkTheme.emotion),
       ],
       [
         "a dark [theme]",
         appPage(darkSingle),
-        of(lightTheme.emotion),
-        of(darkSingle[0].emotion),
+        pickKeyColors(lightTheme.emotion),
+        pickKeyColors(darkSingle[0].emotion),
       ],
       [
         "a primary-only [theme] a host theme replaced",
         withHost(primaryOnly),
-        of(lightTheme.emotion),
-        of(host.emotion),
+        pickKeyColors(lightTheme.emotion),
+        pickKeyColors(host.emotion),
       ],
       [
         "a light [theme] a host theme replaced",
         withHost(lightSingle),
-        of(lightTheme.emotion),
-        of(host.emotion),
+        pickKeyColors(lightTheme.emotion),
+        pickKeyColors(host.emotion),
       ],
       [
         "only [theme.light]",
@@ -422,14 +436,14 @@ describe("resolveThemeOverride", () => {
       [
         "both sections and a host theme",
         withHost(bothSections),
-        of(bothSections[0].emotion),
-        of(bothSections[1].emotion),
+        pickKeyColors(bothSections[0].emotion),
+        pickKeyColors(bothSections[1].emotion),
       ],
       [
         "a light-looking Custom Theme Dark",
         appPage(lightLookingDark),
-        of(lightLookingDark[0].emotion),
-        of(darkTheme.emotion),
+        pickKeyColors(lightLookingDark[0].emotion),
+        pickKeyColors(darkTheme.emotion),
       ],
     ]
     const expectedFor = (row: Row, isLight: boolean): Expected => {
@@ -442,10 +456,10 @@ describe("resolveThemeOverride", () => {
       const page = row[1]
       const parent = page.activeTheme.emotion
 
-      expect(of(patch({ base: LIGHT }, parent, page))).toEqual(
+      expect(pickKeyColors(patch({ base: LIGHT }, parent, page))).toEqual(
         expectedFor(row, true)
       )
-      expect(of(patch({ base: DARK }, parent, page))).toEqual(
+      expect(pickKeyColors(patch({ base: DARK }, parent, page))).toEqual(
         expectedFor(row, false)
       )
     })
@@ -486,14 +500,17 @@ describe("resolveThemeOverride", () => {
         DARK,
       ],
       [
-        "a dark sidebar, with the primary kept",
+        "the dark preset's sidebar, not a single [theme]'s colors,",
         appPage(
           appThemes({
             primaryColor: "#ff0000",
             sidebar: { backgroundColor: "#222222" },
           })
         ),
-        { bgColor: "#222222", primary: "#ff0000" },
+        {
+          bgColor: createSidebarTheme(darkTheme).emotion.colors.bgColor,
+          primary: darkTheme.emotion.colors.primary,
+        },
         DARK,
       ],
       [
@@ -511,6 +528,28 @@ describe("resolveThemeOverride", () => {
 
       expect(theme.colors).toMatchObject(expected)
       expect(theme.inSidebar).toBe(true)
+    })
+
+    it("takes a single [theme]'s shape settings but none of its colors into the other mode", () => {
+      // A dark text color on the default white background would be unreadable
+      // on the dark preset.
+      const [app] = appThemes({
+        textColor: "#171614",
+        primaryColor: "#ff0000",
+        baseRadius: "full",
+      })
+      const page = appPage([app])
+      const dark = patch({ base: DARK }, app.emotion, page)
+      const flipped = patch(
+        { values: { backgroundColor: "#111111" } },
+        app.emotion,
+        page
+      )
+
+      expect(pickKeyColors(dark)).toEqual(pickKeyColors(darkTheme.emotion))
+      expect(dark.radii.default).toBe(app.emotion.radii.default)
+      expect(dark.radii.default).not.toBe(darkTheme.emotion.radii.default)
+      expect(flipped.colors.bodyText).toBe(darkTheme.emotion.colors.bodyText)
     })
 
     it("keeps the parent's typography when an explicit base falls back to the preset", () => {

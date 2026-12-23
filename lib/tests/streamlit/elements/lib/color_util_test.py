@@ -14,10 +14,7 @@
 
 from __future__ import annotations
 
-import json
 import unittest
-from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -300,27 +297,3 @@ class ColorUtilTest(unittest.TestCase):
         """_float_formatter raises when the component is neither int nor float."""
         with pytest.raises(errors.StreamlitInvalidColorError):
             color_util._float_formatter("x", "x")  # type: ignore[arg-type]
-
-
-# Shared with the frontend tests, so Python accepts only colors the browser and
-# color2k can read.
-_THEME_API_COLORS = json.loads(
-    (
-        Path(__file__).resolve().parents[5]
-        / "frontend/lib/src/theme/themeApiColors.fixture.json"
-    ).read_text(encoding="utf-8")
-)
-
-
-@pytest.mark.parametrize("color", _THEME_API_COLORS["accepted"])
-def test_is_theme_api_color_accepts(color: str) -> None:
-    """Accepted hex, rgb, and hsl colors are recognized."""
-    assert color_util.is_theme_api_color(color)
-
-
-@pytest.mark.parametrize(
-    "color", [*_THEME_API_COLORS["rejected"], None, 123, ("#fff",)]
-)
-def test_is_theme_api_color_rejects(color: Any) -> None:
-    """Keywords, other color functions, out-of-range values, and non-strings are rejected."""
-    assert not color_util.is_theme_api_color(color)

@@ -21,7 +21,6 @@ import re
 from collections.abc import Mapping
 from typing import Final, Literal, TypedDict, cast
 
-from streamlit.elements.lib.color_util import is_theme_api_color
 from streamlit.errors import StreamlitInvalidParameterTypeError, StreamlitValueError
 from streamlit.proto.NewSession_pb2 import CustomThemeConfig, ThemeOverride
 from streamlit.string_util import to_snake_case
@@ -44,6 +43,60 @@ _RADIUS_FORMAT_VALUES: Final[tuple[str, ...]] = (
 _RADIUS_SIZE_RE: Final[re.Pattern[str]] = re.compile(
     r"(?P<number>[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:px|rem)"
 )
+
+
+# Color grammar for theme override APIs: hex and comma-separated rgb()/hsl().
+# Python can fully validate this form, and the frontend parses it the same way.
+# Ranges are checked in `is_theme_api_color`. Digits are ASCII only, and a decimal
+# point needs digits after it, as in CSS.
+_UNSIGNED_DECIMAL: Final = r"(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)"
+# CSS whitespace only. Python's `\s` also matches characters such as a
+# non-breaking space, which browsers reject.
+_CSS_WS: Final = r"[ \t\r\n\f]*"
+_THEME_API_HEX_RE: Final[re.Pattern[str]] = re.compile(
+    r"#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})", re.IGNORECASE
+)
+_THEME_API_RGB_RE: Final[re.Pattern[str]] = re.compile(
+    rf"rgba?\({_CSS_WS}([0-9]+){_CSS_WS},{_CSS_WS}([0-9]+){_CSS_WS},"
+    rf"{_CSS_WS}([0-9]+){_CSS_WS}(?:,{_CSS_WS}({_UNSIGNED_DECIMAL}){_CSS_WS})?\)",
+    re.IGNORECASE,
+)
+_THEME_API_HSL_RE: Final[re.Pattern[str]] = re.compile(
+    rf"hsla?\({_CSS_WS}({_UNSIGNED_DECIMAL}){_CSS_WS},{_CSS_WS}({_UNSIGNED_DECIMAL})%"
+    rf"{_CSS_WS},{_CSS_WS}({_UNSIGNED_DECIMAL})%{_CSS_WS}"
+    rf"(?:,{_CSS_WS}({_UNSIGNED_DECIMAL}){_CSS_WS})?\)",
+    re.IGNORECASE,
+)
+
+
+def is_theme_api_color(value: object) -> bool:
+    """Return whether ``value`` is a color that theme override APIs accept.
+
+    Accepted: hex (3, 4, 6, or 8 digits) and the comma-separated forms of
+    ``rgb()``, ``rgba()``, ``hsl()``, and ``hsla()`` with in-range values: ``rgb``
+    channels are integers from 0 to 255, ``hsl`` saturation and lightness are
+    percentages from 0 to 100, the hue has no unit, and alpha is from 0 to 1.
+    Rejects everything else, including CSS keywords, ``transparent``,
+    space-separated syntax, and other color functions. Don't use this for other
+    commands, which accept a wider set.
+    """
+    if not isinstance(value, str):
+        return False
+    if _THEME_API_HEX_RE.fullmatch(value):
+        return True
+    if match := _THEME_API_RGB_RE.fullmatch(value):
+        *channels, alpha = match.groups()
+        return all(int(channel) <= 255 for channel in channels) and (
+            alpha is None or float(alpha) <= 1
+        )
+    if match := _THEME_API_HSL_RE.fullmatch(value):
+        _, saturation, lightness, alpha = match.groups()
+        return (
+            float(saturation) <= 100
+            and float(lightness) <= 100
+            and (alpha is None or float(alpha) <= 1)
+        )
+    return False
 
 
 class ThemeVariantConfig(TypedDict, total=False):
@@ -92,8 +145,9 @@ _VARIANT_KEYS_IN_ORDER: Final[tuple[str, ...]] = tuple(
 _VARIANT_KEYS: Final[frozenset[str]] = frozenset(_VARIANT_KEYS_IN_ORDER)
 _ROOT_ONLY_KEYS: Final[frozenset[str]] = frozenset({"base", "light", "dark"})
 _ALLOWED_ROOT_KEYS: Final[frozenset[str]] = _VARIANT_KEYS | _ROOT_ONLY_KEYS
-# Radius keys use a name suffix. Boolean keys are listed explicitly, and
-# `theme_utils_test.py` requires every remaining key to end in `_color`.
+# Each variant key is a bool, a radius, or a color. Bool keys are listed
+# explicitly, radius keys end in `_radius`, and every other key is validated as
+# a color (`theme_utils_test.py` requires those to end in `_color`).
 _RADIUS_KEYS: Final[frozenset[str]] = frozenset(
     key for key in _VARIANT_KEYS if key.endswith("_radius")
 )

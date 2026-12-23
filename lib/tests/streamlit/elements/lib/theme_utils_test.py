@@ -17,6 +17,8 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -25,6 +27,7 @@ from streamlit.elements.lib.theme_utils import (
     _BOOL_KEYS,
     _RADIUS_KEYS,
     ThemeVariantConfig,
+    is_theme_api_color,
     serialize_theme_override,
     theme_override_to_mapping,
 )
@@ -225,3 +228,27 @@ def test_every_theme_proto_field_is_supported_or_listed_as_unsupported() -> None
 def test_theme_mapping_round_trips(theme: dict[str, Any]) -> None:
     """Serializing and rebuilding a theme returns the original mapping."""
     assert theme_override_to_mapping(serialize_theme_override(theme)) == theme
+
+
+# Shared with the frontend tests, so Python accepts only colors the browser and
+# color2k can read.
+_THEME_API_COLORS = json.loads(
+    (
+        Path(__file__).resolve().parents[5]
+        / "frontend/lib/src/theme/themeApiColors.fixture.json"
+    ).read_text(encoding="utf-8")
+)
+
+
+@pytest.mark.parametrize("color", _THEME_API_COLORS["accepted"])
+def test_is_theme_api_color_accepts(color: str) -> None:
+    """Accepts hex, rgb, and hsl colors."""
+    assert is_theme_api_color(color)
+
+
+@pytest.mark.parametrize(
+    "color", [*_THEME_API_COLORS["rejected"], None, 123, ("#fff",)]
+)
+def test_is_theme_api_color_rejects(color: Any) -> None:
+    """Rejects keywords, other color functions, out-of-range values, and non-strings."""
+    assert not is_theme_api_color(color)

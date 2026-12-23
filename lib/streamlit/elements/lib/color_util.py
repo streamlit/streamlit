@@ -14,34 +14,10 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Callable, Collection
 from typing import Any, Final, TypeAlias, cast
 
 from streamlit.errors import StreamlitInvalidColorError
-
-# Color grammar for theme override APIs: hex and comma-separated rgb()/hsl().
-# Python can fully validate this form, and the frontend parses it the same way.
-# Ranges are checked in `is_theme_api_color`. Digits are ASCII only, and a decimal
-# point needs digits after it, as in CSS.
-_UNSIGNED_DECIMAL: Final = r"(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)"
-# CSS whitespace only. Python's `\s` also matches characters such as a
-# non-breaking space, which browsers reject.
-_CSS_WS: Final = r"[ \t\r\n\f]*"
-_THEME_API_HEX_RE: Final[re.Pattern[str]] = re.compile(
-    r"#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})", re.IGNORECASE
-)
-_THEME_API_RGB_RE: Final[re.Pattern[str]] = re.compile(
-    rf"rgba?\({_CSS_WS}([0-9]+){_CSS_WS},{_CSS_WS}([0-9]+){_CSS_WS},"
-    rf"{_CSS_WS}([0-9]+){_CSS_WS}(?:,{_CSS_WS}({_UNSIGNED_DECIMAL}){_CSS_WS})?\)",
-    re.IGNORECASE,
-)
-_THEME_API_HSL_RE: Final[re.Pattern[str]] = re.compile(
-    rf"hsla?\({_CSS_WS}({_UNSIGNED_DECIMAL}){_CSS_WS},{_CSS_WS}({_UNSIGNED_DECIMAL})%"
-    rf"{_CSS_WS},{_CSS_WS}({_UNSIGNED_DECIMAL})%{_CSS_WS}"
-    rf"(?:,{_CSS_WS}({_UNSIGNED_DECIMAL}){_CSS_WS})?\)",
-    re.IGNORECASE,
-)
 
 # Built-in color names that map to Streamlit theme colors.
 # These are resolved to actual color values on the frontend.
@@ -108,36 +84,6 @@ def to_css_color(color: MaybeColor) -> Color:
             return f"rgba({c4tuple[0]}, {c4tuple[1]}, {c4tuple[2]}, {c4tuple[3]})"
 
     raise StreamlitInvalidColorError(color)
-
-
-def is_theme_api_color(value: object) -> bool:
-    """Return whether ``value`` is a color that theme override APIs accept.
-
-    Accepted: hex (3, 4, 6, or 8 digits) and the comma-separated forms of
-    ``rgb()``, ``rgba()``, ``hsl()``, and ``hsla()`` with in-range values: ``rgb``
-    channels are integers from 0 to 255, ``hsl`` saturation and lightness are
-    percentages from 0 to 100, the hue has no unit, and alpha is from 0 to 1.
-    Rejects everything else, including CSS keywords, ``transparent``,
-    space-separated syntax, and other color functions. Don't use this for other
-    commands, which accept a wider set.
-    """
-    if not isinstance(value, str):
-        return False
-    if _THEME_API_HEX_RE.fullmatch(value):
-        return True
-    if match := _THEME_API_RGB_RE.fullmatch(value):
-        *channels, alpha = match.groups()
-        return all(int(channel) <= 255 for channel in channels) and (
-            alpha is None or float(alpha) <= 1
-        )
-    if match := _THEME_API_HSL_RE.fullmatch(value):
-        _, saturation, lightness, alpha = match.groups()
-        return (
-            float(saturation) <= 100
-            and float(lightness) <= 100
-            and (alpha is None or float(alpha) <= 1)
-        )
-    return False
 
 
 def is_css_color_like(color: object) -> bool:

@@ -961,7 +961,7 @@ class ContainerTest(DeltaGeneratorTestCase):
         assert block.theme.ByteSize() == 0
 
     def test_container_theme_is_serialized(self) -> None:
-        """Theme values are serialized onto the block."""
+        """Serializes theme values onto the block."""
         st.container(theme={"base": "dark", "primary_color": "#ff4b4b"})
         block = self.get_delta_from_queue().add_block
 

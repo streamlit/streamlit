@@ -275,9 +275,9 @@ sets. It never mutates the parent. In order:
    appearance of the parent's resolved `bgColor`.
 2. Merge flat `values` with `values.light` or `values.dark` for the mode, then resolve
    translucent surfaces.
-   - Merge: strip all section fields and ignore `values.base`, using the existing `mergeWith`
-     and `skipUnsetThemeValues` behavior, after `omitUnsetThemeValues` drops the defaults that
-     protobufjs exposes on the message prototype, so unset scalars do not erase shared values.
+   - Merge: pick the supported tokens that are set in the shared values, then overlay the
+     selected variant's. Ignore `values.base` and keep explicitly set `false` values, so unset
+     scalars do not erase shared values.
    - Surfaces: composite a `background_color` with alpha over the parent's resolved `bgColor`,
      the surface the scope sits on. Composite a `secondary_background_color` with alpha over
      the scope's own background: that result, or the `bgColor` of the theme step 3 chooses
@@ -289,10 +289,10 @@ sets. It never mutates the parent. In order:
      10). Other colors keep their alpha.
 3. Choose the theme to patch: the parent when `base` is absent; otherwise the
    page's theme for that mode, with no parent tokens. That is the first theme with the mode's
-   appearance among the Custom Theme Light or Dark, the single custom theme, that single
-   theme's `themeInput` rebuilt for the mode (`handleSectionInheritance` then `createTheme`,
-   the path `createCustomThemes` uses for sections), and the preset
-   (`getMergedLightTheme` or `getMergedDarkTheme`, so a host-injected palette applies). Keep
+   appearance among the Custom Theme Light or Dark and the single custom theme. If none has
+   it, use the preset (`getMergedLightTheme` or `getMergedDarkTheme`, so a host-injected
+   palette applies) with the single theme's radii, widget border, and link underline, but none
+   of its colors. A color chosen for one mode can be unreadable in the other. Keep
    the parent's `fonts`, `genericFonts`, `fontSizes`, `fontWeights`, and `lineHeights`,
    because font faces load page-wide. A
    host-pushed theme is the active theme but not in `availableThemes`, so
@@ -542,7 +542,7 @@ appearance decided Auto, and `embed_options=light_theme` forced light.
 | Check | Result |
 |---|---|
 | Flip, a scope with only `background_color` on the opposite appearance | **Holds.** Background, text, secondary background, link, and chrome follow the matching theme on the stock presets and on the named themes. On the single custom theme (light), a dark background takes the dark preset, because the theme's configured light background keeps its rebuilt dark variant light. Markdown text needs the container to paint text with the background: see "Text paints with the background" below. |
-| Explicit `base`, single custom theme | **Holds.** `base="light"` gives the custom theme (its background, text, and primary). `base="dark"` gives the dark preset, because the theme's configured light background keeps its rebuilt dark variant light. A `[theme]` without surface colors gives its rebuilt dark variant instead. |
+| Explicit `base`, single custom theme | **Holds.** `base="light"` gives the custom theme (its background, text, and primary). `base="dark"` gives the dark preset with the custom theme's radii, widget border, and link underline, and none of its colors. |
 | Explicit `base`, named themes | **Holds.** Each mode resolves to Custom Theme Light or Dark, on a light page and on a dark page. |
 | Explicit `base` in the sidebar | **Holds.** With stock themes, `base="dark"` gives the stock dark sidebar surface. With a dark `[theme.sidebar]` on a light single custom theme, `createSidebarTheme` of the light theme is dark, so using it for `base="light"` would paint a dark surface with light text. Falling back to the main theme when the sidebar's appearance does not match gives a light surface with dark text. |
 | Modern color formats | **Holds for the v1 grammar; `oklch()` was spike-only.** Numeric `hsl()` primaries applied. A scoped `hsl()` chart palette rendered in Vega-Lite. `oklch()` also worked in the spike but is rejected by Python in v1. Forms outside the grammar raise on the call. |
