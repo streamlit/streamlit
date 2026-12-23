@@ -15,14 +15,31 @@ on:
         required: false
         type: string
         default: "gemini-4-neon-high"
+  workflow_call:
+    inputs:
+      pr_number:
+        description: "PR number to run QA tests on"
+        required: true
+        type: number
+      model:
+        description: "Model to use for QA testing"
+        required: false
+        type: string
+        default: "gemini-4-neon-high"
+    outputs:
+      verdict:
+        description: "QA testing verdict (PASS, FAIL, BLOCKED, or UNKNOWN)"
+        value: ${{ jobs.post-results.outputs.verdict }}
 
 env:
-  PR_NUMBER: ${{ github.event.inputs.pr_number || github.event.pull_request.number }}
-  MODEL: ${{ github.event.inputs.model || 'gemini-4-neon-high' }}
+  PR_NUMBER: ${{ inputs.pr_number || github.event.pull_request.number }}
+  MODEL: ${{ inputs.model || 'gemini-4-neon-high' }}
 
 jobs:
   check-secrets:
-    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'ai-qa-test'
+    # For workflow_call, github.event_name is the caller's event (e.g. pull_request),
+    # so check inputs.pr_number to match both workflow_dispatch and workflow_call.
+    if: inputs.pr_number != null || github.event.label.name == 'ai-qa-test'
     runs-on: ubuntu-latest
     outputs:
       has_key: ${{ steps.check-key.outputs.has_key }}
@@ -50,7 +67,9 @@ jobs:
       issues: read
       actions: read
     concurrency:
-      group: ${{ github.workflow }}-pr-${{ github.event.inputs.pr_number || github.event.pull_request.number }}
+      # github.workflow is the caller's name under workflow_call, so use a fixed prefix
+      # to keep standalone and ai-pr-review.yml QA runs in one per-PR group.
+      group: ai-qa-testing-pr-${{ inputs.pr_number || github.event.pull_request.number }}
       cancel-in-progress: true
 
     defaults:
@@ -178,13 +197,15 @@ jobs:
     if: always() && needs.check-secrets.result != 'skipped'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      verdict: ${{ steps.verdict-label.outputs.verdict }}
     permissions:
       contents: read
       pull-requests: write
 
     steps:
       - name: Remove 'ai-qa-test' label
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && github.event.label.name == 'ai-qa-test'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER_ENV: ${{ env.PR_NUMBER }}
@@ -247,7 +268,7 @@ jobs:
           fi
 
       - name: Post failure notice
-        if: needs.check-secrets.outputs.has_key == 'true' && (needs.ai-qa-testing.result == 'failure' || steps.download.outcome != 'success')
+        if: needs.check-secrets.outputs.has_key == 'true' && needs.ai-qa-testing.result != 'cancelled' && (needs.ai-qa-testing.result == 'failure' || steps.download.outcome != 'success')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER_ENV: ${{ env.PR_NUMBER }}
@@ -262,7 +283,8 @@ jobs:
           You can retry by adding the 'ai-qa-test' label again or manually triggering the workflow." --repo "$REPOSITORY"
           gh pr edit "$PR_NUMBER_ENV" --remove-label "qa-approved" --repo "$REPOSITORY" || true
 
-      - name: Apply label based on verdict
+      - name: Record QA verdict and update labels
+        id: verdict-label
         if: needs.check-secrets.outputs.has_key == 'true' && steps.download.outcome == 'success'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -271,11 +293,13 @@ jobs:
         run: |
           if [ ! -f "qa-artifacts/verdict.txt" ]; then
             echo "Warning: verdict.txt not found, removing 'qa-approved' if present"
+            echo "verdict=UNKNOWN" >> "$GITHUB_OUTPUT"
             gh pr edit "$PR_NUMBER_ENV" --remove-label "qa-approved" --repo "$REPOSITORY" || true
             exit 0
           fi
 
           VERDICT=$(tr -d '[:space:]' < "qa-artifacts/verdict.txt")
+          echo "verdict=$VERDICT" >> "$GITHUB_OUTPUT"
           case "$VERDICT" in
             FAIL)
               echo "Adding 'do-not-merge' label and removing 'qa-approved' if present"
