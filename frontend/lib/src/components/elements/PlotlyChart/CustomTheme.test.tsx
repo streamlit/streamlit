@@ -89,6 +89,38 @@ describe("PlotlyChart CustomTheme", () => {
       expect(result).not.toContain("#000001")
     })
 
+    it("cycles a short categorical palette instead of writing undefined", () => {
+      const shortPaletteTheme = {
+        ...theme,
+        colors: {
+          ...theme.colors,
+          chartCategoricalColors: ["#aa0000", "#00aa00"],
+        },
+      }
+      // Mirror the ten colorway placeholders (#000001 to #000010) in
+      // streamlit_plotly_theme.py.
+      const colorway = Array.from(
+        { length: 10 },
+        (_, index) => `#0000${String(index + 1).padStart(2, "0")}`
+      )
+      // Plotly Express sets placeholders on traces, so cover those too.
+      const spec = JSON.stringify({
+        data: [{ marker: { color: "#000003" } }],
+        layout: { template: { layout: { colorway } } },
+      })
+      const result = replaceTemporaryColors(
+        spec,
+        shortPaletteTheme,
+        "streamlit"
+      )
+
+      const figure = JSON.parse(result)
+      expect(figure.layout.template.layout.colorway).toEqual(
+        Array.from({ length: 5 }, () => ["#aa0000", "#00aa00"]).flat()
+      )
+      expect(figure.data[0].marker.color).toBe("#aa0000")
+    })
+
     it("replaces categorical colors for default theme", () => {
       const spec = JSON.stringify({ color: "#000001" })
       const result = replaceTemporaryColors(spec, theme, "default")
