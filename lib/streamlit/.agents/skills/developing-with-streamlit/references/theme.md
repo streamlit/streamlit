@@ -199,7 +199,7 @@ borderColor = "#d0d7de"
 
 Built-in themes use fixed border, code, and dataframe colors; changing only textColor, fonts, or radii keeps borders/fills (code text still follows body text). If backgroundColor, secondaryBackgroundColor, or primaryColor differs, unset border, code, and dataframe colors derive from your palette, and unset codeTextColor follows greenTextColor.
 
-Choose a `primaryColor` dark enough for white primary-button text.
+`primaryColor` is a fill behind white text (primary buttons) and a text color on the background (active tabs, slider values), so check its contrast for both, in each mode. For a light brand color such as amber or lime, set a darker `primaryColor` and use the bright color in `chartCategoricalColors`.
 
 ### Color palette
 

@@ -240,8 +240,9 @@ def export_csv(filters: data.Filters) -> bytes:
 # Page layout
 # =============================================================================
 
-# Header. `summary` is a placeholder; the code below fills it once the toolbar
-# has set the filters.
+# Header. `summary` is a placeholder that every rerun clears. The code below
+# fills it as soon as the toolbar has set the filters, before any slow work, so
+# the page doesn't jump.
 with st.container(horizontal=True, vertical_alignment="center"):
     with st.container(gap=None):
         st.title("Revenue overview", icon=":material/insights:", anchor=False)
