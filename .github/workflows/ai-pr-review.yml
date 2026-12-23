@@ -116,8 +116,8 @@ jobs:
           echo "needs_qa=false" >> "$GITHUB_OUTPUT"
           echo "pr_number=$PR_NUMBER_ENV" >> "$GITHUB_OUTPUT"
           if ! PR_JSON=$(gh api "repos/$REPOSITORY/pulls/$PR_NUMBER_ENV"); then
-            echo "::warning::Failed to fetch PR metadata; skipping automatic AI QA check"
-            exit 0
+            echo "::error::Failed to fetch PR metadata for automatic AI QA check"
+            exit 1
           fi
 
           HEAD_REPO_ID=$(echo "$PR_JSON" | jq -r 'if (.head.repo.id | type) == "number" then .head.repo.id else empty end')
@@ -632,19 +632,27 @@ jobs:
           fi
 
       - name: Post QA-blocked skip notice
-        if: needs.parse-models.outputs.has_key == 'true' && needs.run-ai-qa.result != 'skipped' && needs.run-ai-qa.result != 'cancelled' && needs.ai-pr-review.result == 'skipped'
+        if: needs.parse-models.outputs.has_key == 'true' && needs.run-ai-qa.result != 'skipped' && needs.ai-pr-review.result == 'skipped'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER_ENV: ${{ env.PR_NUMBER }}
           REPOSITORY: ${{ github.repository }}
+          QA_RESULT: ${{ needs.run-ai-qa.result }}
           QA_VERDICT: ${{ needs.run-ai-qa.outputs.verdict || 'UNKNOWN' }}
         run: |
-          gh pr comment "$PR_NUMBER_ENV" --body "ℹ️ **AI Final Review Skipped**
+          if [ "$QA_RESULT" = "cancelled" ]; then
+            BODY="ℹ️ **AI Final Review Skipped**
 
-          AI QA testing ran first for this user-facing feature PR and returned \`$QA_VERDICT\`. Address the QA findings above and re-apply \`ai-final-review\` once ready." --repo "$REPOSITORY"
+          AI QA testing was cancelled before completing, so the final review did not run. Re-apply \`ai-final-review\` once ready."
+          else
+            BODY="ℹ️ **AI Final Review Skipped**
+
+          AI QA testing ran first for this user-facing feature PR and returned \`$QA_VERDICT\`. Address the QA findings above and re-apply \`ai-final-review\` once ready."
+          fi
+          gh pr comment "$PR_NUMBER_ENV" --body "$BODY" --repo "$REPOSITORY"
 
       - name: Post failure notice
-        if: needs.parse-models.outputs.has_key == 'true' && needs.ai-pr-review.result != 'skipped' && (steps.post_review.outcome == 'failure' || (steps.download-consolidated.outcome != 'success' && steps.download-single.outcome != 'success'))
+        if: needs.parse-models.result == 'failure' || (needs.parse-models.outputs.has_key == 'true' && needs.ai-pr-review.result != 'skipped' && (steps.post_review.outcome == 'failure' || (steps.download-consolidated.outcome != 'success' && steps.download-single.outcome != 'success')))
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER_ENV: ${{ env.PR_NUMBER }}

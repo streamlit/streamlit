@@ -67,8 +67,8 @@ jobs:
       issues: read
       actions: read
     concurrency:
-      # Use a fixed prefix so standalone runs and workflow_call runs from ai-pr-review.yml
-      # share the same per-PR QA concurrency group.
+      # github.workflow is the caller's name under workflow_call, so use a fixed prefix
+      # to keep standalone and ai-pr-review.yml QA runs in one per-PR group.
       group: ai-qa-testing-pr-${{ inputs.pr_number || github.event.pull_request.number }}
       cancel-in-progress: true
 

@@ -196,6 +196,7 @@ jobs:
             core.setOutput('run_url', run.html_url);
             core.setOutput('source_event', run.event);
             core.setOutput('source_head_branch', run.head_branch || '');
+            core.setOutput('source_display_title', run.display_title || '');
 
       - name: Download publish requests
         if: steps.find.outputs.count != '0'
@@ -245,6 +246,7 @@ jobs:
           RUN_URL: ${{ steps.find.outputs.run_url }}
           SOURCE_EVENT: ${{ steps.find.outputs.source_event }}
           SOURCE_HEAD_BRANCH: ${{ steps.find.outputs.source_head_branch }}
+          SOURCE_DISPLAY_TITLE: ${{ steps.find.outputs.source_display_title }}
         with:
           github-token: ${{ steps.app-token.outputs.token }}
           script: |
@@ -259,6 +261,7 @@ jobs:
               SOURCE_RUN_ID,
               SOURCE_EVENT,
               SOURCE_HEAD_BRANCH,
+              SOURCE_DISPLAY_TITLE,
             } = process.env;
             const appLogin = 'streamlit-automation[bot]';
             // Bot workflows may set only change:*, impact:*, bot-pr, and update-snapshots.
@@ -570,30 +573,63 @@ jobs:
                 issue_number: prNumber,
                 per_page: 100,
               });
-              return comments.some((comment) => typeof comment.body === 'string' && comment.body.includes(marker));
+              return comments.some(
+                (comment) =>
+                  comment.user?.login === appLogin &&
+                  typeof comment.body === 'string' &&
+                  comment.body.trimEnd().endsWith(marker)
+              );
             }
 
-            async function postInlineReplies(prNumber, replies) {
+            async function postInlineReplies(prNumber, replies, marker) {
               let repliesPosted = 0;
+              const failedCommentIds = new Set();
+              if (replies.length === 0) {
+                return { repliesPosted, failedCommentIds };
+              }
+              const existingComments = await github.paginate(github.rest.pulls.listReviewComments, {
+                owner,
+                repo,
+                pull_number: prNumber,
+                per_page: 100,
+              });
+              const alreadyReplied = new Set(
+                existingComments
+                  .filter(
+                    (comment) =>
+                      comment.user?.login === appLogin &&
+                      Number.isInteger(comment.in_reply_to_id) &&
+                      typeof comment.body === 'string' &&
+                      comment.body.trimEnd().endsWith(marker)
+                  )
+                  .map((comment) => comment.in_reply_to_id)
+              );
               for (const reply of replies) {
+                if (alreadyReplied.has(reply.comment_id)) {
+                  core.info(`Skipping reply to review comment ${reply.comment_id}: already posted by this run`);
+                  continue;
+                }
                 try {
                   await github.rest.pulls.createReplyForReviewComment({
                     owner,
                     repo,
                     pull_number: prNumber,
                     comment_id: reply.comment_id,
-                    body: reply.body,
+                    body: `${reply.body}\n\n${marker}`,
                   });
+                  alreadyReplied.add(reply.comment_id);
                   repliesPosted += 1;
                 } catch (error) {
+                  failedCommentIds.add(reply.comment_id);
                   core.warning(`Failed to reply to review comment ${reply.comment_id}: ${error.message}`);
                 }
               }
-              return repliesPosted;
+              return { repliesPosted, failedCommentIds };
             }
 
-            async function resolveBotThreads(prNumber, threadIds) {
+            async function resolveBotThreads(prNumber, threadIds, failedCommentIds = new Set()) {
               let threadsResolved = 0;
+              let failedResolutions = 0;
               for (const threadId of [...new Set(threadIds)]) {
                 try {
                   const queryResult = await github.graphql(
@@ -609,6 +645,7 @@ jobs:
                           comments(first: 100) {
                             pageInfo { hasNextPage }
                             nodes {
+                              databaseId
                               author {
                                 __typename
                                 login
@@ -635,6 +672,10 @@ jobs:
                     core.info(`Skipping thread ${threadId}: already resolved`);
                     continue;
                   }
+                  if (commentNodes.some((comment) => failedCommentIds.has(comment?.databaseId))) {
+                    core.info(`Skipping thread ${threadId}: its inline reply failed to post`);
+                    continue;
+                  }
                   if (
                     commentNodes.length === 0 ||
                     thread.comments?.pageInfo?.hasNextPage ||
@@ -657,13 +698,14 @@ jobs:
                   );
                   threadsResolved += 1;
                 } catch (error) {
+                  failedResolutions += 1;
                   core.warning(`Failed to resolve review thread ${threadId}: ${error.message}`);
                 }
               }
-              return threadsResolved;
+              return { threadsResolved, failedResolutions };
             }
 
-            async function publishPrPush(dir) {
+            async function publishPrPush(dir, targetState) {
               const request = readValidatedPrPushRequest(dir);
               const {
                 pr_number: prNumber,
@@ -694,6 +736,12 @@ jobs:
                   `pull_request run from ${SOURCE_HEAD_BRANCH} cannot publish to PR #${prNumber} (${pr.head.ref})`
                 );
               }
+              if (SOURCE_EVENT === 'workflow_dispatch' && SOURCE_DISPLAY_TITLE !== `AI Autofix PR #${prNumber}`) {
+                throw new Error(
+                  `workflow_dispatch run "${SOURCE_DISPLAY_TITLE}" cannot publish to PR #${prNumber}`
+                );
+              }
+              targetState.verifiedPrNumber = prNumber;
 
               // Skip if a previous attempt already published this run (e.g., on manual retry).
               if (await hasRunMarkerComment(prNumber, marker)) {
@@ -728,8 +776,16 @@ jobs:
                 pushedCommitSha = newHeadSha;
               }
 
-              const repliesPosted = await postInlineReplies(prNumber, request.inline_replies);
-              const threadsResolved = await resolveBotThreads(prNumber, request.resolve_thread_ids);
+              const { repliesPosted, failedCommentIds } = await postInlineReplies(
+                prNumber,
+                request.inline_replies,
+                marker
+              );
+              const { threadsResolved, failedResolutions } = await resolveBotThreads(
+                prNumber,
+                request.resolve_thread_ids,
+                failedCommentIds
+              );
 
               const existingLabels = new Set((pr.labels || []).map((label) => label.name));
               const labelsToAdd = [];
@@ -768,10 +824,27 @@ jobs:
                 statusParts.push(`added label${labelsToAdd.length === 1 ? '' : 's'}: ${labelsToAdd.map((l) => `\`${l}\``).join(', ')}`);
               }
 
+              const warningParts = [];
+              if (failedCommentIds.size > 0) {
+                warningParts.push(`${failedCommentIds.size} review repl${failedCommentIds.size === 1 ? 'y' : 'ies'}`);
+              }
+              if (failedResolutions > 0) {
+                warningParts.push(`${failedResolutions} thread resolution${failedResolutions === 1 ? '' : 's'}`);
+              }
+              const publishRunUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
+              const warningBlock =
+                warningParts.length > 0
+                  ? [
+                      '',
+                      `> **Note:** Failed to apply ${warningParts.join(' and ')} (see [Publish Bot PRs run](${publishRunUrl})).`,
+                    ]
+                  : [];
+
               const summaryBody = [
                 '## AI Autofix Summary',
                 '',
                 `${statusParts.join(' · ')}.`,
+                ...warningBlock,
                 '',
                 request.summary.trim() || 'No additional summary provided.',
                 '',
@@ -796,13 +869,34 @@ jobs:
             const rows = [];
             let errors = 0;
             for (const dir of requestDirs) {
+              const targetState = { verifiedPrNumber: null };
               try {
-                const outcome = REQUEST_TYPE === 'pr-push' ? await publishPrPush(dir) : await publishBotPr(dir);
+                const outcome =
+                  REQUEST_TYPE === 'pr-push' ? await publishPrPush(dir, targetState) : await publishBotPr(dir);
                 rows.push([outcome.target, outcome.result]);
               } catch (error) {
                 errors += 1;
                 rows.push([path.basename(dir), `Error: ${error.message}`]);
                 core.error(`${path.basename(dir)}: ${error.message}`);
+                if (REQUEST_TYPE === 'pr-push' && targetState.verifiedPrNumber) {
+                  const publishRunUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
+                  try {
+                    await github.rest.issues.createComment({
+                      owner,
+                      repo,
+                      issue_number: targetState.verifiedPrNumber,
+                      body: [
+                        '⚠️ **AI Autofix Publish Failed**',
+                        '',
+                        `[${WORKFLOW_NAME}](${RUN_URL}) produced a result, but [Publish Bot PRs](${publishRunUrl}) failed while applying it:`,
+                        '',
+                        `> ${error.message}`,
+                      ].join('\n'),
+                    });
+                  } catch (commentError) {
+                    core.warning(`Failed to post publish failure notice on PR #${targetState.verifiedPrNumber}: ${commentError.message}`);
+                  }
+                }
               }
             }
 

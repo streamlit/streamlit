@@ -12,6 +12,8 @@
 # resolutions, labels, and summary as streamlit-automation[bot] so CI and
 # label-triggered workflows start automatically.
 name: AI Autofix
+# publish-bot-prs.yml matches workflow_dispatch run.display_title against request.pr_number.
+run-name: AI Autofix PR #${{ inputs.pr_number || github.event.pull_request.number }}
 
 on:
   pull_request:
@@ -126,6 +128,7 @@ jobs:
       checks: read
       contents: read
       pull-requests: read
+      statuses: read
     concurrency:
       group: ${{ github.workflow }}-wait-pr-${{ inputs.pr_number || github.event.pull_request.number }}${{ inputs.dry_run && '-dry-run' || '' }}
       cancel-in-progress: true
@@ -152,11 +155,10 @@ jobs:
               '.github/workflows/ai-autofix.yml',
               '.github/workflows/publish-bot-prs.yml',
             ]);
-            // Policy checks that fixing-pr ignores, so they do not stop an otherwise clean PR from skipping.
+            // fixing-pr ignores these policy checks, so they don't count against an otherwise clean PR.
             const policyOnlyWorkflowPaths = new Set(['.github/workflows/require-labels.yml']);
-            // Wait for AI review/QA labels to start their workflows (closing the startup race
-            // when applied alongside ai-autofix), and wait for active runs to finish before
-            // inspecting their comments and verdicts.
+            // Labels whose AI workflows should start and finish before autofix inspects
+            // comments and verdicts (closes the startup race when applied alongside ai-autofix).
             const pendingTriggerLabels = new Set(['ai-review', 'ai-final-review', 'ai-qa-test']);
             const maxLabelOnlyPolls = 2;
             const pollIntervalMs = 60 * 1000;
@@ -222,6 +224,16 @@ jobs:
                 !latestChecks.some((check) => check.status === 'completed' && check.conclusion === 'success') ||
                 !latestChecks.every((check) => check.status === 'completed' && cleanConclusions.has(check.conclusion))
               ) {
+                return false;
+              }
+
+              // Some services (such as Snyk) report legacy commit statuses instead of check runs.
+              const { data: combinedStatus } = await github.rest.repos.getCombinedStatusForRef({
+                owner,
+                repo,
+                ref: targetSha,
+              });
+              if (combinedStatus.total_count > 0 && combinedStatus.state !== 'success') {
                 return false;
               }
 
@@ -370,7 +382,7 @@ jobs:
       group: ${{ github.workflow }}-pr-${{ inputs.pr_number || github.event.pull_request.number }}${{ inputs.dry_run && '-dry-run' || '' }}
       cancel-in-progress: true
     outputs:
-      published_request: ${{ steps.upload.outcome == 'success' }}
+      publish_request_uploaded: ${{ steps.upload.outcome == 'success' }}
 
     defaults:
       run:
@@ -574,7 +586,7 @@ jobs:
           NEW_HEAD_SHA=""
           WORKFLOW_CHANGES_BLOCKED=""
           if [[ "$AGENT_OUTCOME" == "success" && "$COMMIT_HEAD_SHA" != "$EXPECTED_HEAD_SHA" ]]; then
-            WORKFLOW_FILES="$(git log --name-only --pretty=format: --no-renames "${EXPECTED_HEAD_SHA}..${COMMIT_HEAD_SHA}" "^origin/${PR_BASE_REF}" | grep '^\.github/workflows/' | sort -u || true)"
+            WORKFLOW_FILES="$(git diff --name-only --no-renames "$EXPECTED_HEAD_SHA" "$COMMIT_HEAD_SHA" -- .github/workflows/)"
             if [[ -n "$WORKFLOW_FILES" ]]; then
               echo "::warning::Changes touch .github/workflows/; omitting commit bundle."
               WORKFLOW_CHANGES_BLOCKED="$WORKFLOW_FILES"
@@ -768,7 +780,7 @@ jobs:
           gh pr edit "$PR_NUMBER_ENV" --remove-label "ai-autofix" --repo "$REPOSITORY" || true
 
       - name: Post skip notice
-        if: needs.prepare.outputs.proceed != 'true'
+        if: inputs.dry_run != true && needs.prepare.outputs.proceed != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER_ENV: ${{ env.PR_NUMBER }}
@@ -811,7 +823,7 @@ jobs:
               needs.prepare.outputs.proceed == 'true' &&
               needs.wait-for-ci.outputs.proceed == 'true' &&
               needs.ai-autofix.result != 'cancelled' &&
-              needs.ai-autofix.outputs.published_request != 'true'
+              needs.ai-autofix.outputs.publish_request_uploaded != 'true'
             )
           )
         env:
@@ -833,7 +845,7 @@ jobs:
           WAIT_SKIP: ${{ needs.wait-for-ci.outputs.skip_reason }}
           WAIT_RESULT: ${{ needs.wait-for-ci.result }}
           AUTOFIX_RESULT: ${{ needs.ai-autofix.result }}
-          PUBLISHED: ${{ needs.ai-autofix.outputs.published_request }}
+          PUBLISHED: ${{ needs.ai-autofix.outputs.publish_request_uploaded }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
           {

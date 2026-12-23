@@ -131,7 +131,7 @@ Before a successful exit, refetch mergeability even when this iteration pushed n
 
 ## Running in CI
 
-The `ai-autofix` workflow (`.github/workflows/ai-autofix.yml`) waits for in-progress CI runs on the PR to finish, then runs this agent for a **single pass** with a read-only token when the `ai-autofix` label is applied to a same-repo PR (or via `workflow_dispatch`). `publish-bot-prs.yml` then pushes the commit and applies replies, bot-only thread resolutions, and allowlisted labels as `streamlit-automation[bot]`.
+The `ai-autofix` workflow (`.github/workflows/ai-autofix.yml`) waits for in-progress CI runs on the PR to finish, then runs this agent for a **single pass** with a read-only token when the `ai-autofix` label is applied to a same-repo PR (or via `workflow_dispatch`, which is required when the PR has merge conflicts because GitHub skips `pull_request` workflows on conflicting PRs). `publish-bot-prs.yml` then pushes the commit and applies replies, bot-only thread resolutions, and allowlisted labels as `streamlit-automation[bot]`.
 
 In CI mode:
 
