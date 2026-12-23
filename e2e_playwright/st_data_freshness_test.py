@@ -13,13 +13,12 @@
 # limitations under the License.
 
 from pathlib import Path
+from urllib.parse import urlparse
 from uuid import uuid4
 
 from playwright.sync_api import Locator, Page, expect
 
 from e2e_playwright.shared.app_utils import get_radio_option
-
-DATA_FILE = Path(__file__).with_name("st_data_freshness_value.txt")
 
 
 def _markdown(app: Page, label: str) -> Locator:
@@ -27,14 +26,16 @@ def _markdown(app: Page, label: str) -> Locator:
 
 
 def test_freshness_reruns_full_app_or_listed_fragment(app: Page) -> None:
-    original_value = DATA_FILE.read_text()
+    server_port = urlparse(app.url).port
+    assert server_port is not None
+    data_file = Path(__file__).with_name(f"st_data_freshness_value_{server_port}.txt")
 
     try:
         initial_app_run = _markdown(app, "App run:").text_content()
         assert initial_app_run is not None
 
         full_app_value = f"full-{uuid4()}"
-        DATA_FILE.write_text(full_app_value)
+        data_file.write_text(full_app_value)
 
         expect(_markdown(app, "Full app data:")).to_contain_text(full_app_value)
         expect(_markdown(app, "App run:")).not_to_have_text(initial_app_run)
@@ -47,10 +48,10 @@ def test_freshness_reruns_full_app_or_listed_fragment(app: Page) -> None:
         assert listed_fragment_run is not None
 
         fragment_value = f"fragment-{uuid4()}"
-        DATA_FILE.write_text(fragment_value)
+        data_file.write_text(fragment_value)
 
         expect(_markdown(app, "Fragment data:")).to_contain_text(fragment_value)
         expect(_markdown(app, "Fragment run:")).not_to_have_text(listed_fragment_run)
         expect(_markdown(app, "App run:")).to_have_text(listed_app_run)
     finally:
-        DATA_FILE.write_text(original_value)
+        data_file.unlink(missing_ok=True)

@@ -17,7 +17,11 @@ from uuid import uuid4
 
 import streamlit as st
 
-DATA_FILE = Path(__file__).with_name("st_data_freshness_value.txt")
+DATA_FILE = Path(__file__).with_name(
+    f"st_data_freshness_value_{st.get_option('server.port')}.txt"
+)
+if not DATA_FILE.exists():
+    DATA_FILE.write_text("initial")
 
 
 def current_version() -> str:
