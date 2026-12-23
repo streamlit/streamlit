@@ -339,7 +339,8 @@ class BaseSnowflakeConnection(BaseConnection["InternalSnowflakeConnection"]):
         that same session from later calls, including calls from other threads.
         A standard connection is shared by all users of the app, so they share
         its session too. A caller's rights connection and its session belong to
-        one user. After ``conn.reset()``, the next call creates a new session.
+        one user, so ``get_active_session()`` never returns that session. After
+        ``conn.reset()``, the next call creates a new session.
         In Streamlit in Snowflake on warehouses, this returns the app's active
         session instead.
 
@@ -357,8 +358,8 @@ class BaseSnowflakeConnection(BaseConnection["InternalSnowflakeConnection"]):
         ``packages`` in ``session.udf.register()``. If you need a session of
         your own, create one with
         ``Session.builder.configs({"connection": conn.raw_connection}).create()``
-        once rather than on every rerun. It uses the same connection, so don't
-        close it either.
+        once rather than on every rerun, and create it again after
+        ``conn.reset()``. It uses the same connection, so don't close it either.
 
         Reusing the session requires Snowpark's thread-safe sessions, which are
         available in ``snowflake-snowpark-python`` 1.24.0 and later and enabled
@@ -389,7 +390,10 @@ class BaseSnowflakeConnection(BaseConnection["InternalSnowflakeConnection"]):
 
         """
         from snowflake.snowpark.context import get_active_session  # type:ignore[import]
-        from snowflake.snowpark.session import Session  # type:ignore[import]
+        from snowflake.snowpark.session import (  # type:ignore[import]
+            Session,
+            _remove_session,
+        )
 
         if running_in_sis():
             session = get_active_session()
@@ -420,6 +424,12 @@ class BaseSnowflakeConnection(BaseConnection["InternalSnowflakeConnection"]):
                 "Session",
                 Session.builder.configs({"connection": connection}).create(),
             )
+            if self.scope() == "session":
+                # Snowpark registers every session for process-wide lookups such as
+                # get_active_session(), which return the only registered session
+                # without checking who it belongs to. Unregister a session bound to
+                # one viewer so other viewers' lookups can't run as this viewer.
+                _remove_session(session)
             query_telemetry.watch_snowpark_session(session)
             # Share the session only in Snowpark's thread-safe mode. Otherwise,
             # threads sharing it also share one cursor and can read each other's
@@ -441,9 +451,9 @@ class BaseSnowflakeConnection(BaseConnection["InternalSnowflakeConnection"]):
                 if connection is not None:
                     connection.close()
             finally:
-                # Close only the session built on this connection: one left behind
-                # by reset() may still be in use. Closing it unregisters it from
-                # Snowpark, which otherwise keeps it until the process exits.
+                # Closing the shared session unregisters it from Snowpark, which
+                # otherwise keeps it until the process exits. Skip a session left
+                # behind by reset(): other threads may still be using it.
                 if (
                     shared_session is not None
                     and shared_session.connection is connection

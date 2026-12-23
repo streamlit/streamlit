@@ -109,6 +109,7 @@ def _patched_snowpark(
     snowflake_mod = types.ModuleType("snowflake")
     context_mod.get_active_session = MagicMock(return_value="active-session")
     session_mod.Session = MagicMock()
+    session_mod._remove_session = MagicMock()
     with (
         patch.dict(
             sys.modules,
@@ -1088,7 +1089,7 @@ class TestSnowflakeConnectionSessionReuse:
 
     @pytest.fixture(autouse=True)
     def _script_run_ctx_and_connect(self) -> Iterator[None]:
-        """Attach a script-run context and give each connect a new mock connection."""
+        """Attach a script-run context and make each ``_connect()`` call return a new open mock connector."""
         with (
             script_run_ctx_and_cleared_cache(),
             patch.object(
@@ -1289,7 +1290,7 @@ class TestSnowflakeConnectionSessionReuse:
         assert conn._shared_session is second
         assert configs.call_count == 2
 
-    def test_reset_connection_gets_new_session(self) -> None:
+    def test_reset_creates_new_session_and_leaves_old_one_open(self) -> None:
         """After ``conn.reset()``, the next call uses a new connection; the old session stays open."""
         with _patched_session_builder() as (_, configs, _watch):
             conn = SnowflakeConnection("my_snowflake_connection")
@@ -1376,6 +1377,39 @@ class TestSnowflakeConnectionSessionReuse:
             exc_info.value.error_id == "snowflake-callers-rights-shared-across-sessions"
         )
         configs.assert_called_once()
+
+    def test_callers_rights_sessions_stay_out_of_snowpark_registry(self) -> None:
+        """Viewers' sessions are never the one ``get_active_session()`` would return.
+
+        Snowpark's process-wide lookup returns the only registered session without
+        checking its owner, so a registered caller's rights session would let other
+        viewers run queries as that viewer.
+        """
+        registry: set[MagicMock] = set()
+
+        def create_registered_session(connection: MagicMock) -> MagicMock:
+            session = _fake_snowpark_session(connection)
+            registry.add(session)
+            session.close.side_effect = lambda: registry.discard(session)
+            return session
+
+        with _patched_session_builder(session_factory=create_registered_session):
+            sys.modules["snowflake.snowpark.session"]._remove_session = registry.discard
+
+            _set_current_session_id("viewer_a")
+            viewer_a = SnowflakeCallersRightsConnection("snowflake-callers-rights")
+            viewer_a_session = viewer_a.session()
+            assert viewer_a.session() is viewer_a_session
+            assert registry == set()
+
+            _set_current_session_id("viewer_b")
+            viewer_b = SnowflakeCallersRightsConnection("snowflake-callers-rights")
+            viewer_b.session()
+            viewer_b.close()
+            assert registry == set()
+
+            standard = SnowflakeConnection("my_snowflake_connection")
+            assert registry == {standard.session()}
 
     def test_callers_rights_close_without_script_run_context(self) -> None:
         """``close()`` works without the owner's context, as when a viewer disconnects."""
