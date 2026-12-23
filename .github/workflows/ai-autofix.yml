@@ -72,10 +72,18 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPOSITORY: ${{ github.repository }}
           PR_NUMBER_ENV: ${{ env.PR_NUMBER }}
+          EVENT_NAME: ${{ github.event_name }}
+          WORKFLOW_REF: ${{ github.ref }}
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -euo pipefail
           echo "proceed=false" >> "$GITHUB_OUTPUT"
           echo "skip_reason=" >> "$GITHUB_OUTPUT"
+
+          if [[ "$EVENT_NAME" == "workflow_dispatch" && "$DRY_RUN" != "true" && "$WORKFLOW_REF" != "refs/heads/develop" ]]; then
+            echo "::error::Non-dry workflow_dispatch runs must run from refs/heads/develop (got $WORKFLOW_REF) because publish-bot-prs.yml rejects other refs."
+            exit 1
+          fi
 
           PR_DATA="$(gh api "repos/$REPOSITORY/pulls/$PR_NUMBER_ENV")"
           PR_STATE="$(jq -r '.state' <<< "$PR_DATA")"
@@ -190,9 +198,8 @@ jobs:
                 return false;
               }
 
-              // Use check runs rather than workflow runs: in GitHub Actions, an all-jobs-skipped
-              // pull_request: [labeled] workflow run concludes as `success`, which would mask
-              // earlier failures or look like passing CI. Individual skipped jobs report `skipped`.
+              // Use check runs rather than workflow runs so third-party checks count and each job's
+              // result is visible. Skipped jobs (such as those in unrelated label runs) are ignored below.
               const ignoredRunIds = new Set([
                 String(context.runId),
                 ...runs
@@ -357,11 +364,10 @@ jobs:
               }
 
               if (Date.now() >= deadline) {
-                const aiWaitStillActive =
-                  pendingLabels.length > 0 || activeRuns.some((run) => aiReviewOrQaWorkflowPaths.has(run.path));
+                const aiWaitStillActive = activeRuns.some((run) => aiReviewOrQaWorkflowPaths.has(run.path));
                 if (aiWaitStillActive) {
                   core.warning(
-                    `Timed out after 55 minutes while AI review/QA is still pending (${reasons.join('; ')}); skipping AI Autofix to avoid pushing mid-review.`
+                    `Timed out after 55 minutes while AI review/QA is still running (${reasons.join('; ')}); skipping AI Autofix to avoid pushing mid-review.`
                   );
                   core.setOutput('skip_reason', 'ai_wait_timeout');
                   core.setOutput('timed_out', 'true');
@@ -606,6 +612,8 @@ jobs:
               echo "::warning::Changes touch .github/workflows/; omitting commit bundle."
               WORKFLOW_CHANGES_BLOCKED="$WORKFLOW_FILES"
             elif [[ "$(git rev-list --count "${EXPECTED_HEAD_SHA}..HEAD" "^origin/${PR_BASE_REF}")" -gt 0 ]]; then
+              # Exclude base-branch history so conflict-resolution merges bundle only the new
+              # merge/fix commits; publish-bot-prs.yml fetches base prerequisites from origin.
               git bundle create "${REQUEST_DIR}/changes.bundle" "${EXPECTED_HEAD_SHA}..HEAD" "^origin/${PR_BASE_REF}"
               HAS_CHANGES=true
               NEW_HEAD_SHA="$COMMIT_HEAD_SHA"
@@ -758,6 +766,11 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
+          if [[ "$AGENT_OUTCOME" != "success" ]]; then
+            echo "::error::AI autofix agent finished with outcome '${AGENT_OUTCOME}'."
+            exit 1
+          fi
+
       - name: Upload publish request
         id: upload
         if: steps.package.outputs.has_request == 'true' && inputs.dry_run != true
@@ -831,7 +844,7 @@ jobs:
             already_clean)
               gh pr comment "$PR_NUMBER_ENV" --body "ℹ️ **AI Autofix Skipped**
 
-          All checks are passing, the PR is mergeable with no blocking review, and there are no unresolved inline review threads." --repo "$REPOSITORY" || true
+          All checks are passing, the PR is mergeable with no blocking review, and there are no unresolved inline review threads. Run the [AI Autofix workflow](https://github.com/streamlit/streamlit/actions/workflows/ai-autofix.yml) manually to run it anyway." --repo "$REPOSITORY" || true
               ;;
             branch_changed)
               gh pr comment "$PR_NUMBER_ENV" --body "ℹ️ **AI Autofix Skipped**

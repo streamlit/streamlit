@@ -158,7 +158,7 @@ jobs:
   ai-pr-review:
     needs: [parse-models, run-ai-qa]
     if: >-
-      always() &&
+      !cancelled() &&
       needs.parse-models.result == 'success' &&
       needs.parse-models.outputs.has_key == 'true' &&
       (

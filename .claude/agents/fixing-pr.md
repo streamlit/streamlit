@@ -158,7 +158,7 @@ In CI mode, these rules override the interactive workflow and general rules belo
 |-------|----------|
 | No PR for branch | Stop and inform user to create PR first |
 | Auth failed | Stop and report to user — interactive auth not available in autonomous mode |
-| CI stuck | If CI hasn't completed after 30 minutes, stop and report to user (AI QA and `ai-final-review` runs can legitimately take longer, up to ~90 minutes when AI QA runs first) |
+| CI stuck | If ordinary CI hasn't completed after 30 minutes, stop and report to user (AI QA + `ai-final-review` runs can legitimately take up to ~2 hours) |
 | Unfixable failure | Report to user and stop |
 | Merge conflicts with the base branch | Merge the base into this branch, resolve every conflict, run `make check`, then push. Recheck mergeability before a green-CI exit. Stop only when a conflict has no clear resolution |
 | Conflicting snapshot PR | Skip that snapshot PR and continue |
