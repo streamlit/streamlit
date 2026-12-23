@@ -132,6 +132,24 @@ class WebsocketSessionManagerTests(unittest.TestCase):
         assert session_info.session.id == session_id
         assert session_info.session.id != "not a valid session"
 
+    @patch("streamlit.runtime.websocket_session_manager._LOGGER")
+    def test_logs_when_reconnect_cannot_find_its_session(
+        self, mock_logger: MagicMock
+    ) -> None:
+        """A reconnect that loses its session state is logged; other connects aren't."""
+        session_id = self.connect_session()
+        self.session_mgr.disconnect_session(session_id)
+        assert self.connect_session(existing_session_id=session_id) == session_id
+        mock_logger.info.assert_not_called()
+
+        self.connect_session(existing_session_id="unknown-id")
+
+        mock_logger.info.assert_called_once()
+        assert "no longer available" in mock_logger.info.call_args.args[0]
+        # The id is unverified client input, so it must stay out of the log.
+        assert "unknown-id" not in str(mock_logger.info.call_args)
+        mock_logger.warning.assert_not_called()
+
     @patch(
         "streamlit.runtime.app_session.AppSession.disconnect_file_watchers",
         new=MagicMock(),
@@ -1253,7 +1271,10 @@ class WebsocketSessionManagerUserMetricsTests(unittest.TestCase):
         assert frozenset({email, ("type", "disconnect")}) not in series
         assert frozenset({email, ("type", "close")}) not in series
 
-    def test_identity_mismatch_on_stored_reconnect_creates_new_session(self) -> None:
+    @patch("streamlit.runtime.websocket_session_manager._LOGGER")
+    def test_identity_mismatch_on_stored_reconnect_creates_new_session(
+        self, mock_logger: MagicMock
+    ) -> None:
         """A reconnect id whose identity differs from the stored session is ignored.
 
         Reconnects are bound to the identity that originally owned the session,
@@ -1271,6 +1292,10 @@ class WebsocketSessionManagerUserMetricsTests(unittest.TestCase):
 
         # Bob did not reconnect to Alice's session; he got a brand-new one.
         assert new_session_id != session_id
+        # The log names the mismatch, not a missing session.
+        mock_logger.warning.assert_called_once()
+        assert "user identity mismatch" in mock_logger.warning.call_args.args[0]
+        mock_logger.info.assert_not_called()
 
         series = self._user_event_series(stats)
         alice = ("email", "alice@example.com")
