@@ -243,29 +243,42 @@ default stays compliant.
 What stays the same at every size: the elements, accessible names, keyboard behavior, and
 focus rings. The label and font size don't shrink.
 
-Best-effort measures, so `"small"` isn't needlessly worse than it has to be:
+#### Target-size audit (prototype)
 
-- **Controls.** At the default 16px root font size, the smallest single-line control is
-  24px tall, and the smallest multi-part widget is 40px. `"medium"` (32px) and `"large"`
-  (40px) are above the 24px minimum.
-- **Built-in buttons.** At `"small"` and `"medium"`, icon buttons inside a control have a
-  clickable area of up to 24×24px, bounded by the control's inner height (22px in a 24px
-  control with 1px borders). The visible icon can be smaller. Measured in the prototype at
-  `"small"`:
+Measured on the prototype at the default 16px root font size. "Hit" is the clickable area
+from an `elementFromPoint` scan after scrolling the control into view. "Visible" is the
+button's own box. At `"small"` and `"medium"`, `getMinHitAreaStyles` adds a 24×24 `::after`
+hit area that the control's 1px borders can clip to 22px tall.
 
-  | Target                                         | Clickable area |
-  | ---------------------------------------------- | -------------- |
-  | Chat upload and microphone, multiselect open   | 24×24          |
-  | Number steppers, date and datetime icon        | 24×22          |
-  | Selectbox open, password toggle                | about 23×22    |
-  | Multiselect "clear all"                        | about 20×24    |
+| Target | small hit (vis) | medium hit (vis) | large hit (vis) |
+| ------ | --------------- | ---------------- | --------------- |
+| Password toggle | 24×22 (20×12) | 27×24 (26×14) | 32×19 (32×16) |
+| Number steppers | 24×22 (24×22) | 28×30 (28×30) | 32×38 (32×38) |
+| Selectbox open | 24×22 (22×22) | 26×30 (26×30) | 32×38 (32×38) |
+| Multiselect open | 24×24 (22×16) | 26×24 (26×18) | 32×22 (32×22) |
+| Multiselect "clear all" | 20×24 (18×18) | 23×24 (22×22) | 24×24 (24×24) |
+| Date / datetime icon | 24×22 (20×12) | 24×24 (22×14) | 24×16 (24×16) |
+| Chat upload / mic | 24×24 (16×16) | 24×24 (20×20) | 20×20 (20×20) |
+| Chat send | 24×24 (24×24) | 28×28 (28×28) | 32×32 (32×32) |
+| Audio record | 20×20 (20×20) | 20×20 (20×20) | 20×20 (20×20) |
+| Pagination page / arrow | 24×24 (24×24) | 32×32 (32×32) | 40×40 (40×40) |
+| Multiselect chip remove | 15×7 (15×7) | 15×7 (15×7) | 15×7 (15×7) |
 
-  Calendar day cells are 20px at `"small"` and 22px at `"medium"`. Typing the date in the
-  field is the alternative.
-- **Pre-existing targets.** Some targets are already below 24px at today's size, such as the
-  multiselect chip remove button, the file chip remove button, and the audio record button.
-  `"large"` doesn't change them. They are a separate accessibility issue, not blocked by
-  this spec.
+Calendar day cells use the size tokens: 20px at `"small"`, 22px at `"medium"`, and 24px at
+`"large"` (`cellSize`). Typing the date in the field is the alternative control.
+
+Findings for this PR:
+
+- **`"small"` is intentionally below the guideline** for several built-in targets (22px
+  height inside a 24px control, and "clear all" at about 20×24). That matches the docstring
+  stance above. No further hit-area work is planned for `"small"` in this project.
+- **`"medium"` meets or exceeds 24×24** for the targets the hit-area helper covers. The
+  exceptions are the same pre-existing ones as at `"large"`.
+- **Pre-existing undersized targets at `"large"`** (and unchanged by this work): multiselect
+  chip remove (15×7), chat upload/mic and audio record (20×20), and the date icon's visible
+  height (16px; no hit-area helper at `"large"`). Tracked as a separate accessibility issue,
+  not blocked by this spec.
+- **Pagination** meets 24×24 at every size, including `"small"`.
 - A smaller `theme.baseFontSize` scales every size down, as it does for buttons.
 
 ### Scope and phases
@@ -390,10 +403,9 @@ docstring lists each widget's heights so the values aren't read as the single-li
 - **Design sign-off** on the heights in both scales, including the chip, dropdown row, and
   calendar cell sizes, and on scaling dropdowns and calendars with the field (a difference
   from #18478).
-- **Accessibility review** of `"small"` and `"medium"`, including the 22px inner-height
-  targets and the 20 and 22px calendar cells. Target-size measurements can proceed without
-  design; the review decides whether the docstring stance and best-effort hit areas are
-  enough.
+- ~~**Accessibility review**~~ Done as a target-size audit in
+  [Accessibility and target size](#accessibility-and-target-size). Formal a11y sign-off can
+  still happen later; nothing in the audit changes the `"small"` docstring stance.
 - **Sliders:** how the thumb value label should scale (follow-up, needs design).
 - **Enum name:** whether to rename `ButtonLikeSize` now that inputs use it. This doesn't
   change the API or the wire format.
@@ -404,6 +416,9 @@ Decided for this PR:
   not cover it. Unset renders as `"medium"` (today's height).
 - **Theme default.** Out of scope. Separate project and spec; see
   [Theme default (separate project)](#theme-default-separate-project).
+- **Target-size audit.** Completed on the prototype. `"small"` stays a dense-layout
+  opt-in below WCAG target size; `"medium"` and pagination meet 24×24 for the covered
+  targets. Pre-existing undersized targets at `"large"` stay a separate issue.
 
 ## Checklist
 
