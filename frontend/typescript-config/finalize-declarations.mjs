@@ -27,8 +27,8 @@ import {
   isImportTypeNode,
   isLiteralTypeNode,
   isStringLiteral,
-} from "typescript-v7/ast/is"
-import { API } from "typescript-v7/sync"
+} from "typescript/ast/is"
+import { API } from "typescript/sync"
 
 /**
  * Returns the module specifier of an import, re-export, or import type.
