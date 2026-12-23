@@ -126,9 +126,9 @@ def _browser_label(label: str) -> str:
         and not first.endswith(("_", "-"))
         and browser_text.browser_trim(label) == label
     ):
-        # Rebuilding the label around its first space changes nothing, so the
-        # icon lookup, which is slow for emoji, is skipped. An icon extraction
-        # drops a `_` or `-` after the icon, so "🔥- Hot" arrives as "🔥 Hot".
+        # Skip the icon lookup (slow for emoji) when rebuilding the label cannot
+        # change it. A first word ending in `_` or `-` can: extraction drops
+        # that separator, so "🔥- Hot" arrives as "🔥 Hot".
         return label
     icon, rest = _split_leading_icon(label)
     if not icon:

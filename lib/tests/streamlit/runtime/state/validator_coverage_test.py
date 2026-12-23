@@ -170,7 +170,7 @@ def test_the_walk_finds_the_widgets() -> None:
 
 
 def test_every_widget_registers_a_validator() -> None:
-    """A widget without a validator is listed with the reason any value is legal."""
+    """Every call passes a validator or is listed in _WITHOUT_VALIDATOR or _PENDING."""
     missing = [
         f"{call.site} (line {call.line})"
         for call in _CALLS

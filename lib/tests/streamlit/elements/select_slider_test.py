@@ -902,6 +902,12 @@ _SHARED_OPTIONS_MISSING = {"options": ("a", "b", "X", "c")}
             Violation("not_an_option", {**_SHARED_OPTIONS_MISSING, "positions": (1,)}),
         ),
         (True, ["b"], None),
+        # A wrong number of labels still has each label checked.
+        (
+            True,
+            ["zz"],
+            Violation("not_an_option", {**_SHARED_OPTIONS_MISSING, "positions": (0,)}),
+        ),
         (True, ["X", "c"], Violation("ambiguous_option", {"positions": (0,)})),
         (True, ["b", "X"], Violation("ambiguous_option", {"positions": (1,)})),
         (True, ["X", "X"], Violation("ambiguous_option", {"positions": (0,)})),

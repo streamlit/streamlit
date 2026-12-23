@@ -129,10 +129,10 @@ class SelectSliderSerde(Generic[T]):
         """Refuse a label a client was not shown.
 
         A single slider sends one label. A range sends two, and may repeat a
-        label, as both ends of an empty range do. A value with another number
-        of labels reads as the default, so it is not checked.
+        label, as both ends of an empty range do. Each label is checked even
+        when their number is wrong, which reads as the default.
         """
-        if not ui_value or len(ui_value) != (2 if self._is_range else 1):
+        if not ui_value:
             return None
         return widget_checks.items_of(self._label_counts, ui_value, unique=False)
 
@@ -141,7 +141,7 @@ class SelectSliderSerde(Generic[T]):
 
         A select slider is never empty, so it holds a value of its default's
         shape: each unknown label takes the default's label at its position.
-        Any other violation clears the parameter.
+        Return None for any other violation, so URL seeding clears the param.
         """
         positions = violation.detail.get("positions")
         if violation.kind != "not_an_option" or positions is None:
