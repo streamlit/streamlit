@@ -27,7 +27,7 @@ from e2e_playwright.shared.app_utils import (
 )
 
 # The number of metrics in the app with `chart_data`.
-SPARKLINE_COUNT = 7
+SPARKLINE_COUNT = 8
 
 
 def test_first_metric_in_first_row(app: Page):
@@ -155,6 +155,59 @@ def test_border(themed_app: Page, assert_snapshot: ImageCompareFunction):
     assert_snapshot(
         metric,
         name="st_metric-border",
+    )
+
+
+def test_elevated(app: Page):
+    """Elevated metrics draw a shadow, and only border=True adds an outline."""
+    styles = {
+        label: get_metric(app, label).evaluate(
+            """el => {
+                const style = getComputedStyle(el)
+                return {
+                    shadow: style.boxShadow,
+                    background: style.backgroundColor,
+                    border: style.borderTopColor,
+                    height: el.getBoundingClientRect().height,
+                }
+            }"""
+        )
+        for label in ("Shadow only", "Shadow and outline", "Outline only")
+    }
+    assert styles["Outline only"]["shadow"] == "none"
+    assert styles["Shadow only"]["shadow"] != "none"
+    assert styles["Shadow and outline"]["shadow"] == styles["Shadow only"]["shadow"]
+
+    # In a light theme, the elevated fill is the app's own background.
+    app_background = app.get_by_test_id("stApp").evaluate(
+        "el => getComputedStyle(el).backgroundColor"
+    )
+    assert styles["Shadow only"]["background"] == app_background
+    assert styles["Outline only"]["background"] == "rgba(0, 0, 0, 0)"
+
+    assert styles["Shadow only"]["border"] == "rgba(0, 0, 0, 0)"
+    assert styles["Shadow and outline"]["border"] != "rgba(0, 0, 0, 0)"
+    # The transparent border keeps an elevated metric the size of a bordered one.
+    assert abs(styles["Shadow only"]["height"] - styles["Outline only"]["height"]) < 1
+
+    # An integer height doesn't clip the shadow, so its container isn't a
+    # scroll container.
+    fixed_height_metric = get_metric(app, "Shadow fixed height")
+    expect(fixed_height_metric).to_have_css(
+        "box-shadow", styles["Shadow only"]["shadow"]
+    )
+    container = fixed_height_metric.locator(
+        "xpath=ancestor::*[@data-testid='stElementContainer'][1]"
+    )
+    expect(container).to_have_css("height", "160px")
+    expect(container).to_have_css("overflow", "visible")
+
+
+def test_elevated_snapshot(themed_app: Page, assert_snapshot: ImageCompareFunction):
+    _get_metric_after_sparkline_draws(themed_app, "Shadow with chart")
+    assert_snapshot(
+        get_element_by_key(themed_app, "metric_elevated_row"),
+        name="st_metric-elevated",
     )
 
 

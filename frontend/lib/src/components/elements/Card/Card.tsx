@@ -24,8 +24,6 @@ import {
   useState,
 } from "react"
 
-import { getContrast, getLuminance, lighten } from "color2k"
-
 import type { Block as BlockProto } from "@streamlit/protobuf"
 import { isNullOrEmptyString, notNullOrUndefined } from "@streamlit/utils"
 
@@ -46,11 +44,7 @@ import TooltipIcon, {
 } from "~lib/components/shared/TooltipIcon/TooltipIcon"
 import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
 import { useLabelTitleTooltip } from "~lib/hooks/useLabelTitleTooltip"
-import {
-  computeDerivedColors,
-  hasLightBackgroundColor,
-} from "~lib/theme/getColors"
-import type { EmotionTheme } from "~lib/theme/types"
+import { getElevatedSurfaceTheme } from "~lib/theme/getElevatedSurfaceTheme"
 
 import {
   StyledCard,
@@ -86,44 +80,6 @@ export interface CardProps {
   body: ReactNode
 }
 
-/** How much lighter an elevated card is than its surroundings in dark themes. */
-const ELEVATED_DARK_LIGHTEN_AMOUNT = 0.05
-
-/**
- * Dark-theme surface colors for an elevated card and its contents.
- *
- * `StyledCard` paints the lightened `bgColor`, and charts inside adapt to it.
- * A nested elevated card lightens again. Other surfaces keep their contrast:
- * - `secondaryBg` (input fills and other secondary surfaces) takes the
- *   surrounding background, so the focus border keeps 3:1 against inputs.
- * - Code blocks take the darker of their own and the surrounding background,
- *   so they stay visible and syntax comments keep 4.5:1. A code background
- *   that is lighter than its surroundings stays if the surrounding background
- *   would leave the code text below 4.5:1.
- * - The dataframe header background is unchanged.
- */
-function createElevatedDarkCardTheme(theme: EmotionTheme): EmotionTheme {
-  const { colors } = theme
-  const isCodeBackgroundDarker =
-    getLuminance(colors.codeBackgroundColor) < getLuminance(colors.bgColor)
-  const canUseSurroundingForCode =
-    getContrast(colors.codeTextColor, colors.bgColor) >= 4.5
-  const codeBackgroundColor =
-    isCodeBackgroundDarker || !canUseSurroundingForCode
-      ? colors.codeBackgroundColor
-      : colors.bgColor
-  const surfaceColors = {
-    ...colors,
-    bgColor: lighten(colors.bgColor, ELEVATED_DARK_LIGHTEN_AMOUNT),
-    secondaryBg: colors.bgColor,
-    codeBackgroundColor,
-  }
-  return {
-    ...theme,
-    colors: { ...surfaceColors, ...computeDerivedColors(surfaceColors) },
-  }
-}
-
 const Card = ({
   element,
   hasFixedHeight,
@@ -138,10 +94,7 @@ const Card = ({
   const { label, icon, caption, help, border, elevated } = element
   const theme = useEmotionTheme()
   const cardTheme = useMemo(
-    () =>
-      elevated && !hasLightBackgroundColor(theme)
-        ? createElevatedDarkCardTheme(theme)
-        : theme,
+    () => getElevatedSurfaceTheme(theme, elevated),
     [elevated, theme]
   )
   const parentContext = useContext(FlexContext)

@@ -403,6 +403,14 @@ lighter shade in dark themes. The frontend computes both from the theme:
 The shadow is the `card` elevation token next to `tooltip`, `popover`, `toolbar`, and
 `sidebar`.
 
+`st.metric` takes the same surface with `elevated: bool = False`
+([#18477](https://github.com/streamlit/streamlit/issues/18477)), so KPI tiles match
+elevated cards. Its `border` keeps the `False` default, so `elevated=True` alone gives a
+shadow without an outline and `border=True, elevated=True` gives both. An elevated metric
+uses the corner radius and padding of `st.metric(border=True)`, and in dark themes its
+sparkline uses the raised surface colors. A future theme option that makes cards elevated
+by default also covers metrics.
+
 There is no `background` parameter. A light-theme elevated card paints the theme's
 background color, so a fill that differs from the page, such as white cards on a gray
 page, is not supported yet. It comes from a scoped container theme, a follow-up.
@@ -740,8 +748,6 @@ block, so nothing needs reserving now.
   `st.container(theme=...)` in
   [#16290](https://github.com/streamlit/streamlit/pull/16290), for brand or status colors such as a red
   `border_color` on an alerting panel. Until then, wrap the card in a themed container.
-- **Elevated metric tiles.** `st.metric` takes the same elevation, so KPI tiles match
-  elevated cards.
 
 ### Interaction
 

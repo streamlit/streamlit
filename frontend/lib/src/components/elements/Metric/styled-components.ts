@@ -33,6 +33,7 @@ import { getMetricBackgroundColor, getMetricTextColor } from "./metricColors"
 
 interface StyledMetricContainerProps {
   showBorder: boolean
+  isElevated: boolean
 }
 
 const ELLIPSIS_SELECTOR = `.${MARKDOWN_ELLIPSIS_CLASS}`
@@ -44,12 +45,22 @@ const ELLIPSIS_SELECTOR = `.${MARKDOWN_ELLIPSIS_CLASS}`
 const PRINT_VALUE_CHAR_WIDTH_EM = 0.6
 
 export const StyledMetricContainer = styled.div<StyledMetricContainerProps>(
-  ({ theme, showBorder }) => ({
+  ({ theme, showBorder, isElevated }) => ({
     height: "100%",
-    ...(showBorder && {
-      border: `${theme.sizes.borderWidth} solid ${theme.colors.borderColor}`,
+    ...((showBorder || isElevated) && {
+      // An elevated metric without an outline keeps a transparent border, so
+      // it is the same size as an outlined one.
+      border: `${theme.sizes.borderWidth} solid ${
+        showBorder ? theme.colors.borderColor : "transparent"
+      }`,
       borderRadius: theme.radii.default,
       overflow: "hidden",
+    }),
+    // In dark themes, the theme from getElevatedSurfaceTheme provides the
+    // lightened bgColor.
+    ...(isElevated && {
+      boxShadow: theme.shadows.card,
+      backgroundColor: theme.colors.bgColor,
     }),
     // Print often gives the card less width than on screen, so text that
     // ellipsizes on screen wraps instead of being cut off.
@@ -68,9 +79,9 @@ export const StyledMetricContainer = styled.div<StyledMetricContainerProps>(
   })
 )
 
-export const StyledMetricContent = styled.div<{ showBorder: boolean }>(
-  ({ theme, showBorder }) => ({
-    ...(showBorder && {
+export const StyledMetricContent = styled.div<{ hasSurface: boolean }>(
+  ({ theme, hasSurface }) => ({
+    ...(hasSurface && {
       padding: `calc(${theme.spacing.lg} - ${theme.sizes.borderWidth})`,
     }),
   })
@@ -82,10 +93,10 @@ export const StyledMetricContent = styled.div<{ showBorder: boolean }>(
  */
 export const METRIC_CHART_HEIGHT = "3.5rem"
 
-export const StyledMetricChart = styled.div<{ showBorder: boolean }>(
-  ({ theme, showBorder }) => ({
-    marginTop: showBorder ? undefined : theme.spacing.lg,
-    marginBottom: showBorder ? theme.spacing.twoXL : undefined,
+export const StyledMetricChart = styled.div<{ hasSurface: boolean }>(
+  ({ theme, hasSurface }) => ({
+    marginTop: hasSurface ? undefined : theme.spacing.lg,
+    marginBottom: hasSurface ? theme.spacing.twoXL : undefined,
     // Reserve the sparkline's height while Vega loads, so the card doesn't
     // grow when the chart draws.
     minHeight: METRIC_CHART_HEIGHT,

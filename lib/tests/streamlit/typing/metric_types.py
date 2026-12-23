@@ -73,6 +73,10 @@ if TYPE_CHECKING:
     assert_type(metric("Metric", 100, border=True), DeltaGenerator)
     assert_type(metric("Metric", 100, border=False), DeltaGenerator)
 
+    # Metric with elevated parameter
+    assert_type(metric("Metric", 100, elevated=True), DeltaGenerator)
+    assert_type(metric("Metric", 100, border=True, elevated=True), DeltaGenerator)
+
     # Metric with width parameter
     assert_type(metric("Metric", 100, width="stretch"), DeltaGenerator)
     assert_type(metric("Metric", 100, width="content"), DeltaGenerator)
@@ -133,6 +137,7 @@ if TYPE_CHECKING:
             icon=":material/thermostat:",
             label_visibility="visible",
             border=True,
+            elevated=True,
             width="stretch",
             height="content",
             chart_data=[1, 2, 3, 4, 5],
