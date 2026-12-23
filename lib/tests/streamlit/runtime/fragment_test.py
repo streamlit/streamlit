@@ -1008,6 +1008,52 @@ class FragmentTest(unittest.TestCase):
         my_fragment()
         assert called
 
+    @patch("streamlit.runtime.freshness.register_fragment_dependency")
+    @patch("streamlit.runtime.freshness.begin_fragment_run")
+    @patch("streamlit.runtime.freshness.get_cached_function_binding")
+    @patch("streamlit.runtime.fragment.get_script_run_ctx")
+    def test_rerun_on_registers_dependency_for_fragment(
+        self,
+        patched_get_script_run_ctx: MagicMock,
+        get_cached_function_binding: MagicMock,
+        begin_fragment_run: MagicMock,
+        register_fragment_dependency: MagicMock,
+    ) -> None:
+        """A listed cached function is registered for the fragment that ran."""
+        ctx = MagicMock()
+        ctx.session_id = "session"
+        ctx.fragment_storage = MagicMock()
+        patched_get_script_run_ctx.return_value = ctx
+        dependency = MagicMock()
+        binding = MagicMock()
+        get_cached_function_binding.return_value = binding
+
+        @fragment(rerun_on=[dependency])
+        def my_fragment() -> None:
+            pass
+
+        my_fragment()
+
+        fragment_id = ctx.fragment_storage.register.call_args.args[0]
+        begin_fragment_run.assert_called_once_with("session", fragment_id)
+        register_fragment_dependency.assert_called_once_with(binding, fragment_id)
+
+    def test_rerun_on_rejects_function_without_freshness(self) -> None:
+        """Every listed dependency must be freshness-enabled cached data."""
+
+        def load() -> str:
+            return "data"
+
+        with pytest.raises(
+            StreamlitAPIException,
+            match=r"Every function in `rerun_on` must be decorated with "
+            r"`st.cache_data\(freshness=...\)`",
+        ):
+
+            @fragment(rerun_on=[load])
+            def my_fragment() -> None:
+                pass
+
     @patch("streamlit.runtime.fragment.get_script_run_ctx")
     def test_resets_fragment_id_on_success(self, patched_get_script_run_ctx):
         ctx = MagicMock()

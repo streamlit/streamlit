@@ -33,7 +33,11 @@ from typing_extensions import ParamSpec
 
 import streamlit as st
 from streamlit import byte_util, runtime, util
-from streamlit.errors import StreamlitIncompatibleParametersError, StreamlitValueError
+from streamlit.errors import (
+    StreamlitAPIException,
+    StreamlitIncompatibleParametersError,
+    StreamlitValueError,
+)
 from streamlit.logger import get_logger
 from streamlit.runtime.caching import cache_utils
 from streamlit.runtime.caching.cache_errors import CacheError, CacheKeyNotFoundError
@@ -80,10 +84,11 @@ from streamlit.runtime.stats import (
 from streamlit.time_util import time_to_seconds
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Hashable, Sequence
     from datetime import timedelta
 
     from streamlit.runtime.caching.hashing import HashFuncsDict
+    from streamlit.runtime.freshness import FreshnessSignal
 
 _LOGGER: Final = get_logger(__name__)
 
@@ -95,6 +100,56 @@ CachePersistType: TypeAlias = Literal["disk"] | None
 
 P = ParamSpec("P")
 R = TypeVar("R")
+
+
+class _PollNotSpecified:
+    """Sentinel that keeps the public ``poll`` default readable."""
+
+    def __repr__(self) -> str:
+        return '"1m"'
+
+
+_POLL_UNSET = cast("str", _PollNotSpecified())
+
+
+def _configure_freshness(
+    cached_func: CachedFunc[P, R],
+    *,
+    freshness: (str | list[str] | FreshnessSignal | Callable[[], Hashable] | None),
+    poll: float | timedelta | str,
+) -> CachedFunc[P, R]:
+    """Attach the public freshness declaration to a cached function."""
+    if freshness is None:
+        if poll is not _POLL_UNSET:
+            raise StreamlitAPIException(
+                "`poll` can only be used together with `freshness`.",
+                error_id="cache-data-poll-without-freshness",
+            )
+        return cached_func
+
+    from streamlit.runtime import freshness as freshness_runtime
+
+    signal: FreshnessSignal | Callable[[], Hashable]
+    if isinstance(freshness, (str, list)):
+        signal = freshness_runtime.create_snowflake_object_signal(freshness)
+    elif isinstance(freshness, freshness_runtime.FreshnessSignal) or callable(
+        freshness
+    ):
+        signal = freshness
+    else:
+        raise StreamlitAPIException(
+            "`freshness` must be a Snowflake object name, a list of Snowflake "
+            "object names, a signal returned by `SnowflakeConnection.last_change()`, "
+            "a zero-argument lookup function, or `None`.",
+            error_id="cache-data-invalid-freshness",
+        )
+
+    freshness_runtime.configure_cached_function(
+        cached_func,
+        signal=signal,
+        poll="1m" if poll is _POLL_UNSET else poll,
+    )
+    return cached_func
 
 
 class CachedDataFuncInfo(CachedFuncInfo[P, R]):
@@ -511,6 +566,10 @@ class CacheDataAPI:
         hash_funcs: HashFuncsDict | None = None,
         scope: CacheScope = "global",
         refresh_mode: RefreshMode = "foreground",
+        freshness: (
+            str | list[str] | FreshnessSignal | Callable[[], Hashable] | None
+        ) = None,
+        poll: float | timedelta | str = ...,
     ) -> Callable[[Callable[P, R]], CachedFunc[P, R]]: ...
 
     def __call__(
@@ -526,6 +585,10 @@ class CacheDataAPI:
         hash_funcs: HashFuncsDict | None = None,
         scope: CacheScope = "global",
         refresh_mode: RefreshMode = "foreground",
+        freshness: (
+            str | list[str] | FreshnessSignal | Callable[[], Hashable] | None
+        ) = None,
+        poll: float | timedelta | str = _POLL_UNSET,
     ) -> CachedFunc[P, R] | Callable[[Callable[P, R]], CachedFunc[P, R]]:
         return self._decorator(
             func,  # ty: ignore[invalid-argument-type]
@@ -538,6 +601,8 @@ class CacheDataAPI:
             hash_funcs=hash_funcs,
             scope=scope,
             refresh_mode=refresh_mode,
+            freshness=freshness,
+            poll=poll,
         )
 
     def _decorator(
@@ -553,6 +618,10 @@ class CacheDataAPI:
         hash_funcs: HashFuncsDict | None = None,
         scope: CacheScope = "global",
         refresh_mode: RefreshMode = "foreground",
+        freshness: (
+            str | list[str] | FreshnessSignal | Callable[[], Hashable] | None
+        ) = None,
+        poll: float | timedelta | str = _POLL_UNSET,
     ) -> CachedFunc[P, R] | Callable[[Callable[P, R]], CachedFunc[P, R]]:
         """Decorator to cache functions that return data (e.g. dataframe transforms, database queries, ML inference).
 
@@ -717,6 +786,23 @@ class CacheDataAPI:
                 commands that display elements. Streamlit doesn't replay these elements
                 for cached results and shows a warning when the function creates them.
 
+        freshness : str, list of str, callable, or None
+            A signal that changes when this function's source data changes. Pass a
+            Snowflake table, view, or dynamic table name; a list of such names; a
+            signal from ``SnowflakeConnection.last_change()``; or a zero-argument
+            lookup function. When the signal changes, Streamlit drops this
+            function's cached entries and reruns open sessions that read them.
+
+            The lookup runs on a background thread without a session. It must return
+            a hashable value and can't use session-specific features such as
+            ``st.session_state`` or ``st.user``.
+
+        poll : float, timedelta, or str
+            How often Streamlit checks ``freshness`` while the app has connected
+            sessions. The default is ``"1m"``. A number specifies seconds; strings
+            and ``timedelta`` values use the same duration formats as ``ttl``.
+            ``poll`` can only be used when ``freshness`` is set.
+
         Examples
         --------
         >>> import streamlit as st
@@ -864,7 +950,7 @@ class CacheDataAPI:
             )
 
         def wrapper(f: Callable[P, R]) -> CachedFunc[P, R]:
-            return make_cached_func_wrapper(
+            cached_func = make_cached_func_wrapper(
                 CachedDataFuncInfo(
                     func=f,
                     persist=persist_string,
@@ -878,24 +964,16 @@ class CacheDataAPI:
                     refresh_mode=refresh_mode,
                 )
             )
+            return _configure_freshness(
+                cached_func,
+                freshness=freshness,
+                poll=poll,
+            )
 
         if func is None:
             return wrapper
 
-        return make_cached_func_wrapper(
-            CachedDataFuncInfo(
-                func=func,
-                persist=persist_string,
-                show_spinner=show_spinner,
-                show_time=show_time,
-                max_entries=max_entries,
-                max_size_bytes=max_size_bytes,
-                ttl=ttl,
-                hash_funcs=hash_funcs,
-                scope=scope,
-                refresh_mode=refresh_mode,
-            )
-        )
+        return wrapper(func)
 
     @gather_metrics("clear_data_caches")
     def clear(self) -> None:

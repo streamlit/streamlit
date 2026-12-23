@@ -44,6 +44,19 @@ if TYPE_CHECKING:
 
     assert_type(timed_fragment_str(), str)
 
+    def freshness_lookup() -> int:
+        return 1
+
+    @st.cache_data(freshness=freshness_lookup)
+    def load_fresh_data() -> str:
+        return "data"
+
+    @st.fragment(rerun_on=[load_fresh_data])
+    def freshness_fragment() -> str:
+        return load_fresh_data()
+
+    assert_type(freshness_fragment(), str)
+
     # With key parameter (str)
     @st.fragment(key="charts")
     def keyed_fragment() -> None:
