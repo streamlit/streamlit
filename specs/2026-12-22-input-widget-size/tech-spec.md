@@ -103,10 +103,10 @@ styled buttons, so it resolves its own height, padding, and arrow icon size in
 renders an unset size as `"medium"`. Its responsive page count reads the same height, so a
 smaller size fits more pages.
 
-**Color picker popover.** The swatch uses the single-line `height` token. The ChromePicker
-panel scales with the same size: hex inputs use that height, and the saturation area and
-body padding shrink slightly at `"small"` and `"medium"` so a compact swatch doesn't open
-today's full panel. Font size is unchanged.
+**Color picker popover.** The swatch uses the single-line `height` token. What the
+ChromePicker panel does with `size` is an open product choice (see the product spec). The
+prototype drafts fixed 225px width, sized hex inputs, and a slightly shorter saturation
+area (option C3) for design review.
 
 **Hooks and context.**
 

@@ -104,16 +104,47 @@ button heights. The color picker applies them to its swatch (square).
 | `"large"`  | 2.5rem (40px)  | 28px (today)     | 40px (today) | 24px (today)      |
 
 Inner padding, icons, and built-in buttons (clear, chevron, password toggle, number steppers,
-calendar icon) shrink with the control. Popovers that open from the widget use the matching
-size too: dropdown menus, calendars, and the color picker panel (its hex inputs match the
-control height; the saturation area scales down slightly at `"small"` and `"medium"`). A
-compact field shouldn't open a full-size menu. Font size in those popovers is unchanged.
+calendar icon) shrink with the control. Dropdown menus and calendars that open from the widget
+use the matching size, so a compact select doesn't open a full-size menu. Font size in those
+popovers is unchanged. The color picker's popover is a separate decision; see
+[Color picker popover](#color-picker-popover).
 
 ![Single-line inputs at small, medium, and large (left to right)](single-line-inputs.png)
 
 A row of sized inputs lines up with buttons of the same size:
 
 ![Inputs and buttons at small, medium, and large](alignment-rows.png)
+
+#### Color picker popover
+
+The swatch uses the single-line heights. What the popover does is less obvious than for a
+select or a calendar, so it needs an explicit choice.
+
+**Why this is different.** A dropdown row and a calendar day cell are the same kind of
+control as the field: discrete, same-height targets in a list or grid. Shrinking them keeps
+the vocabulary consistent. The color picker popover is a pointing tool. ChromePicker is a
+fixed **225px** wide panel today. Its saturation area is `55%` of that width tall
+(~124px), and the hex / RGB inputs are 40px. Width drives both the canvas size (picking
+precision) and how usable the text fields are. Scaling it like a menu is not an automatic
+win.
+
+| Option | Swatch | Popover width | Saturation | Hex / RGB inputs | Verdict |
+| ------ | ------ | ------------- | ---------- | ---------------- | ------- |
+| **C1: Swatch only** | Scales | 225px (today) | Today | Today (40px) | Simplest. Compact trigger, full tool. Matches "menus scale, tools don't". A small swatch opening a 225px panel is a real mismatch, but the panel stays usable. |
+| **C2: Inputs only** | Scales | 225px | Today | Match control height (24 / 32 / 40) | Softens the mismatch without touching the canvas. Hex fields line up with the rest of the dense UI. Width stays 225 so three RGB fields still fit. |
+| **C3: Height only** (current prototype draft) | Scales | 225px | Slightly shorter (`40%` / `48%` / `55%`) | Match control height | Shorter panel, same width. Looks a bit stubby; saves little horizontal space. Easy to try, weak as a final policy. |
+| **C4: Scale width and height** | Scales | e.g. 180 / 200 / 225 | Scales with width | Match control height | Visually matches the swatch best. Costs picking precision and cramped RGB fields at `"small"`. Needs design to pick the widths. |
+| **C5: Leave `size` off color picker** | — | — | — | — | Avoids the question. Breaks alignment in a filter row that includes a swatch. Not preferred. |
+
+**Width recommendation.** Prefer keeping **225px** unless design is willing to tune a second
+scale (C4). The saturation canvas and the three numeric fields are width-bound; shrinking
+width hurts more than shrinking height. Between C1 and C2, C2 is a small consistency win
+with little downside. C3 is only a prototype sketch for design to react to, not a proposed
+default.
+
+**Prototype.** The prototype currently drafts C3 (fixed width, shorter saturation, sized
+inputs) so design can open small / medium / large swatches and compare. Switching the draft
+to C1 or C2 is a small change once a preference is clear.
 
 #### Pagination
 
@@ -386,9 +417,10 @@ docstring lists each widget's heights so the values aren't read as the single-li
 
 ## Open questions
 
-- **Design sign-off** on the heights in both scales, including the chip, dropdown row,
-  calendar cell, and color picker popover sizes, and on scaling those popovers with the
-  field.
+- **Design sign-off** on the heights in both scales, including the chip, dropdown row, and
+  calendar cell sizes, and on scaling dropdowns and calendars with the field.
+- **Color picker popover** (C1–C4): keep 225px width or scale it; whether hex inputs and the
+  saturation area follow `size`. See [Color picker popover](#color-picker-popover).
 - ~~**Accessibility review**~~ Done as a target-size audit in
   [Accessibility and target size](#accessibility-and-target-size). Formal a11y sign-off can
   still happen later; nothing in the audit changes the `"small"` docstring stance.
