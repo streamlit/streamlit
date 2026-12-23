@@ -34,12 +34,11 @@ from streamlit.proto.NewSession_pb2 import CustomThemeConfig
 
 @pytest.mark.parametrize("theme", [None, {}])
 def test_empty_theme_serializes_to_empty_override(theme: Any) -> None:
-    """``None`` and ``{}`` serialize to an empty message."""
+    """``None`` and ``{}`` serialize to an empty message that maps back to ``None``."""
     override = serialize_theme_override(theme)
 
     assert override.ByteSize() == 0
-    assert not override.HasField("base")
-    assert not override.HasField("values")
+    assert theme_override_to_mapping(override) is None
 
 
 def test_shared_values_populate_values() -> None:
@@ -208,12 +207,6 @@ def test_every_theme_proto_field_is_supported_or_listed_as_unsupported() -> None
     assert proto_fields - supported - unsupported == set()
     assert supported & unsupported == set()
     assert supported <= proto_fields
-
-
-@pytest.mark.parametrize("theme", [None, {}])
-def test_empty_theme_maps_to_none(theme: Any) -> None:
-    """An empty override maps back to ``None``."""
-    assert theme_override_to_mapping(serialize_theme_override(theme)) is None
 
 
 @pytest.mark.parametrize(

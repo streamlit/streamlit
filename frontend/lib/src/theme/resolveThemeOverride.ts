@@ -79,10 +79,7 @@ const SOURCE_TOKENS = {
 const ACCENT_TOKEN =
   /^(red|orange|yellow|blue|green|violet|gray)(Color|TextColor|BackgroundColor)$/
 
-/**
- * Chart palettes. A light and dark flip takes the palettes a base didn't
- * customize from the variant, so a palette configured for one mode applies.
- */
+/** Chart palettes, which a flip takes from the variant unless the base customized them. */
 const CHART_PALETTE_KEYS: ReadonlySet<string> = new Set([
   "chartCategoricalColors",
   "chartSequentialColors",
@@ -116,9 +113,9 @@ const NO_SURFACE: ThemeOverrideSurfaceFlags = {
 }
 
 /**
- * Whether a color is safe to paint: the browser parses it and color2k can read
- * it, which derived colors need. The server already validates, so this is
- * defense in depth against a malformed or forwarded message.
+ * Whether both the browser and color2k, which derived colors need, can read a
+ * color. The server already validates, so this only guards against a malformed
+ * message.
  */
 const isUsableColor = (value: string): boolean => {
   if (!isColor(value)) {
@@ -370,10 +367,8 @@ function patchEmotionTheme(
     colors.secondary = tokens.primaryColor
   }
 
-  // A flip also takes the semantic accent colors (colored text and fills, and
-  // the link when it follows blue) from the matching variant, and the chart
-  // palettes the base didn't customize, so a palette configured only for the
-  // other mode applies.
+  // A flip also takes accent colors, the link while it follows blue, and
+  // uncustomized chart palettes from the variant.
   if (variant !== undefined) {
     const linkFollowsBlue = base.colors.link === base.colors.blueTextColor
     const baseDefaults = derivedDefaults(base.colors)

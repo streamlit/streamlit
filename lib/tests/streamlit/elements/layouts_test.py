@@ -949,17 +949,12 @@ class ContainerTest(DeltaGeneratorTestCase):
         with pytest.raises(StreamlitAPIException):
             st.container(height=invalid_height)
 
-    def test_container_without_theme_sets_empty_theme_override(self) -> None:
+    @parameterized.expand([(None,), ({},)])
+    def test_container_without_theme_sets_empty_theme_override(
+        self, theme: dict[str, str] | None
+    ) -> None:
         """The theme message is always present, so the frontend tree is stable."""
-        st.container()
-        block = self.get_delta_from_queue().add_block
-
-        assert block.HasField("theme")
-        assert block.theme.ByteSize() == 0
-
-    def test_container_empty_theme_matches_no_theme(self) -> None:
-        """An empty theme mapping is the same as no theme."""
-        st.container(theme={})
+        st.container(theme=theme)
         block = self.get_delta_from_queue().add_block
 
         assert block.HasField("theme")
@@ -973,13 +968,8 @@ class ContainerTest(DeltaGeneratorTestCase):
         assert block.theme.base == CustomThemeConfig.DARK
         assert block.theme.values.primary_color == "#ff4b4b"
 
-    def test_container_invalid_theme_raises(self) -> None:
-        """An invalid theme raises on the call."""
-        with pytest.raises(StreamlitValueError):
-            st.container(theme={"primary_color": "green"})
-
-    def test_container_invalid_theme_does_not_register_key(self) -> None:
-        """A rejected theme leaves the key free to be used again."""
+    def test_container_invalid_theme_raises_without_registering_key(self) -> None:
+        """An invalid theme raises on the call and leaves the key free to reuse."""
         with pytest.raises(StreamlitValueError):
             st.container(key="themed", theme={"primary_color": "green"})
 

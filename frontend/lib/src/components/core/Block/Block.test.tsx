@@ -3539,33 +3539,25 @@ describe("themed st.container", () => {
     />
   )
 
-  it("paints the background and text color of a scope that sets them", () => {
-    renderWithContexts(
-      renderContainer(
-        makeContainer({
-          values: { backgroundColor: "#101010", textColor: "#eeeeee" },
-        })
-      ),
-      { themeContext: scopedThemeContext }
-    )
-
-    const container = screen.getByTestId("stVerticalBlock")
-    expect(container).toHaveStyle({
-      backgroundColor: "#101010",
-      color: "#eeeeee",
+  it.each([
+    [
+      "the background and text of a scope that sets them",
+      { backgroundColor: "#101010", textColor: "#eeeeee" },
+      { backgroundColor: "rgb(16, 16, 16)", color: "rgb(238, 238, 238)" },
+    ],
+    [
+      "nothing for a primary-only scope",
+      { primaryColor: "#ff0000" },
+      { backgroundColor: "rgba(0, 0, 0, 0)" },
+    ],
+  ])("paints %s", (_, values, expected) => {
+    renderWithContexts(renderContainer(makeContainer({ values })), {
+      themeContext: scopedThemeContext,
     })
-  })
 
-  it("paints nothing for a scope that only sets the primary color", () => {
-    renderWithContexts(
-      renderContainer(makeContainer({ values: { primaryColor: "#ff0000" } })),
-      { themeContext: scopedThemeContext }
-    )
-
-    const container = screen.getByTestId("stVerticalBlock")
-    expect(getComputedStyle(container).backgroundColor).toBe(
-      "rgba(0, 0, 0, 0)"
-    )
+    expect(
+      getComputedStyle(screen.getByTestId("stVerticalBlock"))
+    ).toMatchObject(expected)
   })
 
   it("keeps its contents mounted when a theme is added and removed", () => {

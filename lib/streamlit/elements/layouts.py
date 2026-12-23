@@ -328,26 +328,19 @@ class LayoutsMixin:
             Keys are the ``snake_case`` equivalents of the ``[theme]`` options
             in ``config.toml`` (``primary_color`` for ``primaryColor``): colors
             such as ``primary_color``, ``background_color``,
-            ``secondary_background_color``, and ``text_color``;
-            ``base_radius`` and ``button_radius``; link, code,
-            border, and dataframe colors; ``link_underline``; and
-            ``show_widget_border``. Fonts,
-            font sizes, chart palettes, and ``sidebar`` aren't supported and
-            raise an error. See
-            ``streamlit.typing.ThemeConfig`` for the full list.
+            ``secondary_background_color``, and ``text_color``; link, code,
+            border, and dataframe colors; ``base_radius`` and
+            ``button_radius``; ``link_underline``; and ``show_widget_border``.
+            Fonts, font sizes, chart palettes, and ``sidebar`` aren't supported
+            and raise an error. See ``streamlit.typing.ThemeConfig`` for the
+            full list.
 
             Set ``base`` to ``"light"`` or ``"dark"`` to start from the page's
-            theme for that mode instead of the enclosing theme. In the
-            sidebar, this is the page's sidebar theme for that mode when it
-            has that mode's appearance. If the
-            app sets only a single ``[theme]``, ``base`` applies its settings
-            to the other mode too, unless they give that mode the wrong
-            appearance (such as a light background with ``base="dark"``).
-            Then the built-in theme for that mode is used. The container keeps
-            the enclosing theme's fonts. The ``light`` and ``dark`` keys hold
-            values that apply only in that mode and override the top-level
-            values. Without ``base``, the enclosing theme's surface selects
-            the mode.
+            theme for that mode instead of the enclosing theme. Without
+            ``base``, the enclosing theme's surface selects the mode. The
+            ``light`` and ``dark`` keys hold values that apply only in that
+            mode and override the top-level values. The container always keeps
+            the enclosing theme's fonts.
 
             Colors are hex strings, or ``rgb()``, ``rgba()``, ``hsl()``, or
             ``hsla()`` with comma-separated values. Radii are ``"none"``,

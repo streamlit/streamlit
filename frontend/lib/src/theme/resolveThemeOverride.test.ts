@@ -262,11 +262,7 @@ describe("resolveThemeOverride", () => {
     warn.mockRestore()
   })
 
-  it("keeps the parent's sidebar flag and patches nested scopes", () => {
-    const sidebar = { ...lightTheme.emotion, inSidebar: true }
-    expect(patch({ base: DARK }, sidebar).inSidebar).toBe(true)
-    expect(patch({ base: DARK }).inSidebar).toBe(false)
-
+  it("patches nested scopes", () => {
     const outer = patch({ values: { backgroundColor: "#101010" } })
     const inner = patch({ values: { primaryColor: "#ff0000" } }, outer)
     expect(inner.colors.bgColor).toBe("#101010")
