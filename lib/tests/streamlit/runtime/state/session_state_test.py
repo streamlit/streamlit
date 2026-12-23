@@ -20,7 +20,7 @@ import json
 import logging
 import unittest
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, PropertyMock, patch
@@ -93,6 +93,8 @@ from tests.testutil import patch_config_options
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
+
+    from streamlit.runtime.state.common import ValueFieldName
 
 
 def identity(x):
@@ -7657,3 +7659,106 @@ def test_dispatch_json_change_callbacks_noops_without_callbacks() -> None:
 
     assert votes.pending_reruns == []
     assert votes.wants_interaction_default is False
+
+
+def test_call_callbacks_skips_changed_widget_id_without_metadata() -> None:
+    """``_call_callbacks`` skips changed widget IDs that have no ``widget_metadata`` entry."""
+    called: list[str] = []
+    ss = _session_with(
+        _boundary_metadata("known", callback=lambda: called.append("known")),
+        old_state={"known": "old"},
+    )
+    ss._new_widget_state.set_from_value("known", "new")
+
+    ss._call_callbacks(["missing_metadata", "known"])
+
+    assert called == ["known"]
+
+
+@pytest.mark.parametrize(
+    "preexisting_value",
+    [None, "already_deserialized"],
+    ids=["absent", "already_value"],
+)
+def test_check_unregistered_client_value_returns_false_when_not_serialized(
+    preexisting_value: str | None,
+) -> None:
+    """``_check_unregistered_client_value`` returns False unless state is Serialized."""
+    deserializer = MagicMock(side_effect=lambda v: "default" if v is None else v)
+    metadata: WidgetMetadata[str] = WidgetMetadata(
+        id="w-unreg",
+        deserializer=deserializer,
+        serializer=lambda v: v,
+        value_type="string_value",
+    )
+    ss = SessionState()
+    if preexisting_value is not None:
+        ss._new_widget_state.set_from_value(metadata.id, preexisting_value)
+
+    refused = ss._check_unregistered_client_value(metadata, user_key=None)
+
+    assert refused is False
+    deserializer.assert_not_called()
+    if preexisting_value is None:
+        assert metadata.id not in ss._new_widget_state.states
+    else:
+        assert ss._new_widget_state.states[metadata.id] == Value(preexisting_value)
+
+
+def test_url_param_matches_rejects_empty_param_for_non_clearable_widget() -> None:
+    """Non-clearable disabled bound widgets reject empty URL params and rewrite them."""
+    ss = SessionState()
+    ss.query_params.populate_from_query_string("k=")
+    non_clearable: WidgetMetadata[str] = WidgetMetadata(
+        id="w-non-clearable",
+        deserializer=lambda v: "default" if v is None else v,
+        serializer=lambda v: v,
+        value_type="string_value",
+        disabled=True,
+        bind="query-params",
+        clearable=False,
+    )
+    clearable = replace(non_clearable, id="w-clearable", clearable=True)
+
+    # Non-clearable widgets reject an empty URL param even when their serialized value is "".
+    assert ss._url_param_matches(non_clearable, "k", "") is False
+    assert ss._url_param_matches(clearable, "k", "") is True
+
+    ss._correct_disabled_param(non_clearable, "k", "kept")
+
+    assert ss.query_params.get("k") == "kept"
+
+
+@pytest.mark.parametrize(
+    ("query_string", "value_type", "default", "held", "expected_param"),
+    [
+        ("k=notanumber", "double_value", 0.0, 3.5, "3.5"),
+        ("k=notabool", "bool_value", False, True, "true"),
+    ],
+    ids=["unparseable_double", "unparseable_bool"],
+)
+def test_correct_disabled_param_rewrites_unparseable_url_param(
+    query_string: str,
+    value_type: ValueFieldName,
+    default: Any,
+    held: Any,
+    expected_param: str,
+) -> None:
+    """``_correct_disabled_param`` rewrites unparseable URL params to the held value."""
+    ss = SessionState()
+    ss.query_params.populate_from_query_string(query_string)
+    metadata: WidgetMetadata[Any] = WidgetMetadata(
+        id="w-disabled-parse",
+        deserializer=lambda v: default if v is None else v,
+        serializer=lambda v: v,
+        value_type=value_type,
+        disabled=True,
+        bind="query-params",
+        clearable=False,
+    )
+
+    assert ss._url_param_matches(metadata, "k", held) is False
+
+    ss._correct_disabled_param(metadata, "k", held)
+
+    assert ss.query_params.get("k") == expected_param

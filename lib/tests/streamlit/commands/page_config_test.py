@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import inspect
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -23,6 +24,7 @@ from parameterized import param, parameterized
 
 import streamlit as st
 from streamlit.commands.page_config import (
+    _RUN_EVERY_UNSET,
     RANDOM_EMOJIS,
     PageIcon,
     _get_favicon_string,
@@ -371,3 +373,12 @@ def test_get_favicon_string_reraises_streamlit_errors_for_string_icon() -> None:
         pytest.raises(StreamlitAPIException, match="unsupported"),
     ):
         _get_favicon_string("icon.eps")
+
+
+def test_run_every_unset_repr() -> None:
+    """``_RUN_EVERY_UNSET`` renders as ``<unset>`` for ``help(st.set_page_config)``."""
+    assert repr(_RUN_EVERY_UNSET) == "<unset>"
+    assert (
+        inspect.signature(st.set_page_config).parameters["run_every"].default
+        is _RUN_EVERY_UNSET
+    )
