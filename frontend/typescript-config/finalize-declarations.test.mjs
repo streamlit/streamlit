@@ -67,10 +67,7 @@ export type Inline = import("~fixture/model").Model
 `
   )
 
-  const tsc = join(
-    import.meta.dirname,
-    "../node_modules/typescript-v7/bin/tsc"
-  )
+  const tsc = join(import.meta.dirname, "../node_modules/typescript/bin/tsc")
   const runNode = (...args) =>
     execFileSync(process.execPath, args, { cwd: directory, stdio: "inherit" })
 
