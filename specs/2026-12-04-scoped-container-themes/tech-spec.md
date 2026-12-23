@@ -748,11 +748,11 @@ The spike is a scratch branch and is not meant to be merged.
 - A mode-aware scope switches variants when the Streamlit theme changes, with no rerun, and an
   explicit `base` does not.
 - A themed popover body and select menu, and a chart palette.
-- Hovering a page chart and a scoped chart in turn shows each one's tooltip colors.
-- A nested explicit-`base` scope.
 - A keyed widget keeps its state across a theme change.
-- A themed container inside a dialog, a popover, and the sidebar.
-- A cached function that creates a themed container replays it with its theme.
+- An explicit `base` in the sidebar, under the page's and a host's theme.
+
+The unit tests above cover nested scopes, the tooltip rule, and the rest of the resolution
+rules.
 
 Run the new E2E file with `make run-e2e-test <file>`. Host-iframe coverage
 (`@pytest.mark.external_test`) belongs in the implementation PR, because a host theme

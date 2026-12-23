@@ -250,6 +250,19 @@ def test_theme_applies_to_popovers_opened_inside_the_scope(app: Page):
     expect(popover_body).to_have_css("color", "rgb(59, 47, 30)")
 
 
+def test_theme_applies_to_select_menus_opened_inside_the_scope(app: Page):
+    """A select menu renders in a portal and still uses the scope's colors."""
+    custom = get_element_by_key(app, "container_theme_custom")
+    custom.get_by_role("combobox").press("ArrowDown")
+
+    expect(app.get_by_test_id("stSelectboxVirtualDropdown")).to_have_css(
+        "background-color", "rgb(255, 247, 230)"
+    )
+    expect(app.get_by_role("option", name="Option A")).to_have_css(
+        "color", "rgb(59, 47, 30)"
+    )
+
+
 def test_theme_toggle_keeps_contents_mounted(app: Page):
     """Adding or removing a theme keeps the container's DOM and widget value."""
     text_input = app.get_by_role("textbox", name="Toggled input")

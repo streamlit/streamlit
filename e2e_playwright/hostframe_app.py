@@ -71,6 +71,9 @@ if st.query_params.get("scoped_themes"):
         key="scope_mode_aware",
     ):
         st.write("Mode-aware scope")
+    with st.sidebar:
+        with st.container(theme={"base": "dark"}, key="scope_sidebar_base_dark"):
+            st.write("Sidebar dark base")
 
 # Allows for testing of script re-run / stop behavior
 time.sleep(3)

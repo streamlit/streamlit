@@ -153,6 +153,7 @@ with st.container(
     st.write("Custom surface scope")
     with st.popover("Scoped popover"):
         st.write("Popover content")
+    st.selectbox("Scoped select", ["Option A", "Option B"])
 
 with st.container(theme={"primary_color": "#ff4b4b"}, key="container_theme_primary"):
     st.write("Primary-only scope")
