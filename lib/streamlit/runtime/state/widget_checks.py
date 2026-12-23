@@ -333,11 +333,11 @@ def items_of(
         does. Then any non-empty text is legal, a shared label included, and a
         new label can be listed once.
     held : Mapping[str, int] or None
-        How often the widget's held value or its default lists each label, for
-        one that repeats a label, such as ``default=["a", "a"]``, as
-        ``repeats`` counts them. The browser keeps a held value's repeats when
-        the user adds an option, and a form that clears on submit restores the
-        default's, but the browser never adds a repeat.
+        Repeats a client may send back: the per-label counts, from
+        ``repeats``, of the held value or the default, such as
+        ``default=["a", "a"]``. The browser never adds a repeat, but it keeps
+        the held value's repeats when the user adds an option, and a form that
+        clears on submit restores the default's.
 
     Returns
     -------

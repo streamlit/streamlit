@@ -581,6 +581,7 @@ class WidgetWritesTest(SnapshotCase):
             ("select_slider_range", "span", ["a", "b"], ("a", "b")),
             ("select_slider_empty_range", "span", ["b", "b"], ("b", "b")),
             ("not_a_select_slider_option", "span", ["a", "z"], _Refused("'z' is not")),
+            ("short_range_unknown_label", "span", ["z"], _Refused("takes 2 items")),
             # An app's default can repeat an option, so a reported value can too.
             ("repeated_selection", "repeated", ["a", "a"], ["a", "a"]),
         ]
