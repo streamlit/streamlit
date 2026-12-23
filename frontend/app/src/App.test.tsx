@@ -6879,6 +6879,48 @@ describe("App", () => {
       expect(countTicks()).toBe(1)
     })
 
+    it("drops the timer of a fragment that the stopping callbacks drew without run_every", () => {
+      vi.mocked(isEmbed).mockReturnValue(false)
+      renderApp(getProps())
+
+      const connectionManager = getMockConnectionManager()
+      act(() => {
+        getMockConnectionManagerProp("connectionStateChanged")(
+          ConnectionState.CONNECTED
+        )
+      })
+      sendNewSession(NEW_SESSION_JSON, { scriptRunId: "run_a" })
+      sendForwardMessage("autoRerun", {
+        interval: 1.0,
+        fragmentId: "redrawnFragmentId",
+      })
+      sendForwardMessage("autoRerun", {
+        interval: 1.0,
+        fragmentId: "otherFragmentId",
+      })
+      sendScriptFinished(
+        ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY,
+        { scriptRunId: "run_a" }
+      )
+
+      // A callback draws one fragment again with `run_every=None`, then calls
+      // st.stop().
+      sendNewSession(NEW_SESSION_JSON, { scriptRunId: "run_b" })
+      sendFinishedInCallbacks({ scriptRunId: "run_b" }, ["redrawnFragmentId"])
+
+      const callsBefore = vi.mocked(connectionManager.sendMessage).mock.calls
+        .length
+      act(() => {
+        vi.advanceTimersByTime(1000)
+      })
+      const tickedFragmentIds = vi
+        .mocked(connectionManager.sendMessage)
+        .mock.calls.slice(callsBefore)
+        .map(call => call[0].toJSON().rerunScript?.fragmentId)
+        .filter(fragmentId => fragmentId !== undefined)
+      expect(tickedFragmentIds).toEqual(["otherFragmentId"])
+    })
+
     it("restores fragment timers saved before an interrupted full run", () => {
       vi.mocked(isEmbed).mockReturnValue(false)
       renderApp(getProps())

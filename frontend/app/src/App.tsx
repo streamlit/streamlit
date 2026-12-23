@@ -2413,8 +2413,13 @@ export class App extends PureComponent<Props, State> {
       this.autoRerunIntervalsBeforeFullRun = null
       if (status === ForwardMsg.ScriptFinishedStatus.FINISHED_IN_CALLBACKS) {
         intervalsBeforeFullRun?.forEach((interval, fragmentId) => {
-          // A timer a callback registered again keeps its new interval.
-          if (!this.autoRerunIntervals.has(fragmentId)) {
+          // A timer a callback registered again keeps its new interval. A
+          // fragment whose body ran in the callbacks without registering one
+          // now has no run_every.
+          if (
+            !this.autoRerunIntervals.has(fragmentId) &&
+            !finishedRun.fragmentIdsRunInCallbacks.includes(fragmentId)
+          ) {
             this.armFragmentAutoRerun(fragmentId, interval)
           }
         })
