@@ -549,13 +549,19 @@ describe("PlotlyChart CustomTheme", () => {
       const locations = findTemporaryColorLocations(createSpec())
 
       expect(locations).toEqual([
-        { path: ["data", 0, "marker", "color"], value: "#000001" },
-        { path: ["data", 1, "marker", "color"], value: "#000002" },
-        { path: ["data", 2, "marker", "colorscale", 0, 1], value: "#000011" },
-        { path: ["data", 2, "marker", "colorscale", 1, 1], value: "#000020" },
+        { path: ["data", 0, "marker", "color"], originalValue: "#000001" },
+        { path: ["data", 1, "marker", "color"], originalValue: "#000002" },
+        {
+          path: ["data", 2, "marker", "colorscale", 0, 1],
+          originalValue: "#000011",
+        },
+        {
+          path: ["data", 2, "marker", "colorscale", 1, 1],
+          originalValue: "#000020",
+        },
         {
           path: ["layout", "xaxis", "title", "text"],
-          value: "#000001 is not a color here",
+          originalValue: "#000001 is not a color here",
         },
         {
           path: [
@@ -568,7 +574,7 @@ describe("PlotlyChart CustomTheme", () => {
             "line",
             "color",
           ],
-          value: "#000032",
+          originalValue: "#000032",
         },
         {
           path: [
@@ -581,15 +587,15 @@ describe("PlotlyChart CustomTheme", () => {
             "line",
             "color",
           ],
-          value: "#000033",
+          originalValue: "#000033",
         },
         {
           path: ["layout", "template", "layout", "colorway", 0],
-          value: "#000001",
+          originalValue: "#000001",
         },
         {
           path: ["layout", "template", "layout", "colorway", 1],
-          value: "#000002",
+          originalValue: "#000002",
         },
       ])
     })

@@ -194,8 +194,18 @@ export function PlotlyChart({
     }
     return applyTheming(initialFigureSpec, element.theme, theme)
   })
-  // The theme the live figure was last colored with.
-  const coloredThemeRef = useRef(theme)
+  /** The theme that last colored the live figure, saved as `"figureTheme"`. */
+  const figureThemeRef = useRef(theme)
+
+  /** Saves the live figure with its theme so remounts can restore and recolor it. */
+  const saveFigureState = (figure: PlotlyFigureType): void => {
+    widgetMgr.setElementState(element.id, "figure", figure)
+    widgetMgr.setElementState(
+      element.id,
+      "figureTheme",
+      figureThemeRef.current
+    )
+  }
 
   const isSelectionActivated = element.selectionMode.length > 0 && !disabled
   const isLassoSelectionActivated =
@@ -296,12 +306,11 @@ export function PlotlyChart({
   ])
 
   useEffect(() => {
-    // Reapply theming when the theme changes. The live figure keeps user
-    // interactions (zoom, legend, selections) but has lost the stand-in
-    // colors, so recolor it from the stand-in locations of the original spec.
-    // Colors that chart controls changed since the last theme are kept.
-    const previousTheme = coloredThemeRef.current
-    coloredThemeRef.current = theme
+    // Recolor Plotly's live figure using the original stand-in paths so user
+    // interactions (zoom, legend, selections) survive a theme change. Keep
+    // colors that chart controls changed since the last theme.
+    const previousTheme = figureThemeRef.current
+    figureThemeRef.current = theme
     setPlotlyFigure((prevState: PlotlyFigureType) => {
       return applyTheming(
         prevState,
@@ -635,24 +644,10 @@ export function PlotlyChart({
               }
             : undefined
         }
-        onInitialized={figure => {
-          widgetMgr.setElementState(element.id, "figure", figure)
-          widgetMgr.setElementState(
-            element.id,
-            "figureTheme",
-            coloredThemeRef.current
-          )
-        }}
+        onInitialized={saveFigureState}
         // Update the figure state on every change to the figure itself:
         onUpdate={figure => {
-          // Save the updated figure state, and the theme it's colored with,
-          // to allow it to be recovered
-          widgetMgr.setElementState(element.id, "figure", figure)
-          widgetMgr.setElementState(
-            element.id,
-            "figureTheme",
-            coloredThemeRef.current
-          )
+          saveFigureState(figure)
           setPlotlyFigure(figure)
         }}
       />

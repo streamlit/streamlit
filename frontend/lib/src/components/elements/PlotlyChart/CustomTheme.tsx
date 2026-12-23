@@ -433,14 +433,15 @@ export function replaceTemporaryColors(
   return spec
 }
 
-// Matches candidate stand-in colors (#000001 to #000040) that
-// replaceTemporaryColors resolves.
+/** Matches the stand-in color range (#000001 to #000040) resolved by `replaceTemporaryColors`. */
 const TEMPORARY_COLOR_PATTERN = /#0000(?:0[1-9]|[1-3]\d|40)/
 
-/** A string value in the figure spec that contains stand-in colors. */
+/** Where a string with stand-in colors sits in the original figure spec. */
 export interface TemporaryColorLocation {
+  /** Keys and array indices from the figure root to the string. */
   path: ReadonlyArray<string | number>
-  value: string
+  /** The original string, with its stand-ins unresolved. */
+  originalValue: string
 }
 
 /** Whether `value` is a string or container, the only values that can hold colors. */
@@ -457,7 +458,7 @@ function collectTemporaryColorLocations(
 ): void {
   if (typeof value === "string") {
     if (TEMPORARY_COLOR_PATTERN.test(value)) {
-      locations.push({ path: [...path], value })
+      locations.push({ path: [...path], originalValue: value })
     }
   } else if (Array.isArray(value)) {
     // Skip numbers and other primitives so large data arrays are cheap to scan.
@@ -503,7 +504,8 @@ function getOwnProperty(node: unknown, key: string | number): unknown {
  * Recolors, in place, each stand-in location in `spec` for the current theme,
  * skipping locations missing from `spec`. With `previousTheme`, it also skips
  * values that no longer match that theme's color, since a chart control (such
- * as an `updatemenus` restyle) changed them.
+ * as an `updatemenus` restyle) changed them, and does nothing when
+ * `previousTheme` is `theme`.
  */
 export function applyTemporaryColorLocations(
   spec: Record<string, unknown>,
@@ -512,7 +514,10 @@ export function applyTemporaryColorLocations(
   elementTheme: string,
   previousTheme?: EmotionTheme
 ): void {
-  for (const { path, value } of locations) {
+  if (previousTheme === theme) {
+    return
+  }
+  for (const { path, originalValue } of locations) {
     const parent = path
       .slice(0, -1)
       .reduce<unknown>((node, key) => getOwnProperty(node, key), spec)
@@ -528,12 +533,12 @@ export function applyTemporaryColorLocations(
     if (
       previousTheme &&
       (parent as Record<string | number, unknown>)[lastKey] !==
-        replaceTemporaryColors(value, previousTheme, elementTheme)
+        replaceTemporaryColors(originalValue, previousTheme, elementTheme)
     ) {
       continue
     }
     ;(parent as Record<string | number, unknown>)[lastKey] =
-      replaceTemporaryColors(value, theme, elementTheme)
+      replaceTemporaryColors(originalValue, theme, elementTheme)
   }
 }
 

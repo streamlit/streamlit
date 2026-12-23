@@ -125,7 +125,7 @@ describe("PlotlyChart theme switching", () => {
     })
   })
 
-  it("updates trace and template colors on a light to dark switch", () => {
+  it("updates trace and template colors on a light to dark to light round trip", () => {
     const { rerender } = render(chart(lightTheme.emotion))
     const light = lastFigure()
     expect(get(light, "data[0].marker.color")).toBe(
@@ -147,9 +147,22 @@ describe("PlotlyChart theme switching", () => {
     expect(getIncreasingGreen(darkTheme.emotion)).not.toBe(
       getIncreasingGreen(lightTheme.emotion)
     )
+
+    rerender(chart(lightTheme.emotion))
+    const lightAgain = lastFigure()
+
+    expect(get(lightAgain, "data[0].marker.color")).toBe(
+      lightTheme.emotion.colors.chartCategoricalColors[0]
+    )
+    expect(
+      get(
+        lightAgain,
+        "layout.template.data.candlestick[0].increasing.line.color"
+      )
+    ).toBe(getIncreasingGreen(lightTheme.emotion))
   })
 
-  it("keeps state from Plotly's live figure when the theme changes", () => {
+  it("preserves zoom and legend visibility when switching themes", () => {
     const { rerender } = render(chart(lightTheme.emotion))
 
     // Plotly reports the live figure (with user zoom and hidden traces).

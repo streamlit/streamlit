@@ -213,9 +213,10 @@ export function parseBoxSelection(
  *   as authored. Both paths still resolve template color stand-ins.
  * @param theme The current theme of the app
  * @param temporaryColorLocations Stand-in color locations from the original
- *   spec. Pass them to recolor a figure whose stand-ins were already replaced.
- * @param previousTheme The theme the figure was last colored with. When set,
- *   locations whose value no longer matches it keep their value.
+ *   spec, used to recolor a live figure whose stand-ins are already gone.
+ * @param previousTheme The theme that last colored `plotlyFigure`. When set,
+ *   a location keeps its live value if it differs from the color this theme
+ *   produced, for example after an `updatemenus` restyle.
  * @returns The Plotly figure with theming applied
  */
 export function applyTheming(
