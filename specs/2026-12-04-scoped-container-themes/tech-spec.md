@@ -287,14 +287,14 @@ sets. It never mutates the parent. In order:
    - The opaque results replace the values: the painted background looks the same, and the
      flip test, derived colors, and `color-scheme` read what the user sees (product decision
      10). Other colors keep their alpha.
-3. Choose the theme to patch: the parent when `base` is absent; otherwise the
-   page's theme for that mode, with no parent tokens. That is the first theme with the mode's
-   appearance among the Custom Theme Light or Dark and the single custom theme. If none has
-   it, use the preset (`getMergedLightTheme` or `getMergedDarkTheme`, so a host-injected
-   palette applies) with the single theme's radii, widget border, and link underline, but none
-   of its colors. A color chosen for one mode can be unreadable in the other. Keep
-   the parent's `fonts`, `genericFonts`, `fontSizes`, `fontWeights`, and `lineHeights`,
-   because font faces load page-wide. A
+3. Choose the theme to patch: the parent when `base` is absent; otherwise the page's theme
+   for that mode, with no parent tokens. That is the first theme with the mode's appearance and
+   text readable on it (3:1 contrast) among the Custom Theme Light or Dark and the single
+   custom theme. If none has it, use the preset (`getMergedLightTheme` or `getMergedDarkTheme`,
+   so a host-injected palette applies) with the single theme's radii, widget border, and link
+   underline, but none of its colors. A color chosen for one mode can be unreadable in the
+   other. Keep the parent's `fonts`, `genericFonts`, `fontSizes`, `fontWeights`, and
+   `lineHeights`, because font faces load page-wide. A
    host-pushed theme is the active theme but not in `availableThemes`, so
    `ScopedThemeProvider` passes both, and the active theme replaces a config theme of the same
    name. Inside

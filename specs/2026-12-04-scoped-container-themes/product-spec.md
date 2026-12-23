@@ -302,7 +302,8 @@ a light page:
 
   Inside `st.sidebar`, it is the sidebar's theme for that mode, including `[theme.sidebar]`
   settings, unless the configured sidebar has the opposite appearance (a dark sidebar on a
-  light page). Then it is the main area's theme for that mode.
+  light page) or unreadable text. Then it is the main area's theme for that mode. A theme whose
+  text is unreadable on its background is skipped in the list above too.
 - The scope paints that mode's background and text, so it is readable on top of the enclosing
   surface. Decision 4.
 - The mode stays fixed when the page switches mode.

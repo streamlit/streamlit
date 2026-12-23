@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 
-import { parseToRgba, toHex } from "color2k"
-import { isEqual, pick } from "lodash-es"
+import { getContrast, parseToRgba, toHex } from "color2k"
+import { isEqual, isNil, omitBy, pick } from "lodash-es"
 import { getLogger } from "loglevel"
 
 import { CustomThemeConfig, type ThemeOverride } from "@streamlit/protobuf"
@@ -31,13 +31,11 @@ import type { EmotionTheme, EmotionThemeColors, ThemeConfig } from "./types"
 import {
   applyRadiiOverrides,
   createSidebarTheme,
-  createTheme,
   CUSTOM_THEME_DARK_NAME,
   CUSTOM_THEME_LIGHT_NAME,
   CUSTOM_THEME_NAME,
   getMergedDarkTheme,
   getMergedLightTheme,
-  handleSectionInheritance,
   isColor,
   resolveChromeColors,
   shouldDeriveChrome,
@@ -59,14 +57,14 @@ const COLOR_KEYS = [
   "dataframeHeaderTextColor",
 ] as const
 
-const OTHER_KEYS = [
+const SHAPE_KEYS = [
   "linkUnderline",
   "showWidgetBorder",
   "baseRadius",
   "buttonRadius",
 ] as const
 
-const SUPPORTED_KEYS = [...COLOR_KEYS, ...OTHER_KEYS]
+const SUPPORTED_KEYS = [...COLOR_KEYS, ...SHAPE_KEYS]
 
 /** Theme colors that `createEmotionColors` derives from, and their tokens. */
 const SOURCE_TOKENS = {
@@ -80,7 +78,7 @@ const SOURCE_TOKENS = {
  * Semantic accent tokens, such as `redTextColor` or `greenBackgroundColor`.
  * A light/dark flip takes them from the matching variant.
  */
-const ACCENT_TOKEN =
+const ACCENT_TOKEN_PATTERN =
   /^(red|orange|yellow|blue|green|violet|gray)(Color|TextColor|BackgroundColor)$/
 
 /** Chart palettes, which a flip takes from the variant unless the enclosing theme customized them. */
@@ -222,47 +220,42 @@ function dropUnusableColors(
 }
 
 /**
- * Settings a single custom theme shares with a mode it doesn't define. Colors
- * are left out, because a color chosen for one mode can be unreadable in the
- * other.
+ * The Light or Dark preset, including colors a host such as Streamlit in
+ * Snowflake (SiS) injects.
  */
-const MODE_INDEPENDENT_KEYS = [
-  "baseRadius",
-  "buttonRadius",
-  "showWidgetBorder",
-  "linkUnderline",
-  "showSidebarBorder",
-] as const
-
-/** The Light or Dark preset, including colors a host such as SiS injects. */
 const mergedPreset = (isLight: boolean): ThemeConfig =>
   isLight ? getMergedLightTheme() : getMergedDarkTheme()
 
-/** A mode's preset with the single custom theme's mode-independent settings. */
-function rebuildForMode(theme: ThemeConfig, isLight: boolean): ThemeConfig {
-  const shared = pick(theme.themeInput ?? {}, MODE_INDEPENDENT_KEYS)
-  return createTheme(
-    theme.name,
-    handleSectionInheritance(
-      shared as CustomThemeConfig,
-      isLight ? "light" : "dark"
+/**
+ * A mode's preset with the single custom theme's shape settings. Its colors
+ * are left out, because a color chosen for one mode can be unreadable in the
+ * other. The preset's own colors, including `secondary`, are kept.
+ */
+function presetWithShapeOf(theme: ThemeConfig, isLight: boolean): ThemeConfig {
+  const preset = mergedPreset(isLight)
+  const shape = omitBy(pick(theme.themeInput ?? {}, SHAPE_KEYS), isNil)
+  return {
+    ...preset,
+    // `createSidebarTheme` builds from the input, not the Emotion theme.
+    themeInput: { ...preset.themeInput, ...shape },
+    emotion: patchEmotionTheme(
+      preset.emotion,
+      shape,
+      () => preset.emotion.colors,
+      preset.emotion.colors.bgColor
     ),
-    mergedPreset(isLight)
-  )
+  }
 }
 
 /**
- * The page's theme for a mode, resolved the way the page resolves its own:
+ * Chooses the first page theme whose background matches the requested mode:
  * 1. The app's Custom Theme Light or Dark, then the single custom theme (or a
- *    host-pushed active theme that replaces it). The first with the mode's
- *    appearance wins. A theme built from shared light `[theme]` colors is
- *    light even when named Dark.
- * 2. Otherwise, the mode's preset, including colors a host such as SiS injects,
- *    with the single theme's radii, widget border, and link settings but none
- *    of its colors.
+ *    host-pushed active theme that replaces it). A theme built from shared
+ *    light `[theme]` colors is light even when named Dark.
+ * 2. Otherwise, the mode's preset with the single theme's shape settings.
  *
- * Inside the sidebar, each theme is checked through its sidebar theme first,
- * so a dark `[theme.sidebar]` on a light `[theme]` serves the dark mode.
+ * Inside the sidebar, it checks each candidate's sidebar theme before its main
+ * theme, so a dark `[theme.sidebar]` on a light `[theme]` serves dark mode.
  */
 function resolvePageTheme(
   isLight: boolean,
@@ -271,12 +264,15 @@ function resolvePageTheme(
 ): ThemeConfig {
   const named = (name: string): ThemeConfig | undefined =>
     [activeTheme, ...availableThemes].find(theme => theme.name === name)
+  // A theme serves the mode when its background has the mode's appearance and
+  // its text is readable on it (WCAG's 3:1 minimum for large text).
+  const servesMode = ({ emotion }: ThemeConfig): boolean =>
+    hasLightBackgroundColor(emotion) === isLight &&
+    getContrast(emotion.colors.bodyText, emotion.colors.bgColor) >= 3
   const inMode = (theme: ThemeConfig | undefined): ThemeConfig | undefined =>
     theme &&
     [inSidebar ? createSidebarTheme(theme) : undefined, theme].find(
-      candidate =>
-        candidate !== undefined &&
-        hasLightBackgroundColor(candidate.emotion) === isLight
+      candidate => candidate !== undefined && servesMode(candidate)
     )
   const single = named(CUSTOM_THEME_NAME)
   const configured =
@@ -287,7 +283,7 @@ function resolvePageTheme(
     return configured
   }
   const fallback = single
-    ? rebuildForMode(single, isLight)
+    ? presetWithShapeOf(single, isLight)
     : mergedPreset(isLight)
   return inMode(fallback) ?? fallback
 }
@@ -307,7 +303,7 @@ function derivedDefaults(colors: EmotionThemeColors): EmotionThemeColors {
   return defaults
 }
 
-/** Resolve `color` over an opaque `under` color. Opaque colors are unchanged. */
+/** Alpha-blends `color` over the opaque `under` color. Opaque colors are returned unchanged. */
 function compositeOver(color: string, under: string): string {
   const [r, g, b, a] = parseToRgba(color)
   if (a >= 1) {
@@ -403,7 +399,7 @@ function patchEmotionTheme(
       startTheme.colors.link === startTheme.colors.blueTextColor
     ;(Object.keys(variant) as (keyof EmotionThemeColors)[]).forEach(key => {
       if (
-        ACCENT_TOKEN.test(key) ||
+        ACCENT_TOKEN_PATTERN.test(key) ||
         (CHART_PALETTE_KEYS.has(key) &&
           isEqual(startTheme.colors[key], startDefaults[key]))
       ) {
@@ -473,6 +469,7 @@ function patchEmotionTheme(
   }
 }
 
+/** The typography a scope always keeps from its parent, because font faces load page-wide. */
 function pickTypography(
   theme: EmotionTheme
 ): Pick<

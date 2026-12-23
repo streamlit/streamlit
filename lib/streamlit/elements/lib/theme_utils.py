@@ -47,8 +47,8 @@ _RADIUS_SIZE_RE: Final[re.Pattern[str]] = re.compile(
 
 # Color grammar for theme override APIs: hex and comma-separated rgb()/hsl().
 # Python can fully validate this form, and the frontend parses it the same way.
-# Ranges are checked in `is_theme_api_color`. Digits are ASCII only, and a decimal
-# point needs digits after it, as in CSS.
+# `is_theme_api_color` checks numeric ranges. Digits are ASCII only, and a
+# decimal point needs digits after it, as in CSS.
 _UNSIGNED_DECIMAL: Final = r"(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)"
 # CSS whitespace only. Python's `\s` also matches characters such as a
 # non-breaking space, which browsers reject.
@@ -242,7 +242,7 @@ def _validate_mapping_key(
 
 
 def _set_override_base(override: ThemeOverride, value: object) -> None:
-    if value not in _BASE_VALUES:
+    if not isinstance(value, str) or value not in _BASE_VALUES:
         raise StreamlitValueError("base", _QUOTED_BASE_VALUES)
     override.base = (
         CustomThemeConfig.LIGHT if value == "light" else CustomThemeConfig.DARK
@@ -293,7 +293,7 @@ def _validate_color(key: str, value: object) -> None:
             _COLOR_FORMAT_VALUES,
             detail=(
                 f"Invalid color for `{key}`: {value!r}. CSS keywords such as "
-                "'green', ranges outside the CSS limits, and space-separated "
+                "'green', out-of-range values, and space-separated "
                 "syntax are not accepted."
             ),
         )

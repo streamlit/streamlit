@@ -522,15 +522,10 @@ describe("resolveThemeOverride", () => {
         DARK,
       ],
       [
-        "Custom Theme Light's main theme under a dark [theme.sidebar]",
-        appPage(
-          appThemes({
-            light: { primaryColor: "#ff0000" },
-            sidebar: { backgroundColor: "#222222" },
-          })
-        ),
-        { bgColor: lightTheme.emotion.colors.bgColor, primary: "#ff0000" },
-        LIGHT,
+        "the dark preset's sidebar when Custom Theme Dark's sidebar keeps shared dark text",
+        appPage(lightLookingDark),
+        { bgColor: createSidebarTheme(darkTheme).emotion.colors.bgColor },
+        DARK,
       ],
       [
         "the main theme when the sidebar's appearance doesn't match",
@@ -556,6 +551,7 @@ describe("resolveThemeOverride", () => {
         textColor: "#171614",
         primaryColor: "#ff0000",
         baseRadius: "full",
+        showWidgetBorder: true,
       })
       const page = appPage([app])
       const dark = patch({ base: DARK }, app.emotion, page)
@@ -565,7 +561,12 @@ describe("resolveThemeOverride", () => {
         page
       )
 
-      expect(pickKeyColors(dark)).toEqual(pickKeyColors(darkTheme.emotion))
+      // Includes `secondary` (the progress bar), which stays the preset's
+      // instead of following its primary color.
+      expect(dark.colors).toEqual({
+        ...darkTheme.emotion.colors,
+        widgetBorderColor: darkTheme.emotion.colors.borderColor,
+      })
       expect(dark.radii.default).toBe(app.emotion.radii.default)
       expect(dark.radii.default).not.toBe(darkTheme.emotion.radii.default)
       expect(flipped.colors.bodyText).toBe(darkTheme.emotion.colors.bodyText)
@@ -838,20 +839,40 @@ describe("resolveThemeOverride with a host-injected preset", () => {
     window.__streamlit = undefined
   })
 
-  it("starts an explicit base from the preset with the host's colors", async () => {
-    // SiS injects its palette into the Light and Dark presets.
-    // eslint-disable-next-line no-restricted-properties -- the module captures this config at load
-    window.__streamlit = { DARK_THEME: { primaryColor: "#29b5e8" } }
-    vi.resetModules()
-    const { resolveThemeOverride: resolveWithHost } =
-      await import("./resolveThemeOverride")
+  const [singleApp] = createCustomThemes(
+    CustomThemeConfig.create({ primaryColor: "#ff0000", baseRadius: "full" })
+  )
+  it.each([
+    ["no config", presetPage],
+    [
+      "a single [theme]",
+      { activeTheme: singleApp, availableThemes: [singleApp] },
+    ],
+  ])(
+    "starts an explicit base from the preset with the host's colors, with %s",
+    async (_, page) => {
+      // SiS injects its palette into the Light and Dark presets.
+      // eslint-disable-next-line no-restricted-properties -- the module captures this config at load
+      window.__streamlit = {
+        DARK_THEME: { primaryColor: "#29b5e8", linkColor: "#7fd4ff" },
+      }
+      vi.resetModules()
+      const { resolveThemeOverride: resolveWithHost } =
+        await import("./resolveThemeOverride")
+      const parent = page.activeTheme.emotion
 
-    const { theme } = resolveWithHost(
-      { base: DARK },
-      lightTheme.emotion,
-      presetPage
-    )
+      const main = resolveWithHost({ base: DARK }, parent, page).theme
+      const sidebar = resolveWithHost(
+        { base: DARK },
+        { ...parent, inSidebar: true },
+        page
+      ).theme
 
-    expect(theme.colors.primary).toBe("#29b5e8")
-  })
+      expect(main.colors).toMatchObject({
+        primary: "#29b5e8",
+        link: "#7fd4ff",
+      })
+      expect(sidebar.colors.primary).toBe("#29b5e8")
+    }
+  )
 })

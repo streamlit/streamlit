@@ -336,21 +336,23 @@ class LayoutsMixin:
             and raise an error. See ``streamlit.typing.ThemeConfig`` for the
             full list.
 
-            Set ``base`` to ``"light"`` or ``"dark"`` to start from the page's
-            theme for that mode instead of the enclosing theme. Without
-            ``base``, the enclosing theme's surface selects the mode. The
-            ``light`` and ``dark`` keys hold values that apply only in that
-            mode and override the top-level values. The container always keeps
-            the enclosing theme's fonts.
+            Set ``base`` to ``"light"`` or ``"dark"`` to start from the page's theme for
+            that mode instead of the enclosing theme. If the app has no theme for that
+            mode, the container uses Streamlit's built-in theme for it and keeps only
+            the app's radius, widget border, and link underline settings. Without
+            ``base``, the enclosing theme's surface selects the mode. The ``light`` and
+            ``dark`` keys hold values that apply only in that mode and override the
+            top-level values. The container always keeps the enclosing theme's fonts.
 
-            Colors are hex strings, or ``rgb()``, ``rgba()``, ``hsl()``, or
-            ``hsla()`` with comma-separated values. Radii are ``"none"``,
-            ``"small"``, ``"medium"``, ``"large"``, ``"full"``, or a number
+            Colors are hex strings with a leading ``#``, or ``rgb()``, ``rgba()``,
+            ``hsl()``, or ``hsla()`` with comma-separated values. Radii are ``"none"``,
+            ``"small"``, ``"medium"``, ``"large"``, ``"full"``, or a non-negative number
             with a ``px`` or ``rem`` unit, such as ``"8px"``.
 
             Setting a background, secondary background, or primary color also
-            recalculates borders and the code-block and dataframe-header fills,
-            unless you set those colors too. Make sure the colors you choose
+            recalculates borders and the code-block and dataframe-header fills, unless
+            you set those colors too. The container paints its own background only when
+            it sets ``background_color`` or ``base``. Make sure the colors you choose
             have enough contrast. A background doesn't add padding, so use
             ``border=True`` for an inset card. Dialogs and toasts aren't scoped.
 
