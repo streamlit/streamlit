@@ -35,8 +35,6 @@ import {
   StyledStreamlitMarkdown,
 } from "./styled-components"
 
-import "katex/dist/katex.min.css"
-
 export interface HeadingProtoProps {
   element: HeadingProto
 }
