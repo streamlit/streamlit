@@ -464,6 +464,70 @@ def test_a_client_that_disconnects_cancels_the_wait(
     assert cancelled.is_set()
 
 
+@pytest.mark.anyio
+async def test_until_disconnected_ignores_non_disconnect_messages() -> None:
+    """``_until_disconnected`` skips non-disconnect ASGI messages until ``http.disconnect`` arrives."""
+    messages = iter(
+        [
+            {"type": "http.request", "body": b"", "more_body": False},
+            {"type": "http.request", "body": b"", "more_body": False},
+            {"type": "http.disconnect"},
+        ]
+    )
+    receive = AsyncMock(side_effect=lambda: next(messages))
+    request = Request({"type": "http"}, receive=receive)
+
+    await starlette_agent_routes._until_disconnected(request)
+
+    assert receive.await_count == 3
+
+
+@pytest.mark.anyio
+async def test_unless_disconnected_cancels_work_when_outer_task_cancelled() -> None:
+    """Cancelling the waiter cancels both the inner work and disconnect watcher."""
+    work_started = asyncio.Event()
+    work_cancelled = asyncio.Event()
+    receive_started = asyncio.Event()
+    receive_cancelled = asyncio.Event()
+
+    async def _work() -> bytes:
+        work_started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            work_cancelled.set()
+            raise
+        return b"{}"
+
+    async def _receive() -> dict[str, Any]:
+        receive_started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            receive_cancelled.set()
+            raise
+        return {"type": "http.disconnect"}
+
+    request = Request({"type": "http"}, receive=_receive)
+    outer = asyncio.create_task(
+        starlette_agent_routes._unless_disconnected(request, _work())
+    )
+    try:
+        await asyncio.wait_for(
+            asyncio.gather(work_started.wait(), receive_started.wait()), timeout=1.0
+        )
+
+        outer.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await outer
+
+        await asyncio.wait_for(work_cancelled.wait(), timeout=1.0)
+        assert receive_cancelled.is_set()
+    finally:
+        outer.cancel()
+        await asyncio.gather(outer, return_exceptions=True)
+
+
 @pytest.mark.parametrize("enabled", [True, False])
 def test_the_schema_route_answers_with_the_api_on_and_off(
     runtime: MagicMock, interact: AsyncMock, enabled: bool

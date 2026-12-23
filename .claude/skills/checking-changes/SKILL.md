@@ -1,6 +1,8 @@
 ---
 name: checking-changes
 description: Validates all code changes before committing by running format, lint, type, and unit test checks. Use after making backend (Python) or frontend (TypeScript) changes, before committing or finishing a work session.
+metadata:
+  internal: "true"
 ---
 
 # Checking Changes

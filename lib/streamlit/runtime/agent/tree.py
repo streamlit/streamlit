@@ -156,7 +156,7 @@ def _keep_existing_children(existing: Node, incoming: Node) -> bool:
         return False
     if existing.block is None:
         return True
-    if incoming.block is None:
+    if incoming.block is None:  # pragma: no cover - defensive
         return False
     if existing.block.WhichOneof("type") != incoming.block.WhichOneof("type"):
         return False

@@ -15,8 +15,9 @@
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, Any, Never, overload
+from typing import TYPE_CHECKING, Any, Final, Never, overload
 
+from streamlit import dataframe_util
 from streamlit.components.types.base_custom_component import BaseCustomComponent
 from streamlit.dataframe_util import is_dataframe_like
 from streamlit.delta_generator_singletons import get_dg_singleton_instance
@@ -34,12 +35,50 @@ from streamlit.proto.Components_pb2 import SpecialArg
 from streamlit.proto.Element_pb2 import Element
 from streamlit.runtime.metrics_util import gather_metrics
 from streamlit.runtime.scriptrunner_utils.script_run_context import get_script_run_ctx
-from streamlit.runtime.state import register_widget, validate_on_change_mode
+from streamlit.runtime.state import (
+    register_widget,
+    validate_on_change_mode,
+    widget_checks,
+)
 from streamlit.type_util import is_bytes_like, to_bytes
 
 if TYPE_CHECKING:
     from streamlit.delta_generator import DeltaGenerator
-    from streamlit.runtime.state.common import WidgetCallback
+    from streamlit.runtime.state.common import ValueFieldName, WidgetCallback
+
+# The wire fields a component's frontend sends its value in: JSON, bytes, or
+# an Arrow table, chosen per message by the type of the component's value.
+_COMPONENT_VALUE_FIELDS: Final[frozenset[ValueFieldName]] = frozenset(
+    {"json_value", "bytes_value", "arrow_value"}
+)
+
+
+def _check_component_value(
+    ui_value: Any,
+    *,
+    previous: Any = None,  # noqa: ARG001
+    value: Any = None,  # noqa: ARG001
+) -> widget_checks.Violation | None:
+    """Refuse a changed Arrow table that does not read as a dataframe.
+
+    The component's deserializer keeps the proto, which is only read after
+    callbacks run, so an unreadable table is caught here instead.
+    """
+    # Below 14.0.1, arrow_proto_to_dataframe raises an upgrade error instead of
+    # reading the table. Skip validation here so that error surfaces after
+    # callbacks rather than refusing a legitimate table as unreadable.
+    if not isinstance(ui_value, ArrowTableProto) or (
+        dataframe_util.is_pyarrow_version_less_than("14.0.1")
+    ):
+        return None
+
+    from streamlit.components.v1 import component_arrow
+
+    try:
+        component_arrow.arrow_proto_to_dataframe(ui_value)
+    except Exception:
+        return widget_checks.Violation("unreadable")
+    return None
 
 
 class MarshallComponentException(StreamlitAPIException):
@@ -195,6 +234,8 @@ class CustomComponent(BaseCustomComponent):
                 ctx=get_script_run_ctx(),
                 on_change_handler=on_change,
                 value_type="json_value",
+                accepted_value_fields=_COMPONENT_VALUE_FIELDS,
+                validator=_check_component_value,
             )
             widget_value = component_state.value
 

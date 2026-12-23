@@ -273,3 +273,22 @@ def test_same_page_link_keeps_bound_params_and_clears_others(
     expect(app).to_have_url(re.compile(r"[?&]view=a(?:&|$)"))
     expect_prefixed_markdown(app, "Selected:", "3", exact_match=True)
     expect_no_exception(app)
+
+
+def test_link_cannot_set_a_disabled_bound_widget(app: Page, app_base_url: str) -> None:
+    """A link naming a widget the app shows as disabled is ignored.
+
+    The widget keeps its default and the parameter leaves the URL, while an
+    enabled bound widget in the same link still takes its value.
+    """
+    goto_app(
+        app,
+        build_app_url(
+            app_base_url, path="/query-params", query={"locked": "b", "number": "3"}
+        ),
+    )
+
+    expect_prefixed_markdown(app, "Locked:", "a", exact_match=True)
+    expect_prefixed_markdown(app, "Selected:", "3", exact_match=True)
+    expect(app).not_to_have_url(re.compile(r"[?&]locked="))
+    expect(app).to_have_url(re.compile(r"[?&]number=3(?:&|$)"))

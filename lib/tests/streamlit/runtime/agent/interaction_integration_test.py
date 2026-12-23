@@ -103,6 +103,28 @@ report_page = st.Page(report, title="Report", url_path="report")
 st.navigation([home_page, report_page]).run()
 """
 
+# A filter the app shows as locked, bound to a parameter on the second page.
+_LOCKED_FILTER_SCRIPT: Final = """
+import streamlit as st
+
+def home():
+    st.text("page=home")
+
+def report():
+    st.text("page=report")
+    st.selectbox(
+        "Quarter",
+        ["Q1", "Q2", "Q3", "Q4"],
+        key="quarter",
+        bind="query-params",
+        disabled=True,
+    )
+
+home_page = st.Page(home, title="Home", default=True)
+report_page = st.Page(report, title="Report", url_path="report")
+st.navigation([home_page, report_page]).run()
+"""
+
 _CONTEXT_SCRIPT: Final = """
 import streamlit as st
 from tests.streamlit.runtime.agent import run_gate
@@ -557,6 +579,7 @@ async def test_a_client_leaving_during_the_build_hands_its_result_to_the_retry(
     """
     async with _running_app(tmp_path, options, _COUNTER_SCRIPT) as app:
         handle = (await app.call())["session_id"]
+        session = app.registry._sessions[handle]
         build_started = threading.Event()
         build_may_finish = threading.Event()
         real_build = snapshot.build_snapshot
@@ -577,6 +600,10 @@ async def test_a_client_leaving_during_the_build_hands_its_result_to_the_retry(
                 )
                 assert await asyncio.to_thread(build_started.wait, 5)
                 left.cancel()
+                # Wait until cancellation marks the unfinished build for retry.
+                async with asyncio.timeout(5):
+                    while session.timed_out is None:  # noqa: ASYNC110
+                        await asyncio.sleep(0.01)
                 early = await app.refused(
                     {"session_id": handle}, run_timeout=_SHORT_TIMEOUT
                 )
@@ -612,16 +639,17 @@ async def test_two_requests_on_one_session_run_once(
     """Of two concurrent requests on a session, one runs and one is refused."""
     async with _running_app(tmp_path, options, _COUNTER_SCRIPT) as app:
         handle = (await app.call())["session_id"]
-        results = await asyncio.gather(
-            app.call({"session_id": handle}),
-            app.call({"session_id": handle}),
-            return_exceptions=True,
-        )
+        run_gate.close()
+        first = asyncio.create_task(app.call({"session_id": handle}))
+        try:
+            assert await asyncio.to_thread(run_gate.reached.wait, 5)
+            busy = await app.refused({"session_id": handle})
+        finally:
+            run_gate.opened.set()
+            response = await first
 
-    documents = [result for result in results if isinstance(result, dict)]
-    errors = [result for result in results if isinstance(result, AgentRequestError)]
-    assert [error.code for error in errors] == ["session_busy"]
-    assert len(documents) == 1
+    assert busy.code == "session_busy"
+    assert response["session_id"] == handle
     assert run_gate.value("starts") == 2
 
 
@@ -676,6 +704,36 @@ async def test_an_unknown_page_later_is_refused_before_anything_runs(
     assert error.details == {"pages": document["pages"]}
     assert error.session_id is None
     assert run_gate.value("runs") == 1
+
+
+@pytest.mark.anyio
+async def test_navigation_cannot_set_a_disabled_bound_widget(
+    tmp_path: Path, options: dict[str, Any]
+) -> None:
+    """`query_params` cannot set a widget the app shows as disabled, as
+    `widget_state` cannot. The widget keeps its default and the parameter goes.
+    """
+    async with _running_app(tmp_path, options, _LOCKED_FILTER_SCRIPT) as app:
+        created = await app.call(
+            {"page": "report", "query_params": {"quarter": ["Q3"]}}
+        )
+        home_path = next(
+            page["url_path"] for page in created["pages"] if page["title"] == "Home"
+        )
+        handle = created["session_id"]
+        await app.call({"session_id": handle, "page": home_path})
+        navigated = await app.call(
+            {
+                "session_id": handle,
+                "page": "report",
+                "query_params": {"quarter": ["Q2"]},
+            }
+        )
+
+    for document in (created, navigated):
+        assert "page=report" in _texts(document)
+        assert _keyed(document, "quarter")["value"] == "Q1"
+        assert "quarter" not in document["query_params"]
 
 
 @pytest.mark.anyio

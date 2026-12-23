@@ -169,7 +169,7 @@ The theming uses Mermaid's "base" theme with Streamlit-specific color overrides:
 - Gantt chart completion uses Streamlit green
 - Git graph branches use the full Streamlit color palette
 
-Diagrams use Mermaid's "classic" look. Mermaid 12 otherwise defaults several diagram types to "neo" (drop shadows and heavier strokes), which is not driven by these theme variables. A diagram can still select `neo` or `handDrawn` in its own front matter. Layout stays on Mermaid's default.
+Look and layout stay on Mermaid's defaults. Mermaid 13 removed the `look` option, and moved the hand-drawn look and the ELK layout to separate plugins that Streamlit does not bundle. Diagrams that set `look` or `layout: elk` in their front matter still render, but with the defaults.
 
 #### Loading State
 

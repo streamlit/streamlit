@@ -29,7 +29,7 @@ import pytest
 from parameterized import parameterized
 
 import streamlit as st
-from streamlit.elements.map import _DEFAULT_MAP, _DEFAULT_ZOOM_LEVEL
+from streamlit.elements.map import _DEFAULT_MAP, _DEFAULT_ZOOM_LEVEL, to_deckgl_json
 from streamlit.errors import StreamlitAPIException
 from tests.delta_generator_test_case import DeltaGeneratorTestCase
 
@@ -603,3 +603,18 @@ class StMapWidthHeightTest(DeltaGeneratorTestCase):
         el = self.get_delta_from_queue().new_element.deck_gl_json_chart
         assert el.HasField("alt")
         assert el.alt == adversarial
+
+
+@pytest.mark.parametrize(
+    "empty_df",
+    [
+        pytest.param(pd.DataFrame(), id="no-columns"),
+        pytest.param(pd.DataFrame(columns=["lat", "lon"]), id="with-lat-lon-columns"),
+    ],
+)
+def test_to_deckgl_json_empty_dataframe_returns_default_map(
+    empty_df: pd.DataFrame,
+) -> None:
+    """An empty DataFrame short-circuits to ``_DEFAULT_MAP`` without error."""
+    result = json.loads(to_deckgl_json(empty_df, None, None, None, None, None))
+    assert result == _DEFAULT_MAP

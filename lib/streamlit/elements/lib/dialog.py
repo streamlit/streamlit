@@ -225,6 +225,9 @@ class Dialog(DeltaGenerator):
                 serializer=lambda x: x,  # Simple passthrough for trigger values
                 ctx=ctx,
                 value_type="trigger_value",
+                # The browser cannot dismiss this dialog, so a dismiss from a
+                # client is refused and `on_dismiss` never runs for it.
+                disabled=not dismissible,
             )
 
         dialog = cast(

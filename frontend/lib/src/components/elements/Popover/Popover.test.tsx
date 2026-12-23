@@ -30,10 +30,12 @@ import { createPortal } from "react-dom"
 import { Block as BlockProto, streamlit } from "@streamlit/protobuf"
 
 import IsSidebarContext from "~lib/components/core/IsSidebarContext"
+import ThemeProvider from "~lib/components/core/ThemeProvider"
 import { DefaultButtonSizeContext } from "~lib/components/shared/BaseButton/DefaultButtonSizeContext"
 import * as UseFloatingOverlay from "~lib/hooks/useFloatingOverlay"
 import { mockEllipsizedLabels, render } from "~lib/test_util"
 import { iconSizes } from "~lib/theme/primitives/iconSizes"
+import { darkTheme } from "~lib/theme/themeConfigs"
 import { WidgetStateManager } from "~lib/WidgetStateManager"
 
 import Popover, { clampPopoverSize, type PopoverProps } from "./Popover"
@@ -222,6 +224,28 @@ describe("Popover container", () => {
     await user.click(screen.getByText("label"))
     // Text should be visible now
     expect(screen.queryByText("test")).toBeVisible()
+  })
+
+  it("sets the body text color from its theme, not the page's", async () => {
+    const user = userEvent.setup()
+    document.body.style.color = "rgb(1, 2, 3)"
+    try {
+      render(
+        <ThemeProvider theme={darkTheme.emotion}>
+          <Popover {...getProps()}>
+            <div>test</div>
+          </Popover>
+        </ThemeProvider>
+      )
+
+      await user.click(screen.getByText("label"))
+
+      const body = screen.getByTestId("stPopoverBody")
+      expect(body).toHaveStyle({ color: darkTheme.emotion.colors.bodyText })
+      expect(getComputedStyle(body).color).not.toBe("rgb(1, 2, 3)")
+    } finally {
+      document.body.style.color = ""
+    }
   })
 
   it("closes when clicking outside the popover", async () => {

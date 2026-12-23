@@ -184,7 +184,7 @@ from streamlit.typing import DataframeState, UploadedFile
 
 | Type | Produced by |
 |------|-------------|
-| `UploadedFile` | `st.file_uploader`, `st.camera_input`, `st.audio_input`, and file/audio fields from `st.chat_input` |
+| `UploadedFile` | `st.file_uploader`, `st.camera_input`, `st.audio_input`, and file/audio fields from `st.chat_input`. Pass it directly to libraries that accept file-like objects. Reading its `path` attribute writes a temporary server-side copy, so use it only for libraries that require a file path. |
 | `ChatInputValue` | `st.chat_input` when file or audio input is enabled |
 | `DataframeState` | `st.dataframe` when selection events are enabled |
 | `PlotlyState` | `st.plotly_chart` when selection events are enabled |

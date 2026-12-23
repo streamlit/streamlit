@@ -30,6 +30,7 @@ import threading
 import time
 import types
 import unittest
+import weakref
 from concurrent.futures import Future
 from importlib import _bootstrap
 from typing import TYPE_CHECKING, Any
@@ -1675,3 +1676,62 @@ def test_namespace_package_is_rescanned_by_each_session(
 
 def sort_args_list(args_list):
     return sorted(args_list, key=lambda args: args[0])
+
+
+def test_flush_pending_evictions_returns_when_cleared_before_lock_acquired(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``flush_pending_evictions`` returns early if another flush empties the queue while waiting for the lock."""
+    evictions = {"stale_module"}
+
+    class _ClearingLock:
+        def __enter__(self) -> None:
+            evictions.clear()
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+    monkeypatch.setattr(local_sources_watcher, "_pending_evictions", evictions)
+    monkeypatch.setattr(
+        local_sources_watcher, "_pending_evictions_lock", _ClearingLock()
+    )
+
+    with (
+        patch.object(local_sources_watcher, "PathWatcher"),
+        patch.object(local_sources_watcher, "_evict_unless_importing") as mock_evict,
+    ):
+        lsw = local_sources_watcher.LocalSourcesWatcher(PagesManager(SCRIPT_PATH))
+        lsw.flush_pending_evictions()
+
+    mock_evict.assert_not_called()
+
+
+def test_modules_being_imported_skips_dead_weakref_lock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``_modules_being_imported`` ignores dead weakref entries in ``_bootstrap._module_locks``."""
+    monkeypatch.setattr(
+        local_sources_watcher,
+        "_bootstrap",
+        types.SimpleNamespace(_module_locks={"my_mod": lambda: None}),
+    )
+
+    result = local_sources_watcher._modules_being_imported(
+        {"my_mod"},
+        ("my_mod.",),
+        weakref.WeakSet(),
+    )
+
+    assert result == []
+
+
+def test_get_module_paths_ignores_attribute_error_without_warning() -> None:
+    """``get_module_paths`` silently ignores ``AttributeError`` raised by path extractors."""
+    module: Any = types.ModuleType("missing_origin_mod")
+    module.__spec__ = types.SimpleNamespace()
+
+    with patch.object(local_sources_watcher, "_LOGGER") as mock_logger:
+        paths = local_sources_watcher.get_module_paths(module)
+
+    assert paths == set()
+    mock_logger.warning.assert_not_called()

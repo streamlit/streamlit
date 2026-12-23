@@ -315,3 +315,36 @@ def test_tooltip_follows_hovered_chart_theme(app: Page):
         graphics.hover(position={"x": 102, "y": 102}, force=True)
         expect(tooltip).to_be_visible()
         expect(tooltip).to_have_css("background-color", background)
+
+
+@pytest.mark.usefixtures("configure_section_chart_colors")
+def test_tooltip_follows_hovered_metric_sparkline_theme(app: Page):
+    """`st.metric` sparklines style the shared Vega tooltip from their own theme."""
+    _prepare_chart_page(app)
+    expand_sidebar(app)
+    app.get_by_test_id("stSidebarNav").get_by_text("Page 2").click()
+
+    sidebar_chart = app.get_by_test_id("stSidebar").get_by_test_id("stMetricChart")
+    main_chart = app.get_by_test_id("stMain").get_by_test_id("stMetricChart")
+    expect(sidebar_chart).to_be_visible()
+    expect(main_chart).to_be_visible()
+
+    sidebar_background = _expected_tooltip_background(sidebar_chart)
+    main_background = _expected_tooltip_background(main_chart)
+    assert sidebar_background != main_background
+
+    tooltip = app.locator("#vg-tooltip-element")
+    expect(tooltip).not_to_be_visible()
+    for chart, background in (
+        (sidebar_chart, sidebar_background),
+        (main_chart, main_background),
+        (sidebar_chart, sidebar_background),
+    ):
+        graphics = get_vega_graphics_document(chart)
+        graphics.hover(force=True)
+        # Move away and back so Vega receives a pointer move over the line and
+        # shows the tooltip for the nearest point.
+        graphics.hover(position={"x": 5, "y": 5}, force=True)
+        graphics.hover(force=True)
+        expect(tooltip).to_be_visible()
+        expect(tooltip).to_have_css("background-color", background)

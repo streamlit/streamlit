@@ -15,7 +15,6 @@
 - Prefer iteration and modularization over duplication.
 - Use descriptive variable names with auxiliary verbs (e.g., isLoading).
 - Use the Receive an Object, Return an Object (RORO) pattern.
-- Ensure functions have explicit return types.
 - **Omit trivially inferred types**: Do not add type annotations when TypeScript can trivially infer them (e.g., `const count = 0` not `const count: number = 0`). Add explicit types only when they improve clarity or are required.
 - **Protobuf message types**: Use `Type.$Properties` for plain objects instead of generated `IType` aliases; use the message class for constructed or decoded instances. Alias as `Type as TypeProto` only when the generated name collides with a local or DOM name.
 - **Prefer JSDoc over regular comments**: When documenting functions, types, interfaces, classes, or their members, use JSDoc (`/** ... */`) instead of regular comments (`//` or `/* */`). JSDoc enables IDE tooltips, auto-completion hints, and better documentation generation.
@@ -201,7 +200,6 @@ Cheat sheet for queries from RTL:
 | queryAllBy | []       | array   | array    | No     |
 
 - Utilizing any query that throws if not found AND asserting using `toBeInTheDocument` is redundant and must be avoided. Prefer `toBeVisible` instead.
-- User interactions should utilize the `userEvent` library.
 - Tests should be written in a way that asserts user behavior, not implementation details.
 
 #### Query Priority Order

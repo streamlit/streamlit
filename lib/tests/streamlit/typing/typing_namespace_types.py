@@ -43,6 +43,7 @@ if TYPE_CHECKING:
     assert_type(uploaded_file.file_id, str)
     assert_type(uploaded_file.type, str)
     assert_type(uploaded_file.size, int)
+    assert_type(uploaded_file.path, str)
 
     # =====================================================================
     # ChatInputValue: dict-like value with attribute and item access

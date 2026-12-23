@@ -23,7 +23,7 @@ import pytest
 from streamlit.proto.ForwardMsg_pb2 import ForwardMsg
 from streamlit.runtime.app_session import AppSession, AppSessionState
 from streamlit.runtime.script_data import ScriptData
-from streamlit.runtime.session_manager import SessionStorage
+from streamlit.runtime.session_manager import SessionInfo, SessionStorage
 from streamlit.runtime.stats import CounterStat, GaugeStat, Stat
 from streamlit.runtime.websocket_session_manager import WebsocketSessionManager
 from streamlit.testing.v1.util import patch_config_options
@@ -1426,3 +1426,30 @@ def test_per_user_event_failure_on_session_end_is_logged_and_swallowed(
     debug.assert_any_call(
         "Failed to record per-user %s event", event_type, exc_info=True
     )
+
+
+def test_session_info_to_active_raises_without_client() -> None:
+    """``SessionInfo.to_active`` raises ``RuntimeError`` when ``client`` is ``None``."""
+    info = SessionInfo(client=None, session=MagicMock(spec=AppSession))
+
+    with pytest.raises(RuntimeError, match="no client cannot be active"):
+        info.to_active()
+
+
+def test_session_manager_num_sessions_counts_all_tracked_sessions(
+    session_mgr: WebsocketSessionManager,
+) -> None:
+    """``SessionManager.num_sessions`` reflects active and disconnected sessions."""
+    assert session_mgr.num_sessions() == 0
+
+    first = _connect(session_mgr)
+    second = _connect(session_mgr)
+    try:
+        session_mgr.disconnect_session(first)
+
+        assert session_mgr.num_sessions() == 2
+        session_mgr.close_session(second)
+        assert session_mgr.num_sessions() == 1
+    finally:
+        session_mgr.close_session(first)
+        session_mgr.close_session(second)

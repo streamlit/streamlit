@@ -42,6 +42,7 @@ import { loadVegaEmbed } from "~lib/components/elements/ArrowVegaLiteChart/loadV
 import { pruneRedundantDomainFields } from "~lib/components/elements/ArrowVegaLiteChart/pruneRedundantDomainFields"
 import { StyledVegaLiteChartTooltips } from "~lib/components/elements/ArrowVegaLiteChart/styled-components"
 import { useHideVegaTooltipOnTouchScroll } from "~lib/components/elements/ArrowVegaLiteChart/useHideVegaTooltipOnTouchScroll"
+import { useVegaTooltipRule } from "~lib/components/elements/ArrowVegaLiteChart/useVegaTooltipRule"
 import { DynamicIcon } from "~lib/components/shared/Icon/DynamicIcon"
 import Icon from "~lib/components/shared/Icon/Icon"
 import StreamlitMarkdown from "~lib/components/shared/StreamlitMarkdown/StreamlitMarkdown"
@@ -366,6 +367,8 @@ function Metric({
 
   const hasChartData = chartData.length > 0
   useHideVegaTooltipOnTouchScroll(hasChartData)
+  const { tooltipRuleKey, onPointerEnter: handleTooltipPointerEnter } =
+    useVegaTooltipRule(hasChartData)
 
   // Re-attach ResizeObserver when the chart container remounts. Otherwise an
   // empty-to-data transition keeps width at the -1 fallback and vega-embed never runs.
@@ -570,8 +573,11 @@ function Metric({
         )}
       </StyledMetricContent>
       {hasChartData && (
-        <div ref={chartContainerRef}>
-          <Global styles={StyledVegaLiteChartTooltips} />
+        <div
+          ref={chartContainerRef}
+          onPointerEnter={handleTooltipPointerEnter}
+        >
+          <Global key={tooltipRuleKey} styles={StyledVegaLiteChartTooltips} />
           <StyledMetricChart
             ref={chartRef}
             data-testid="stMetricChart"
