@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import time
 from typing import Any
 
 import numpy as np
@@ -1126,6 +1127,9 @@ def _count_set_callback() -> None:
 
 def _set_selection(**selection: Any) -> None:
     st.session_state.set_selection_chart = {"selection": selection}
+    # Also set a widget below the chart, and keep the run busy in between.
+    st.session_state.echarts_below = bool(selection.get("areas"))
+    st.session_state.echarts_slow_run = True
 
 
 with st.container(horizontal=True):
@@ -1168,3 +1172,6 @@ st.write(
     f"echarts set: {set_indices}, areas: {len(set_event.selection.areas)}, "
     f"callbacks: {st.session_state.echarts_set_callbacks}"
 )
+if st.session_state.pop("echarts_slow_run", False):
+    time.sleep(0.5)
+st.checkbox("Below set chart", key="echarts_below")

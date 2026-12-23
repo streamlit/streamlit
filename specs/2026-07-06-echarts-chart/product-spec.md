@@ -650,7 +650,9 @@ st.echarts_chart(
   are dropped and logged, because data can change between runs.
 - **Brushed items.** Only the browser can tell which items an area covers. The run that sets an
   area returns it as set. If the items differ from `selected`, one guarded follow-up rerun reports
-  them.
+  them. It waits until the current run ends, so it can't stop that run before widgets further down
+  receive the values the app set for them. Inside a form, the items arrive with the next rerun. An
+  app that sets an area on every run replaces the reported items each time.
 - **Callbacks.** A selection set from Python doesn't call the `on_select` callback, and neither does
   that follow-up report. Two charts can therefore set each other's selection in their callbacks. The
   browser marks the report on the wire, and the backend removes the mark before the value reaches

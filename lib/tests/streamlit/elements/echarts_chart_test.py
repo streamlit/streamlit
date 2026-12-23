@@ -55,6 +55,7 @@ from streamlit.errors import (
     StreamlitValueError,
 )
 from streamlit.proto.EChartsChart_pb2 import EChartsChart as EChartsChartProto
+from streamlit.testing.v1 import AppTest
 from streamlit.util import calc_hash
 from tests.delta_generator_test_case import DeltaGeneratorTestCase
 
@@ -2199,3 +2200,36 @@ def test_malformed_selection_raises(value: Any) -> None:
     with pytest.raises(StreamlitAPIException) as exc:
         _validate_selection_state(value, _BAR_SPEC)
     assert exc.value.error_id == "echarts-invalid-selection-state"
+
+
+@pytest.mark.parametrize("is_valid", [True, False])
+def test_selection_assigned_before_chart_renders(is_valid: bool) -> None:
+    """A selection stored by a run without the chart is validated once it renders."""
+
+    def script() -> None:
+        import streamlit as st
+
+        if st.button("Valid"):
+            entry = {"series_index": 0, "data_indices": [1]}
+            st.session_state.chart = {"selection": {"selected": [entry]}}
+            st.stop()
+        if st.button("Malformed"):
+            st.session_state.chart = {"selection": {"selected": [0]}}
+            st.stop()
+        event = st.echarts_chart(
+            {"series": [{"type": "bar", "selectedMode": True, "data": [1, 2]}]},
+            key="chart",
+            on_select="rerun",
+        )
+        st.text(f"{event.selection.selected} {event.selection.areas}")
+
+    at = AppTest.from_function(script).run()
+    at.button[0 if is_valid else 1].click().run()
+    at.run()
+
+    if is_valid:
+        assert not at.exception
+        assert "'data_indices': [1]" in at.text[0].value
+        assert at.echarts_chart[0].proto.HasField("selection_state")
+    else:
+        assert "`selected` must be a list of dictionaries" in at.exception[0].message

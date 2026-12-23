@@ -14,12 +14,19 @@
  * limitations under the License.
  */
 
+import { createElement as createReactElement, type ReactNode } from "react"
+
 import { act, renderHook } from "@testing-library/react"
 import * as echarts from "echarts"
 import type { Mock } from "vitest"
 
 import { EChartsChart as EChartsChartProto } from "@streamlit/protobuf"
 
+import {
+  ScriptRunContext,
+  type ScriptRunContextProps,
+} from "~lib/components/core/ScriptRunContext"
+import { ScriptRunState } from "~lib/ScriptRunState"
 import { WidgetStateManager } from "~lib/WidgetStateManager"
 
 import {
@@ -71,10 +78,21 @@ function toJson(selected: Group[] = [], areas: Area[] = []): string {
 describe("selections set from Python", () => {
   let sendRerunBackMsg: Mock
   let widgetMgr: WidgetStateManager
+  let scriptRunState: ScriptRunState
   const charts: echarts.ECharts[] = []
+
+  const wrapper = ({ children }: { children: ReactNode }): ReactNode =>
+    createReactElement(
+      ScriptRunContext.Provider,
+      {
+        value: { scriptRunId: "run", scriptRunState } as ScriptRunContextProps,
+      },
+      children
+    )
 
   beforeEach(() => {
     vi.useFakeTimers()
+    scriptRunState = ScriptRunState.NOT_RUNNING
     sendRerunBackMsg = vi.fn()
     widgetMgr = new WidgetStateManager({
       sendRerunBackMsg,
@@ -117,7 +135,7 @@ describe("selections set from Python", () => {
     const { result, rerender } = renderHook(
       ({ element }) =>
         useEChartsSelections(element, widgetMgr, undefined, disabled),
-      { initialProps: { element: createElement(props) } }
+      { initialProps: { element: createElement(props) }, wrapper }
     )
     const instance = chart as unknown as EChartsSelectionInstance
     act(() => {
@@ -211,6 +229,30 @@ describe("selections set from Python", () => {
     expect(sendRerunBackMsg).toHaveBeenCalledTimes(1)
   })
 
+  it("waits for the script before one rerun reports the items of all charts", () => {
+    scriptRunState = ScriptRunState.RUNNING
+    const selectionState = toJson([], [[0, "lineX", [0.5, 2.5]]])
+    const first = setup(SCATTER, { id: "chart-id" })
+    const second = setup(SCATTER, { id: "other-id" })
+
+    first.update({ selectionState })
+    flushTimers()
+    second.update({ id: "other-id", selectionState })
+    flushTimers()
+    // A rerun now would stop the run before it sends the widgets below.
+    expect(sendRerunBackMsg).not.toHaveBeenCalled()
+    // Any other rerun would already include the items.
+    expect(getValue().selected).toEqual([[0, "main", [0, 1]]])
+
+    scriptRunState = ScriptRunState.NOT_RUNNING
+    act(() => {
+      first.update({})
+      second.update({ id: "other-id" })
+    })
+    flushTimers()
+    expect(sendRerunBackMsg).toHaveBeenCalledTimes(1)
+  })
+
   it("applies a returned value without a rerun and keeps clicks apart", () => {
     const { chart, update } = setup(SCATTER)
 
@@ -247,6 +289,33 @@ describe("selections set from Python", () => {
 
     update({ selectionState })
     expect(getHighlighted(chart)).toEqual([1])
+  })
+
+  it("keeps a selection that arrived before the chart could draw it", () => {
+    const selectionState = toJson([[0, "main", [2]]])
+    // A chart in a tab that was never opened has no instance yet.
+    const createElement = (
+      props: EChartsChartProto.$Properties
+    ): EChartsChartProto =>
+      new EChartsChartProto({
+        id: "chart-id",
+        selectionActivated: true,
+        spec: JSON.stringify(SCATTER),
+        ...props,
+      })
+    const { rerender, unmount } = renderHook(
+      ({ element }) => useEChartsSelections(element, widgetMgr),
+      { initialProps: { element: createElement({ selectionState }) } }
+    )
+    expect(getValue().selected).toEqual([[0, "main", [2]]])
+    rerender({ element: createElement({}) })
+    unmount()
+
+    const { chart } = setup(SCATTER, {
+      selectionDefault: toJson([[0, "main", [1]]]),
+    })
+    expect(getHighlighted(chart)).toEqual([2])
+    expect(sendRerunBackMsg).not.toHaveBeenCalled()
   })
 
   it("drops a user gesture that is still waiting to be written", () => {

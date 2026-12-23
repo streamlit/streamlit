@@ -299,8 +299,9 @@ class EChartsState(ReadOnlyAttributeDictionary):
     To use this type in an annotation, import it from ``streamlit.typing``.
 
     The event state is stored in a read-only dictionary-like object that
-    supports both key and attribute notation. Event states cannot be
-    programmatically changed or set through Session State.
+    supports both key and attribute notation. To set or clear a selection from
+    Python, assign a dictionary with the same schema to the chart's key in
+    Session State.
 
     Only selection events are supported at this time.
 
@@ -386,10 +387,9 @@ class EChartsChartSelectionSerde:
 
     # Validated ``selection_default`` as JSON.
     selection_default: str | None = None
-    # Whether the last browser value only corrects a selection set from Python,
-    # for example by adding the items its areas cover. The browser marks such a
-    # value next to ``selection``. ``deserialize`` removes the mark, so apps never
-    # see it.
+    # Whether the last browser value is a hit report: a selection set from Python
+    # plus the items its areas cover, which only the browser knows. The browser
+    # marks it next to ``selection``, and the mark is not part of the public state.
     is_hit_report: bool = False
 
     def deserialize(self, ui_value: str | None) -> EChartsState:
@@ -1822,14 +1822,19 @@ class EChartsMixin:
               select the edges of a graph or sankey series.
             - ``areas`` entries need ``brush_type``, ``coord_range``, and a
               ``brush`` that targets exactly one grid or geo component.
-              ``brush_index`` defaults to ``0``.
+              ``brush_index`` defaults to ``0``. On a category axis, a range
+              such as ``[0.5, 1.5]`` covers the whole second category.
 
             Streamlit ignores entries that don't fit the chart and logs a
-            warning. Only the browser knows which items an area covers. If
-            ``selected`` doesn't already list them, Streamlit reruns the app
-            once to report them. To avoid that rerun after every interaction,
-            set areas in a callback instead of on every run. A selection set
-            from Python doesn't call an ``on_select`` callback.
+            warning. The browser also ignores items that the chart doesn't
+            show, such as rows outside a zoom window.
+
+            Only the browser knows which items an area covers. If ``selected``
+            doesn't already list them, Streamlit reruns the app once to report
+            them, or waits for the next rerun inside a form. Set areas in a
+            callback instead of on every run, which would replace the reported
+            items again. A selection set from Python doesn't call an
+            ``on_select`` callback.
 
         renderer : "canvas" or "svg"
             The renderer passed to ECharts. This can be one of the following:
@@ -2256,7 +2261,12 @@ class EChartsMixin:
             value_type="string_value",
         )
         selection_state = widget_state.value
-        if widget_state.value_changed:
+        # Session State keeps the assigned value as is until a run reaches the
+        # chart, which can be a later run. Only then is it an ``EChartsState``.
+        must_apply_selection = widget_state.value_changed or not isinstance(
+            selection_state, EChartsState
+        )
+        if must_apply_selection:
             selection_state_json = json.dumps(
                 _validate_selection_state(selection_state, normalized_option)
             )
@@ -2273,7 +2283,7 @@ class EChartsMixin:
             "echarts_chart",
             echarts_chart_proto,
             layout_config=layout_config,
-            has_one_shot_effect=widget_state.value_changed,
+            has_one_shot_effect=must_apply_selection,
             agent_props=agent_props,
         )
         return selection_state

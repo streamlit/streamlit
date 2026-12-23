@@ -27,6 +27,7 @@ from e2e_playwright.shared.app_utils import (
     check_top_level_class,
     click_button,
     click_form_button,
+    get_checkbox,
     get_element_by_key,
 )
 
@@ -764,6 +765,8 @@ def test_selection_set_from_python(app: Page):
     # That report must not count as a user selection either.
     click_button(app, "Brush first two")
     expect_state([0, 1], areas=1, callbacks=1)
+    # Nor may it stop the first run before the checkbox receives its new value.
+    expect(get_checkbox(app, "Below set chart").locator("input")).to_be_checked()
 
     chart.locator("canvas").dblclick()
     wait_for_app_run(app)
