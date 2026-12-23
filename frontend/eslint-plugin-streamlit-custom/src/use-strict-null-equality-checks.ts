@@ -27,7 +27,6 @@ const useStrictNullEqualityChecks = createRule<[], MessageIds>({
     docs: {
       description: "Disallow == null and != null comparisons",
     },
-    fixable: "code",
     schema: [],
     messages: {
       useStrictEquality:
@@ -52,15 +51,6 @@ const useStrictNullEqualityChecks = createRule<[], MessageIds>({
             context.report({
               node,
               messageId: "useStrictEquality",
-              fix(fixer) {
-                const isNegated = node.operator === "!="
-                const replacement = isNegated
-                  ? "notNullOrUndefined"
-                  : "isNullOrUndefined"
-                const sourceCode = context.sourceCode
-                const leftText = sourceCode.getText(node.left)
-                return fixer.replaceText(node, `${replacement}(${leftText})`)
-              },
             })
           }
         }
