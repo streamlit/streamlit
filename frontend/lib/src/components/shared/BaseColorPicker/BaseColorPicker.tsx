@@ -228,6 +228,21 @@ const BaseColorPicker = (props: BaseColorPickerProps): React.ReactElement => {
     [setReference]
   )
 
+  // Scale the saturation panel with the swatch size so a compact trigger
+  // doesn't open today's full panel. Hex inputs are sized in StyledChromePicker.
+  const saturationPaddingBottom =
+    size?.controlSize === "small"
+      ? "40%"
+      : size?.controlSize === "medium"
+        ? "48%"
+        : "55%"
+  const bodyPadding =
+    size?.controlSize === "small"
+      ? theme.spacing.md
+      : size?.controlSize === "medium"
+        ? theme.spacing.lg
+        : theme.spacing.xl
+
   const customChromePickerStyles = {
     default: {
       picker: {
@@ -245,9 +260,10 @@ const BaseColorPicker = (props: BaseColorPickerProps): React.ReactElement => {
         // We need the `as const` here to prevent a typing error (even though it
         // also works correctly without it).
         userSelect: "none" as const,
+        paddingBottom: saturationPaddingBottom,
       },
       body: {
-        padding: theme.spacing.xl,
+        padding: bodyPadding,
       },
     },
   }
@@ -305,7 +321,10 @@ const BaseColorPicker = (props: BaseColorPickerProps): React.ReactElement => {
               role="dialog"
               aria-label={`${label} color picker`}
             >
-              <StyledChromePicker data-testid="stColorPickerPopover">
+              <StyledChromePicker
+                data-testid="stColorPickerPopover"
+                $size={size}
+              >
                 <ChromePicker
                   color={value}
                   onChange={onColorChange}
