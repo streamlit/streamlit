@@ -27,7 +27,10 @@ import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
 import { SquareSkeleton } from "./styled-components"
 
 interface SkeletonProps {
-  /** The height from the layout config. Unset when the user passed `None`. */
+  /**
+   * The height from the layout config. Unset for `st.skeleton(height=None)` and
+   * the deprecated `_skeleton()`, which both use the default element height.
+   */
   heightConfig?: streamlit.HeightConfig.$Properties | null
 }
 

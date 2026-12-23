@@ -301,30 +301,20 @@ def test_stretch_map_and_skeleton_default_height(app: Page):
 
     # In a definite-height card, both shrink to the space below the title
     # instead of claiming their default heights and scrolling the card.
-    for key, test_id, default_height in (
-        ("fixed-card-title-and-map", "stDeckGlJsonChart", DEFAULT_MAP_HEIGHT_PX),
-        (
-            "fixed-card-title-and-skeleton",
-            "stSkeletonElement",
-            DEFAULT_SKELETON_HEIGHT_PX,
-        ),
-    ):
-        card = get_element_by_key(app, key)
-        element = card.get_by_test_id(test_id)
+    fixed_map_card = get_element_by_key(app, "fixed-card-title-and-map")
+    fixed_map = fixed_map_card.get_by_test_id("stDeckGlJsonChart")
+    fixed_skeleton_card = get_element_by_key(app, "fixed-card-title-and-skeleton")
+    fixed_skeleton = fixed_skeleton_card.get_by_test_id("stSkeletonElement")
 
-        def _shrinks_to_fit(
-            card: Locator = card,
-            element: Locator = element,
-            default_height: int = default_height,
-        ) -> bool:
-            height = _height(element)
-            return (
-                _content_fits(card)
-                and height is not None
-                and 0 < height < default_height
-            )
+    def _map_and_skeleton_fit() -> bool:
+        return (
+            _content_fits(fixed_map_card)
+            and _content_fits(fixed_skeleton_card)
+            and 0 < (_height(fixed_map) or 0) < DEFAULT_MAP_HEIGHT_PX
+            and 0 < (_height(fixed_skeleton) or 0) < DEFAULT_SKELETON_HEIGHT_PX
+        )
 
-        wait_until(app, _shrinks_to_fit)
+    wait_until(app, _map_and_skeleton_fit)
 
 
 def _bottom(locator: Locator) -> float:

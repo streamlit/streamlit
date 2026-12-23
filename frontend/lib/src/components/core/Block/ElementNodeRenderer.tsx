@@ -578,8 +578,6 @@ const RawElementNodeRenderer = (
       // widthConfig and heightConfig from the public API.
       const isAppSkeleton =
         skeletonProto.style === SkeletonProto.SkeletonStyle.APP
-      // The deprecated internal _skeleton() carries no layout config, so it
-      // always renders at the default element height.
       return (
         <ElementContainer
           node={node}

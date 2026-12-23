@@ -456,9 +456,9 @@ class PydeckMixin:
               they share the available vertical space evenly. In a fixed-height
               container, or a stretch container that fills one, the chart
               keeps a minimum height of about 100 pixels and shrinks to the
-              remaining space when that minimum fits. Otherwise, the chart
-              uses its default height (500 pixels at the default font size)
-              and still grows to match a taller sibling.
+              remaining space when that minimum fits. Without such a
+              container, the chart uses its default height (500 pixels at the
+              default font size) and still grows to match a taller sibling.
 
         on_select : "ignore" or "rerun" or callable
             How the figure should respond to user selection events. This controls

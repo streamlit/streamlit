@@ -113,9 +113,11 @@ class SkeletonMixin:
               height (the same height as most input widgets).
             - An integer specifying the height in pixels.
             - ``"stretch"``: The skeleton expands to fill the available
-              vertical space in its parent container. If the parent container
-              has no fixed height, the skeleton uses the standard element
-              height and still grows to match a taller sibling.
+              vertical space in its parent container. In a fixed-height
+              container, or a stretch container that fills one, the skeleton
+              shrinks to the space that the other elements leave. Without such
+              a container, the skeleton uses the standard element height and
+              still grows to match a taller sibling.
 
         width : int or "stretch"
             The width of the skeleton. This can be one of the following:

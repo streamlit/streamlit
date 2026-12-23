@@ -52,20 +52,8 @@ describe("Skeleton element", () => {
   )
 
   describe("stretch height", () => {
-    const flexContext: IFlexContext = {
-      direction: Direction.VERTICAL,
-      isInHorizontalLayout: false,
-      isDirectlyInColumn: false,
-      isInRoot: false,
-      isInContentWidthContainer: false,
-    }
-
     it("keeps the default element height as a minimum without a definite parent height", () => {
-      render(
-        <FlexContext.Provider value={flexContext}>
-          <Skeleton heightConfig={{ useStretch: true }} />
-        </FlexContext.Provider>
-      )
+      render(<Skeleton heightConfig={{ useStretch: true }} />)
 
       // The 100% height still lets it grow to match a taller sibling.
       expect(screen.getByTestId("stSkeletonElement")).toHaveStyle({
@@ -75,10 +63,17 @@ describe("Skeleton element", () => {
     })
 
     it("has no minimum height in a parent with a definite height", () => {
+      const definiteHeightContext: IFlexContext = {
+        direction: Direction.VERTICAL,
+        isInHorizontalLayout: false,
+        isDirectlyInColumn: false,
+        isInRoot: false,
+        isInContentWidthContainer: false,
+        hasDefiniteHeight: true,
+      }
+
       render(
-        <FlexContext.Provider
-          value={{ ...flexContext, hasDefiniteHeight: true }}
-        >
+        <FlexContext.Provider value={definiteHeightContext}>
           <Skeleton heightConfig={{ useStretch: true }} />
         </FlexContext.Provider>
       )
