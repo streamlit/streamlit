@@ -49,6 +49,9 @@ from streamlit.proto.Common_pb2 import (
     FileURLs as FileURLsProto,
 )
 from streamlit.proto.Common_pb2 import (
+    StringArray as StringArrayProto,
+)
+from streamlit.proto.Common_pb2 import (
     StringTriggerValue as StringTriggerValueProto,
 )
 from streamlit.proto.WidgetStates_pb2 import WidgetState as WidgetStateProto
@@ -7814,3 +7817,62 @@ def test_correct_disabled_param_rewrites_unparseable_url_param(
     ss._correct_disabled_param(metadata, "k", held)
 
     assert ss.query_params.get("k") == expected_param
+
+
+@patch(
+    "streamlit.runtime.state.session_state.get_script_run_ctx",
+    return_value=MockScriptRunCtx(),
+)
+def test_register_widget_preserves_incoming_wire_labels_when_serializer_reads_mutable_state(
+    _mock_ctx: MagicMock,
+) -> None:
+    """Cached client values keep their incoming wire labels across state changes."""
+    lang = "en"
+    labels = {
+        "en": {"A": "apple", "B": "orange"},
+        "es": {"A": "manzana", "B": "naranja"},
+    }
+    single_meta = WidgetMetadata(
+        id="w-single",
+        deserializer=lambda v: "A" if v in {None, "apple", "manzana"} else "B",
+        serializer=lambda v: labels[lang][v],
+        value_type="string_value",
+    )
+    array_meta = WidgetMetadata(
+        id="w-array",
+        deserializer=lambda v: (
+            ["A"]
+            if v is None
+            else ["A" if x in {"apple", "manzana"} else "B" for x in v]
+        ),
+        serializer=lambda v: [labels[lang][x] for x in v],
+        value_type="string_array_value",
+    )
+    ss = _session_with(
+        single_meta, array_meta, old_state={"w-single": "A", "w-array": ["A"]}
+    )
+
+    ss.on_script_will_rerun(
+        _message(
+            WidgetStateProto(id="w-single", string_value="apple"),
+            WidgetStateProto(
+                id="w-array", string_array_value=StringArrayProto(data=["apple"])
+            ),
+        )
+    )
+
+    # Simulate a callback or earlier widget switching the locale before
+    # register_widget runs: the previous serializer would now return Spanish,
+    # but incoming_serialized_value(s) must still reflect the English wire data.
+    lang = "es"
+    single_res = ss.register_widget(single_meta, "single")
+    array_res = ss.register_widget(array_meta, "array")
+
+    assert single_res.incoming_serialized_value == "apple"
+    assert array_res.incoming_serialized_values == ["apple"]
+
+    # Mutating a cached list in place must still be reflected by get_serialized.
+    ss._new_widget_state["w-array"].append("B")
+    serialized = ss._new_widget_state.get_serialized("w-array")
+    assert serialized is not None
+    assert list(serialized.string_array_value.data) == ["manzana", "naranja"]

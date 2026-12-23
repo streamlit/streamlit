@@ -166,6 +166,14 @@ def _validate_url_value(metadata: WidgetMetadata[T], value: T) -> tuple[T, bool]
     return value, not widget_checks.browser_refuses(violation)
 
 
+# Fields whose incoming client proto is retained on a cached ``Value`` so
+# ``register_widget`` can read the exact wire labels the client sent without
+# re-running a serializer that reads mutable state (e.g. ``st.session_state``).
+_INCOMING_WIRE_LABEL_FIELDS: Final[frozenset[ValueFieldName | None]] = frozenset(
+    {"string_value", "string_array_value", None}
+)
+
+
 @dataclass(frozen=True, slots=True)
 class Serialized:
     """A widget value that's serialized to a protobuf. Immutable."""
@@ -184,6 +192,9 @@ class Value:
     # - a value the server set,
     # - a value sent with no field set.
     wire_field: ValueFieldName | None = None
+    # The WidgetState proto the client sent (for label fields only), so
+    # register_widget reads the labels the client actually holds.
+    wire_proto: WidgetStateProto | None = field(default=None, compare=False)
 
 
 WState: TypeAlias = Value | Serialized
@@ -225,7 +236,7 @@ class WStates(MutableMapping[str, Any]):
             # trying to access it. Pretend it doesn't exist.
             raise KeyError(k)
         deserialized = metadata.deserializer(unpack_widget_state_value(wstate.value))
-        self.cache_value(k, deserialized, wstate.value.WhichOneof("value"))
+        self.cache_value(k, deserialized, wstate.value)
         return deserialized
 
     def __setitem__(self, k: str, v: WState) -> None:
@@ -276,15 +287,19 @@ class WStates(MutableMapping[str, Any]):
         self[k] = Value(v)
 
     def cache_value(
-        self, widget_id: str, value: Any, wire_field: ValueFieldName | None
+        self, widget_id: str, value: Any, wire_proto: WidgetStateProto
     ) -> None:
         """Replace a client value with its deserialized form.
 
-        ``wire_field`` is the field it arrived in. Serializing the value again
-        writes to that field, such as a Components v1 value's bytes_value,
-        which the registered json_value cannot hold.
+        Keeps the wire field ``wire_proto`` arrived in so serializing the value
+        again writes to that field (such as a Components v1 value's
+        ``bytes_value``, which the registered ``json_value`` cannot hold), and
+        keeps the proto itself for label fields so ``register_widget`` sees the
+        exact labels the client sent.
         """
-        self.states[widget_id] = Value(value, wire_field)
+        wire_field = wire_proto.WhichOneof("value")
+        kept_proto = wire_proto if wire_field in _INCOMING_WIRE_LABEL_FIELDS else None
+        self.states[widget_id] = Value(value, wire_field, kept_proto)
 
     def drop(self, widget_id: str) -> None:
         """Forget a widget's value in this mapping, if it has one."""
@@ -337,6 +352,13 @@ class WStates(MutableMapping[str, Any]):
         return pack_widget_state_value(
             k, item.wire_field or metadata.value_type, metadata.serializer(item.value)
         )
+
+    def get_incoming_serialized(self, k: str) -> WidgetStateProto | None:
+        """Return the client's incoming wire proto when cached, else serialize."""
+        item = self.states.get(k)
+        if isinstance(item, Value) and item.wire_proto is not None:
+            return item.wire_proto
+        return self.get_serialized(k)
 
     def as_widget_states(self) -> list[WidgetStateProto]:
         """Return a list of serialized widget values for each widget with a value."""
@@ -1147,7 +1169,7 @@ class SessionState:
                 if metadata.value_type not in _TRIGGER_PROTO_FIELDS:
                     self._pending_resync.add(widget_id)
                 continue
-            widget_state.cache_value(widget_id, result.value, state.WhichOneof("value"))
+            widget_state.cache_value(widget_id, result.value, state)
             if result.changed:
                 changed.append(widget_id)
         return tuple(changed), frozenset(refused)
@@ -1844,14 +1866,14 @@ class SessionState:
         incoming_serialized_value: str | None = None
         incoming_serialized_values: list[str] | None = None
         if metadata.value_type == "string_value":
-            stored_proto = self._new_widget_state.get_serialized(widget_id)
+            stored_proto = self._new_widget_state.get_incoming_serialized(widget_id)
             if (
                 stored_proto is not None
                 and stored_proto.WhichOneof("value") == "string_value"
             ):
                 incoming_serialized_value = stored_proto.string_value
         elif metadata.value_type == "string_array_value":
-            stored_proto = self._new_widget_state.get_serialized(widget_id)
+            stored_proto = self._new_widget_state.get_incoming_serialized(widget_id)
             if (
                 stored_proto is not None
                 and stored_proto.WhichOneof("value") == "string_array_value"
@@ -2109,9 +2131,7 @@ class SessionState:
                 widget_id, violation, warned=self._warned_widget_ids
             )
             return True
-        self._new_widget_state.cache_value(
-            widget_id, result.value, state.WhichOneof("value")
-        )
+        self._new_widget_state.cache_value(widget_id, result.value, state)
         return False
 
     def _correct_disabled_param(

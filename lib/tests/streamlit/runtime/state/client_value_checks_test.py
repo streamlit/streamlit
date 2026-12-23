@@ -935,8 +935,9 @@ def _chosen_values(at: AppTest) -> dict[str, Any]:
     [
         ("level", {"string_array_value": _labels("b", "zzz")}, True),
         # A keyed button group reads a label it cannot resolve as the
-        # selection it holds, which keeps a relabel quiet, so it is unchanged.
-        ("pill", {"string_array_value": _labels("zzz")}, False),
+        # selection it holds, which keeps a relabel quiet, and resends the
+        # current label so the browser drops the stale one.
+        ("pill", {"string_array_value": _labels("zzz")}, True),
         ("pill", {"string_array_value": _labels("a", "b")}, True),
         ("segments", {"string_array_value": _labels("a", "zzz")}, True),
         ("segments", {"string_array_value": _labels("a", "a")}, True),
@@ -1201,3 +1202,136 @@ def test_a_dialog_the_browser_cannot_dismiss_refuses_a_dismiss(
 
     assert not at.exception
     assert at.session_state.get("dismissed", False) is fires
+
+
+def _dynamic_format_func_app() -> None:
+    import streamlit as st
+
+    labels = {
+        False: {"A": "apple", "B": "orange", "C": "pear"},
+        True: {"A": "manzana", "B": "naranja", "C": "pera"},
+    }
+
+    def toggle_lang() -> None:
+        st.session_state["es"] = not st.session_state.get("es", False)
+
+    # Reads st.session_state at call time, so re-running an old serializer
+    # after a callback or earlier widget would see the new locale.
+    def fmt(opt: str) -> str:
+        return labels[st.session_state.get("es", False)].get(opt, opt)
+
+    st.toggle("Spanish", key="es")
+    st.button("Switch", key="switch", on_click=toggle_lang)
+    st.multiselect("MS", ["A", "B", "C"], default=["A"], format_func=fmt, key="ms")
+    st.multiselect(
+        "MS open",
+        ["A", "B", "C"],
+        accept_new_options=True,
+        format_func=fmt,
+        key="ms_open",
+    )
+    st.selectbox("SB", ["A", "B", "C"], format_func=fmt, key="sb")
+    st.selectbox(
+        "SB open",
+        ["A", "B", "C"],
+        accept_new_options=True,
+        format_func=fmt,
+        key="sb_open",
+    )
+    st.radio("Rad", ["A", "B", "C"], format_func=fmt, key="rad")
+    st.select_slider("SS single", ["A", "B", "C"], format_func=fmt, key="ss_single")
+    st.select_slider(
+        "SS range",
+        ["A", "B", "C"],
+        value=("A", "B"),
+        format_func=fmt,
+        key="ss_range",
+    )
+
+
+@pytest.mark.parametrize("via", ["toggle", "callback"])
+def test_a_language_switch_resyncs_keyed_option_widgets_without_refusals(
+    via: str, refusal_logs: list[str]
+) -> None:
+    """Changing a session_state-backed format_func resends labels on all closed
+    option widgets without clobbering open-selector typed text or tripping refusals.
+    """
+    at = AppTest.from_function(_dynamic_format_func_app).run()
+
+    english_states = [
+        WidgetState(id=_widget_id(at, "ms"), string_array_value=_labels("apple")),
+        WidgetState(
+            id=_widget_id(at, "ms_open"), string_array_value=_labels("custom ")
+        ),
+        WidgetState(id=_widget_id(at, "sb"), string_value="orange"),
+        WidgetState(id=_widget_id(at, "sb_open"), string_value="custom "),
+        WidgetState(id=_widget_id(at, "rad"), string_value="orange"),
+        WidgetState(
+            id=_widget_id(at, "ss_single"), string_array_value=_labels("orange")
+        ),
+        WidgetState(
+            id=_widget_id(at, "ss_range"), string_array_value=_labels("apple", "pear")
+        ),
+    ]
+    # Select non-default values, then run an unchanged rerun to verify no
+    # spurious set_value churn when labels did not change.
+    at._run(widget_state=forged_many(*english_states))
+    at._run(widget_state=forged_many(*english_states))
+    for key in ("ms", "sb", "rad", "ss_single", "ss_range"):
+        assert at.get_by_key(key).proto.set_value is False
+
+    trigger = (
+        WidgetState(id=_widget_id(at, "es"), bool_value=True)
+        if via == "toggle"
+        else WidgetState(id=_widget_id(at, "switch"), trigger_value=True)
+    )
+    with patch_config_options({"global.e2eTest": True}):
+        at._run(widget_state=forged_many(trigger, *english_states))
+
+        assert not at.exception
+        assert refusal_logs == []
+        assert at.get_by_key("ms").proto.set_value is True
+        assert list(at.get_by_key("ms").proto.raw_values) == ["manzana"]
+        assert at.get_by_key("sb").proto.set_value is True
+        assert at.get_by_key("sb").proto.raw_value == "naranja"
+        assert at.get_by_key("rad").proto.set_value is True
+        assert at.get_by_key("rad").proto.raw_value == "naranja"
+        assert at.get_by_key("ss_single").proto.set_value is True
+        assert list(at.get_by_key("ss_single").proto.raw_value) == ["naranja"]
+        assert at.get_by_key("ss_range").proto.set_value is True
+        assert list(at.get_by_key("ss_range").proto.raw_value) == ["manzana", "pera"]
+        # Open selectors keep typed text without resyncing.
+        assert at.get_by_key("ms_open").proto.set_value is False
+        assert at.get_by_key("sb_open").proto.set_value is False
+        assert at.session_state["ms_open"] == ["custom "]
+        assert at.session_state["sb_open"] == "custom "
+
+        # Browser applies the resynced Spanish labels and edits multiselect +
+        # range select_slider on the next rerun without any refusal.
+        spanish_edit_states = [
+            WidgetState(id=_widget_id(at, "es"), bool_value=True),
+            WidgetState(
+                id=_widget_id(at, "ms"),
+                string_array_value=_labels("manzana", "naranja"),
+            ),
+            WidgetState(id=_widget_id(at, "sb"), string_value="naranja"),
+            WidgetState(id=_widget_id(at, "rad"), string_value="naranja"),
+            WidgetState(
+                id=_widget_id(at, "ss_single"), string_array_value=_labels("naranja")
+            ),
+            WidgetState(
+                id=_widget_id(at, "ss_range"),
+                string_array_value=_labels("naranja", "pera"),
+            ),
+        ]
+        at._run(widget_state=forged_many(*spanish_edit_states))
+
+    assert not at.exception
+    assert refusal_logs == []
+    assert at.session_state["ms"] == ["A", "B"]
+    assert at.session_state["sb"] == "B"
+    assert at.session_state["rad"] == "B"
+    assert at.session_state["ss_single"] == "B"
+    assert at.session_state["ss_range"] == ("B", "C")
+    for key in ("ms", "sb", "rad", "ss_single", "ss_range"):
+        assert at.get_by_key(key).proto.set_value is False
