@@ -117,48 +117,24 @@ A row of sized inputs lines up with buttons of the same size:
 
 #### Color picker popover
 
-The swatch uses the single-line heights. What the popover does is less obvious than for a
-select or a calendar, so it needs an explicit choice.
+The swatch uses the single-line heights. The open panel follows **C2**: fixed **225px**
+width, today's saturation aspect (`55%` of width), and hex / RGB inputs that match the
+control height (24 / 32 / 40).
 
-**Why this is different.** A dropdown row and a calendar day cell are the same kind of
-control as the field: discrete, same-height targets in a list or grid. Shrinking them keeps
-the vocabulary consistent. The color picker popover is a pointing tool. ChromePicker is a
-fixed **225px** wide panel today. Its saturation area is `55%` of that width tall
-(~124px), and the hex / RGB inputs are 40px. Width drives both the canvas size (picking
-precision) and how usable the text fields are. Scaling it like a menu is not an automatic
-win.
+**Why not scale the panel like a menu.** A dropdown row and a calendar day cell are the
+same kind of control as the field. The color picker popover is a pointing tool. Width
+drives both picking precision and whether three RGB fields still fit. Shrinking height
+alone (without width) flattens the canvas and looks stubby; shrinking both costs precision
+for little layout gain. So `size` scales the trigger and the text inputs in the panel, not
+the canvas or the panel width.
 
-**The palette is the real decision.** Height of the saturation field is not free: ChromePicker
-sets it as a percentage of width (`paddingBottom`), so changing height without width
-flattens the canvas. The prototype's C3 draft already does that (`40%` / `48%` / `55%`) —
-at `"small"` the field is a short, wide strip instead of today's near-square. That loses
-vertical picking precision and looks stubby, without reclaiming horizontal space. So the
-coherent fork is:
-
-1. **Leave the palette alone** (C1 / C2): keep 225px and today's `55%` aspect. Only the
-   swatch (and optionally the hex inputs) follow `size`.
-2. **Scale the whole tool** (C4): shrink width and height together so the aspect stays the
-   same. Design picks the widths.
-
-C3 sits between those and inherits both downsides. Prefer dropping it once design has
-reacted to the draft.
-
-| Option | Swatch | Popover width | Saturation | Hex / RGB inputs | Verdict |
-| ------ | ------ | ------------- | ---------- | ---------------- | ------- |
-| **C1: Swatch only** | Scales | 225px (today) | Today (`55%`) | Today (40px) | Simplest. Compact trigger, full tool. Matches "menus scale, tools don't". A small swatch opening a 225px panel is a real mismatch, but the panel stays usable. |
-| **C2: Inputs only** | Scales | 225px | Today (`55%`) | Match control height (24 / 32 / 40) | Softens the mismatch without touching the canvas. Hex fields line up with the rest of the dense UI. Width stays 225 so three RGB fields still fit. |
-| **C3: Height only** (current prototype draft) | Scales | 225px | Shorter (`40%` / `48%` / `55%`) | Match control height | Flattens the canvas; looks stubby; saves no width. Sketch for design review — not a proposed default. |
-| **C4: Scale width and height** | Scales | e.g. 180 / 200 / 225 | Same aspect as today (scales with width) | Match control height | The coherent way to make the panel feel smaller. Costs picking precision and cramped RGB fields at `"small"`. Needs design to pick the widths. |
-| **C5: Leave `size` off color picker** | — | — | — | — | Avoids the question. Breaks alignment in a filter row that includes a swatch. Not preferred. |
-
-**Recommendation.** Prefer **C2** (or C1): keep **225px** and today's palette aspect. Only move
-to **C4** if design wants the open panel to visibly match `"small"` / `"medium"` — and then
-scale width with height, don't shorten the palette alone. Reject C3 as a product choice
-once the draft has been seen.
-
-**Prototype.** The prototype currently drafts C3 so design can open small / medium / large
-swatches and see the stubby palette. Switching the draft to C2 (or C4) is a small change
-once a preference is clear.
+| Option | Decision | Notes |
+| ------ | -------- | ----- |
+| **C2: Inputs only** (chosen) | Swatch + hex/RGB follow `size`; width 225; saturation today | Consistency without touching the canvas. |
+| C1: Swatch only | Rejected | Close; C2 is a small extra win for dense rows. |
+| C3: Height only | Rejected | Flattens the palette; saves no width. |
+| C4: Scale width and height | Deferred | Escape hatch if design wants the open panel to feel small; needs chosen widths. |
+| C5: No `size` on color picker | Rejected | Breaks filter-row alignment. |
 
 #### Pagination
 
@@ -433,8 +409,9 @@ docstring lists each widget's heights so the values aren't read as the single-li
 
 - **Design sign-off** on the heights in both scales, including the chip, dropdown row, and
   calendar cell sizes, and on scaling dropdowns and calendars with the field.
-- **Color picker popover** (C1–C4): keep 225px width or scale it; whether hex inputs and the
-  saturation area follow `size`. See [Color picker popover](#color-picker-popover).
+- ~~**Color picker popover**~~ Decided: **C2** (225px panel, today's saturation, sized
+  hex/RGB inputs). C4 remains a design escape hatch only. See
+  [Color picker popover](#color-picker-popover).
 - ~~**Accessibility review**~~ Done as a target-size audit in
   [Accessibility and target size](#accessibility-and-target-size). Formal a11y sign-off can
   still happen later; nothing in the audit changes the `"small"` docstring stance.

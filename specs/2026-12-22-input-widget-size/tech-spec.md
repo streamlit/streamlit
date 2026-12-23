@@ -103,11 +103,10 @@ styled buttons, so it resolves its own height, padding, and arrow icon size in
 renders an unset size as `"medium"`. Its responsive page count reads the same height, so a
 smaller size fits more pages.
 
-**Color picker popover.** The swatch uses the single-line `height` token. What the
-ChromePicker panel does with `size` is an open product choice (see the product spec). The
-prototype drafts option C3 (fixed 225px width, sized hex inputs, shorter saturation
-`paddingBottom`) only so design can see the stubby canvas; the product recommendation is
-C2 (leave palette aspect alone) or C4 (scale width with height), not C3.
+**Color picker popover.** Product choice is **C2**: the swatch uses the single-line
+`height` token; the ChromePicker panel stays **225px** wide with today's saturation
+aspect; hex / RGB inputs use the same `height` token via `StyledChromePicker`. Do not
+override saturation `paddingBottom` by size.
 
 **Hooks and context.**
 
