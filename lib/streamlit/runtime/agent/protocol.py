@@ -821,7 +821,7 @@ def _widget_state_schema() -> dict[str, Any]:
             "is refused. `null` inside a list is refused.\n"
             "- A value outside `options`, or over `max_selections`.\n"
             "- A label several options share, unless the widget accepts new "
-            "options.\n"
+            "options or the snapshot reports it.\n"
             "- A value the widget cannot read.\n\n"
             "Otherwise a value is applied as the app applies it, so read `value` "
             "in the response: an out-of-range number, a malformed `st.date_input` "
@@ -1117,11 +1117,12 @@ def _node_schema() -> dict[str, Any]:
                 "description": (
                     "What a widget holds now, in the form a request sends back: a "
                     "`format_func` widget's formatted label, and typed new text as "
-                    "typed. Sending it back unchanged is valid, except a label "
-                    "several options share. Absent for a display element, whose "
-                    "content is in `props`; for a trigger, whose payload resets "
-                    "once its run finishes; and for a password input, which can "
-                    "be set but is never reported."
+                    "typed. Sending it back unchanged is valid and changes "
+                    "nothing, even a label several options share. Absent for a "
+                    "display element, whose content is in `props`; for a "
+                    "trigger, whose payload resets once its run finishes; and "
+                    "for a password input, which can be set but is never "
+                    "reported."
                 )
             },
             "value_schema": {

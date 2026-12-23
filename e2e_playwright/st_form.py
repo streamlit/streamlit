@@ -322,3 +322,18 @@ with (
 ):
     for size in SIZES:
         st.form_submit_button(size, size=size, key=f"form_submit_button_size_{size}")
+
+# A keyed field whose staged option a rerun outside the form removes. The
+# browser keeps the option staged, so the submit lands with the field's previous
+# value, while the form's other field takes its submitted value.
+offer_beta = st.toggle("Offer beta", value=True, key="offer_beta")
+with st.form("staged_option_form"):
+    staged_channel = st.selectbox(
+        "Channel",
+        ["stable", "beta"] if offer_beta else ["stable"],
+        key="staged_channel",
+    )
+    staged_note = st.text_input("Note", key="staged_note")
+    st.form_submit_button("Save channel")
+st.write("Staged channel:", staged_channel)
+st.write("Staged note:", staged_note)

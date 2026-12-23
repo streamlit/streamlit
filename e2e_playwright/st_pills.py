@@ -544,3 +544,15 @@ st.pills(
     label_visibility="collapsed",
     key="compact_long_label",
 )
+
+
+# --- Labels the browser trims around their icon ---
+
+_edge_whitespace_labels = {"fire": "🔥 Fire ", "ice": " Ice"}
+edge_whitespace = st.pills(
+    "Edge whitespace pills",
+    ["fire", "ice"],
+    format_func=lambda option: _edge_whitespace_labels[option],
+    key="edge_whitespace_pills",
+)
+st.text(f"edge_whitespace_pills: {edge_whitespace}")

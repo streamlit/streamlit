@@ -84,17 +84,16 @@ Notes:
 
 ## Widget input constraints are mostly client-side
 
-Most widget input constraints—`options` allow-lists (`st.selectbox`, `st.multiselect`, `st.radio`), `validate` (`st.text_input`), `required` (`st.text_input`, `st.text_area`, `st.number_input`, `st.selectbox`, `st.date_input`, `st.time_input`, `st.datetime_input`), plus `st.data_editor`'s `num_rows` and column settings (`disabled`, `min_value`/`max_value`, `max_chars`, `validate`)—are primarily enforced in the browser for UX. Treat them as guardrails for normal users, **not** as a security boundary: a widget's return value (and its `st.session_state` entry) reflects what the client sent, and a modified or malicious client can submit values outside those constraints. Outside `st.data_editor` columns, the server also checks a few limits: an out-of-range `min_value`/`max_value` value resets to the widget's default, text longer than `max_chars` is truncated, and values sent for a `disabled=True` widget are ignored, as is its `bind="query-params"` URL parameter.
+Most widget input constraints—`validate` (`st.text_input`), `required` (`st.text_input`, `st.text_area`, `st.number_input`, `st.selectbox`, `st.date_input`, `st.time_input`, `st.datetime_input`), plus `st.data_editor`'s `num_rows` and column settings (`disabled`, `min_value`/`max_value`, `max_chars`, `validate`)—are primarily enforced in the browser for UX. Treat them as guardrails for normal users, **not** as a security boundary: a widget's return value (and its `st.session_state` entry) reflects what the client sent, and a modified or malicious client can submit values outside those constraints. Outside `st.data_editor` columns, the server also checks a few limits: a value outside a widget's `options` (`st.selectbox`, `st.radio`, `st.multiselect`, `st.pills`, `st.select_slider`, …), unless `accept_new_options=True`, or past `max_selections` is dropped before any callback runs, so the widget keeps its previous value; an out-of-range `min_value`/`max_value` value resets to the widget's default, text longer than `max_chars` is truncated, and values sent for a `disabled=True` widget are ignored, as is its `bind="query-params"` URL parameter.
 
 For any security-relevant or sensitive decision—authorization/role checks, database writes, file paths, spending or quota limits, or anything that must not exceed a declared bound—re-validate the value in your own script before acting on it:
 
 ```python
-ALLOWED_ROLES = ["viewer", "editor"]
-role = st.selectbox("Role", ALLOWED_ROLES, key="role")
+role = st.selectbox("Role", ["viewer", "editor"], key="role")
 
-# Don't rely on the widget's options as a security check.
-if role not in ALLOWED_ROLES:
-    st.error("Invalid role.")
+# The options are enforced. Whether this user may grant "editor" is not.
+if role == "editor" and not user_is_admin():
+    st.error("Only admins can grant editor access.")
     st.stop()
 grant_access(role)
 ```
