@@ -201,4 +201,39 @@ describe("ECharts selection index semantics", () => {
     expect(selectByNames(ordinaryChart, ["b"])).toEqual([0])
     expect(brushAllData(seriesChart)).toEqual([0, 1, 2, 3])
   })
+
+  it.each(["tree", "treemap", "sunburst"] as const)(
+    "numbers %s items depth-first after a virtual root",
+    type => {
+      const chart = echarts.init(null, null, {
+        renderer: "svg",
+        ssr: true,
+        width: 600,
+        height: 400,
+      })
+      charts.push(chart)
+      chart.setOption({
+        animation: false,
+        series: {
+          type,
+          selectedMode: "multiple",
+          data: [
+            {
+              name: "a",
+              children: [
+                { name: "a1", value: 1 },
+                { name: "a2", value: 2 },
+              ],
+            },
+            { name: "b", value: 3 },
+          ],
+        },
+      })
+
+      // Index 0 is the virtual root that wraps `series.data`.
+      expect(selectByNames(chart, ["a", "a1", "a2", "b"])).toEqual([
+        1, 2, 3, 4,
+      ])
+    }
+  )
 })
