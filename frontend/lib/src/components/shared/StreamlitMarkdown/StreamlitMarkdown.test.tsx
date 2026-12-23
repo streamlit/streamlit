@@ -1849,6 +1849,9 @@ describe("mermaid code blocks", () => {
     render(<StreamlitMarkdown source={mermaidSource} allowHTML={false} />)
 
     // The lazy-loaded MermaidChart renders with the stMermaidChart test id.
+    // MermaidChart replaces its loading stMermaidChart container once
+    // rendering finishes, which can detach a node returned by findByTestId
+    // before toBeVisible runs, so query and assert together in waitFor.
     await waitFor(() => {
       expect(screen.getByTestId("stMermaidChart")).toBeVisible()
     })
