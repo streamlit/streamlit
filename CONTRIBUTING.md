@@ -119,7 +119,7 @@ This repository includes skills and subagents in `.claude/` usable with Claude C
 |-------|-------------|
 | `checking-changes` | After making backend or frontend changes, before committing |
 | `assessing-external-test-risk` | When reviewing branch or PR changes to decide whether `@pytest.mark.external_test` coverage is needed for externally hosted or embedded scenarios |
-| `debugging-streamlit` | When testing code changes, investigating bugs, or checking UI behavior |
+| `debugging-streamlit` | When testing code changes, investigating bugs, checking UI behavior, or running composition/layout QA with the interaction catalog and geometry helpers |
 | `discovering-make-commands` | To list available `make` commands for build, test, lint, or format tasks |
 | `fixing-streamlit-ci` | When CI checks fail on your branch or PR and you need to diagnose and fix errors |
 | `fixing-flaky-e2e-tests` | When E2E tests fail intermittently, show timeout errors, have snapshot mismatches, or exhibit browser-specific failures |

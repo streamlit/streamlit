@@ -19,6 +19,7 @@ skills/*
 !skills/CLAUDE.md
 !skills/checking-changes/
 !skills/debugging-streamlit/
+!skills/debugging-streamlit/**
 !skills/discovering-make-commands/
 !skills/finalizing-pr/
 !skills/fixing-streamlit-ci/

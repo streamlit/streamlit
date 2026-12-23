@@ -1,6 +1,6 @@
 ---
 name: debugging-streamlit
-description: Debug Streamlit frontend and backend changes using make debug with hot-reload. Use when testing code changes, investigating bugs, checking UI behavior, or needing screenshots of the running app.
+description: Debug Streamlit frontend and backend changes using make debug with hot-reload. Use when testing code changes, investigating bugs, checking UI behavior, needing screenshots, or running composition/layout QA with the interaction catalog and geometry helpers.
 metadata:
   internal: "true"
 ---
@@ -197,6 +197,16 @@ element.screenshot(path="work-tmp/debug/dataframe.png")
 ## Cleanup
 
 After debugging is complete, remove temporary scripts and screenshots from `work-tmp/debug/`.
+
+## Composition and layout QA
+
+For container, layout, sizing, nesting, or shared-style changes (and for the `qa-testing-feature` agent):
+
+1. Read the interaction shapes in [references/interaction-catalog.md](references/interaction-catalog.md). Select every shape that matches the change class.
+2. Prefer rendering seed shapes via `e2e_playwright.shared.qa_composition` (for example `render_layout_smoke_section()`, `render_metric_row_default()`, `render_in_parent_contexts(...)`) instead of inventing a thin child catalog.
+3. Start the app with `PYTHONPATH=. make debug <app.py>` so those imports resolve in the Streamlit process (the Playwright script also needs `PYTHONPATH=.`).
+4. Assert size, scroll, wrap, stretch, and overflow with `e2e_playwright.shared.geometry_utils` (`assert_min_size`, `assert_inside`, `assert_horizontally_scrollable`, `assert_no_overlap`, `set_viewport`). Do not stop at "element is visible".
+5. When a confirmed composition bug escapes, add a shape to the interaction catalog.
 
 ## Related Skills
 
