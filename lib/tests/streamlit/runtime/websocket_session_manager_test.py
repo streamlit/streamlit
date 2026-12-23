@@ -136,7 +136,7 @@ class WebsocketSessionManagerTests(unittest.TestCase):
     def test_logs_when_reconnect_cannot_find_its_session(
         self, mock_logger: MagicMock
     ) -> None:
-        """A reconnect that loses its session state is logged; other connects aren't."""
+        """Log a reconnect to a missing session, but not a first connect or a resume."""
         session_id = self.connect_session()
         self.session_mgr.disconnect_session(session_id)
         assert self.connect_session(existing_session_id=session_id) == session_id

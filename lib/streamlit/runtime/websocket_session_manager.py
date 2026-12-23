@@ -291,21 +291,24 @@ class WebsocketSessionManager(SessionManager, StatsProvider):
 
             if not isinstance(session_info, SessionInfo):
                 if existing_session_id:
-                    # Leave out the id: it comes from the client and is unverified.
+                    # Leave out the id: it is unverified client input. The mismatch
+                    # warning below includes it because it matched a stored session.
                     _LOGGER.info(
                         "A browser reconnected, but its previous session is no "
                         "longer available, so it gets a new session with empty "
                         "session state. This is expected after a server restart. "
                         "Otherwise, the browser may have been offline for longer "
-                        "than server.disconnectedSessionTTL, or a load balancer "
-                        "without sticky sessions sent it to a different replica."
+                        "than server.disconnectedSessionTTL, a load balancer without "
+                        "sticky sessions may have sent it to a different replica, or "
+                        "this server may have removed the session because too many "
+                        "sessions were disconnected at once."
                     )
                 return None
 
             # Only reconnect to a stored session when the reconnecting identity
             # matches the identity that originally owned it. A mismatch is treated
-            # like an invalid reconnect id: fall through to create a fresh session
-            # and leave the stored session untouched. This is the defense for
+            # like an invalid reconnect id: the caller creates a fresh session, and
+            # the stored session stays untouched. This is the defense for
             # normally-disconnected sessions (the active-session path handles the
             # not-yet-disconnected case).
             if not session_info.session.matches_user_info(user_info):

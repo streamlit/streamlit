@@ -17,7 +17,7 @@ Streamlit is a stateful server. Each browser tab holds one long-lived WebSocket 
 
 - The app's WebSocket is served at `/_stcore/stream`. Static files, media, file uploads, and the health check (`/_stcore/health`) are plain HTTP requests to the same origin.
 - The server pings each open WebSocket every 30 seconds (`server.websocketPingInterval`). An `st.App` served by another ASGI server uses that server's setting instead, such as uvicorn's `--ws-ping-interval`.
-- When the connection drops, the browser reconnects on its own. If it reaches the same process within `server.disconnectedSessionTTL`, it keeps its session. A script run that was in progress stops at its next Streamlit command and reruns from the top, without the button click, form submit, or chat input that started it.
+- When the connection drops, the browser reconnects on its own. If it reaches the same process within `server.disconnectedSessionTTL`, it keeps its session. A script run that was in progress stops at its next Streamlit command and reruns from the top, without any button click, form submit, or chat input that started it.
 - A reconnect starts a new session with empty state when it reaches a different process, arrives after the TTL, or arrives after its session was evicted. The process keeps at most 128 disconnected sessions at a time and evicts the least recently used one when full (for example, when a proxy restart drops every connection on a busy replica).
 - Phones and laptops drop the connection when they lock or sleep, often for longer than the default TTL of 120 seconds. Raise `server.disconnectedSessionTTL` if users should find their state again after a longer break. Each stored session keeps its state and uploads in memory until then.
 
@@ -99,7 +99,7 @@ if job_id is not None:
 
 - The browser console logs each WebSocket close with its close code. Code 1006 means the connection closed without a WebSocket close frame, usually because a proxy, load balancer, or the network dropped it. The server reports the same drop as 1005 or 1006.
 - The server logs a warning when a dropped connection stops a script run, with the close code and how long the connection lasted.
-- The server logs "its previous session is no longer available" when a browser reconnects and loses its session state. Outside of restarts and deploys, check the TTL and sticky sessions.
+- The server logs "its previous session is no longer available" when a browser reconnects and loses its session state. Outside of restarts and deploys, check the TTL, sticky sessions, and the limit of 128 disconnected sessions per process.
 - Connections that drop after the same duration point to a timeout on one hop. Compare that duration with each hop's idle and total-duration limits.
 - To find the hop, connect to the container directly (for example with port forwarding) and compare it with the public URL.
 
