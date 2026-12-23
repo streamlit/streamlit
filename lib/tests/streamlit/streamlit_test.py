@@ -58,6 +58,7 @@ NON_ELEMENT_COMMANDS: set[str] = {
     "cache_resource",
     "connection",
     "context",
+    "data",
     "fragment",
     "get_option",
     "login",

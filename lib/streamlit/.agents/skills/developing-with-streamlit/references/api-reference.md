@@ -56,6 +56,7 @@ Run this command with the Streamlit installation relevant to the code being edit
 | `st.columns` | Insert containers laid out as side-by-side columns. Use it for horizontal layouts and place elements into returned column containers. |
 | `st.connection` | Create or retrieve a connection to a data store or API. Use connection classes and secrets to centralize external service access. |
 | `st.container` | Insert a multi-element container. Use it to group elements, control layout, or append content to a specific location. |
+| `st.data` | Declare a data-loading function and optionally update open pages when its source changes. Use it with `st.cache_data` for freshness-aware cached data. |
 | `st.data_editor` | Display a data editor widget. Use it when users need to edit rows or cells and the app needs the edited data back in Python. |
 | `st.dataframe` | Display a dataframe as an interactive table. Supports column configuration, selection, sizing, sorting, and efficient data exploration. |
 | `st.date_input` | Display a date input widget. It can return a single date or a date range depending on the initial value. |

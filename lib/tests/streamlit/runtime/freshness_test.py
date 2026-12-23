@@ -20,7 +20,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from streamlit import env_util
-from streamlit.errors import StreamlitAPIException
+from streamlit.errors import StreamlitAPIException, StreamlitValueError
 from streamlit.runtime import freshness
 from streamlit.runtime.caching import cache_data
 from streamlit.runtime.caching.cache_type import CacheType
@@ -90,6 +90,17 @@ def test_lookup_signal_requires_zero_arguments() -> None:
         StreamlitAPIException, match="freshness lookup must take no arguments"
     ):
         freshness.create_lookup_signal(lookup)
+
+
+@pytest.mark.parametrize("poll", [None, float("nan"), float("inf"), float("-inf")])
+def test_poll_interval_must_be_finite(poll: float | None) -> None:
+    """Polling requires a positive, finite duration."""
+    with pytest.raises(StreamlitValueError, match="poll"):
+        freshness.configure_cached_function(
+            _FakeCachedFunc("function"),  # type: ignore[arg-type]
+            signal=freshness.create_signal("signal", lambda: "current"),
+            poll=poll,
+        )
 
 
 def test_additional_cache_key_data_changes_value_key() -> None:
@@ -332,6 +343,40 @@ def test_session_update_targeting(
 
     assert plan is not None
     assert plan.fragment_ids == expected_fragments
+
+
+def test_static_fragment_keys_identify_calls_outside_targets(
+    manager: freshness._FreshnessManager,
+) -> None:
+    """Static fragment keys distinguish listed and unlisted readers."""
+    binding = freshness.configure_cached_function(
+        _FakeCachedFunc("function"),  # type: ignore[arg-type]
+        signal=freshness.create_signal("signal", lambda: "current"),
+        poll=60,
+        fragment_keys=["charts"],
+    )
+    fragment_storage = MagicMock()
+    fragment_storage.resolve_target.return_value = ["fragment-a", "fragment-b"]
+
+    with patch.object(freshness.config, "get_option", return_value=True):
+        assert not manager._call_is_outside_listed_fragments(
+            session=freshness._SessionState(),
+            binding=binding,
+            fragment_id="fragment-a",
+            fragment_storage=fragment_storage,
+        )
+        assert manager._call_is_outside_listed_fragments(
+            session=freshness._SessionState(),
+            binding=binding,
+            fragment_id=None,
+            fragment_storage=fragment_storage,
+        )
+        assert manager._call_is_outside_listed_fragments(
+            session=freshness._SessionState(),
+            binding=binding,
+            fragment_id="unlisted",
+            fragment_storage=fragment_storage,
+        )
 
 
 def test_background_plan_keeps_each_argument_set(

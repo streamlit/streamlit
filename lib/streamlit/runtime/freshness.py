@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import inspect
+import math
 import threading
 import time
 import weakref
@@ -175,8 +176,8 @@ def configure_cached_function(
     freshness_signal = (
         signal if isinstance(signal, FreshnessSignal) else create_lookup_signal(signal)
     )
-    poll_seconds = time_to_seconds(poll)
-    if poll_seconds is None or poll_seconds <= 0:
+    poll_seconds = time_to_seconds(poll, coerce_none_to_inf=False)
+    if poll_seconds is None or not math.isfinite(poll_seconds) or poll_seconds <= 0:
         raise StreamlitValueError("poll", ["a positive duration"])
 
     function_id = cached_func._function_key
