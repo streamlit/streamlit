@@ -280,9 +280,10 @@ sets. It never mutates the parent. In order:
      protobufjs exposes on the message prototype, so unset scalars do not erase shared values.
    - Surfaces: composite a `background_color` with alpha over the parent's resolved `bgColor`,
      the surface the scope sits on. Composite a `secondary_background_color` with alpha over
-     that result, or over the parent's `bgColor` when the scope sets no background. An explicit
-     `base` (step 3) does not change this backdrop, so a nested scope with `base` still
-     composites over its enclosing scope and not over the page theme.
+     the scope's own background: that result, or the `bgColor` of the theme step 3 chooses
+     when the scope sets no background. An explicit `base` (step 3) does not change the
+     background's backdrop, so a nested scope with `base` still composites its background
+     over its enclosing scope and not over the page theme.
    - The opaque results replace the values: the painted background looks the same, and the
      flip test, derived colors, and `color-scheme` read what the user sees (product decision
      10). Other colors keep their alpha.

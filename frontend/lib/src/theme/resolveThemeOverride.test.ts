@@ -180,6 +180,30 @@ describe("resolveThemeOverride", () => {
     expect(theme.colors.bodyText).toBe(lightTheme.emotion.colors.bodyText)
   })
 
+  it("composites a translucent secondary background over the scope's own background", () => {
+    const secondaryBg = (override: ThemeOverride.$Properties): string =>
+      patch(override).colors.secondaryBg
+    const whiteTint = "rgba(255, 255, 255, 0.1)"
+
+    // Over an explicit base's dark background, not the light parent.
+    expect(
+      getLuminance(
+        secondaryBg({
+          base: DARK,
+          values: { secondaryBackgroundColor: whiteTint },
+        })
+      )
+    ).toBeLessThan(0.5)
+    expect(
+      secondaryBg({
+        values: {
+          backgroundColor: "#101010",
+          secondaryBackgroundColor: whiteTint,
+        },
+      })
+    ).toBe("#282828")
+  })
+
   it("starts an explicit base from the page's theme, not the parent", () => {
     const parent = patch({ values: { primaryColor: "#ff0000" } })
 

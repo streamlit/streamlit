@@ -318,9 +318,10 @@ function patchEmotionTheme(
 ): EmotionTheme {
   const colors: EmotionThemeColors = { ...base.colors }
 
-  // Composite translucent surface colors over the enclosing surface (the
-  // parent's background, even with an explicit `base`) so luminance, derived
-  // colors, and color-scheme match the rendered color.
+  // Composite translucent surface colors over what they render on, so
+  // luminance, derived colors, and color-scheme match the rendered color. The
+  // background sits on the parent's surface, even with an explicit `base`. The
+  // secondary background sits on the scope's own background.
   const backgroundColor = notNullOrUndefined(values.backgroundColor)
     ? compositeOver(values.backgroundColor, backdrop)
     : undefined
@@ -329,7 +330,7 @@ function patchEmotionTheme(
   )
     ? compositeOver(
         values.secondaryBackgroundColor,
-        backgroundColor ?? backdrop
+        backgroundColor ?? base.colors.bgColor
       )
     : undefined
   const tokens = { ...values, backgroundColor, secondaryBackgroundColor }
