@@ -1463,7 +1463,7 @@ def test_check_with_widget_falls_back_to_none_when_no_stored_value() -> None:
     serializer = MagicMock(side_effect=lambda v: v)
 
     def validator(
-        _ui_value: Any, *, previous: Any = None, value: Any = None
+        _ui_value: Any, *, previous: Any = None, value: Any = None, **_kwargs: Any
     ) -> Violation | None:
         observed_previous.append(previous)
         return Violation("unreadable") if value == "bad" else None
@@ -1476,6 +1476,8 @@ def test_check_with_widget_falls_back_to_none_when_no_stored_value() -> None:
         validator=validator,
     )
     sent = widget_writes._Sent(key="my_input", value="good", as_numbers=False)
+    # The latest run rendered the widget, as one the snapshot shows.
+    session_state._new_widget_state.rendered_ids.add("w-missing")
 
     widget_writes._check_with_widget(
         session_state,

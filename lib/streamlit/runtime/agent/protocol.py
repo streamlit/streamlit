@@ -821,7 +821,7 @@ def _widget_state_schema() -> dict[str, Any]:
             "is refused. `null` inside a list is refused.\n"
             "- A value outside `options`, or over `max_selections`.\n"
             "- A label several options share, unless the widget accepts new "
-            "options or the request sends back the `value` the snapshot reports.\n"
+            "options or the snapshot reports it.\n"
             "- A number outside the bounds, a fraction for an integer "
             "`st.number_input` or slider, a reversed range or one with the "
             "wrong number of ends, a date not written as `YYYY-MM-DD` or "
