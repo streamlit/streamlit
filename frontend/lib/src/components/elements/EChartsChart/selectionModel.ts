@@ -549,12 +549,6 @@ export function buildSelectionState(
   }
 }
 
-/** A selection set from Python, converted to values ECharts can dispatch. */
-export interface ProgrammaticSelection {
-  points: SelectedEntry[]
-  brushes: Array<{ brushIndex: number; areas: BrushArea[] }>
-}
-
 /** Normalize an option value that is one object or a list of them. */
 function toComponentList(value: unknown): Array<Record<string, unknown>> {
   return (Array.isArray(value) ? value : [value]).filter(
@@ -616,14 +610,15 @@ function getBrushBinding(
 }
 
 /**
- * Convert a public selection payload into ECharts selections. This inverts
- * ``buildSelectionState``, except that ``points`` still includes the items
- * the brushes cover: only a hit-test can tell those apart.
+ * Convert a public selection payload into points and brush areas (by brush
+ * index) that ECharts can dispatch. This inverts ``buildSelectionState``, except
+ * that ``points`` still includes the items the brushes cover: only a hit-test
+ * can tell those apart.
  */
 export function parseProgrammaticSelection(
   selection: EChartsSelectionState,
   liveOption: Record<string, unknown> | null
-): ProgrammaticSelection {
+): { points: SelectedEntry[]; brushes: Map<number, BrushArea[]> } {
   const points = selection.selected.map(entry => {
     const seriesIndex = entry.series_index as number
     const dataType = entry.data_type as string
@@ -656,13 +651,7 @@ export function parseProgrammaticSelection(
     })
     brushes.set(brushIndex, areas)
   }
-  return {
-    points,
-    brushes: Array.from(brushes, ([brushIndex, areas]) => ({
-      brushIndex,
-      areas,
-    })),
-  }
+  return { points, brushes }
 }
 
 /** Leave out the points that the brushes already cover. */
@@ -670,26 +659,31 @@ export function excludeBrushHits(
   points: SelectedEntry[],
   brushSelection: BrushSelection[]
 ): SelectedEntry[] {
-  const hits = new Map<string, SelectionGroup>()
-  for (const brush of brushSelection) {
-    appendSelectedEntries(hits, brush.selected ?? [])
-  }
+  const hits = brushSelection.flatMap(brush => brush.selected ?? [])
   return points
     .map(entry => {
-      const hitIndices = hits.get(
-        JSON.stringify([entry.seriesIndex, normalizeDataType(entry.dataType)])
-      )?.dataIndices
+      const hitIndices = new Set(
+        hits
+          .filter(
+            hit =>
+              hit.seriesIndex === entry.seriesIndex &&
+              normalizeDataType(hit.dataType) ===
+                normalizeDataType(entry.dataType)
+          )
+          .flatMap(hit => hit.dataIndex)
+      )
       return {
         ...entry,
-        dataIndex: entry.dataIndex.filter(
-          index => hitIndices?.has(index) !== true
-        ),
+        dataIndex: entry.dataIndex.filter(index => !hitIndices.has(index)),
       }
     })
     .filter(entry => entry.dataIndex.length > 0)
 }
 
-/** True when both selections cover the same items and number of areas. */
+/**
+ * True when both selections cover the same items and number of areas. ECharts
+ * draws an area with the coordinates it is given, so only the number can differ.
+ */
 export function selectionsMatch(
   left: EChartsSelectionState,
   right: EChartsSelectionState

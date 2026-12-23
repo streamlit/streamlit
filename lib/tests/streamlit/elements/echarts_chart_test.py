@@ -2184,6 +2184,8 @@ def test_responsive_spec_is_left_to_the_browser() -> None:
         _select([{"series_index": 0, "data_indices": [-1]}]),
         _select([{"series_index": 0, "data_type": "row", "data_indices": [0]}]),
         _select(areas=[{"brush_type": "circle", "coord_range": [0, 1]}]),
+        _select(areas=[{"brush_type": ["lineX"], "coord_range": [0, 1]}]),
+        _select([{"series_index": 0, "data_type": ["main"], "data_indices": [0]}]),
         _select(areas=[{"brush_type": "lineX", "coord_range": [0]}]),
         _select(areas=[{"brush_type": "lineX", "coord_range": ["a", "b"]}]),
         _select(areas=[{"brush_type": "lineX", "coord_range": [0, float("nan")]}]),

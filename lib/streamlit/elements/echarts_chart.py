@@ -31,6 +31,7 @@ from typing import (
     Protocol,
     TypeAlias,
     TypedDict,
+    TypeGuard,
     cast,
     get_args,
     overload,
@@ -43,6 +44,7 @@ from streamlit.elements.lib.layout_utils import (
     Height,
     LayoutConfig,
     Width,
+    is_int,
     validate_height,
     validate_width,
 )
@@ -147,6 +149,9 @@ _PYECHARTS_JSCODE_SENTINEL: Final = "--x_x--"
 # accepts (the same set as ``st.metric``). Mirrors ``NAMED_NUMBER_FORMATS`` in the
 # frontend's ``util/formatNumber.ts``.
 _NAMED_NUMBER_FORMATS: Final = frozenset(get_args(column_types.NumberFormat))
+
+# The ``data_type`` values of a selection, in the order the browser reports them.
+_SELECTION_DATA_TYPES: Final = ("main", "node", "edge")
 
 # The axis components whose ``axisLabel`` and ``axisPointer.label`` formatters
 # accept number formats. Mirrors ``NUMBER_FORMAT_AXIS_KEYS`` in the frontend's
@@ -381,9 +386,10 @@ class EChartsChartSelectionSerde:
 
     # Validated ``selection_default`` as JSON.
     selection_default: str | None = None
-    # Whether the last browser value only completes a selection set from Python,
-    # with the items its areas cover. The browser marks such a value next to
-    # ``selection``, and the mark is not part of the public state.
+    # Whether the last browser value only corrects a selection set from Python,
+    # for example by adding the items its areas cover. The browser marks such a
+    # value next to ``selection``. ``deserialize`` removes the mark, so apps never
+    # see it.
     is_hit_report: bool = False
 
     def deserialize(self, ui_value: str | None) -> EChartsState:
@@ -634,10 +640,8 @@ def _invalid_selection_error(problem: str) -> StreamlitAPIException:
     )
 
 
-def _is_index(value: Any) -> bool:
-    return (
-        not isinstance(value, bool) and isinstance(value, Integral) and int(value) >= 0
-    )
+def _is_index(value: Any) -> TypeGuard[int]:
+    return is_int(value) and int(value) >= 0
 
 
 def _to_coordinate(value: Any) -> int | float:
@@ -650,34 +654,33 @@ def _to_coordinate(value: Any) -> int | float:
     )
 
 
-def _to_coordinate_pair(value: Any, brush_type: str) -> list[int | float]:
-    if not isinstance(value, (list, tuple)) or len(value) != 2:
-        raise _invalid_selection_error(
-            f"the `coord_range` of a `{brush_type}` area doesn't have the right shape."
-        )
-    return [_to_coordinate(item) for item in value]
-
-
 def _normalize_coord_range(value: Any, brush_type: Any) -> list[Any]:
     """Return ``coord_range`` as plain lists, or raise if it doesn't fit the brush."""
-    if brush_type in {"lineX", "lineY"}:
-        return _to_coordinate_pair(value, brush_type)
-    if brush_type not in {"rect", "polygon"}:
+    is_line = isinstance(brush_type, str) and brush_type in {"lineX", "lineY"}
+    if not is_line and (
+        not isinstance(brush_type, str) or brush_type not in {"rect", "polygon"}
+    ):
         raise _invalid_selection_error(
             "`brush_type` must be 'rect', 'lineX', 'lineY', or 'polygon', but got "
             f"{brush_type!r}."
         )
-    is_valid_length = isinstance(value, (list, tuple)) and (
-        len(value) == 2 if brush_type == "rect" else len(value) >= 3
-    )
-    if not is_valid_length:
+
+    # Line brushes take a single pair of numbers, the others a list of pairs.
+    pairs = [value] if is_line else value
+    if (
+        not isinstance(pairs, (list, tuple))
+        or not all(isinstance(pair, (list, tuple)) and len(pair) == 2 for pair in pairs)
+        or (brush_type == "rect" and len(pairs) != 2)
+        or (brush_type == "polygon" and len(pairs) < 3)
+    ):
         raise _invalid_selection_error(
             f"the `coord_range` of a `{brush_type}` area doesn't have the right shape."
         )
-    return [_to_coordinate_pair(pair, brush_type) for pair in value]
+    coordinates = [[_to_coordinate(item) for item in pair] for pair in pairs]
+    return coordinates[0] if is_line else coordinates
 
 
-def _selection_entries(selection: dict[str, Any], key: str) -> list[dict[str, Any]]:
+def _get_selection_entries(selection: dict[str, Any], key: str) -> list[dict[str, Any]]:
     entries = selection.get(key) or []
     if not isinstance(entries, (list, tuple)) or not all(
         isinstance(entry, dict) for entry in entries
@@ -738,6 +741,126 @@ def _brush_has_single_target(option: dict[str, Any], brush: dict[str, Any]) -> b
     return len(grids) + len(set(get_targets("geoIndex", "geo"))) == 1
 
 
+def _validate_areas(
+    entries: list[dict[str, Any]],
+    option: dict[str, Any],
+    is_static: bool,
+    dropped: list[str],
+) -> list[dict[str, Any]]:
+    """Complete the ``areas`` entries, leaving out those the chart can't draw.
+
+    Appends the reason for each entry it leaves out to ``dropped``.
+    """
+    brushes = list(_iter_config_entries(option.get("brush")))
+    areas: list[dict[str, Any]] = []
+    for area in entries:
+        brush_index = area.get("brush_index", 0)
+        if not _is_index(brush_index):
+            raise _invalid_selection_error(
+                "`brush_index` must be a non-negative integer."
+            )
+        brush_type = area.get("brush_type")
+        coord_range = _normalize_coord_range(area.get("coord_range"), brush_type)
+        if is_static:
+            if brush_index >= len(brushes):
+                dropped.append(f"the chart has no `brush` with index {brush_index}")
+                continue
+            if not _brush_has_single_target(option, brushes[brush_index]):
+                dropped.append(
+                    f"`brush` {brush_index} must target exactly one grid or geo "
+                    "component (for example, with `xAxisIndex`) to place an area"
+                )
+                continue
+        areas.append(
+            {
+                "brush_index": int(brush_index),
+                "brush_type": brush_type,
+                "coord_range": coord_range,
+            }
+        )
+    return sorted(areas, key=itemgetter("brush_index"))
+
+
+def _validate_selected(
+    entries: list[dict[str, Any]],
+    option: dict[str, Any],
+    is_static: bool,
+    dropped: list[str],
+    *,
+    has_areas: bool,
+) -> list[dict[str, Any]]:
+    """Merge the ``selected`` entries into one complete entry per series and data type.
+
+    Leaves out items the chart can't select and appends the reasons to
+    ``dropped``. With ``has_areas``, ``selected`` can also list the items that the
+    areas cover, and those don't depend on ``selectedMode``.
+    """
+    all_series = list(_iter_config_entries(option.get("series")))
+    indices_by_group: dict[tuple[int, str], set[int]] = {}
+    for entry in entries:
+        series_index = entry.get("series_index")
+        data_indices = entry.get("data_indices")
+        if not _is_index(series_index):
+            raise _invalid_selection_error(
+                "each `selected` entry needs a non-negative integer `series_index`."
+            )
+        if not isinstance(data_indices, (list, tuple)) or not all(
+            _is_index(index) for index in data_indices
+        ):
+            raise _invalid_selection_error(
+                "`data_indices` must be a list of non-negative integers."
+            )
+        series_index = int(series_index)
+        series = all_series[series_index] if series_index < len(all_series) else {}
+        is_linked = series.get("type") in {"graph", "sankey", "chord"}
+        data_type = entry.get("data_type") or ("node" if is_linked else "main")
+        if data_type not in _SELECTION_DATA_TYPES:
+            raise _invalid_selection_error(
+                f"`data_type` must be 'main', 'node', or 'edge', but got {data_type!r}."
+            )
+
+        indices = {int(index) for index in data_indices}
+        if is_static:
+            if series_index >= len(all_series):
+                dropped.append(f"the chart has no series with index {series_index}")
+                continue
+            selected_mode = series.get("selectedMode")
+            if not selected_mode and not has_areas:
+                dropped.append(f"series {series_index} doesn't set `selectedMode`")
+                continue
+            count = _count_series_items(series, data_type)
+            if count is not None and any(index >= count for index in indices):
+                dropped.append(
+                    f"series {series_index} has only {count} items of type "
+                    f"'{data_type}'"
+                )
+                indices = {index for index in indices if index < count}
+            if selected_mode in {True, "single"} and not has_areas and len(indices) > 1:
+                dropped.append(f"series {series_index} allows only one selected item")
+                indices = {min(indices)}
+        if indices:
+            indices_by_group.setdefault((series_index, data_type), set()).update(
+                indices
+            )
+
+    selected: list[dict[str, Any]] = []
+    for series_index, data_type in sorted(
+        indices_by_group,
+        key=lambda group: (group[0], _SELECTION_DATA_TYPES.index(group[1])),
+    ):
+        series = all_series[series_index] if is_static else {}
+        selected.append(
+            {
+                "series_index": series_index,
+                "series_id": _get_series_label(series.get("id")),
+                "series_name": _get_series_label(series.get("name")),
+                "data_type": data_type,
+                "data_indices": sorted(indices_by_group[series_index, data_type]),
+            }
+        )
+    return selected
+
+
 def _validate_selection_state(value: Any, option: dict[str, Any]) -> dict[str, Any]:
     """Validate a selection set from Python and complete it to the public schema.
 
@@ -764,95 +887,18 @@ def _validate_selection_state(value: Any, option: dict[str, Any]) -> dict[str, A
         raise _invalid_selection_error(
             "it must be a dictionary with a `selection` dictionary."
         )
-
-    selected_entries = _selection_entries(value["selection"], "selected")
-    area_entries = _selection_entries(value["selection"], "areas")
-    dropped: list[str] = []
+    selected_entries = _get_selection_entries(value["selection"], "selected")
+    area_entries = _get_selection_entries(value["selection"], "areas")
 
     # Timeline and media variants can replace the series and brushes, and only
-    # the browser knows which variant is active.
+    # the browser knows which variant is active. Without them, entries can be
+    # checked against the option.
     is_static = not ({"baseOption", "options", "media", "timeline"} & option.keys())
-    all_series = list(_iter_config_entries(option.get("series")))
-    brushes = list(_iter_config_entries(option.get("brush")))
-
-    areas: list[dict[str, Any]] = []
-    for area in area_entries:
-        brush_index = area.get("brush_index", 0)
-        if not _is_index(brush_index):
-            raise _invalid_selection_error(
-                "`brush_index` must be a non-negative integer."
-            )
-        brush_type = area.get("brush_type")
-        coord_range = _normalize_coord_range(area.get("coord_range"), brush_type)
-        if is_static:
-            if brush_index >= len(brushes):
-                dropped.append(f"the chart has no `brush` with index {brush_index}")
-                continue
-            if not _brush_has_single_target(option, brushes[brush_index]):
-                dropped.append(
-                    f"`brush` {brush_index} must target exactly one grid or geo "
-                    "component (for example, with `xAxisIndex`) to place an area"
-                )
-                continue
-        areas.append(
-            {
-                "brush_index": int(brush_index),
-                "brush_type": brush_type,
-                "coord_range": coord_range,
-            }
-        )
-    areas.sort(key=itemgetter("brush_index"))
-
-    indices_by_group: dict[tuple[int, str], set[int]] = {}
-    for entry in selected_entries:
-        series_index = entry.get("series_index")
-        data_indices = entry.get("data_indices")
-        if not _is_index(series_index):
-            raise _invalid_selection_error(
-                "each `selected` entry needs a non-negative integer `series_index`."
-            )
-        if not isinstance(data_indices, (list, tuple)) or not all(
-            _is_index(index) for index in data_indices
-        ):
-            raise _invalid_selection_error(
-                "`data_indices` must be a list of non-negative integers."
-            )
-        series_index = int(cast("int", series_index))
-        series = all_series[series_index] if series_index < len(all_series) else {}
-        is_linked = series.get("type") in {"graph", "sankey", "chord"}
-        data_type = entry.get("data_type") or ("node" if is_linked else "main")
-        if data_type not in {"main", "node", "edge"}:
-            raise _invalid_selection_error(
-                f"`data_type` must be 'main', 'node', or 'edge', but got {data_type!r}."
-            )
-
-        indices = {int(index) for index in data_indices}
-        if is_static:
-            if series_index >= len(all_series):
-                dropped.append(f"the chart has no series with index {series_index}")
-                continue
-            # A returned selection also lists the items that its areas cover,
-            # and those don't need `selectedMode`.
-            if not series.get("selectedMode") and not areas:
-                dropped.append(f"series {series_index} doesn't set `selectedMode`")
-                continue
-            count = _count_series_items(series, data_type)
-            if count is not None and any(index >= count for index in indices):
-                dropped.append(
-                    f"series {series_index} has only {count} items of type "
-                    f"'{data_type}'"
-                )
-                indices = {index for index in indices if index < count}
-            if (
-                series.get("selectedMode") in {True, "single"}
-                and not areas
-                and len(indices) > 1
-            ):
-                dropped.append(f"series {series_index} allows only one selected item")
-                indices = {min(indices)}
-        if indices:
-            group = indices_by_group.setdefault((series_index, data_type), set())
-            group.update(indices)
+    dropped: list[str] = []
+    areas = _validate_areas(area_entries, option, is_static, dropped)
+    selected = _validate_selected(
+        selected_entries, option, is_static, dropped, has_areas=bool(areas)
+    )
 
     if dropped:
         _LOGGER.warning(
@@ -860,27 +906,6 @@ def _validate_selection_state(value: Any, option: dict[str, Any]) -> dict[str, A
             "chart: %s.",
             "; ".join(dict.fromkeys(dropped)),
             stack_info=True,
-        )
-
-    selected: list[dict[str, Any]] = []
-    # "main", "node", "edge" is the order the browser reports.
-    for series_index, data_type in sorted(
-        indices_by_group,
-        key=lambda group: (group[0], ("main", "node", "edge").index(group[1])),
-    ):
-        series = (
-            all_series[series_index]
-            if is_static and series_index < len(all_series)
-            else {}
-        )
-        selected.append(
-            {
-                "series_index": series_index,
-                "series_id": _get_series_label(series.get("id")),
-                "series_name": _get_series_label(series.get("name")),
-                "data_type": data_type,
-                "data_indices": sorted(indices_by_group[series_index, data_type]),
-            }
         )
     return {"selection": {"selected": selected, "areas": areas}}
 
