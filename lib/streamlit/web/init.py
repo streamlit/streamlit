@@ -35,9 +35,21 @@ _TemplateName = Literal["simple", "advanced"]
 _DEFAULT_PROJECT_NAME: Final = "my-app"
 _DEFAULT_APP_TITLE: Final = "My app"
 _TEMPLATE_NAMES: Final[tuple[_TemplateName, ...]] = ("simple", "advanced")
-_IGNORED_EMPTY_DIR_ENTRIES: Final[frozenset[str]] = frozenset({".git", ".DS_Store"})
+_IGNORED_EMPTY_DIR_ENTRIES: Final[frozenset[str]] = frozenset(
+    {
+        ".git",
+        ".venv",
+        "venv",
+        ".DS_Store",
+        "Thumbs.db",
+        ".python-version",
+        ".vscode",
+        ".idea",
+    }
+)
 # Skip caches, lockfiles, and secrets that an editable checkout of
 # project-starter/ can contain. lib/MANIFEST.in already keeps them out of wheels.
+# Stored lowercase for case-insensitive matching on macOS/Windows filesystems.
 _SKIPPED_TEMPLATE_ENTRIES: Final[frozenset[str]] = frozenset(
     {
         ".git",
@@ -46,7 +58,7 @@ _SKIPPED_TEMPLATE_ENTRIES: Final[frozenset[str]] = frozenset(
         ".pytest_cache",
         ".mypy_cache",
         ".venv",
-        ".DS_Store",
+        ".ds_store",
         "htmlcov",
         "uv.lock",
         ".coverage",
@@ -62,7 +74,12 @@ _STARTER_README_HEADING: Final = "# Streamlit project starter"
 
 @dataclass(frozen=True)
 class _ProjectTarget:
-    """Resolved location and derived names for a scaffolded project."""
+    """Resolved target paths and derived names for a scaffolded project.
+
+    ``project_dir`` is the filesystem path to write into; ``display_dir`` is
+    the path string printed in next-step instructions (such as ``"."`` or the
+    caller's argument).
+    """
 
     project_dir: Path
     display_dir: str
@@ -85,11 +102,11 @@ def _get_project_starter_dir() -> Path:
 
 
 def _normalize_package_name(raw_name: str) -> str:
-    """Normalize a project name to a lowercase PEP 508 kebab-case slug."""
+    """Convert a project name into a lowercase, hyphen-separated slug for pyproject.toml."""
     slug = re.sub(r"[^a-zA-Z0-9]+", "-", raw_name).strip("-").lower()
     if not slug:
         return _DEFAULT_PROJECT_NAME
-    # Avoid a self-dependency in pyproject.toml, which depends on "streamlit".
+    # A project named "streamlit" cannot also depend on the "streamlit" package.
     if slug == "streamlit":
         return "streamlit-app"
     return slug
@@ -119,7 +136,7 @@ def _format_app_title(raw_name: str) -> str:
 
 
 def _is_dir_effectively_empty(path: Path) -> bool:
-    """Return True if ``path`` is missing or contains only ``.git`` or ``.DS_Store``.
+    """Return True if ``path`` is missing or contains only ignored workspace metadata.
 
     Unreadable directories count as non-empty so ``init`` creates a subdirectory
     instead of writing in place.
@@ -142,13 +159,17 @@ def _resolve_target(directory: str | None, *, interactive: bool) -> _ProjectTarg
       the project name (prompted interactively, or ``my-app`` by default).
     """
     if directory is not None:
-        normalized_dir = directory if directory.strip() else "."
-        project_dir = Path(normalized_dir)
+        if not directory.strip():
+            raise click.ClickException(
+                "DIRECTORY cannot be empty. "
+                "Pass '.' to initialize in the current directory."
+            )
+        project_dir = Path(directory)
         # Resolve "." or relative paths so we get the real directory name.
         raw_name = project_dir.resolve().name
         return _ProjectTarget(
             project_dir=project_dir,
-            display_dir=normalized_dir,
+            display_dir=directory,
             package_name=_normalize_package_name(raw_name),
             app_title=_format_app_title(raw_name),
         )
@@ -170,20 +191,11 @@ def _resolve_target(directory: str | None, *, interactive: bool) -> _ProjectTarg
         return _ProjectTarget(cwd, ".", package_name, app_title)
 
     child_dir = cwd / package_name
-    # Check child_dir here because _validate_target_paths treats
-    # project_dir.resolve() as the root and would not detect a link at child_dir itself.
     if os.path.lexists(child_dir):
-        try:
-            resolved_child = child_dir.resolve()
-        except (OSError, RuntimeError) as e:
-            raise click.ClickException(
-                f"Refusing to initialize through unsafe linked directory: {package_name}."
-            ) from e
-        if not resolved_child.is_relative_to(cwd.resolve()):
-            raise click.ClickException(
-                f"Refusing to initialize through linked directory outside the "
-                f"current directory: {package_name}."
-            )
+        raise click.ClickException(
+            f"Target path {package_name} already exists. "
+            f"Pass {package_name} as DIRECTORY explicitly or choose a different project name."
+        )
     return _ProjectTarget(child_dir, package_name, package_name, app_title)
 
 
@@ -283,11 +295,12 @@ def _build_simple_files(package_name: str, app_title: str) -> dict[Path, str]:
 
 def _should_skip_template_path(rel_path: Path) -> bool:
     """Return True if a file under ``project-starter/`` is a local cache, lockfile, or secret."""
-    if not _SKIPPED_TEMPLATE_ENTRIES.isdisjoint(rel_path.parts):
+    if any(part.lower() in _SKIPPED_TEMPLATE_ENTRIES for part in rel_path.parts):
         return True
-    if rel_path.suffix in _SKIPPED_TEMPLATE_SUFFIXES:
+    if rel_path.suffix.lower() in _SKIPPED_TEMPLATE_SUFFIXES:
         return True
-    return rel_path.name.startswith(".env.") and rel_path.name != ".env.example"
+    name_lower = rel_path.name.lower()
+    return name_lower.startswith(".env.") and name_lower != ".env.example"
 
 
 def _build_advanced_files(package_name: str, app_title: str) -> dict[Path, str]:
@@ -300,11 +313,16 @@ def _build_advanced_files(package_name: str, app_title: str) -> dict[Path, str]:
 
     files: dict[Path, str] = {}
     for root, dirnames, filenames in os.walk(starter_dir):
-        dirnames[:] = sorted(d for d in dirnames if d not in _SKIPPED_TEMPLATE_ENTRIES)
         root_path = Path(root)
+        dirnames[:] = sorted(
+            d
+            for d in dirnames
+            if d.lower() not in _SKIPPED_TEMPLATE_ENTRIES
+            and not (root_path / d).is_symlink()
+        )
         for filename in sorted(filenames):
             source_path = root_path / filename
-            if not source_path.is_file():
+            if source_path.is_symlink() or not source_path.is_file():
                 continue
             rel_path = source_path.relative_to(starter_dir)
             if _should_skip_template_path(rel_path):
@@ -396,9 +414,10 @@ def _validate_target_paths(
     *,
     force: bool,
 ) -> None:
-    """Raise before any write if a parent directory is unsafe or a planned file conflicts."""
+    """Raise before any write if a required parent escapes ``project_dir`` or a file collides."""
     resolved_root = target.project_dir.resolve()
 
+    # Check shallower directories first so errors name the outermost offending path.
     parent_rels = sorted(
         {
             parent
@@ -417,8 +436,8 @@ def _validate_target_paths(
                 resolved_parent = parent_path.resolve()
             except (OSError, RuntimeError) as e:
                 raise click.ClickException(
-                    f"Refusing to write through unsafe linked directory "
-                    f"in {target.display_dir}: {parent_rel.as_posix()}."
+                    f"Cannot resolve linked directory in {target.display_dir}: "
+                    f"{parent_rel.as_posix()}."
                 ) from e
             if not resolved_parent.is_relative_to(resolved_root):
                 raise click.ClickException(
@@ -451,7 +470,7 @@ def _validate_target_paths(
         conflict_list = ", ".join(conflicts)
         raise click.ClickException(
             f"Refusing to overwrite existing files in {target.display_dir}: "
-            f"{conflict_list}. Pass --force to overwrite."
+            f"{conflict_list}. Pass --force to overwrite or choose a different target directory."
         )
 
 

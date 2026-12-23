@@ -10,6 +10,8 @@ Follow the `developing-with-streamlit` skill for all Streamlit changes. If it is
 uv run streamlit skills --yes
 ```
 
+If this project is nested inside another Git repository, run `git init` in the project directory first (or verify the enclosing Git root) before running `uv run streamlit skills --yes` so skills install in the intended project.
+
 Read the skill from the location reported by the installer. If it falls back to the global discovery skill, use that skill to locate the project's bundled guidance. Look up exact API signatures with `uv run streamlit docs st.<command>`.
 
 ## Commands

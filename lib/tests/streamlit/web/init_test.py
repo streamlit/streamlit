@@ -182,10 +182,10 @@ def test_init_streamlit_directory_avoids_self_dependency(
 
 
 @pytest.mark.parametrize("raw_dir", ["", "   "], ids=["empty", "whitespace"])
-def test_init_empty_directory_arg_normalizes_to_dot(
+def test_init_rejects_empty_or_whitespace_directory_arg(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, raw_dir: str
 ) -> None:
-    """Empty or whitespace-only DIRECTORY arguments normalize to '.' cleanly."""
+    """Explicitly empty or whitespace-only DIRECTORY fails and points callers to '.'."""
     project_dir = tmp_path / "blank-arg-app"
     project_dir.mkdir()
     monkeypatch.chdir(project_dir)
@@ -193,9 +193,10 @@ def test_init_empty_directory_arg_normalizes_to_dot(
     runner = CliRunner()
     result = runner.invoke(cli.main, ["init", raw_dir, "--yes"])
 
-    assert result.exit_code == 0
-    assert (project_dir / "streamlit_app.py").is_file()
-    assert "cd " not in result.output
+    assert result.exit_code != 0
+    assert "DIRECTORY cannot be empty" in result.output
+    assert "'.'" in result.output
+    assert not (project_dir / "streamlit_app.py").exists()
 
 
 @pytest.mark.skipif(
@@ -346,6 +347,30 @@ def test_init_non_interactive_non_empty_cwd_creates_default_subdirectory(
     assert pyproject["project"]["name"] == "my-app"
 
 
+def test_init_treats_workspace_metadata_dir_as_effectively_empty(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ignored metadata/venv/editor entries still allow in-place scaffolding."""
+    project_dir = tmp_path / "fresh-workspace"
+    project_dir.mkdir()
+    for dirname in (".git", ".venv", "venv", ".vscode", ".idea"):
+        (project_dir / dirname).mkdir()
+    for filename in (".DS_Store", "Thumbs.db", ".python-version"):
+        (project_dir / filename).write_text("", encoding="utf-8")
+    monkeypatch.chdir(project_dir)
+
+    runner = CliRunner()
+    result = runner.invoke(cli.main, ["init", "--yes"])
+
+    assert result.exit_code == 0
+    assert (project_dir / "streamlit_app.py").is_file()
+    assert not (project_dir / "my-app").exists()
+    pyproject = tomllib.loads(
+        (project_dir / "pyproject.toml").read_text(encoding="utf-8")
+    )
+    assert pyproject["project"]["name"] == "fresh-workspace"
+
+
 def test_init_interactive_empty_cwd_initializes_in_place(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -448,7 +473,7 @@ def test_init_blocks_dangling_symlink_and_unlinks_with_force(
     assert not outside_target.exists()
 
 
-def test_init_rejects_symlinked_parent_directory_escaping_project(
+def test_init_rejects_linked_parent_directory_escaping_project(
     tmp_path: Path,
 ) -> None:
     """Reject linked parent directories resolving outside project_dir, including non-symlink junctions."""
@@ -491,34 +516,49 @@ def test_init_rejects_symlinked_parent_directory_escaping_project(
     assert not (project_dir / "pyproject.toml").exists()
 
 
-def test_init_rejects_symlinked_auto_selected_child_directory(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("kind", ["dir", "file", "symlink"])
+def test_init_rejects_existing_auto_selected_child_path_even_with_force(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
-    """Reject an auto-selected child directory when it links outside the current directory."""
+    """Reject an existing ./my-app directory, file, or symlink when DIRECTORY is omitted."""
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     (workspace / "existing.txt").write_text("keep\n", encoding="utf-8")
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    outside_app = outside / "streamlit_app.py"
-    outside_app.write_text("# keep outside\n", encoding="utf-8")
+    child = workspace / "my-app"
 
-    try:
-        (workspace / "my-app").symlink_to(outside, target_is_directory=True)
-    except OSError:  # pragma: no cover - Windows without symlink privilege
-        pytest.skip("Symlinks not supported in this environment")
+    outside_app: Path | None = None
+    if kind == "dir":
+        child.mkdir()
+        (child / "keep.txt").write_text("keep dir\n", encoding="utf-8")
+    elif kind == "file":
+        child.write_text("keep file\n", encoding="utf-8")
+    else:
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        outside_app = outside / "streamlit_app.py"
+        outside_app.write_text("# keep outside\n", encoding="utf-8")
+        try:
+            child.symlink_to(outside, target_is_directory=True)
+        except OSError:  # pragma: no cover - Windows without symlink privilege
+            pytest.skip("Symlinks not supported in this environment")
 
     monkeypatch.chdir(workspace)
     runner = CliRunner()
 
-    blocked = runner.invoke(cli.main, ["init", "--yes"])
-    assert blocked.exit_code != 0
-    assert "linked directory outside" in blocked.output
+    for args in (["init", "--yes"], ["init", "--yes", "--force"]):
+        result = runner.invoke(cli.main, args)
+        assert result.exit_code != 0
+        assert "already exists" in result.output
+        assert "DIRECTORY" in result.output
 
-    forced = runner.invoke(cli.main, ["init", "--yes", "--force"])
-    assert forced.exit_code != 0
-    assert "linked directory outside" in forced.output
-    assert outside_app.read_text(encoding="utf-8") == "# keep outside\n"
+    if kind == "dir":
+        assert not (child / "streamlit_app.py").exists()
+        assert (child / "keep.txt").read_text(encoding="utf-8") == "keep dir\n"
+    elif kind == "file":
+        assert child.read_text(encoding="utf-8") == "keep file\n"
+    else:
+        assert outside_app is not None
+        assert outside_app.read_text(encoding="utf-8") == "# keep outside\n"
 
 
 def test_init_rejects_file_blocking_required_parent_directory(
@@ -564,10 +604,10 @@ def test_init_rejects_directory_at_planned_file_path_even_with_force(
 
 
 def test_init_advanced_skips_local_dev_and_secret_artifacts(tmp_path: Path) -> None:
-    """Advanced template excludes editable-install caches, lockfiles, and secret files."""
+    """Advanced template excludes editable-install caches, lockfiles, secrets, and symlinks."""
     fake_starter = tmp_path / "starter"
     (fake_starter / ".streamlit").mkdir(parents=True)
-    (fake_starter / "__pycache__").mkdir()
+    (fake_starter / "__PYCACHE__").mkdir()
     (fake_starter / "pyproject.toml").write_text(
         'name = "streamlit-project-starter"\n', encoding="utf-8"
     )
@@ -575,12 +615,26 @@ def test_init_advanced_skips_local_dev_and_secret_artifacts(tmp_path: Path) -> N
         "# Streamlit project starter\n", encoding="utf-8"
     )
     (fake_starter / ".streamlit/config.toml").write_text("[theme]\n", encoding="utf-8")
-    (fake_starter / ".streamlit/secrets.toml").write_text("k='v'\n", encoding="utf-8")
-    (fake_starter / ".env").write_text("SECRET=1\n", encoding="utf-8")
-    (fake_starter / ".env.local").write_text("SECRET=2\n", encoding="utf-8")
-    (fake_starter / "uv.lock").write_text("version = 1\n", encoding="utf-8")
-    (fake_starter / "__pycache__/mod.pyc").write_bytes(b"\x00\xff")
+    (fake_starter / ".streamlit/Secrets.toml").write_text("k='v'\n", encoding="utf-8")
+    (fake_starter / ".ENV").write_text("SECRET=1\n", encoding="utf-8")
+    (fake_starter / ".Env.Local").write_text("SECRET=2\n", encoding="utf-8")
+    (fake_starter / ".env.example").write_text("PUBLIC=1\n", encoding="utf-8")
+    (fake_starter / ".DS_Store").write_bytes(b"\x00")
+    (fake_starter / "UV.LOCK").write_text("version = 1\n", encoding="utf-8")
+    (fake_starter / "__PYCACHE__/mod.PYC").write_bytes(b"\x00\xff")
+    (fake_starter / "stray.PYO").write_bytes(b"\x00\xff")
     (fake_starter / ".coverage").write_bytes(b"\x00\xff")
+
+    outside_file = tmp_path / "outside.txt"
+    outside_file.write_text("do not copy\n", encoding="utf-8")
+    outside_dir = tmp_path / "outside_dir"
+    outside_dir.mkdir()
+    (outside_dir / "nested.txt").write_text("do not copy\n", encoding="utf-8")
+    try:
+        (fake_starter / "linked.txt").symlink_to(outside_file)
+        (fake_starter / "linked_dir").symlink_to(outside_dir, target_is_directory=True)
+    except OSError:  # pragma: no cover - Windows without symlink privilege
+        pass
 
     with patch(
         "streamlit.web.init._get_project_starter_dir", return_value=fake_starter
@@ -588,10 +642,12 @@ def test_init_advanced_skips_local_dev_and_secret_artifacts(tmp_path: Path) -> N
         files = st_init._build_advanced_files("clean-app", "Clean app")
 
     assert sorted(p.as_posix() for p in files) == [
+        ".env.example",
         ".streamlit/config.toml",
         "README.md",
         "pyproject.toml",
     ]
+    assert not st_init._should_skip_template_path(Path(".Env.Example"))
 
 
 def test_init_abort_exits_cleanly(
