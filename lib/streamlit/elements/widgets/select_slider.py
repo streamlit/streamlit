@@ -86,6 +86,12 @@ def _is_range_value(value: T | Sequence[T]) -> TypeGuard[Sequence[T]]:
     return isinstance(value, (list, tuple))
 
 
+class _UnknownLabel(str):  # noqa: FURB189 - must stay a str
+    """A label that names no option, which ``serialize`` returns unformatted."""
+
+    __slots__ = ()
+
+
 class SelectSliderSerde(Generic[T]):
     """Serializer/deserializer for select_slider widget values.
 
@@ -184,6 +190,8 @@ class SelectSliderSerde(Generic[T]):
 
     def serialize(self, v: T | tuple[T, T] | list[T] | str) -> list[str]:
         """Convert option value(s) to formatted string list."""
+        if isinstance(v, _UnknownLabel):
+            return [str(v)]
         # Check if v is a single option (handles options that are tuples/lists)
         try:
             formatted = self.format_func(v)
@@ -199,12 +207,10 @@ class SelectSliderSerde(Generic[T]):
         return [self._format(v)]
 
     def _format(self, v: Any) -> str:
-        try:
-            return self.format_func(v)
-        except Exception:
-            # A label the deserializer passed through, which format_func may
-            # not read, such as a URL value that names no option.
-            return str(v)
+        # A label the deserializer passed through, such as a URL value that
+        # names no option, stays as it arrived: format_func may not read it,
+        # or may turn it into another option's label.
+        return str(v) if isinstance(v, _UnknownLabel) else self.format_func(v)
 
     def deserialize(self, ui_value: list[str] | None) -> T | tuple[T, T] | str:
         """Convert formatted string list back to option value(s).
@@ -225,7 +231,7 @@ class SelectSliderSerde(Generic[T]):
             if idx is not None and idx < len(self.options):
                 results.append((idx, self.options[idx]))
             else:
-                results.append((None, s))
+                results.append((None, _UnknownLabel(s)))
 
         if len(results) != (2 if is_range else 1):
             return cast("tuple[T, T]", tuple(item for _, item in results))
