@@ -52,9 +52,9 @@ message TextInput {
 }
 ```
 
-Phase 1: `TextInput`, `NumberInput`, `Selectbox`. Phase 2: `DateInput`, `TimeInput`,
-`DateTimeInput`. Phase 3: `MultiSelect`, `ColorPicker`, `Pagination`. Phase 4: `TextArea`,
-`ChatInput`, `FileUploader`, `AudioInput`. Sliders are a follow-up.
+Phase 1 (v1): `TextInput`, `NumberInput`, `Selectbox`, `ColorPicker`, `Pagination`.
+Phase 2: `DateInput`, `TimeInput`, `DateTimeInput`. Phase 3: `MultiSelect`. Phase 4:
+`TextArea`, `ChatInput`, `FileUploader`, `AudioInput`. Sliders are a follow-up.
 
 `0` (`BUTTON_LIKE_SIZE_UNSPECIFIED`) stays reserved for "not set", so an explicit `"large"`
 is distinguishable on the wire, as the button spec requires. Older frontends ignore the
@@ -156,13 +156,16 @@ the tokens module and the hit-area helper.
 
 At least one PR per phase, each with its own E2E snapshot (see [Testing](#testing)).
 
-1. **Phase 1:** text input, number input, and selectbox, with the shared tokens module,
-   hooks, context, and the `getMinHitAreaStyles` helper. This phase also settles how the
-   dropdown scales with the field. It matches the core of #18478.
-2. **Phase 2:** date, time, and datetime inputs, with the `calendar` tokens.
-3. **Phase 3:** multiselect (chip sizing and wrapping), color picker, and pagination. The
-   multiselect can be its own PR. Color picker only reuses the single-line heights, and
-   pagination reuses the button heights with its own default of `"medium"`.
+1. **Phase 1 (v1):** text input, number input, selectbox, color picker, and pagination,
+   with the shared tokens module, hooks, context, and `getMinHitAreaStyles`. Settles
+   dropdown-row scaling with the field. Color picker is C2 (single-line height on the
+   swatch and hex inputs; no saturation/`paddingBottom` overrides). Pagination uses
+   `mapProtoButtonSize(..., "medium")`. This is the fastest close on the #18478 filter-row
+   story without calendar work.
+2. **Phase 2:** date, time, and datetime inputs, with the `calendar` tokens, quick-select,
+   and time segments. Completes #18478.
+3. **Phase 3:** multiselect (chip sizing and wrapping). #18478's optional follow-up; its
+   own PR.
 4. **Phase 4:** text area, chat input, file uploader, and audio input, with the `bulky` and
    `fileChip` tokens, the Python text area height adjustment, and the waveform height
    option. The text area and the other three can be separate PRs.
