@@ -28,6 +28,12 @@ from streamlit.runtime import Runtime, RuntimeConfig
 class RuntimeThreadingTest(IsolatedAsyncioTestCase):
     """Threading-related Runtime tests."""
 
+    def tearDown(self) -> None:
+        # Creating a Runtime sets the singleton, whose mocked cache storage
+        # would break later tests in the same worker.
+        Runtime._instance = None
+        super().tearDown()
+
     async def test_create_runtime_on_another_thread(self):
         """Test that Runtime can be constructed on a thread that it doesn't actually
         run on.

@@ -68,7 +68,9 @@ def _rerun_with(ss: SessionState, messages: list[WidgetStates]) -> Callable[[], 
 
     def rerun() -> None:
         ss.on_script_will_rerun(next(cycle))
-        ss.on_script_finished(frozenset())
+        # No widget registers in these reruns, so stale-widget cleanup is
+        # skipped, or it would drop the metadata the next rerun checks against.
+        ss.on_script_finished(frozenset(), remove_stale_widgets=False)
 
     return rerun
 

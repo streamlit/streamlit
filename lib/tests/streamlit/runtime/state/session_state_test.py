@@ -6985,6 +6985,34 @@ class DisabledWidgetAppTest(unittest.TestCase):
         assert reopened.session_state["p"] is None
         assert reopened.session_state["sc"] is None
 
+    def test_disabled_bound_widget_rewrites_a_link_its_deserializer_maps_back(
+        self,
+    ) -> None:
+        """A link the deserializer would map onto the held value is still
+        corrected: an unknown option falls back to the held selection, and an
+        overlong text is truncated to it."""
+
+        def script() -> None:
+            import streamlit as st
+
+            locked = st.session_state.get("locked", False)
+            st.pills("p", ["a", "b"], key="p", bind="query-params", disabled=locked)
+            st.text_input(
+                "t", key="t", max_chars=3, bind="query-params", disabled=locked
+            )
+
+        at = AppTest.from_function(script)
+        at.query_params.update({"p": "b", "t": "abc"})
+        at.run()
+        at.session_state["locked"] = True
+        at.run()
+
+        at.query_params.update({"p": "zzz", "t": "abcdef"})
+        at.run()
+
+        assert at.session_state["p"] == "b"
+        assert at.query_params == {"p": "b", "t": "abc"}
+
     def test_locking_a_bound_date_slider_keeps_its_iso_param(self) -> None:
         """Disabling a bound date slider leaves its ISO date param as written."""
 

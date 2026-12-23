@@ -218,9 +218,9 @@ def check_client_value(
     elif _unchanged(value, previous):
         return CheckResult(None, value)
 
-    # A disabled widget accepts no client input. `metadata` comes from the run
-    # the client saw, so a widget whose own callback disables it still keeps
-    # the interaction that ran the callback.
+    # A disabled widget accepts no client input. `metadata` is the widget's
+    # latest registration, so a widget whose own callback disables it still
+    # keeps the interaction that ran the callback.
     if metadata.disabled:
         return CheckResult(_DISABLED, value)
 

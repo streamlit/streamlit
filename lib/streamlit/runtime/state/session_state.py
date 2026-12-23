@@ -1932,12 +1932,12 @@ class SessionState:
                 # as an ISO date or the empty parameter of a cleared widget.
                 if widget_value == default_value:
                     self.query_params.remove_param(user_key)
-                elif not self._url_param_reads_as(metadata, user_key, widget_value):
-                    self.query_params.set_corrected_value(
-                        user_key,
-                        metadata.serializer(widget_value),
-                        metadata.value_type,
-                    )
+                else:
+                    serialized = metadata.serializer(widget_value)
+                    if not self._url_param_matches(metadata, user_key, serialized):
+                        self.query_params.set_corrected_value(
+                            user_key, serialized, metadata.value_type
+                        )
             elif widget_value != default_value:
                 if (
                     user_key in self._old_state
@@ -2038,11 +2038,12 @@ class SessionState:
     ) -> bool:
         """Check a client value for a widget registering for the first time.
 
-        The value is checked like one at the boundary, against this run's
-        metadata. It is compared with the value the widget holds without it: a
-        value under its user key, such as one code set in ``st.session_state``,
-        or else its default. An accepted value is cached deserialized, and a
-        refused one is dropped as if never sent.
+        The value gets the same checks as a value for a registered widget,
+        against this run's metadata. It counts as unchanged if it equals the
+        value the widget would hold had the client sent nothing: a value under
+        its user key, such as one set through ``st.session_state``, or else its
+        default. An accepted value is cached deserialized, and a refused one is
+        dropped as if never sent.
 
         A trigger is checked the same way, so a click that is the first
         interaction after a reconnect to a new session counts: the widget
@@ -2081,14 +2082,15 @@ class SessionState:
         )
         return False
 
-    def _url_param_reads_as(
-        self, metadata: WidgetMetadata[Any], user_key: str, value: Any
+    def _url_param_matches(
+        self, metadata: WidgetMetadata[Any], user_key: str, serialized: Any
     ) -> bool:
-        """Whether the widget's URL parameter parses to ``value``.
+        """Whether the widget's URL parameter parses to ``serialized``.
 
-        The parameter is read as seeding reads it, so equivalent text, such as
-        an ISO date for a date slider or ``?key=`` for a cleared widget, counts
-        as a match.
+        The parameter is parsed as seeding parses it, so equivalent text, such
+        as an ISO date for a date slider or ``?key=`` for a cleared widget,
+        matches. It is compared before deserializing, because a deserializer
+        can map an unknown option or an overlong text onto the held value.
         """
         if not self.query_params.has_param(user_key):
             return False
@@ -2096,8 +2098,7 @@ class SessionState:
         if is_empty_url_value(url_value) and not metadata.clearable:
             return False
         try:
-            parsed = parse_url_param(url_value, metadata.value_type)
-            return bool(metadata.deserializer(parsed) == value)
+            return bool(parse_url_param(url_value, metadata.value_type) == serialized)
         except (ValueError, TypeError, IndexError):
             return False
 
