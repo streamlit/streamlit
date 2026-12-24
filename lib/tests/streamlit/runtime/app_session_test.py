@@ -4063,6 +4063,60 @@ def _flush_and_send(session: AppSession) -> list[ForwardMsg]:
     return msgs
 
 
+@pytest.mark.anyio
+@pytest.mark.usefixtures("distinct_scriptrunners")
+async def test_backmsg_exception_drops_elements_from_the_inflight_run() -> None:
+    """A browser-message failure delivers no later element from the run it cleared.
+
+    The failure stops that run and replaces the app with one exception element.
+    An element the script still emits is not queued after that exception, so it
+    cannot be written past the cleared main container.
+    """
+    session = _create_tracked_session(asyncio.get_running_loop())
+    runner = _start_runner(session)
+    session._state = AppSessionState.APP_IS_RUNNING
+
+    session.handle_backmsg_exception(RuntimeError("backmsg failed"))
+    await asyncio.sleep(0)
+
+    late = ForwardMsg()
+    late.delta.new_element.markdown.body = "LATE_ELEMENT"
+    late.metadata.delta_path[:] = [RootContainer.MAIN, 13]
+    session._handle_scriptrunner_event_on_event_loop(
+        sender=runner,
+        event=ScriptRunnerEvent.ENQUEUE_FORWARD_MSG,
+        forward_msg=late,
+    )
+
+    runner.request_stop.assert_called_once()
+    assert session._scriptrunner is None
+
+    queued = session.flush_browser_queue()
+    assert all(msg is not late for msg in queued)
+    assert not any(
+        msg.WhichOneof("type") == "delta"
+        and msg.delta.new_element.markdown.body == "LATE_ELEMENT"
+        for msg in queued
+    )
+    exception_msgs = [
+        msg
+        for msg in queued
+        if msg.WhichOneof("type") == "delta"
+        and msg.delta.new_element.WhichOneof("type") == "exception"
+    ]
+    assert len(exception_msgs) == 1
+    assert list(exception_msgs[0].metadata.delta_path) == [RootContainer.MAIN, 0]
+    assert not any(
+        msg.WhichOneof("type") == "delta"
+        and list(msg.metadata.delta_path) == [RootContainer.MAIN, 13]
+        for msg in queued
+    )
+
+    assert not session.is_settled
+    session.on_flushed_messages_sent()
+    assert session.is_settled
+
+
 def test_new_session_is_settled() -> None:
     """A session that never ran is settled."""
     assert _create_tracked_session().is_settled

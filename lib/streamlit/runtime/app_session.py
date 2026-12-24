@@ -627,6 +627,12 @@ class AppSession:
         # 3) HACK: Resets any script params that may have been broken (e.g. the
         # command-line when rerunning with wrong argv[0])
 
+        # The script stops at its next yield point. Forward messages it has
+        # already produced can still be scheduled after this handler clears the
+        # app, so this runner is no longer current and those events are ignored.
+        self.request_script_stop()
+        self._scriptrunner = None
+
         # Ends whatever run was in progress. Only that run's ScriptRunner knows
         # its descriptor, so this script_finished carries no run identity.
         self._on_scriptrunner_event(
@@ -650,9 +656,7 @@ class AppSession:
         # this exception ForwardMsg *must* also be enqueued in a callback,
         # so that it will be enqueued *after* the various ForwardMsgs that
         # _on_scriptrunner_event sends.
-        self._call_soon_on_event_loop(
-            lambda: self._enqueue_forward_msg(self._create_exception_message(e))
-        )
+        self._call_soon_on_event_loop(lambda: self._deliver_backmsg_exception(e))
 
     def request_rerun(self, client_state: ClientState | None) -> None:
         """Signal that we're interested in running the script.
@@ -1377,6 +1381,15 @@ class AppSession:
         except Exception as ex:  # pragma: no cover - defensive
             _LOGGER.debug("Failed to compute skills nudge state", exc_info=ex)
             return False, ""
+
+    def _deliver_backmsg_exception(self, e: BaseException) -> None:
+        """Send the exception element and settle the run this handler replaced.
+
+        The in-flight runner is no longer current, so its shutdown does not
+        settle the session. Delivery of this message ends that run chain.
+        """
+        self._enqueue_forward_msg(self._create_exception_message(e))
+        self._settle_once_delivered()
 
     def _create_script_finished_message(
         self,
