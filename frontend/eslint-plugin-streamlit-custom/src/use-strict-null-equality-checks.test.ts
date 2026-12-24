@@ -33,22 +33,32 @@ ruleTester.run(
     invalid: [
       {
         code: "foo == null",
-        output: "isNullOrUndefined(foo)",
+        output: null,
         errors: [{ messageId: "useStrictEquality" }],
       },
       {
         code: "foo != null",
-        output: "notNullOrUndefined(foo)",
+        output: null,
         errors: [{ messageId: "useStrictEquality" }],
       },
       {
         code: "foo == undefined",
-        output: "isNullOrUndefined(foo)",
+        output: null,
         errors: [{ messageId: "useStrictEquality" }],
       },
       {
         code: "foo != undefined",
-        output: "notNullOrUndefined(foo)",
+        output: null,
+        errors: [{ messageId: "useStrictEquality" }],
+      },
+      {
+        code: "null == foo",
+        output: null,
+        errors: [{ messageId: "useStrictEquality" }],
+      },
+      {
+        code: "undefined != foo",
+        output: null,
         errors: [{ messageId: "useStrictEquality" }],
       },
     ],

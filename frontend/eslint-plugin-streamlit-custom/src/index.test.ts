@@ -28,6 +28,9 @@ describe("eslint-plugin-streamlit-custom", () => {
       "enforce-memo",
       "no-force-reflow-access",
       "no-aria-hidden-with-focusable-children",
+      "no-access-state-in-setstate",
+      "no-missing-context-display-name",
+      "no-nested-lazy-component-declarations",
     ]
 
     expect(Object.keys(plugin.rules)).toHaveLength(EXPECTED_RULES.length)
