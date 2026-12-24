@@ -1015,3 +1015,77 @@ def test_apptest_select_slider_checks_url_labels_as_sent(
     assert not at.exception
     assert at.select_slider[0].value == expected_value
     assert at.query_params.get("pick") == expected_param
+
+
+def test_select_slider_serde_serialize_range_with_fallback_format_func() -> None:
+    """Range serialization does not collapse when format_func has a fallback."""
+    labels = {"a": "Low", "b": "Med", "c": "High"}
+    fmt = lambda x: labels.get(x, "Low")  # noqa: E731
+    formatted_options = ["Low", "Med", "High"]
+    mapping = {"Low": 0, "Med": 1, "High": 2}
+
+    range_serde: SelectSliderSerde[str] = SelectSliderSerde(
+        ["a", "b", "c"],
+        formatted_options=formatted_options,
+        formatted_option_to_index=mapping,
+        default_indices=[0, 2],
+        format_func=fmt,
+    )
+    assert range_serde.serialize(("a", "c")) == ["Low", "High"]
+    assert range_serde.serialize(("b", "c")) == ["Med", "High"]
+
+    unknown_range = range_serde.deserialize(["Med", "ZZZ"])
+    wire = range_serde.serialize(unknown_range)
+    assert wire == ["Med", "ZZZ"]
+    violation = range_serde.validate(wire)
+    assert violation is not None
+    assert range_serde.repair(wire, violation) == ["Med", "High"]
+
+    # A range written via session_state on a single-default slider also
+    # serializes element-wise rather than calling format_func on the tuple.
+    single_serde: SelectSliderSerde[str] = SelectSliderSerde(
+        ["a", "b", "c"],
+        formatted_options=formatted_options,
+        formatted_option_to_index=mapping,
+        default_indices=[0],
+        format_func=fmt,
+    )
+    assert single_serde.serialize(("a", "c")) == ["Low", "High"]
+
+    # A single option that is itself a list still serializes as one label.
+    list_opt_serde: SelectSliderSerde[list[int]] = SelectSliderSerde(
+        ([1], [2], [3]),
+        formatted_options=["[1]", "[2]", "[3]"],
+        formatted_option_to_index={"[1]": 0, "[2]": 1, "[3]": 2},
+        default_indices=[0],
+    )
+    assert list_opt_serde.serialize([2]) == ["[2]"]
+
+
+def test_apptest_select_slider_range_with_fallback_format_func() -> None:
+    """Range select_slider with a fallback format_func preserves edits and repairs URLs."""
+    script = (
+        "import streamlit as st\n"
+        'LABELS = {"a": "Low", "b": "Med", "c": "High"}\n'
+        'st.select_slider("Pick", ["a", "b", "c"], value=("a", "c"), '
+        'format_func=lambda x: LABELS.get(x, "Low"), key="pick", '
+        'bind="query-params")\n'
+    )
+
+    # Valid range edit must not trigger a labels_changed resync that collapses
+    # the 2-thumb slider to ["Low"].
+    at = AppTest.from_string(script).run()
+    at.select_slider[0].set_range("b", "c").run()
+    assert not at.exception
+    assert at.select_slider[0].value == ("b", "c")
+    assert at.select_slider[0].proto.set_value is False
+
+    # Invalid URL endpoint must be repaired to the default end rather than
+    # leaking _UnknownLabel("ZZZ") or rewriting the URL to "Low".
+    at_url = AppTest.from_string(script)
+    at_url.query_params["pick"] = ["Med", "ZZZ"]
+    at_url.run()
+    assert not at_url.exception
+    assert at_url.select_slider[0].value == ("b", "c")
+    assert at_url.query_params.get("pick") == ["Med", "High"]
+    assert list(at_url.select_slider[0].proto.raw_value) == ["Med", "High"]

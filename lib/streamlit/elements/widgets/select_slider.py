@@ -165,18 +165,25 @@ class SelectSliderSerde(Generic[T]):
 
     def serialize(self, v: T | tuple[T, T] | list[T] | str) -> list[str]:
         """Convert option value(s) to formatted string list."""
-        if isinstance(v, _UnknownLabel):
-            return [str(v)]
-        # Check if v is a single option (handles options that are tuples/lists)
-        try:
-            formatted = self.format_func(v)
-            if formatted in self.formatted_option_to_index:
-                return [formatted]
-        except Exception:  # noqa: S110
-            pass
-
-        # Handle as range/sequence
         if isinstance(v, (tuple, list)):
+            # A range slider always serializes a sequence element-wise, as does
+            # any sequence containing an _UnknownLabel from deserialize().
+            if not self._is_range and not any(isinstance(x, _UnknownLabel) for x in v):
+                # Check if v is itself a single tuple/list option.
+                try:
+                    idx = index_(self.options, v)
+                    return [self.formatted_options[idx]]
+                except Exception:  # noqa: S110
+                    pass
+                # AppTest stores formatted strings as self.options, so fall back
+                # to format_func only for non-range lengths (ranges have 2 ends).
+                if len(v) != 2:
+                    try:
+                        formatted = self.format_func(v)
+                        if formatted in self.formatted_option_to_index:
+                            return [formatted]
+                    except Exception:  # noqa: S110
+                        pass
             return [self._format(x) for x in v]
 
         return [self._format(v)]
