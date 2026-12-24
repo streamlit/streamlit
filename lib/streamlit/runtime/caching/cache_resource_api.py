@@ -868,8 +868,9 @@ class ResourceCache(Cache[R]):
         """
         with self._mem_cache_lock:
             try:
-                # TTLCache raises KeyError when the key is absent or its ttl has
-                # elapsed. Both are cache misses.
+                # Look up once: TTLCache raises KeyError for absent and expired
+                # keys alike, and a separate `in` check could see the entry live
+                # just before it expires.
                 result = self._mem_cache[value_key]
             except KeyError:
                 raise CacheKeyNotFoundError() from None
