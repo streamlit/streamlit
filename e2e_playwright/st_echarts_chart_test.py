@@ -590,6 +590,9 @@ def test_themed_snapshots(themed_app: Page, assert_snapshot: ImageCompareFunctio
 def test_echarts_chart_alt_sets_accessible_name(app: Page):
     """`alt` becomes the ECharts chart's accessible name."""
     labeled = _get_chart(app, "c_echarts_alt")
+    # All 46 charts initialize and call setOption together after fonts settle,
+    # which can exceed the default 5s timeout on WebKit under parallel load.
+    expect(labeled).to_have_attribute("aria-busy", "false", timeout=15000)
     expect(labeled).to_have_accessible_name("Bar chart of categories A, B, and C")
     labeled_container = get_element_by_key(app, "c_echarts_alt")
     # Playwright treats opacity:0 as visible, so assert the toolbar is revealed.
