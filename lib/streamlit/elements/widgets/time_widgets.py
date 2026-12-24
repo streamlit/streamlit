@@ -170,21 +170,11 @@ _DEFAULT_MAX_BOUND_TIME: Final = time(hour=23, minute=59, second=59)
 _ISO_DATE_RE: Final = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _ISO_HOUR: Final = r"(?:[01][0-9]|2[0-3])"
 _ISO_TIME_RE: Final = re.compile(rf"{_ISO_HOUR}:[0-9]{{2}}(?::[0-9]{{2}})?")
-_ISO_DATETIME_RE: Final = re.compile(
-    rf"[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}T{_ISO_HOUR}:[0-9]{{2}}(?::[0-9]{{2}})?"
-)
+_ISO_DATETIME_RE: Final = re.compile(rf"{_ISO_DATE_RE.pattern}T{_ISO_TIME_RE.pattern}")
 
-
-def _malformed(expected: str) -> Violation:
-    return widget_checks.Violation(
-        "malformed", MappingProxyType({"expected": expected})
-    )
-
-
-# Each names what the widget takes, never what was sent.
-_NOT_ISO_DATE: Final = _malformed("a date as YYYY-MM-DD")
-_NOT_ISO_TIME: Final = _malformed("a time as HH:MM or HH:MM:SS")
-_NOT_ISO_DATETIME: Final = _malformed(
+_NOT_ISO_DATE: Final = widget_checks.malformed("a date as YYYY-MM-DD")
+_NOT_ISO_TIME: Final = widget_checks.malformed("a time as HH:MM or HH:MM:SS")
+_NOT_ISO_DATETIME: Final = widget_checks.malformed(
     "a date and time as YYYY-MM-DDTHH:MM or YYYY-MM-DDTHH:MM:SS"
 )
 
@@ -1137,11 +1127,11 @@ class DateTimeInputSerde:
         The browser sends ``[]`` or one ``YYYY-MM-DDTHH:MM`` within the bounds,
         with ``:SS`` when ``step`` is not a whole number of minutes.
         """
-        if not ui_value:
-            # None and `[]` read as the default.
+        if ui_value is None:
             return None
         violation = widget_checks.item_count(ui_value, allowed=(0, 1))
-        if violation is not None:
+        if violation is not None or not ui_value:
+            # `[]` reads as the default.
             return violation
         parsed = _read_iso_datetime(ui_value[0])
         if isinstance(parsed, widget_checks.Violation):
@@ -1149,11 +1139,10 @@ class DateTimeInputSerde:
         return widget_checks.within(parsed, self.min, self.max)
 
     def deserialize(self, ui_value: list[str] | None) -> datetime | None:
-        # Converts a value, but never swaps an invalid one for the default:
-        # the boundary compares the result with the stored value, and
-        # validate refuses what a client may not send. The legacy layout is
-        # read for URL values, which URL seeding validates after serializing
-        # them again.
+        # Never swaps an invalid value for the default, which often equals the
+        # stored value: the boundary check validates only a changed value.
+        # The legacy layout is read for URL values, which URL seeding
+        # validates after serializing them again.
         if ui_value is None or len(ui_value) == 0:
             return self.value
         # Prefer seconds when present so sub-minute steps round-trip.
@@ -1195,9 +1184,8 @@ class TimeInputSerde:
         return parsed if isinstance(parsed, widget_checks.Violation) else None
 
     def deserialize(self, ui_value: str | None) -> time | None:
-        # Converts a value, but never swaps an invalid one for the default:
-        # the boundary compares the result with the stored value, and
-        # validate refuses what a client may not send.
+        # Never swaps an invalid value for the default, which often equals the
+        # stored value: the boundary check validates only a changed value.
         if ui_value is None:
             return self.value
         # Try HH:MM:SS first (sub-minute step), fall back to HH:MM for backward compat.
@@ -1447,11 +1435,11 @@ class DateInputSerde:
         return widget_checks.ordered(dates)
 
     def deserialize(self, ui_value: Any) -> DateWidgetReturn:
-        # Converts a value, but never swaps an invalid one for the default:
-        # the boundary compares the result with the stored value, and
-        # validate refuses what a client may not send. Text in neither layout
-        # raises a ValueError. The legacy layout is read for URL values, which
-        # URL seeding validates after serializing them again.
+        # Never swaps an invalid value for the default, which often equals the
+        # stored value: the boundary check validates only a changed value.
+        # Text in neither layout raises a ValueError. The legacy layout is
+        # read for URL values, which URL seeding validates after serializing
+        # them again.
         return_value: Sequence[date] | None
         if ui_value is not None:
             return_value = tuple(self._parse_date(v) for v in ui_value)

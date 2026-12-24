@@ -128,17 +128,11 @@ _DEFAULT_FIELDS: Final[Mapping[ValueFieldName, frozenset[ValueFieldName]]] = {
 }
 
 # Kinds a correct browser can cause in a sync race, such as a rerun that
-# disables a widget, or changes its options, just before the user's change
-# arrives. They are logged at debug level. A forged value of these kinds cannot
-# be told apart from a race, so it is logged at debug level too.
+# disables a widget or changes its options just before the user's change
+# arrives. Log these at debug level, because a forged value of these kinds
+# looks the same as a race.
 _RACE_KINDS: Final[frozenset[ViolationKind]] = frozenset(
-    {
-        "disabled",
-        "not_an_option",
-        "too_many_items",
-        "out_of_range",
-        "unavailable",
-    }
+    {"disabled", "not_an_option", "too_many_items", "out_of_range", "unavailable"}
 )
 
 # A single label needs no position, so `one_of`'s reports share one Violation.
@@ -149,14 +143,17 @@ _AMBIGUOUS: Final = Violation("ambiguous_option")
 _MAX_LOGGED_ITEMS: Final = 5
 
 
-def _malformed(expected: str) -> Violation:
+def malformed(expected: str) -> Violation:
+    """A ``malformed`` report whose ``expected`` names what the widget takes.
+
+    It never names what was sent, which may be a secret.
+    """
     return Violation("malformed", MappingProxyType({"expected": expected}))
 
 
-# Reports that carry no fact about the widget share one Violation each. Their
-# `expected` says what the widget takes, never what was sent.
-_NOT_FINITE: Final = _malformed("a finite number")
-_NOT_WHOLE: Final = _malformed("a whole number")
+# Reports that carry no fact about the widget share one Violation each.
+_NOT_FINITE: Final = malformed("a finite number")
+_NOT_WHOLE: Final = malformed("a whole number")
 _UNORDERED: Final = Violation("bad_shape", MappingProxyType({"order": True}))
 _UNREADABLE: Final = Violation("unreadable")
 _DISABLED: Final = Violation("disabled")
