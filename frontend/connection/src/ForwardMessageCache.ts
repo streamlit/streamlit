@@ -228,8 +228,8 @@ export class ForwardMsgCache {
    * Return a new copy of the ForwardMsg with the given hash
    * from the cache, or undefined if no such message exists.
    *
-   * If the message's entry exists, its scriptRunCount will be
-   * updated to the current value, and it is no longer expired.
+   * If the entry exists and updateScriptRunCount is true, its scriptRunCount
+   * is updated to the current value, and it is no longer expired.
    */
   private getCachedMessage(
     hash: string,

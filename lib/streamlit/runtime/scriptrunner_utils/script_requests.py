@@ -78,8 +78,8 @@ class RerunData:
     replay_trigger_values: Mapping[str, Any] | None = None
     # Hashes of messages that are cached in the client browser:
     cached_message_hashes: frozenset[str] = field(default_factory=frozenset)
-    # The latest browser rerun request this rerun covers. 0 for reruns that don't
-    # come from the browser (e.g. st.rerun); ScriptRequests fills those in.
+    # The latest browser rerun request this rerun covers, or 0 if unknown.
+    # ScriptRequests fills it in for reruns from Python code (e.g. st.rerun).
     rerun_request_id: int = 0
     # context_info is used to store information from the user browser (e.g. timezone)
     context_info: ContextInfo | None = None

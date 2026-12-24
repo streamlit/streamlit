@@ -389,9 +389,9 @@ export class App extends PureComponent<Props, State> {
 
   private isInitializingConnectionManager: boolean = true
 
-  // Whether we have received a NewSession message after the latest rerun request.
-  // That NewSession can still belong to an earlier request. Used to attribute
-  // runs to a history navigation.
+  // Best-effort signal for attributing runs to a history navigation: whether a
+  // NewSession arrived after the latest rerun request. It can still belong to an
+  // earlier request.
   private hasReceivedNewSession: boolean = false
 
   /**
@@ -2444,8 +2444,8 @@ export class App extends PureComponent<Props, State> {
       }
 
       // Tell the ConnectionManager to increment the message cache run
-      // count. This will result in expired ForwardMsgs being removed from
-      // the cache. We expect the sessionInfo to be populated at this point,
+      // count. This expires old ForwardMsgs and removes those that no pending
+      // rerun request can use. We expect the sessionInfo to be populated here,
       // but we have observed race conditions tied to a rerun occurring
       // before a NewSession message is processed. This issue should not
       // disrupt users and is not a critical need for the message cache
