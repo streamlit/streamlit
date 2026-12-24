@@ -20,7 +20,7 @@ import { describe, expect, it } from "vitest"
 
 import { type Alert, Element, streamlit } from "@streamlit/protobuf"
 
-import { FlexContextProvider } from "./FlexContext"
+import { FlexContextProvider, type IFlexContext } from "./FlexContext"
 import {
   extractLayoutSubElement,
   useLayoutStyles,
@@ -789,11 +789,51 @@ describe("#useLayoutStyles", () => {
         expect(result.current.alignSelf).toBe("stretch")
         // A percentage height would block the cross-axis stretch.
         expect(result.current.height).toBe("auto")
-        // Keep the element exactly as tall as a fixed-height row.
-        expect(result.current.minHeight).toBe("100%")
         expect(result.current.maxHeight).toBe("100%")
         expect(result.current.flex).toBeUndefined()
       })
+
+      const fixedHeightParentContext: IFlexContext = {
+        direction: Direction.VERTICAL,
+        isInHorizontalLayout: false,
+        isDirectlyInColumn: false,
+        isInRoot: false,
+        isInContentWidthContainer: false,
+        hasDefiniteHeight: true,
+        hasFixedHeight: true,
+      }
+
+      it.each([
+        ["a wrapping content-height row", {}, undefined],
+        [
+          "a wrapping stretch-height row in a fixed-height parent",
+          { hasStretchHeight: true },
+          undefined,
+        ],
+        ["a wrapping fixed-height row", { hasFixedHeight: true }, "100%"],
+        ["a single-line row", { wrap: false }, "100%"],
+      ])(
+        "sets the min height of a stretch-height element in %s",
+        (_label, rowProps, expectedMinHeight) => {
+          const element = new MockElement({
+            heightConfig: new streamlit.HeightConfig({ useStretch: true }),
+          })
+          const { result } = renderHook(() => useLayoutStyles({ element }), {
+            wrapper: ({ children }: { children: ReactNode }) => (
+              <FlexContextProvider
+                direction={Direction.HORIZONTAL}
+                parentContext={fixedHeightParentContext}
+                {...rowProps}
+              >
+                {children}
+              </FlexContextProvider>
+            ),
+          })
+          expect(result.current.minHeight).toBe(expectedMinHeight)
+          expect(result.current.maxHeight).toBe("100%")
+          expect(result.current.alignSelf).toBe("stretch")
+        }
+      )
 
       it.each([
         ["pixel", { pixelHeight: 250 }],

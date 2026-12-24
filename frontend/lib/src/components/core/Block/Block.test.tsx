@@ -136,7 +136,7 @@ function makeStretchSpace(): ElementNode {
   )
 }
 
-function makeHorizontalBlock(children: AppNode[]): BlockNode {
+function makeHorizontalBlock(children: AppNode[], wrap = true): BlockNode {
   return new BlockNode(
     FAKE_SCRIPT_HASH,
     children,
@@ -144,7 +144,7 @@ function makeHorizontalBlock(children: AppNode[]): BlockNode {
       allowEmpty: true,
       flexContainer: {
         direction: BlockProto.FlexContainer.Direction.HORIZONTAL,
-        wrap: true,
+        wrap,
       },
     })
   )
@@ -521,7 +521,8 @@ describe("FlexBoxContainer layout props", () => {
       screen.getByTestId("stHorizontalBlock")
     ).getByTestId("stLayoutWrapper")
     expect(layoutWrapper).toHaveStyle("align-self: stretch;")
-    expect(layoutWrapper).toHaveStyle("min-height: 100%;")
+    // The row wraps, so the container only fills its own line.
+    expect(layoutWrapper).not.toHaveStyle("min-height: 100%;")
     // No max height, so taller content can grow it past a fixed-height row.
     expect(layoutWrapper).not.toHaveStyle("max-height: 100%;")
     expect(layoutWrapper).not.toHaveStyle("height: 100%;")
@@ -530,6 +531,27 @@ describe("FlexBoxContainer layout props", () => {
     const innerBlock = within(layoutWrapper).getByTestId("stVerticalBlock")
     expect(innerBlock).toHaveStyle("height: auto;")
     expect(innerBlock).toHaveStyle("flex: 1;")
+  })
+
+  it("fills a single-line horizontal parent with a stretch-height container", () => {
+    const stretchChild = makeVerticalBlock([], {
+      heightConfig: { useStretch: true },
+      flexContainer: {
+        direction: BlockProto.FlexContainer.Direction.VERTICAL,
+      },
+    })
+    renderWithContexts(
+      makeVerticalBlockComponent(
+        makeVerticalBlock([makeHorizontalBlock([stretchChild], false)])
+      )
+    )
+
+    const layoutWrapper = within(
+      screen.getByTestId("stHorizontalBlock")
+    ).getByTestId("stLayoutWrapper")
+    expect(layoutWrapper).toHaveStyle("align-self: stretch;")
+    expect(layoutWrapper).toHaveStyle("min-height: 100%;")
+    expect(layoutWrapper).not.toHaveStyle("max-height: 100%;")
   })
 
   it("fills a vertical parent with a flex basis for a stretch-height container", () => {
