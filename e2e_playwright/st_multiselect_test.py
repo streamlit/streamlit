@@ -1266,3 +1266,21 @@ def test_multiselect_paste_list(app: Page, browser_name: str):
     # New options are created from lines and keep their commas.
     paste("select_all custom chips", "two\nSmith, John")
     expect_text(app, "select_all custom chips: ['two', 'Smith, John']")
+    _close_dropdown(app)
+
+    # Pasting onto a disabled multiselect is ignored and does not open the dropdown.
+    disabled_widget = get_multiselect(app, "multiselect 6")
+    disabled_input = _get_multiselect_input(app, "multiselect 6")
+    disabled_widget.scroll_into_view_if_needed()
+    expect(disabled_widget).to_be_in_viewport()
+    if browser_name == "chromium":
+        disabled_widget.click()
+        app.evaluate(
+            "text => navigator.clipboard.writeText(text)", "male, female, extra"
+        )
+        app.keyboard.press("ControlOrMeta+V")
+    else:
+        paste_into(disabled_input, "male, female, extra")
+    expect(disabled_input).to_have_value("")
+    expect(app.get_by_test_id("stMultiSelectDropdown")).not_to_be_visible()
+    expect_text(app, "value 6: []")

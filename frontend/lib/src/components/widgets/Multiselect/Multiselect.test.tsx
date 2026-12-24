@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { act, screen, waitFor } from "@testing-library/react"
+import { act, fireEvent, screen, waitFor } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 
 import {
@@ -1685,6 +1685,35 @@ describe("Multiselect widget", () => {
 
       expect(input).toHaveValue("")
       expect(setStringArrayValueSpy).not.toHaveBeenCalled()
+    })
+
+    it("ignores paste events when disabled", () => {
+      const props = getProps({}, { disabled: true })
+      const setStringArrayValueSpy = vi.spyOn(
+        props.widgetMgr,
+        "setStringArrayValue"
+      )
+      render(<Multiselect {...props} />)
+      setStringArrayValueSpy.mockClear()
+
+      const input = screen.getByRole("combobox")
+      // eslint-disable-next-line testing-library/prefer-user-event -- disabled input cannot be focused by userEvent, but Chromium dispatches paste onto it
+      fireEvent.paste(input, {
+        clipboardData: { getData: () => "b, foo" },
+      })
+
+      expect(setStringArrayValueSpy).not.toHaveBeenCalled()
+      expect(input).toHaveValue("")
+      expect(screen.queryByRole("listbox")).not.toBeInTheDocument()
+    })
+
+    it("ignores lists when input is readOnly on mobile with few options", async () => {
+      vi.spyOn(MobileUtil, "isMobile").mockReturnValue(true)
+      const { input, setStringArrayValueSpy } = await pasteInto("b, foo")
+
+      expect(input).toHaveAttribute("readonly")
+      expect(setStringArrayValueSpy).not.toHaveBeenCalled()
+      expect(input).toHaveValue("")
     })
   })
 

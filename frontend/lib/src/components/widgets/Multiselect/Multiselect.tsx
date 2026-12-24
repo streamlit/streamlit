@@ -359,6 +359,15 @@ const Multiselect: FC<Props> = props => {
 
   const disabled = props.disabled || placeholderDisable
 
+  // Only use readOnly for mobile small-list case. Never for isFilterNone —
+  // readOnly breaks RAC keyboard navigation (Arrow/Enter). isFilterNone uses
+  // inputMode="none" + character blocking in the capture handler instead.
+  const inputReadOnly =
+    !isFilterNone &&
+    isMobile() &&
+    element.options.length <= 10 &&
+    !(element.acceptNewOptions ?? false)
+
   // Resolve the tri-state wrap proto field: true = chips wrap onto multiple
   // rows (grows vertically), false = chips stay in a single, horizontally
   // scrollable row.
@@ -549,6 +558,8 @@ const Multiselect: FC<Props> = props => {
 
   const handlePaste = useCallback(
     (e: React.ClipboardEvent<HTMLInputElement>): void => {
+      if (disabled || inputReadOnly) return
+
       // Read the clipboard instead of the input text: a single-line input
       // drops the newlines that separate the values.
       const pasted = parsePastedValues({
@@ -577,9 +588,11 @@ const Multiselect: FC<Props> = props => {
       }
     },
     [
+      disabled,
       element.acceptNewOptions,
       element.maxSelections,
       element.options,
+      inputReadOnly,
       setValueWithSource,
       value,
     ]
@@ -896,15 +909,6 @@ const Multiselect: FC<Props> = props => {
   }, [value, optionIndexMap])
 
   const selectedKeysArray = useMemo(() => [...selectedKeys], [selectedKeys])
-
-  // Only use readOnly for mobile small-list case. Never for isFilterNone —
-  // readOnly breaks RAC keyboard navigation (Arrow/Enter). isFilterNone uses
-  // inputMode="none" + character blocking in the capture handler instead.
-  const inputReadOnly =
-    !isFilterNone &&
-    isMobile() &&
-    element.options.length <= 10 &&
-    !(element.acceptNewOptions ?? false)
 
   // Derive clamped tag index for render — don't mutate ref during render
   const clampedTagIndex = Math.min(
