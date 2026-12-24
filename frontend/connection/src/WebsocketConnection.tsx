@@ -852,16 +852,21 @@ export class WebsocketConnection {
    */
   public incrementMessageCacheRunCount(
     maxMessageAge: number,
-    fragmentIdsThisRun: string[]
+    fragmentIdsThisRun: string[],
+    finishedRequestId: number
   ): void {
-    this.cache.incrementRunCount(maxMessageAge, fragmentIdsThisRun)
+    this.cache.incrementRunCount(
+      maxMessageAge,
+      fragmentIdsThisRun,
+      finishedRequestId
+    )
   }
 
   /**
-   * Return a list of all the hashes of messages currently in the cache.
+   * Return the hashes of cached messages to send with the given rerun request.
    */
-  public getCachedMessageHashes(): string[] {
-    return this.cache.getCachedMessageHashes()
+  public advertiseMessageHashes(rerunRequestId: number): string[] {
+    return this.cache.advertiseMessageHashes(rerunRequestId)
   }
 
   private async handleMessage(data: ArrayBuffer): Promise<void> {

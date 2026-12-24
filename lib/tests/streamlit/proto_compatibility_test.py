@@ -79,6 +79,7 @@ pytestmark = pytest.mark.filterwarnings(
             {
                 ("script_run_id", FD.LABEL_OPTIONAL, FD.TYPE_STRING),
                 ("fragment_ids", FD.LABEL_REPEATED, FD.TYPE_STRING),
+                ("rerun_request_id", FD.LABEL_OPTIONAL, FD.TYPE_UINT32),
             },
         ),
         (

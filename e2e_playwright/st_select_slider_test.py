@@ -35,7 +35,7 @@ from e2e_playwright.shared.app_utils import (
     reset_hovering,
 )
 
-NUM_SELECT_SLIDERS = 21
+NUM_SELECT_SLIDERS = 22
 
 
 def test_select_slider_rendering(
@@ -479,3 +479,39 @@ def test_select_slider_on_change_ignore(app: Page) -> None:
     wait_for_app_loaded(app)
     expect(get_element_by_key(app, "ignore_select_slider")).to_contain_text("indigo")
     expect_prefixed_markdown(app, "Ignore select slider value:", "indigo")
+
+
+def test_select_slider_shared_label_range_survives_rerun(app: Page) -> None:
+    """Shared-label range thumbs must not collapse after an edit or unrelated rerun."""
+    slider = get_element_by_key(app, "shared_label_range")
+    thumbs = slider.get_by_role("slider")
+    thumb_values = slider.get_by_test_id("stSliderThumbValue")
+
+    expect(thumbs).to_have_count(2)
+    expect(thumbs.nth(0)).to_have_value("0")
+    expect(thumbs.nth(1)).to_have_value("1")
+    expect(thumb_values.nth(0)).to_have_text("jan")
+    expect(thumb_values.nth(1)).to_have_text("feb")
+
+    # Move the end thumb from "feb" (index 1) to "mar" (index 2). The browser
+    # sends ["jan", "mar"]; deserialization resolves "jan" to "jan2" (index 3)
+    # and sorts to ("mar1", "jan2"). The server must not treat that order-only
+    # swap as a label change, which would collapse both thumbs to index 2.
+    thumbs.nth(1).press("ArrowRight")
+    wait_for_app_run(app)
+
+    expect_prefixed_markdown(app, "Shared label range:", "('mar1', 'jan2')")
+    expect(thumbs.nth(0)).to_have_value("0")
+    expect(thumbs.nth(1)).to_have_value("2")
+    expect(thumb_values.nth(0)).to_have_text("jan")
+    expect(thumb_values.nth(1)).to_have_text("mar")
+
+    # Trigger an unrelated rerun and verify both thumb positions still survive.
+    app.get_by_role("button", name="Apply ignore select slider", exact=True).click()
+    wait_for_app_run(app)
+
+    expect_prefixed_markdown(app, "Shared label range:", "('mar1', 'jan2')")
+    expect(thumbs.nth(0)).to_have_value("0")
+    expect(thumbs.nth(1)).to_have_value("2")
+    expect(thumb_values.nth(0)).to_have_text("jan")
+    expect(thumb_values.nth(1)).to_have_text("mar")

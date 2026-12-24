@@ -511,7 +511,7 @@ class ForwardMsgQueueTest(unittest.TestCase):
     )
     def test_fragment_clear_keeps_finish_in_callbacks_unless_their_fragments_dropped(
         self, _name: str, next_fragment_id: str, expect_downgrade: bool
-    ):
+    ) -> None:
         """A run that stopped in its callbacks keeps its status and the
         fragments to clean up unless this clear dropped output of those
         fragments.

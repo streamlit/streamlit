@@ -722,11 +722,10 @@ class ScriptRunner:
             # hold the refs it moves aside until the run finishes, because the
             # page keeps showing those elements while its callbacks run.
             if not rerun_data.fragment_id_queue:
-                # Don't move session refs for media files if we're running a
-                # fragment. Otherwise, we're likely to remove files that still
-                # have corresponding download buttons/links to them present in
-                # the app, which will result in a 404 should the user click on
-                # them.
+                # Only a full run moves media refs aside, because it redraws
+                # every element. A fragment run leaves them in place so files
+                # outside the fragment remain referenced and don't 404 after
+                # orphan cleanup.
                 media_file_mgr.hold_session_refs(holder=self._ref_holder)
                 # Same reasoning for lazy dataframe sources: on a fragment rerun
                 # we keep references so sources outside the fragment stay valid.
@@ -835,7 +834,9 @@ class ScriptRunner:
             with self._join_wake_lock:
                 self._join_wake_coordinator = ctx.parallel_coordinator
 
-            run_descriptor = RunDescriptor.create(fragment_ids_this_run)
+            run_descriptor = RunDescriptor.create(
+                fragment_ids_this_run, rerun_request_id=rerun_data.rerun_request_id
+            )
             # AppSession._clear_queue and LocalScriptRunner take the fragment
             # list directly, so it's sent next to the descriptor.
             self.on_event.send(
@@ -953,7 +954,9 @@ class ScriptRunner:
                             # page stays as it is. A page that a cut-short full
                             # run left partly drawn gets the rerun anyway,
                             # unless only a fragment would rerun, which can't
-                            # finish drawing it.
+                            # finish drawing it. Note that on_script_will_rerun
+                            # exited early, so later callbacks and post-callback
+                            # Session State bookkeeping did not run.
                             if (
                                 not self._page_is_incomplete
                                 or rerun_data.fragment_id_queue
@@ -1132,12 +1135,11 @@ class ScriptRunner:
             # A rerun that replaced this run before its script started keeps
             # them held for the run that replaces it.
             if ctx.has_script_started or rerun_exception_data is None:
-                # The page still shows the elements that use them after a stop
-                # in the callbacks. It does too after a stop or a rerun cut a
-                # fragment run short, such as for a newer interaction: if that
-                # interaction stops in its callbacks, nothing redraws what the
-                # fragment hadn't drawn again yet, such as a lazy dataframe.
-                # The next run that redraws them releases them for good.
+                # Restore held refs whenever the page still displays elements
+                # that depend on them: after a stop in callbacks, or after a
+                # stop or rerun cuts a fragment run short before it finishes
+                # redrawing (e.g., a lazy dataframe). The next run that redraws
+                # those elements releases the old refs for good.
                 restore = (
                     finished_event == ScriptRunnerEvent.SCRIPT_STOPPED_IN_CALLBACKS
                     or (

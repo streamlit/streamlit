@@ -262,6 +262,9 @@ class AppSession:
         # Need to remember the client state here because when a script reruns
         # due to the source code changing we need to pass in the previous client state.
         self._client_state = ClientState()
+        # ID of the last rerun request received from the browser. Reruns that the
+        # server starts itself (e.g. on a source file change) reuse it.
+        self._last_rerun_request_id = 0
 
         self._local_sources_watcher: LocalSourcesWatcher | None = None
         self._stop_config_listener: Callable[[], None] | None = None
@@ -680,6 +683,12 @@ class AppSession:
             return
 
         if client_state:
+            # Record the ID even if the request starts no run below (e.g. for a
+            # removed fragment), so later server-started reruns cover the hashes
+            # it listed.
+            if client_state.rerun_request_id:
+                self._last_rerun_request_id = client_state.rerun_request_id
+
             fragment_id = client_state.fragment_id
 
             # Early check whether this fragment still exists in the fragment storage or
@@ -718,6 +727,7 @@ class AppSession:
                 is_auto_rerun=client_state.is_auto_rerun,
                 is_history_navigation=client_state.is_history_navigation,
                 cached_message_hashes=frozenset(client_state.cached_message_hashes),
+                rerun_request_id=self._last_rerun_request_id,
                 # None, not an empty proto, when the client sent no browser
                 # context, so the run and its saved client state keep saying so.
                 context_info=client_state.context_info
@@ -725,7 +735,7 @@ class AppSession:
                 else None,
             )
         else:
-            rerun_data = RerunData()
+            rerun_data = RerunData(rerun_request_id=self._last_rerun_request_id)
 
         if self._scriptrunner is not None:
             if (
@@ -1612,6 +1622,7 @@ def _set_run_identity(msg: ForwardMsg, run_descriptor: RunDescriptor) -> None:
     """Tag a lifecycle message (new_session or script_finished) with its run."""
     msg.metadata.run.script_run_id = run_descriptor.script_run_id
     msg.metadata.run.fragment_ids.extend(run_descriptor.fragment_ids)
+    msg.metadata.run.rerun_request_id = run_descriptor.rerun_request_id
 
 
 # Config.ToolbarMode.ValueType does not exist at runtime (only in the pyi stubs), so

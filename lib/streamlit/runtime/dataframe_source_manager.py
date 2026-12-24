@@ -99,6 +99,7 @@ class RegisteredDataframeSource:
     session_id: str
     coordinates: str
     fragment_id: str | None
+    registration_seq: int = 0
 
 
 class DataframeSourceManager:
@@ -115,6 +116,9 @@ class DataframeSourceManager:
         # runs moved aside at their start, until ``release_held_refs``. The
         # page still shows those dataframes, so they count as in use.
         self._held_sources_by_session: dict[str, dict[str, dict[str, str]]] = {}
+        # Monotonic counter used to preserve the newest registration when two
+        # runners hold and restore refs for the same coordinate.
+        self._registration_seq = 0
         # Re-entrant-free lock guarding the maps above. Source loading happens
         # outside the lock to avoid blocking registration/cleanup.
         self._lock = threading.Lock()
@@ -133,16 +137,18 @@ class DataframeSourceManager:
         session_id = _get_session_id()
         fragment_id = _get_fragment_id()
         source_id = uuid.uuid4().hex
-        entry = RegisteredDataframeSource(
-            source=source,
-            source_id=source_id,
-            page_size=page_size,
-            session_id=session_id,
-            coordinates=coordinates,
-            fragment_id=fragment_id,
-        )
 
         with self._lock:
+            self._registration_seq += 1
+            entry = RegisteredDataframeSource(
+                source=source,
+                source_id=source_id,
+                page_size=page_size,
+                session_id=session_id,
+                coordinates=coordinates,
+                fragment_id=fragment_id,
+                registration_seq=self._registration_seq,
+            )
             self._sources[source_id] = entry
             # Overwriting the coordinate mapping orphans any previous source at
             # the same location; it is pruned by remove_orphaned_sources().
@@ -239,8 +245,9 @@ class DataframeSourceManager:
         untouched fragments stay active. Until ``release_held_refs``, the held
         refs still count as in use, because the page keeps showing those
         dataframes while the run's callbacks run. ``holder`` identifies the
-        script runner that holds them: a runner that another one replaced can
-        still be running, and it only releases its own hold.
+        script runner that holds them: a superseded runner may still be
+        finishing its run, and keying by holder ensures it only releases its
+        own hold.
         """
         if session_id is None:
             session_id = _get_session_id()
@@ -248,11 +255,13 @@ class DataframeSourceManager:
         with self._lock:
             refs = self._pop_session_refs(session_id, fragment_ids)
             holds = self._held_sources_by_session.setdefault(session_id, {})
-            # Keep the refs this holder already holds, which a rerun that
-            # replaced its run before the script started left held. Newer refs
-            # at the same coordinates win.
+            # Merge into any refs this holder kept from a callback-triggered
+            # rerun, letting newer refs at the same coordinates win.
             held = holds.get(holder)
-            holds[holder] = refs if held is None else {**held, **refs}
+            if held is None:
+                holds[holder] = refs
+            else:
+                self._merge_newer_refs(held, refs)
 
     def release_held_refs(
         self, *, holder: str, restore: bool, session_id: str | None = None
@@ -262,9 +271,10 @@ class DataframeSourceManager:
 
         With ``restore``, they become the session's refs again, because the
         run stopped in its callbacks and the page still shows those
-        dataframes. A source registered at the same coordinates since then
-        keeps its reference. Otherwise, ``remove_orphaned_sources`` can delete
-        the sources they used.
+        dataframes. When two holders or a later registration share the same
+        coordinates, the newer registration wins regardless of restore order.
+        Otherwise, ``remove_orphaned_sources`` can delete the sources they
+        used.
         """
         if session_id is None:
             session_id = _get_session_id()
@@ -277,11 +287,31 @@ class DataframeSourceManager:
             if not restore or not held_refs:
                 return
             coord_map = self._sources_by_session_and_coord[session_id]
-            for coordinates, source_id in held_refs.items():
-                if source_id in self._sources:
-                    coord_map.setdefault(coordinates, source_id)
+            self._merge_newer_refs(coord_map, held_refs)
             if not coord_map:
                 self._sources_by_session_and_coord.pop(session_id, None)
+
+    def _merge_newer_refs(
+        self, target: dict[str, str], incoming: dict[str, str]
+    ) -> None:
+        """Merge ``incoming`` coordinate refs into ``target``, keeping the newer
+        live registration when both maps have an entry for the same coordinate.
+
+        Thread safety: callers must hold ``self._lock``.
+        """
+        for coordinates, source_id in incoming.items():
+            incoming_entry = self._sources.get(source_id)
+            if incoming_entry is None:
+                continue
+            existing_id = target.get(coordinates)
+            existing_entry = (
+                self._sources.get(existing_id) if existing_id is not None else None
+            )
+            if (
+                existing_entry is None
+                or incoming_entry.registration_seq > existing_entry.registration_seq
+            ):
+                target[coordinates] = source_id
 
     def _pop_session_refs(
         self,

@@ -322,3 +322,35 @@ with (
 ):
     for size in SIZES:
         st.form_submit_button(size, size=size, key=f"form_submit_button_size_{size}")
+
+# A keyed field whose staged option a rerun outside the form removes. The
+# browser keeps the option staged, so the submit lands with the field's previous
+# value, while the form's other field takes its submitted value.
+offer_beta = st.toggle("Offer beta", value=True, key="offer_beta")
+with st.form("staged_option_form"):
+    staged_channel = st.selectbox(
+        "Channel",
+        ["stable", "lts", "beta"] if offer_beta else ["stable", "lts"],
+        key="staged_channel",
+    )
+    staged_note = st.text_input("Note", key="staged_note")
+    st.form_submit_button("Save channel")
+st.write("Staged channel:", staged_channel)
+st.write("Staged note:", staged_note)
+
+# A keyed form field whose committed option is renamed via format_func by a
+# rerun outside the form while another valid option is staged in the form.
+rename_committed = st.toggle("Rename stable", value=False, key="rename_committed")
+with st.form("relabeled_form"):
+    relabeled_channel = st.selectbox(
+        "Release track",
+        ["stable", "beta"],
+        format_func=lambda opt: (
+            ("Stable (LTS)" if rename_committed else "Stable")
+            if opt == "stable"
+            else "Beta"
+        ),
+        key="relabeled_channel",
+    )
+    st.form_submit_button("Save track")
+st.write("Relabeled track:", relabeled_channel)

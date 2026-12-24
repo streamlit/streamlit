@@ -3179,6 +3179,44 @@ describe("Trigger JSON payloads (aggregated)", () => {
       })
     })
   })
+
+  describe("clearFormWidgetState", () => {
+    it("removes only the specified widget's staged value from the form", () => {
+      const formId = "mockFormId"
+      widgetMgr.setStringValue("w1", "committed-1", {
+        formId,
+        fragmentId: undefined,
+        fromUser: false,
+      })
+      widgetMgr.setStringValue("w1", "staged-1", {
+        formId,
+        fragmentId: undefined,
+        fromUser: true,
+      })
+      widgetMgr.setStringValue("w2", "staged-2", {
+        formId,
+        fragmentId: undefined,
+        fromUser: true,
+      })
+
+      widgetMgr.clearFormWidgetState(formId, "w1")
+
+      expect(widgetMgr.getStringValue({ id: "w1", formId })).toBe(
+        "committed-1"
+      )
+      expect(widgetMgr.getStringValue({ id: "w2", formId })).toBe("staged-2")
+    })
+
+    it("is a no-op for invalid or unknown form IDs", () => {
+      expect(() =>
+        widgetMgr.clearFormWidgetState(undefined, "w1")
+      ).not.toThrow()
+      expect(() => widgetMgr.clearFormWidgetState("", "w1")).not.toThrow()
+      expect(() =>
+        widgetMgr.clearFormWidgetState("missing-form", "w1")
+      ).not.toThrow()
+    })
+  })
 })
 
 describe("microsToIsoString", () => {

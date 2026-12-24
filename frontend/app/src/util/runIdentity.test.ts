@@ -33,6 +33,7 @@ describe("getRunIdentity", () => {
     expect(getRunIdentity(metadata)).toEqual({
       scriptRunId: "run_id",
       fragmentIds: [],
+      rerunRequestId: 0,
     })
   })
 
@@ -41,7 +42,11 @@ describe("getRunIdentity", () => {
       new ForwardMsg({
         newSession: {},
         metadata: {
-          run: { scriptRunId: "run_id", fragmentIds: ["outer", "inner"] },
+          run: {
+            scriptRunId: "run_id",
+            fragmentIds: ["outer", "inner"],
+            rerunRequestId: 5,
+          },
         },
       })
     ).finish()
@@ -50,6 +55,7 @@ describe("getRunIdentity", () => {
     expect(getRunIdentity(metadata as ForwardMsgMetadata)).toEqual({
       scriptRunId: "run_id",
       fragmentIds: ["outer", "inner"],
+      rerunRequestId: 5,
     })
   })
 
@@ -79,6 +85,7 @@ describe("getFinishedRun", () => {
     expect(getFinishedRun(metadata)).toEqual({
       scriptRunId: "run_id",
       fragmentIds: ["outer", "inner"],
+      rerunRequestId: 0,
       droppedFragmentIds: new Set(),
       cleanupFragmentIds: ["outer", "inner"],
       fragmentIdsRunInCallbacks: [],
@@ -109,6 +116,7 @@ describe("getFinishedRun", () => {
     expect(getFinishedRun(metadata as ForwardMsgMetadata)).toEqual({
       scriptRunId: "run_id",
       fragmentIds: ["outer", "inner"],
+      rerunRequestId: 0,
       droppedFragmentIds: new Set(["inner"]),
       cleanupFragmentIds: ["outer"],
       fragmentIdsRunInCallbacks: [],

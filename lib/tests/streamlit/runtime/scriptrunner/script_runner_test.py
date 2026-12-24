@@ -750,7 +750,7 @@ class ScriptRunnerTest(unittest.TestCase):
     def test_each_run_gets_a_new_run_descriptor(self):
         """Every rerun loop iteration sends a distinct run descriptor."""
         scriptrunner = TestScriptRunner("rerun_once_then_finish.py")
-        scriptrunner.request_rerun(RerunData())
+        scriptrunner.request_rerun(RerunData(rerun_request_id=5))
         scriptrunner.start()
         scriptrunner.join()
 
@@ -764,6 +764,8 @@ class ScriptRunnerTest(unittest.TestCase):
         ]
         assert len(run_descriptors) == 2
         assert run_descriptors[0].script_run_id != run_descriptors[1].script_run_id
+        # The st.rerun() follow-up still answers the same browser request.
+        assert [run.rerun_request_id for run in run_descriptors] == [5, 5]
 
     @parameterized.expand(
         [

@@ -424,6 +424,30 @@ class AppSessionTest(unittest.TestCase):
         # And a new ScriptRunner should *not* be created.
         mock_create_scriptrunner.assert_not_called()
 
+    @patch("streamlit.runtime.app_session.AppSession._create_scriptrunner")
+    def test_reruns_carry_last_browser_request_id(
+        self, mock_create_scriptrunner: MagicMock
+    ) -> None:
+        """Server-initiated reruns reuse the ID of the last browser request."""
+        session = _create_test_session()
+        session._run_on_save = True
+
+        def last_request_id() -> int:
+            return mock_create_scriptrunner.call_args.args[0].rerun_request_id
+
+        session.request_rerun(ClientState(rerun_request_id=3))
+        assert last_request_id() == 3
+
+        # No run starts for a removed fragment, but its request still counts.
+        session.request_rerun(ClientState(rerun_request_id=4, fragment_id="removed"))
+        mock_create_scriptrunner.assert_called_once()
+
+        session._on_source_file_changed()
+        assert last_request_id() == 4
+
+        session.request_rerun(None)
+        assert last_request_id() == 4
+
     @patch("streamlit.runtime.app_session.ScriptRunner")
     def test_create_scriptrunner(self, mock_scriptrunner: MagicMock):
         """Verify that ScriptRunner receives the session-owned script event loop."""
@@ -1720,7 +1744,7 @@ class AppSessionScriptEventTest(unittest.IsolatedAsyncioTestCase):
         session = _create_test_session(asyncio.get_running_loop())
         mock_scriptrunner = MagicMock(spec=ScriptRunner)
         session._scriptrunner = mock_scriptrunner
-        run_descriptor = RunDescriptor.create(fragment_ids)
+        run_descriptor = RunDescriptor.create(fragment_ids, rerun_request_id=7)
 
         session._on_scriptrunner_event(
             sender=mock_scriptrunner,

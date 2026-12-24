@@ -141,6 +141,40 @@ def _sanitize_url_array(
     return result if result != parsed else None
 
 
+def _validate_url_value(metadata: WidgetMetadata[T], value: T) -> tuple[T, bool]:
+    """Check a value seeded from the URL against the widget's validator.
+
+    Accepts a label several options share, matching the browser boundary. When
+    the validator refuses the value and ``metadata.url_repairer`` returns a
+    repaired wire value, deserializes and validates the repaired value again.
+
+    Returns
+    -------
+    tuple[T, bool]
+        The value, repaired where it could be, and whether it is valid.
+    """
+    validator = metadata.validator
+    if validator is None:
+        return value, True
+    wire = metadata.serializer(value)
+    violation = validator(wire, value=value)
+    if widget_checks.browser_refuses(violation) and metadata.url_repairer is not None:
+        repaired = metadata.url_repairer(wire, violation)
+        if repaired is not None:
+            value = metadata.deserializer(repaired)
+            violation = validator(metadata.serializer(value), value=value)
+    return value, not widget_checks.browser_refuses(violation)
+
+
+# Wire fields whose client proto ``cache_value`` always copies onto the cached
+# ``Value`` so ``register_widget`` compares the labels the client sent instead
+# of reserializing with a ``format_func`` that may read changed state. ``None``
+# retains an unset proto, such as a cleared selectbox.
+_INCOMING_WIRE_LABEL_FIELDS: Final[frozenset[ValueFieldName | None]] = frozenset(
+    {"string_array_value", None}
+)
+
+
 @dataclass(frozen=True, slots=True)
 class Serialized:
     """A widget value that's serialized to a protobuf. Immutable."""
@@ -159,6 +193,9 @@ class Value:
     # - a value the server set,
     # - a value sent with no field set.
     wire_field: ValueFieldName | None = None
+    # The WidgetState proto the client sent (for label fields only), so
+    # register_widget reads the labels the client actually holds.
+    wire_proto: WidgetStateProto | None = field(default=None, compare=False)
 
 
 WState: TypeAlias = Value | Serialized
@@ -200,7 +237,7 @@ class WStates(MutableMapping[str, Any]):
             # trying to access it. Pretend it doesn't exist.
             raise KeyError(k)
         deserialized = metadata.deserializer(unpack_widget_state_value(wstate.value))
-        self.cache_value(k, deserialized, wstate.value.WhichOneof("value"))
+        self.cache_value(k, deserialized, wstate.value)
         return deserialized
 
     def __setitem__(self, k: str, v: WState) -> None:
@@ -251,15 +288,31 @@ class WStates(MutableMapping[str, Any]):
         self[k] = Value(v)
 
     def cache_value(
-        self, widget_id: str, value: Any, wire_field: ValueFieldName | None
+        self, widget_id: str, value: Any, wire_proto: WidgetStateProto
     ) -> None:
         """Replace a client value with its deserialized form.
 
-        ``wire_field`` is the field it arrived in. Serializing the value again
-        writes to that field, such as a Components v1 value's bytes_value,
-        which the registered json_value cannot hold.
+        Records the field the value arrived in so serializing it again writes to
+        that field (such as a Components v1 value's ``bytes_value``). For label
+        fields, also keeps a copy of the proto so ``register_widget`` compares
+        against the exact labels the client sent.
         """
-        self.states[widget_id] = Value(value, wire_field)
+        wire_field = wire_proto.WhichOneof("value")
+        metadata = self.widget_metadata.get(widget_id)
+        # Retain ``string_value`` only for option widgets so large payloads
+        # such as ``st.data_editor`` or ``st.text_area`` are not copied.
+        keep_wire_proto = wire_field in _INCOMING_WIRE_LABEL_FIELDS or (
+            wire_field == "string_value"
+            and metadata is not None
+            and metadata.formatted_options is not None
+        )
+        # Copy the small label proto so retaining it does not pin the parent
+        # BackMsg's upb protobuf arena (and unrelated large payloads) in memory.
+        kept_proto: WidgetStateProto | None = None
+        if keep_wire_proto:
+            kept_proto = WidgetStateProto()
+            kept_proto.CopyFrom(wire_proto)
+        self.states[widget_id] = Value(value, wire_field, kept_proto)
 
     def drop(self, widget_id: str) -> None:
         """Forget a widget's value in this mapping, if it has one."""
@@ -312,6 +365,13 @@ class WStates(MutableMapping[str, Any]):
         return pack_widget_state_value(
             k, item.wire_field or metadata.value_type, metadata.serializer(item.value)
         )
+
+    def get_incoming_serialized(self, k: str) -> WidgetStateProto | None:
+        """Return the client's incoming wire proto when cached, else serialize."""
+        item = self.states.get(k)
+        if isinstance(item, Value) and item.wire_proto is not None:
+            return item.wire_proto
+        return self.get_serialized(k)
 
     def as_widget_states(self) -> list[WidgetStateProto]:
         """Return a list of serialized widget values for each widget with a value."""
@@ -1111,7 +1171,8 @@ class SessionState:
                 state, metadata=metadata, previous=self._old_state.get(widget_id)
             )
             violation = result.violation
-            if violation is not None:
+            # Accept shared labels from browsers; only the agent API refuses them.
+            if widget_checks.browser_refuses(violation):
                 widget_state.drop(widget_id)
                 refused.add(widget_id)
                 widget_checks.log_violation(
@@ -1121,7 +1182,7 @@ class SessionState:
                 if metadata.value_type not in _TRIGGER_PROTO_FIELDS:
                     self._pending_resync.add(widget_id)
                 continue
-            widget_state.cache_value(widget_id, result.value, state.WhichOneof("value"))
+            widget_state.cache_value(widget_id, result.value, state)
             if result.changed:
                 changed.append(widget_id)
         return tuple(changed), frozenset(refused)
@@ -1810,22 +1871,20 @@ class SessionState:
         widget_id = metadata.id
         ctx = get_script_run_ctx()
 
-        # Capture the stored wire value *before* swapping in this run's
-        # serializer, so it reflects the value as it was actually stored (using
-        # the serializer it was stored with). For string and string-array widgets
-        # we expose this so callers can reconcile a stored value against freshly
-        # computed state without re-deriving it from the deserialized value.
+        # Read the client's incoming labels before replacing the widget
+        # metadata; if no wire value was retained, serialize with the previous
+        # metadata.
         incoming_serialized_value: str | None = None
         incoming_serialized_values: list[str] | None = None
         if metadata.value_type == "string_value":
-            stored_proto = self._new_widget_state.get_serialized(widget_id)
+            stored_proto = self._new_widget_state.get_incoming_serialized(widget_id)
             if (
                 stored_proto is not None
                 and stored_proto.WhichOneof("value") == "string_value"
             ):
                 incoming_serialized_value = stored_proto.string_value
         elif metadata.value_type == "string_array_value":
-            stored_proto = self._new_widget_state.get_serialized(widget_id)
+            stored_proto = self._new_widget_state.get_incoming_serialized(widget_id)
             if (
                 stored_proto is not None
                 and stored_proto.WhichOneof("value") == "string_array_value"
@@ -2077,15 +2136,13 @@ class SessionState:
             state, metadata=metadata, previous=previous
         )
         violation = result.violation
-        if violation is not None:
+        if widget_checks.browser_refuses(violation):
             self._new_widget_state.drop(widget_id)
             widget_checks.log_violation(
                 widget_id, violation, warned=self._warned_widget_ids
             )
             return True
-        self._new_widget_state.cache_value(
-            widget_id, result.value, state.WhichOneof("value")
-        )
+        self._new_widget_state.cache_value(widget_id, result.value, state)
         return False
 
     def _correct_disabled_param(
@@ -2232,7 +2289,8 @@ class SessionState:
         1. Checks if the URL value is empty and handles based on clearable
         2. Parses the raw URL string using the widget's value_type
         3. Deserializes to the widget's native value format
-        4. Handles invalid values (clears URL param, returns False)
+        4. Handles invalid values (clears URL param, returns False), checking
+           the value with the widget's validator and repairing what it can
         5. Stores valid values in both widget state and session state
         6. Auto-corrects the URL if the value was clamped/filtered
 
@@ -2305,6 +2363,16 @@ class SessionState:
                         self._clear_url_param(user_key)
                         return False
 
+            # Check the value against the widget's own rules, after the array
+            # repairs above. Clear the param when the value can't be repaired
+            # or equals the default.
+            deserialized_value, is_valid = _validate_url_value(
+                metadata, deserialized_value
+            )
+            if not is_valid or deserialized_value == default_value:
+                self._clear_url_param(user_key)
+                return False
+
             # Store the value in widget and session state
             self._new_widget_state.set_from_value(widget_id, deserialized_value)
             self._new_session_state[user_key] = deserialized_value
@@ -2315,11 +2383,16 @@ class SessionState:
             )
             return True
 
-        except (ValueError, TypeError, IndexError) as e:
-            _LOGGER.debug(
-                "Invalid URL value for bound widget '%s', clearing param: %s",
+        except Exception as e:
+            # Expected parse/lookup errors come from hand-edited URLs; log
+            # anything else at warning level so internal regressions stay
+            # visible. Omit the message because it may quote the value.
+            expected = isinstance(e, (ValueError, TypeError, IndexError, KeyError))
+            log = _LOGGER.debug if expected else _LOGGER.warning
+            log(
+                "Invalid URL value for bound widget '%s', clearing param (%s).",
                 user_key,
-                e,
+                type(e).__name__,
             )
             self._clear_url_param(user_key)
             return False

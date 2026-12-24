@@ -166,14 +166,14 @@ class MediaFileManager:
         except MediaFileStorageError:
             return None
 
-    def _get_inactive_file_ids(self) -> set[str]:
+    def _get_inactive_file_ids(self, referenced_file_ids: set[str]) -> set[str]:
         """Compute the set of files that are stored in the manager, but are
         not referenced by any active session. These are files that can be
         safely deleted.
 
         Thread safety: callers must hold `self._lock`.
         """
-        return set(self._file_metadata.keys()) - self._get_referenced_file_ids()
+        return set(self._file_metadata.keys()) - referenced_file_ids
 
     def _get_referenced_file_ids(self) -> set[str]:
         """Return the IDs of the files and deferred callables that any session
@@ -197,7 +197,8 @@ class MediaFileManager:
         _LOGGER.debug("Removing orphaned files...")
 
         with self._lock:
-            for file_id in self._get_inactive_file_ids():
+            referenced_file_ids = self._get_referenced_file_ids()
+            for file_id in self._get_inactive_file_ids(referenced_file_ids):
                 file = self._file_metadata[file_id]
                 if file.kind == MediaFileKind.MEDIA:
                     self._delete_file(file_id)
@@ -208,16 +209,14 @@ class MediaFileManager:
                         file.mark_for_delete()
 
             # Clean up orphaned deferred callables
-            self._remove_orphaned_deferred_callables()
+            self._remove_orphaned_deferred_callables(referenced_file_ids)
 
-    def _remove_orphaned_deferred_callables(self) -> None:
+    def _remove_orphaned_deferred_callables(self, active_file_ids: set[str]) -> None:
         """Remove deferred callables that are not referenced by any active session.
 
         Thread safety: callers must hold `self._lock`.
         """
         _LOGGER.debug("Removing orphaned deferred callables...")
-
-        active_file_ids = self._get_referenced_file_ids()
 
         # Remove deferred callables that are no longer referenced
         deferred_ids_to_remove = [
@@ -279,9 +278,9 @@ class MediaFileManager:
         `release_held_refs`, the held references still count as in use, because
         the page keeps showing those files while the run's callbacks run.
 
-        ``holder`` identifies the script runner that holds them. A runner that
-        another one replaced can still be running, and it only releases its own
-        hold.
+        ``holder`` identifies the script runner that holds them. A superseded
+        runner may still be finishing its run, and keying by holder ensures it
+        only releases its own hold.
 
         Safe to call from any thread.
         """
@@ -291,9 +290,8 @@ class MediaFileManager:
         with self._lock:
             refs = self._files_by_session_and_coord.pop(session_id, {})
             holds = self._held_files_by_session.setdefault(session_id, {})
-            # Keep the refs this holder already holds, which a rerun that
-            # replaced its run before the script started left held. Newer refs
-            # at the same coordinates win.
+            # Merge into any refs this holder kept from a callback-triggered
+            # rerun, letting newer refs at the same coordinates win.
             held = holds.get(holder)
             holds[holder] = refs if held is None else {**held, **refs}
 

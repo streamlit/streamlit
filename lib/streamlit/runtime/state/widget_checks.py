@@ -29,11 +29,15 @@ The checks run in this order, and the first violation wins:
 3. An unchanged value passes.
 4. The widget is not disabled (``disabled``).
 5. The widget's own validator, ``WidgetMetadata.validator``.
+
+Validators share small helpers, such as ``one_of`` and ``items_of`` for a
+widget with a closed set of options.
 """
 
 from __future__ import annotations
 
 import traceback
+from collections import Counter
 from types import MappingProxyType
 from typing import (
     TYPE_CHECKING,
@@ -42,6 +46,7 @@ from typing import (
     Literal,
     NamedTuple,
     TypeAlias,
+    TypeGuard,
     get_args,
 )
 
@@ -50,7 +55,7 @@ from streamlit.logger import get_logger
 from streamlit.runtime.state.common import ValueFieldName, unpack_widget_state_value
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterable, Mapping, Sequence
 
     from streamlit.proto.WidgetStates_pb2 import WidgetState as WidgetStateProto
     from streamlit.runtime.state.common import WidgetMetadata
@@ -64,6 +69,17 @@ ViolationKind: TypeAlias = Literal[
     "unreadable",
     # The widget was disabled at its latest registration.
     "disabled",
+    # The value is not one of the widget's options.
+    "not_an_option",
+    # The value has more items than the widget allows, such as more than a
+    # multiselect's `max_selections`.
+    "too_many_items",
+    # The value lists an option more often than the widget offers it.
+    "duplicate_items",
+    # The value is a label that several options show, so it does not say which
+    # option it means. A browser sends a shared label as shown, and the widget
+    # resolves it, so only the agent API refuses it.
+    "ambiguous_option",
 ]
 
 
@@ -71,9 +87,9 @@ class Violation(NamedTuple):
     """Why a client value is refused."""
 
     kind: ViolationKind
-    # Facts that explain the refusal, such as the accepted fields. Never the
-    # sent value, which may be a password. The default is read-only because
-    # every Violation shares it.
+    # Facts that explain the refusal, such as the accepted fields or the
+    # options. Never the sent value, which may be a password. The default is
+    # read-only because every Violation shares it.
     detail: Mapping[str, Any] = MappingProxyType({})
 
 
@@ -83,8 +99,9 @@ class CheckResult(NamedTuple):
     violation: Violation | None
     # The deserialized value, once the deserializer has read it.
     value: Any = None
-    # Whether the value was accepted and differs from the stored one, so its
-    # callback runs. False for every refused value.
+    # Whether a browser session keeps the value and it differs from the stored
+    # one, so its callback runs. True for a shared label (`ambiguous_option`),
+    # which only the agent API refuses.
     changed: bool = False
 
 
@@ -95,9 +112,19 @@ _DEFAULT_FIELDS: Final[Mapping[ValueFieldName, frozenset[ValueFieldName]]] = {
 }
 
 # Kinds a correct browser can cause in a sync race, such as a rerun that
-# disables a widget just before the user's change arrives. They are logged at
-# debug level, because a forged value of these kinds looks the same as a race.
-_RACE_KINDS: Final[frozenset[ViolationKind]] = frozenset({"disabled"})
+# disables a widget or changes its options just before the user's change
+# arrives. Log these at debug level, because a forged value of these kinds
+# looks the same as a race.
+_RACE_KINDS: Final[frozenset[ViolationKind]] = frozenset(
+    {"disabled", "not_an_option", "too_many_items"}
+)
+
+# A single label needs no position, so `one_of`'s reports share one Violation.
+_AMBIGUOUS: Final = Violation("ambiguous_option")
+
+# A refusal log names at most this many items of a sequence fact, such as the
+# options of a widget with thousands of them.
+_MAX_LOGGED_ITEMS: Final = 5
 
 _UNREADABLE: Final = Violation("unreadable")
 _DISABLED: Final = Violation("disabled")
@@ -128,6 +155,20 @@ _EXPLANATIONS: Final[Mapping[ViolationKind, str]] = {
         "The widget was disabled at its latest registration. A change from an "
         "older view can arrive after the widget becomes disabled."
     ),
+    "not_an_option": (
+        "It is not one of the widget's options. A rerun can change the options "
+        "just before a user's change arrives."
+    ),
+    "too_many_items": (
+        "It has more items than the widget allows. A rerun can change the "
+        "widget just before a user's change arrives."
+    ),
+    "duplicate_items": (
+        f"It lists an option more often than the widget offers it. {_NEVER_SENT}"
+    ),
+    "ambiguous_option": (
+        "Several options show its label, so it does not say which option it means."
+    ),
 }
 
 
@@ -141,6 +182,144 @@ def _accepted_value_fields(metadata: WidgetMetadata[Any]) -> frozenset[ValueFiel
     if metadata.accepted_value_fields is not None:
         return metadata.accepted_value_fields
     return _DEFAULT_FIELDS.get(metadata.value_type) or frozenset({metadata.value_type})
+
+
+def browser_refuses(violation: Violation | None) -> TypeGuard[Violation]:
+    """Whether a browser session drops a value with ``violation``.
+
+    A browser sends a label that several options share as shown, and the
+    widget resolves it, so a browser session accepts ``ambiguous_option``. The
+    agent API refuses every violation.
+    """
+    return violation is not None and violation.kind != "ambiguous_option"
+
+
+def one_of(
+    counts: Mapping[str, int], value: str, *, accept_new: bool = False
+) -> Violation | None:
+    """Check one label against the labels a widget shows.
+
+    Parameters
+    ----------
+    counts : Mapping[str, int]
+        How many options show each label, such as a ``Counter`` of the
+        formatted options.
+    value : str
+        The label the client sent.
+    accept_new : bool
+        Whether the widget accepts new options, as ``accept_new_options``
+        does. Then any non-empty text is legal, a shared label included.
+
+    Returns
+    -------
+    Violation or None
+        ``not_an_option`` with the ``options``, ``ambiguous_option`` for a
+        label several options share, or ``None``.
+    """
+    offered = counts.get(value, 0)
+    if offered == 0:
+        if accept_new and value != "":
+            return None
+        return Violation("not_an_option", MappingProxyType({"options": tuple(counts)}))
+    if offered > 1 and not accept_new:
+        return _AMBIGUOUS
+    return None
+
+
+def items_of(
+    counts: Mapping[str, int],
+    values: Sequence[str],
+    *,
+    max_items: int | None = None,
+    unique: bool = True,
+    accept_new: bool = False,
+    held: Mapping[str, int] | None = None,
+) -> Violation | None:
+    """Check a list of labels against the labels a widget shows.
+
+    A client may repeat a label up to the highest of how many options share it
+    (as a multiselect's "Select all" sends) and how often ``held`` lists it.
+    Any shared label produces ``ambiguous_option``, reported only when nothing
+    else is wrong.
+
+    Parameters
+    ----------
+    counts : Mapping[str, int]
+        How many options show each label, such as a ``Counter`` of the
+        formatted options.
+    values : Sequence[str]
+        The labels the client sent.
+    max_items : int or None
+        The most labels the widget takes, or ``None`` for no limit.
+    unique : bool
+        Whether each option can be listed once. A range, such as a
+        ``select_slider``'s, may list one twice.
+    accept_new : bool
+        Whether the widget accepts new options, as ``accept_new_options``
+        does. Then any non-empty text is legal, a shared label included, and a
+        new label can be listed once.
+    held : Mapping[str, int] or None
+        Repeats a client may send back: the per-label counts, from
+        ``repeats``, of the held value or the default, such as
+        ``default=["a", "a"]``. The browser never adds a repeat, but it keeps
+        the held value's repeats when the user adds an option, and a form that
+        clears on submit restores the default's.
+
+    Returns
+    -------
+    Violation or None
+        The first of these, or ``None``: ``too_many_items`` with
+        ``max_items``; ``not_an_option`` with the ``options`` and the
+        ``positions`` of the labels that are not options; ``duplicate_items``
+        with the ``positions`` of the first extra repeat; and
+        ``ambiguous_option`` with the ``positions`` of the first shared label.
+        A detail never holds a sent label.
+    """
+    if max_items is not None and len(values) > max_items:
+        return Violation("too_many_items", MappingProxyType({"max_items": max_items}))
+    missing: list[int] = []
+    duplicate: int | None = None
+    ambiguous: int | None = None
+    listed: Counter[str] = Counter()
+    for position, item in enumerate(values):
+        offered = counts.get(item, 0)
+        if offered == 0 and not (accept_new and item != ""):
+            missing.append(position)
+            continue
+        if unique:
+            listed[item] += 1
+            # A new label counts as offered once, by the user who typed it.
+            allowed = max(offered, 1, held.get(item, 0) if held else 0)
+            if listed[item] > allowed:
+                if duplicate is None:
+                    duplicate = position
+                continue
+        if offered > 1 and not accept_new and ambiguous is None:
+            ambiguous = position
+    if missing:
+        return Violation(
+            "not_an_option",
+            MappingProxyType({"options": tuple(counts), "positions": tuple(missing)}),
+        )
+    if duplicate is not None:
+        return Violation(
+            "duplicate_items", MappingProxyType({"positions": (duplicate,)})
+        )
+    if ambiguous is not None:
+        return Violation(
+            "ambiguous_option", MappingProxyType({"positions": (ambiguous,)})
+        )
+    return None
+
+
+def repeats(labels: Iterable[str]) -> Counter[str] | None:
+    """How often each label is listed, or ``None`` if none is listed twice.
+
+    ``items_of`` takes the counts as ``held``, so a value or a default that
+    repeats an option lets a client send those repeats back.
+    """
+    counts = Counter(labels)
+    return counts if len(counts) < counts.total() else None
 
 
 def check_client_value(
@@ -242,7 +421,7 @@ def check_client_value(
                 frame.lineno,
             )
             return CheckResult(_UNREADABLE, value)
-    return CheckResult(violation, value, changed=violation is None)
+    return CheckResult(violation, value, changed=not browser_refuses(violation))
 
 
 def log_violation(widget_id: str, violation: Violation, *, warned: set[str]) -> None:
@@ -273,7 +452,9 @@ def log_violation(widget_id: str, violation: Violation, *, warned: set[str]) -> 
         warned.add(widget_id)
         log = _LOGGER.warning
     # The detail holds wire field names and other facts, never the sent value.
-    detail = "".join(f", {name}={fact}" for name, fact in violation.detail.items())
+    detail = "".join(
+        f", {name}={_loggable(fact)}" for name, fact in violation.detail.items()
+    )
     log(
         "%s %s (%s%s). %s The value was dropped.",
         REFUSAL_LOG_MARKER,
@@ -282,6 +463,14 @@ def log_violation(widget_id: str, violation: Violation, *, warned: set[str]) -> 
         detail,
         _EXPLANATIONS[violation.kind],
     )
+
+
+def _loggable(fact: object) -> str:
+    """A violation fact as logged, with a long sequence, such as options, cut short."""
+    if isinstance(fact, (tuple, list)) and len(fact) > _MAX_LOGGED_ITEMS:
+        shown = ", ".join(repr(item) for item in fact[:_MAX_LOGGED_ITEMS])
+        return f"({shown}, ... {len(fact) - _MAX_LOGGED_ITEMS} more)"
+    return str(fact)
 
 
 def _unchanged(value: Any, previous: Any) -> bool:
