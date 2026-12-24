@@ -320,7 +320,7 @@ function getNewSessionRunIdentity(
     return runIdentity
   }
   LOG.error("Received a new_session message without run identity metadata.")
-  return { scriptRunId: generateUID(), fragmentIds: [] }
+  return { scriptRunId: generateUID(), fragmentIds: [], rerunRequestId: 0 }
 }
 
 declare global {
@@ -390,9 +390,8 @@ export class App extends PureComponent<Props, State> {
   private isInitializingConnectionManager: boolean = true
 
   // Whether we have received a NewSession message after the latest rerun request.
-  // This is used to ensure that we only increment the message cache run count after
-  // we have received a NewSession message after the latest rerun request.
-  // This will allow us to ignore finished messages from previous script runs.
+  // That NewSession can still belong to an earlier request. Used to attribute
+  // runs to a history navigation.
   private hasReceivedNewSession: boolean = false
 
   /**
@@ -413,6 +412,7 @@ export class App extends PureComponent<Props, State> {
    *
    * Attribution is best-effort (PageInfo has no run id):
    * - {@link rerunEpoch}: increments on every rerun request the frontend sends.
+   *   Also sent as the request's rerunRequestId for message cache expiry.
    * - {@link historyNavigationEpoch}: set to that epoch on a history BackMsg;
    *   advanced with the epoch only for an auto-rerun that immediately follows
    *   a still-pending history BackMsg (no NewSession yet, no intervening
@@ -2453,18 +2453,12 @@ export class App extends PureComponent<Props, State> {
         cleanupFragmentIds &&
         this.connectionManager !== null &&
         status !== ForwardMsg.ScriptFinishedStatus.FINISHED_EARLY_FOR_RERUN &&
-        this.sessionInfo.isSet &&
-        // We only increment the message cache run count if we have received
-        // a NewSession message after the latest rerun request. This is done
-        // to ignore finished messages from previous script runs, which would
-        // cause issues with deleting cached messages that are needed for the
-        // current script run. Read the flag here, not in a setState callback:
-        // a later NewSession can set it before React commits.
-        this.hasReceivedNewSession
+        this.sessionInfo.isSet
       ) {
         this.connectionManager.incrementMessageCacheRunCount(
           this.sessionInfo.current.maxCachedMessageAge,
-          cleanupFragmentIds
+          cleanupFragmentIds,
+          finishedRun.rerunRequestId
         )
       }
 
@@ -3028,10 +3022,10 @@ export class App extends PureComponent<Props, State> {
       colorScheme: this.getThemeColorScheme(),
     }
 
-    const cachedMessageHashes =
-      this.connectionManager?.getCachedMessageHashes() ?? []
-
     this.rerunEpoch += 1
+    const cachedMessageHashes =
+      this.connectionManager?.advertiseMessageHashes(this.rerunEpoch) ?? []
+
     if (isHistoryNavigation === true) {
       this.historyNavigationEpoch = this.rerunEpoch
     } else if (
@@ -3059,6 +3053,7 @@ export class App extends PureComponent<Props, State> {
           isHistoryNavigation,
           cachedMessageHashes,
           contextInfo,
+          rerunRequestId: this.rerunEpoch,
         },
       })
     )
@@ -3085,8 +3080,7 @@ export class App extends PureComponent<Props, State> {
       // and drop one-shot triggers (e.g. button clicks or form submits).
       this.pendingUserFragmentIds.add(fragmentId)
     }
-    // Reset hasReceivedNewSession to false to ensure that we are aware
-    // if a finished message is from a previous script run.
+    // The next NewSession is the first one after this request.
     this.hasReceivedNewSession = false
   }
 

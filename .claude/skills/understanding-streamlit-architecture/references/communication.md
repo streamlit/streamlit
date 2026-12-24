@@ -49,7 +49,7 @@ message ForwardMsgMetadata {
   repeated uint32 delta_path = 2;
   string active_script_hash = 4;
   optional string agent_props = 5;    // JSON command description
-  RunIdentity run = 6;                // script_run_id, fragment_ids
+  RunIdentity run = 6;                // script_run_id, fragment_ids, rerun_request_id
   // ... more fields
 }
 ```
@@ -59,6 +59,7 @@ message ForwardMsgMetadata {
 - `ScriptRunner` creates one `RunDescriptor` (`lib/streamlit/runtime/scriptrunner_utils/run_descriptor.py`) per run and sends it on the run's start and finish events; `AppSession` copies it onto the messages.
 - The frontend reads it via `frontend/app/src/util/runIdentity.ts`.
 - Deltas carry none: they belong to the most recent `new_session`.
+- `rerun_request_id` echoes the latest browser rerun request the run covers. See [Message caching](#message-caching).
 
 **Semantics**:
 - Backend sets `metadata.active_script_hash` from `ScriptRunContext.active_script_hash`
@@ -221,6 +222,8 @@ ForwardMsgs include `hash` for deduplication:
 2. Frontend maintains `ForwardMsgCache`
 3. For unchanged content, backend sends `ref_hash` instead of full message
 4. Frontend retrieves from cache using hash
+
+**Expiry**: Each rerun request lists the cached hashes, so the backend can answer it with a `ref_hash` for any of them. `ForwardMsgCache` stops advertising a message once it's older than `global.maxCachedMessageAge` runs, and deletes it only when a finished run covers the last request that advertised it (`metadata.run.rerun_request_id`).
 
 **Benefit**: Reduces bandwidth for large/unchanged elements.
 

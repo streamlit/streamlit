@@ -224,6 +224,11 @@ message RunIdentity {
   // Fragments this run reruns, with parent fragments before nested ones. Empty
   // for a full-app run.
   repeated string fragment_ids = 2;
+
+  // ClientState.rerun_request_id of the latest browser request this run covers.
+  // Once the run finishes, the server no longer uses the cached message hashes
+  // of that request or any earlier one. 0 if unknown.
+  uint32 rerun_request_id = 3;
 }
 
 // Which of the finished run's fragments had their output dropped before

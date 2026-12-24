@@ -78,6 +78,9 @@ class RerunData:
     replay_trigger_values: Mapping[str, Any] | None = None
     # Hashes of messages that are cached in the client browser:
     cached_message_hashes: frozenset[str] = field(default_factory=frozenset)
+    # The latest browser rerun request this rerun covers. 0 for reruns that don't
+    # come from the browser (e.g. st.rerun); ScriptRequests fills those in.
+    rerun_request_id: int = 0
     # context_info is used to store information from the user browser (e.g. timezone)
     context_info: ContextInfo | None = None
 
@@ -339,6 +342,13 @@ class ScriptRequests:
         if self._state == ScriptRequestType.STOP:
             return False
 
+        if not new_data.rerun_request_id:
+            # self._rerun_data is the running request, or the pending one if there
+            # is any. A follow-up rerun covers the same browser request.
+            new_data = replace(
+                new_data, rerun_request_id=self._rerun_data.rerun_request_id
+            )
+
         if self._state == ScriptRequestType.CONTINUE:
             self._state = ScriptRequestType.RERUN
 
@@ -420,6 +430,7 @@ class ScriptRequests:
                 page_name=new_data.page_name,
                 fragment_id_queue=fragment_id_queue,
                 cached_message_hashes=new_data.cached_message_hashes,
+                rerun_request_id=new_data.rerun_request_id,
                 is_fragment_scoped_rerun=is_fragment_scoped_rerun,
                 is_auto_rerun=new_data.is_auto_rerun,
                 # Use the newer request's history flag. Preserve a pending flag

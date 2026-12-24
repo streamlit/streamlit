@@ -147,21 +147,23 @@ export class ConnectionManager {
    */
   public incrementMessageCacheRunCount(
     maxMessageAge: number,
-    fragmentIdsThisRun: string[]
+    fragmentIdsThisRun: string[],
+    finishedRequestId: number
   ): void {
     // StaticConnection does not use a MessageCache.
     if (this.websocketConnection instanceof WebsocketConnection) {
       this.websocketConnection.incrementMessageCacheRunCount(
         maxMessageAge,
-        fragmentIdsThisRun
+        fragmentIdsThisRun,
+        finishedRequestId
       )
     }
   }
 
-  public getCachedMessageHashes(): string[] {
+  public advertiseMessageHashes(rerunRequestId: number): string[] {
     // StaticConnection does not use a MessageCache.
     if (this.websocketConnection instanceof WebsocketConnection) {
-      return this.websocketConnection.getCachedMessageHashes()
+      return this.websocketConnection.advertiseMessageHashes(rerunRequestId)
     }
     return []
   }
