@@ -260,6 +260,55 @@ describe("PlotlyChart CustomTheme", () => {
       )
     })
 
+    it.each([
+      {
+        name: "plain title",
+        input: "My Chart",
+        expected: "<b>My Chart</b>",
+      },
+      {
+        name: "already-bold title",
+        input: "<b>Already Bold</b>",
+        expected: "<b>Already Bold</b>",
+      },
+      {
+        name: "separate bold sections",
+        input: "<b>First</b> middle <b>Last</b>",
+        expected: "<b><b>First</b> middle <b>Last</b></b>",
+      },
+      {
+        name: "outer attributed bold",
+        input: '<b style="color:red">Attributed</b>',
+        expected: '<b style="color:red">Attributed</b>',
+      },
+      {
+        name: "lookalike <br> tag",
+        input: "Revenue<br><sup>FY2026</sup>",
+        expected: "<b>Revenue<br><sup>FY2026</sup></b>",
+      },
+      {
+        name: "inner attributed bold",
+        input: 'Prefix <b style="color:red">Highlight</b>',
+        expected: '<b>Prefix <b style="color:red">Highlight</b></b>',
+      },
+    ])(
+      "adds a single bold wrapper across repeated theme applications ($name)",
+      ({ input, expected }) => {
+        const spec = {
+          layout: {
+            title: { text: input },
+            template: { layout: {} },
+          },
+        }
+
+        applyStreamlitTheme(spec, theme)
+        applyStreamlitTheme(spec, theme)
+        applyStreamlitTheme(spec, theme)
+
+        expect(spec.layout.title.text).toBe(expected)
+      }
+    )
+
     it("creates a template when missing so Streamlit colors still apply", () => {
       const errorSpy = vi
         .spyOn(getLogger("PlotlyChart:CustomTheme"), "error")

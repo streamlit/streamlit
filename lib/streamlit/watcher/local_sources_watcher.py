@@ -271,6 +271,7 @@ class LocalSourcesWatcher:
             wm.watcher.close()
         self._watched_modules = {}
         self._watched_pages = set()
+        self._on_path_changed = []
         self._is_closed = True
 
     def _register_watcher(
