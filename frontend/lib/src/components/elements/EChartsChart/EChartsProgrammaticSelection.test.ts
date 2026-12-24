@@ -79,13 +79,18 @@ describe("selections set from Python", () => {
   let sendRerunBackMsg: Mock
   let widgetMgr: WidgetStateManager
   let scriptRunState: ScriptRunState
+  let fragmentIdsThisRun: string[]
   const charts: echarts.ECharts[] = []
 
   const wrapper = ({ children }: { children: ReactNode }): ReactNode =>
     createReactElement(
       ScriptRunContext.Provider,
       {
-        value: { scriptRunId: "run", scriptRunState } as ScriptRunContextProps,
+        value: {
+          scriptRunId: "run",
+          scriptRunState,
+          fragmentIdsThisRun,
+        } as ScriptRunContextProps,
       },
       children
     )
@@ -93,6 +98,7 @@ describe("selections set from Python", () => {
   beforeEach(() => {
     vi.useFakeTimers()
     scriptRunState = ScriptRunState.NOT_RUNNING
+    fragmentIdsThisRun = []
     sendRerunBackMsg = vi.fn()
     widgetMgr = new WidgetStateManager({
       sendRerunBackMsg,
@@ -108,7 +114,8 @@ describe("selections set from Python", () => {
   const setup = (
     option: Record<string, unknown>,
     props: EChartsChartProto.$Properties = {},
-    disabled = false
+    disabled = false,
+    fragmentId?: string
   ): {
     chart: echarts.ECharts
     instance: EChartsSelectionInstance
@@ -134,7 +141,7 @@ describe("selections set from Python", () => {
       })
     const { result, rerender } = renderHook(
       ({ element }) =>
-        useEChartsSelections(element, widgetMgr, undefined, disabled),
+        useEChartsSelections(element, widgetMgr, fragmentId, disabled),
       { initialProps: { element: createElement(props) }, wrapper }
     )
     const instance = chart as unknown as EChartsSelectionInstance
@@ -253,6 +260,32 @@ describe("selections set from Python", () => {
     expect(sendRerunBackMsg).toHaveBeenCalledTimes(1)
   })
 
+  it.each([
+    ["the full app", [], undefined],
+    ["the outer fragment", ["outer"], "outer"],
+  ])(
+    "reports charts in different fragments with a rerun of %s",
+    (_, runFragmentIds, expected) => {
+      fragmentIdsThisRun = runFragmentIds
+      scriptRunState = ScriptRunState.RUNNING
+      const selectionState = toJson([], [[0, "lineX", [0.5, 2.5]]])
+      const first = setup(SCATTER, { id: "chart-id" }, false, "first")
+      const second = setup(SCATTER, { id: "other-id" }, false, "second")
+      first.update({ selectionState })
+      second.update({ id: "other-id", selectionState })
+
+      scriptRunState = ScriptRunState.NOT_RUNNING
+      act(() => {
+        first.update({})
+        second.update({ id: "other-id" })
+      })
+      flushTimers()
+
+      expect(sendRerunBackMsg).toHaveBeenCalledTimes(1)
+      expect(sendRerunBackMsg.mock.calls[0][1]).toBe(expected)
+    }
+  )
+
   it("applies a returned value without a rerun and keeps clicks apart", () => {
     const { chart, update } = setup(SCATTER)
 
@@ -318,6 +351,38 @@ describe("selections set from Python", () => {
     expect(sendRerunBackMsg).not.toHaveBeenCalled()
   })
 
+  it.each([
+    ["the default", toJson([[0, "main", [1]]]), [1]],
+    ["no selection", undefined, []],
+  ])(
+    "resets a form to %s before the chart is drawn",
+    (_, selectionDefault, indices) => {
+      const formId = "form"
+      const element = new EChartsChartProto({
+        id: "chart-id",
+        formId,
+        selectionActivated: true,
+        spec: JSON.stringify(SCATTER),
+        selectionDefault,
+        selectionState: toJson([[0, "main", [2]]]),
+      })
+      const { result, unmount } = renderHook(() =>
+        useEChartsSelections(element, widgetMgr)
+      )
+      act(() => {
+        result.current.onFormCleared()
+      })
+      const expected = indices.length ? [[0, "main", indices]] : []
+      expect(getValue(formId).selected).toEqual(expected)
+      unmount()
+
+      const { chart } = setup(SCATTER, { formId, selectionDefault })
+      expect(getHighlighted(chart)).toEqual(indices)
+      expect(getValue(formId).selected).toEqual(expected)
+      expect(sendRerunBackMsg).not.toHaveBeenCalled()
+    }
+  )
+
   it("drops a user gesture that is still waiting to be written", () => {
     const { chart, update } = setup(SCATTER)
     act(() => {
@@ -359,6 +424,16 @@ describe("selections set from Python", () => {
     update({ selectionDefault })
     expect(getHighlighted(chart)).toEqual([])
     expect(sendRerunBackMsg).not.toHaveBeenCalled()
+  })
+
+  it("ignores a default that is added after the first render", () => {
+    const { chart, update } = setup(SCATTER)
+    update({ selectionDefault: toJson([[0, "main", [1]]]) })
+    flushTimers()
+
+    // The app reads this chart as empty, so the browser must not differ.
+    expect(getHighlighted(chart)).toEqual([])
+    expect(getValue().selected).toEqual([])
   })
 
   it("replaces an unsubmitted form value and resets to the default", () => {

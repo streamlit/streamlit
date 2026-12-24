@@ -1348,6 +1348,13 @@ class EChartsChart(Element):
         """The chart's ``alt`` text, or ``None`` when unset."""
         return self.proto.alt if self.proto.HasField("alt") else None
 
+    @property
+    def selection_default(self) -> dict[str, Any] | None:
+        """The validated default selection, or ``None`` when unset."""
+        if not self.proto.HasField("selection_default"):
+            return None
+        return cast("dict[str, Any]", json.loads(self.proto.selection_default))
+
 
 @dataclass(repr=False)
 class Exception(Element):  # noqa: A001

@@ -73,6 +73,7 @@ st.echarts_chart(
     theme: Literal["streamlit"] | None = "streamlit",
     key: str | int | None = None,
     on_select: Literal["ignore", "rerun"] | Callable[..., None] = "ignore",
+    selection_default: dict[str, Any] | None = None,
     renderer: Literal["canvas", "svg"] = "canvas",
 ) -> DeltaGenerator | EChartsState
 ```
@@ -650,7 +651,7 @@ st.echarts_chart(
   are dropped and logged, because data can change between runs.
 - **Brushed items.** Only the browser can tell which items an area covers. The run that sets an
   area returns it as set. If the items differ from `selected`, one guarded follow-up rerun reports
-  them. It waits until the current run ends, so it can't stop that run before widgets further down
+  them. It has the scope of that run (the full app or a fragment), and it waits until the current run ends, so it can't stop that run before widgets further down
   receive the values the app set for them. Inside a form, the items arrive with the next rerun. An
   app that sets an area on every run replaces the reported items each time.
 - **Callbacks.** A selection set from Python doesn't call the `on_select` callback, and neither does

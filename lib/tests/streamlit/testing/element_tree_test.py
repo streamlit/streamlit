@@ -1010,6 +1010,14 @@ def test_echarts_chart_selection() -> None:
             key="pick",
             on_select="rerun",
         )
+        st.echarts_chart(
+            {"series": [{"type": "bar", "selectedMode": "single", "data": [1, 2]}]},
+            key="preset",
+            on_select="rerun",
+            selection_default={
+                "selection": {"selected": [{"series_index": 0, "data_indices": [1]}]}
+            },
+        )
 
     at = AppTest.from_function(script).run()
     chart = at.echarts_chart(key="pick")
@@ -1020,6 +1028,10 @@ def test_echarts_chart_selection() -> None:
     # The selection stays reachable through session state.
     assert at.session_state["pick"].selection.selected == []
     assert at.session_state["pick"].selection.areas == []
+    assert chart.selection_default is None
+    preset = at.echarts_chart(key="preset").selection_default
+    assert preset == at.session_state["preset"]
+    assert preset["selection"]["selected"][0]["data_indices"] == [1]
     with pytest.raises(AppTestError, match=r"set_value\(\) is not supported"):
         chart.set_value({"selection": {"selected": [], "areas": []}})
 

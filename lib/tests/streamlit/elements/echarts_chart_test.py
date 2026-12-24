@@ -1937,7 +1937,7 @@ class EChartsProgrammaticSelectionTest(DeltaGeneratorTestCase):
     def _get_proto(self) -> EChartsChartProto:
         return self.get_delta_from_queue().new_element.echarts_chart
 
-    def test_session_state_sets_completed_selection(self):
+    def test_session_state_sets_completed_selection(self) -> None:
         """A minimal selection is completed, returned, stored, and sent once."""
         st.session_state.chart = {
             "selection": {"selected": [{"series_index": 0, "data_indices": (2, 0, 2)}]}
@@ -1965,7 +1965,7 @@ class EChartsProgrammaticSelectionTest(DeltaGeneratorTestCase):
         assert element.has_one_shot_effect
         assert not element.echarts_chart.HasField("selection_default")
 
-    def test_session_state_clears_selection(self):
+    def test_session_state_clears_selection(self) -> None:
         """An empty selection is sent, so that the browser clears its own."""
         st.session_state.chart = {"selection": {}}
         event = st.echarts_chart(_BAR_SPEC, key="chart", on_select="rerun")
@@ -1973,7 +1973,7 @@ class EChartsProgrammaticSelectionTest(DeltaGeneratorTestCase):
         assert event == _select()
         assert json.loads(self._get_proto().selection_state) == _select()
 
-    def test_no_selection_state_without_assignment(self):
+    def test_no_selection_state_without_assignment(self) -> None:
         """A run that sets nothing leaves the browser's selection alone."""
         st.echarts_chart(_BAR_SPEC, key="chart", on_select="rerun")
 
@@ -1981,7 +1981,7 @@ class EChartsProgrammaticSelectionTest(DeltaGeneratorTestCase):
         assert not element.echarts_chart.HasField("selection_state")
         assert not element.has_one_shot_effect
 
-    def test_selection_default(self):
+    def test_selection_default(self) -> None:
         """The default is returned and sent, but not as a one-shot assignment."""
         event = st.echarts_chart(
             _BAR_SPEC,
@@ -1995,7 +1995,7 @@ class EChartsProgrammaticSelectionTest(DeltaGeneratorTestCase):
         assert json.loads(proto.selection_default) == event
         assert not proto.HasField("selection_state")
 
-    def test_session_state_wins_over_selection_default(self):
+    def test_session_state_wins_over_selection_default(self) -> None:
         """An assigned selection replaces the default."""
         st.session_state.chart = _select()
         event = st.echarts_chart(
@@ -2006,12 +2006,12 @@ class EChartsProgrammaticSelectionTest(DeltaGeneratorTestCase):
         )
         assert event == _select()
 
-    def test_selection_default_requires_on_select(self):
+    def test_selection_default_requires_on_select(self) -> None:
         """A display-only chart can't have a default selection."""
         with pytest.raises(StreamlitIncompatibleParametersError):
             st.echarts_chart(_BAR_SPEC, selection_default=_select())
 
-    def test_returned_selection_can_be_assigned_back(self):
+    def test_returned_selection_can_be_assigned_back(self) -> None:
         """Brushed items without ``selectedMode`` are kept next to their area."""
         returned = _select(
             [
@@ -2032,7 +2032,7 @@ class EChartsProgrammaticSelectionTest(DeltaGeneratorTestCase):
         assert event == returned
         logger.warning.assert_not_called()
 
-    def test_hit_report_skips_callback(self):
+    def test_hit_report_skips_callback(self) -> None:
         """Items reported for an area that Python set are not a user selection."""
         on_select = MagicMock()
         with patch.object(
@@ -2054,7 +2054,7 @@ class EChartsProgrammaticSelectionTest(DeltaGeneratorTestCase):
         call_on_select()
         on_select.assert_called_once_with()
 
-    def test_numpy_values_are_accepted(self):
+    def test_numpy_values_are_accepted(self) -> None:
         """Indices and coordinates from NumPy become plain JSON numbers."""
         event = st.echarts_chart(
             _BAR_SPEC,
@@ -2127,13 +2127,15 @@ def test_area_is_kept_when_brush_has_one_target(spec: dict[str, Any]) -> None:
     assert _validate_selection_state(value, spec) == value
 
 
-def test_single_selected_mode_keeps_one_item() -> None:
-    """``selectedMode: "single"`` can't show several selected items."""
+@pytest.mark.parametrize("indices_by_entry", [[[2, 1]], [[2], [1]]])
+def test_single_selected_mode_keeps_one_item(indices_by_entry: list[list[int]]) -> None:
+    """``selectedMode: "single"`` can't show several items, even from two entries."""
     spec = {"series": {"type": "pie", "selectedMode": "single", "data": [1, 2, 3]}}
-    result = _validate_selection_state(
-        _select([{"series_index": 0, "data_indices": [2, 1]}]), spec
-    )
-    assert result["selection"]["selected"][0]["data_indices"] == [1]
+    entries = [
+        {"series_index": 0, "data_indices": indices} for indices in indices_by_entry
+    ]
+    result = _validate_selection_state(_select(entries), spec)
+    assert [group["data_indices"] for group in result["selection"]["selected"]] == [[1]]
 
 
 def test_graph_selection_defaults_to_nodes() -> None:
@@ -2179,6 +2181,8 @@ def test_responsive_spec_is_left_to_the_browser() -> None:
         {"selection": []},
         {"selection": {"selected": {"series_index": 0}}},
         {"selection": {"selected": [0]}},
+        {"selection": {"selected": False}},
+        {"selection": {"areas": {}}},
         _select([{"data_indices": [0]}]),
         _select([{"series_index": True, "data_indices": [0]}]),
         _select([{"series_index": 0, "data_indices": 0}]),

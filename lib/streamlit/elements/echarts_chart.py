@@ -681,7 +681,7 @@ def _normalize_coord_range(value: Any, brush_type: Any) -> list[Any]:
 
 
 def _get_selection_entries(selection: dict[str, Any], key: str) -> list[dict[str, Any]]:
-    entries = selection.get(key) or []
+    entries = selection.get(key, [])
     if not isinstance(entries, (list, tuple)) or not all(
         isinstance(entry, dict) for entry in entries
     ):
@@ -824,8 +824,7 @@ def _validate_selected(
             if series_index >= len(all_series):
                 dropped.append(f"the chart has no series with index {series_index}")
                 continue
-            selected_mode = series.get("selectedMode")
-            if not selected_mode and not has_areas:
+            if not series.get("selectedMode") and not has_areas:
                 dropped.append(f"series {series_index} doesn't set `selectedMode`")
                 continue
             count = _count_series_items(series, data_type)
@@ -835,9 +834,6 @@ def _validate_selected(
                     f"'{data_type}'"
                 )
                 indices = {index for index in indices if index < count}
-            if selected_mode in {True, "single"} and not has_areas and len(indices) > 1:
-                dropped.append(f"series {series_index} allows only one selected item")
-                indices = {min(indices)}
         if indices:
             indices_by_group.setdefault((series_index, data_type), set()).update(
                 indices
@@ -849,13 +845,18 @@ def _validate_selected(
         key=lambda group: (group[0], _SELECTION_DATA_TYPES.index(group[1])),
     ):
         series = all_series[series_index] if is_static else {}
+        merged_indices = sorted(indices_by_group[series_index, data_type])
+        is_single = series.get("selectedMode") in {True, "single"}
+        if is_single and not has_areas and len(merged_indices) > 1:
+            dropped.append(f"series {series_index} allows only one selected item")
+            merged_indices = merged_indices[:1]
         selected.append(
             {
                 "series_index": series_index,
                 "series_id": _get_series_label(series.get("id")),
                 "series_name": _get_series_label(series.get("name")),
                 "data_type": data_type,
-                "data_indices": sorted(indices_by_group[series_index, data_type]),
+                "data_indices": merged_indices,
             }
         )
     return selected
@@ -1813,7 +1814,7 @@ class EChartsMixin:
             schema that the chart returns and that you can assign to
             ``st.session_state[key]``, for example:
             ``{"selection": {"selected": [{"series_index": 0, "data_indices": [2]}]}}``.
-            If this is ``None`` (default), the chart starts without a
+            If this is ``None`` (default), Streamlit doesn't set an initial
             selection. ``selection_default`` can't be used with
             ``on_select="ignore"``, and it doesn't override later selections.
 
@@ -1822,8 +1823,9 @@ class EChartsMixin:
               select the edges of a graph or sankey series.
             - ``areas`` entries need ``brush_type``, ``coord_range``, and a
               ``brush`` that targets exactly one grid or geo component.
-              ``brush_index`` defaults to ``0``. On a category axis, a range
-              such as ``[0.5, 1.5]`` covers the whole second category.
+              ``brush_index`` defaults to ``0``. On a category axis,
+              ``coord_range`` contains 0-based positions. For example,
+              ``[1, 2]`` covers the second and third categories.
 
             A selection set from Python doesn't call an ``on_select`` callback.
             Streamlit ignores entries that don't fit the chart and logs a
@@ -1842,6 +1844,11 @@ class EChartsMixin:
               ``coord_range``.
             - If you set an area on every run, your app never receives the
               items it covers. Set areas in a callback instead.
+            - On a category axis, ECharts rounds ``coord_range`` to whole
+              positions, so an area starts and ends at the center of a
+              category. If a category has several bars side by side, the area
+              can miss some of them, even if you set an area that the chart
+              returned.
             - Items that the chart doesn't show, such as rows outside a zoom
               window or in a series hidden through the legend, can't be
               selected.
@@ -2258,7 +2265,9 @@ class EChartsMixin:
         serde = EChartsChartSelectionSerde(selection_default=selection_default_json)
 
         def call_on_select() -> None:
-            # Python set this selection, so it is not a user event.
+            # A hit report lists the items under areas that Python set, so it is
+            # not a user selection. The deserializer reads the mark from the
+            # incoming value just before callbacks run.
             if on_select_callback is not None and not serde.is_hit_report:
                 on_select_callback()
 
@@ -2287,7 +2296,8 @@ class EChartsMixin:
             if key is not None:
                 # The browser reports the completed value on the next run. Storing
                 # it here keeps that from looking like a change, which would call
-                # ``on_select``.
+                # ``on_select``. It is a copy, so that the app can't change it
+                # through the return value.
                 get_session_state().reset_state_value(
                     key, serde.deserialize(selection_state_json)
                 )

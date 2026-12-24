@@ -619,8 +619,8 @@ export function EChartsChart({
       })
       appliedThemeRef.current = themeArg
       setOpError("theme", null)
-      // A new option restores the selection itself. Doing it here would match
-      // the selection against the old data.
+      // With a new option, the option effect below restores the selection after
+      // applying it. Restoring here would match it against the old data.
       if (appliedOptionRef.current === preparedOption) {
         restoreSelection(chartInstance)
       }

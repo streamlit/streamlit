@@ -101,6 +101,12 @@ const restoreReruns = new WeakMap<WidgetStateManager, RestoreRerun>()
  */
 const UNDRAWN_SELECTION_STATE_KEY = "undrawnSelection"
 /**
+ * Frontend-only element-state key that is set once the chart has rendered. The
+ * app reads ``selectionDefault`` only on the first render, so a default that it
+ * adds or changes later must not apply here either.
+ */
+const HAS_RENDERED_STATE_KEY = "hasRendered"
+/**
  * Elements whose ``selectionState`` was accepted. The app sends that field
  * once, but the element stays in the tree, so a remount must not apply it over
  * a later user selection. Each message has its own element object, so setting
@@ -236,9 +242,9 @@ export interface UseEChartsSelectionsOutput {
    */
   restoreSelection: (chart: EChartsSelectionInstance) => void
   /**
-   * Apply a selection set from Python (``selectionState``, or
-   * ``selectionDefault`` when nothing is stored). Returns ``false`` when there
-   * is none to apply.
+   * Draw a selection set from Python (``selectionState``, or
+   * ``selectionDefault`` on the first render) that is not drawn yet. Returns
+   * ``false`` when there is none.
    */
   applyProgrammaticSelection: (chart: EChartsSelectionInstance) => boolean
   /**
@@ -268,13 +274,14 @@ const EMPTY_SELECTION: EChartsSelectionState = {
 const EMPTY_SELECTION_JSON = JSON.stringify({ selection: EMPTY_SELECTION })
 
 /**
- * Serialize a hit report: the selection set from Python plus the items its
- * areas cover, which only the browser knows. The backend removes the mark and
- * doesn't call ``on_select``. Otherwise, two charts that set each other's
- * selection in callbacks would keep triggering each other.
+ * Turn a serialized widget value into a hit report: the selection set from
+ * Python plus the items its areas cover, which only the browser knows. The
+ * backend removes the mark and doesn't call ``on_select``. Otherwise, two charts
+ * that set each other's selection in callbacks would keep triggering each other.
  */
-function toHitReportJson(selection: EChartsSelectionState): string {
-  return JSON.stringify({ selection, is_hit_report: true })
+function toHitReportJson(json: string): string {
+  // Extends the JSON text, so that large selections are serialized only once.
+  return `${json.slice(0, -1)},"is_hit_report":true}`
 }
 
 /**
@@ -362,24 +369,32 @@ export function useEChartsSelections(
   const elementRef = useRef(element)
   useLayoutEffect(() => {
     elementRef.current = element
-    // Accept the selection even without a chart to draw it on. Later messages
-    // don't repeat it, and the next rerun has to send it back.
-    const { selectionState } = element
-    if (
-      !chartId ||
-      !element.selectionActivated ||
-      isNullOrEmptyString(selectionState) ||
-      acceptedSelectionElements.has(element)
-    ) {
+    if (!chartId || !element.selectionActivated) {
       return
     }
-    acceptedSelectionElements.add(element)
-    widgetMgr.setElementState(
-      chartId,
-      UNDRAWN_SELECTION_STATE_KEY,
-      selectionState
-    )
-    widgetMgr.setStringValue(chartId, selectionState, {
+    const { selectionState, selectionDefault } = element
+    const isFirstRender =
+      widgetMgr.getElementState<boolean>(chartId, HAS_RENDERED_STATE_KEY) !==
+      true
+    widgetMgr.setElementState(chartId, HAS_RENDERED_STATE_KEY, true)
+
+    let selection: string | null | undefined
+    if (
+      !isNullOrEmptyString(selectionState) &&
+      !acceptedSelectionElements.has(element)
+    ) {
+      acceptedSelectionElements.add(element)
+      selection = selectionState
+    } else if (isFirstRender) {
+      selection = selectionDefault
+    }
+    if (isNullOrEmptyString(selection)) {
+      return
+    }
+    // Store the selection even without a chart to draw it on. Later messages
+    // don't repeat it, and the next rerun has to send it back.
+    widgetMgr.setElementState(chartId, UNDRAWN_SELECTION_STATE_KEY, selection)
+    widgetMgr.setStringValue(chartId, selection, {
       formId,
       fragmentId,
       fromUser: false,
@@ -392,7 +407,8 @@ export function useEChartsSelections(
   // - Layout effects run before the option effects that restore, so the first
   //   selection chart of a new run records it as the run that follows a
   //   restore rerun request.
-  const { scriptRunId, scriptRunState } = useContext(ScriptRunContext)
+  const { scriptRunId, scriptRunState, fragmentIdsThisRun } =
+    useContext(ScriptRunContext)
   const scriptRunIdRef = useRef(scriptRunId)
   useLayoutEffect(() => {
     scriptRunIdRef.current = scriptRunId
@@ -444,7 +460,7 @@ export function useEChartsSelections(
       const currentValue = widgetMgr.getStringValue(widgetInfo)
       const sameValue =
         currentValue === json ||
-        currentValue === toHitReportJson(selection) ||
+        currentValue === toHitReportJson(json) ||
         (currentValue === undefined && json === EMPTY_SELECTION_JSON)
       if (sameValue && !(fromUser && pendingUserRerunRef.current)) {
         return
@@ -499,17 +515,21 @@ export function useEChartsSelections(
   }, [isSelectionActivated, formId, widgetMgr])
 
   const isScriptRunningRef = useRef(false)
+  const runFragmentIdRef = useRef<string | undefined>(undefined)
   useLayoutEffect(() => {
     isScriptRunningRef.current =
       scriptRunState !== ScriptRunState.NOT_RUNNING &&
       scriptRunState !== ScriptRunState.COMPILATION_ERROR
-  }, [scriptRunState])
+    runFragmentIdRef.current =
+      fragmentIdsThisRun.length === 1 ? fragmentIdsThisRun[0] : undefined
+  }, [scriptRunState, fragmentIdsThisRun])
 
   /**
    * Rerun the app with a stored hit report once no script is running. A rerun
    * during the run that set the selection would stop it before it sends the
    * widgets below the chart, and values set for them would be lost. Waiting
-   * also lets one rerun cover all charts of that run.
+   * also lets one rerun cover all charts of that run. It repeats the scope of
+   * that run, because the charts can be in different fragments.
    */
   const sendHitReport = useCallback((): void => {
     if (!hasUnsentHitReportRef.current || isScriptRunningRef.current) {
@@ -521,11 +541,11 @@ export function useEChartsSelections(
       pendingUserRerunRef.current = false
       widgetMgr.setStringValue(chartId, report, {
         formId,
-        fragmentId,
+        fragmentId: runFragmentIdRef.current,
         fromUser: true,
       })
     }
-  }, [chartId, claimSelectionRerun, formId, fragmentId, widgetInfo, widgetMgr])
+  }, [chartId, claimSelectionRerun, formId, widgetInfo, widgetMgr])
 
   useEffect(() => {
     sendHitReport()
@@ -621,7 +641,7 @@ export function useEChartsSelections(
       const isAsRequested = selectionsMatch(applied, requested)
       const nextJson = isAsRequested
         ? JSON.stringify({ selection: requested })
-        : toHitReportJson(applied)
+        : toHitReportJson(JSON.stringify({ selection: applied }))
       const isHitReport = !isAsRequested && !isFormReset
       pendingUserRerunRef.current = isHitReport
       hasUnsentHitReportRef.current = isHitReport
@@ -641,29 +661,21 @@ export function useEChartsSelections(
 
   const applyProgrammaticSelection = useCallback(
     (chart: EChartsSelectionInstance): boolean => {
-      const { selectionActivated, selectionDefault } = elementRef.current
-      if (!chartId || !selectionActivated) {
+      if (!chartId || !elementRef.current.selectionActivated) {
         return false
       }
       const undrawnSelection = widgetMgr.getElementState<string>(
         chartId,
         UNDRAWN_SELECTION_STATE_KEY
       )
-      if (!isNullOrEmptyString(undrawnSelection)) {
-        widgetMgr.deleteElementState(chartId, UNDRAWN_SELECTION_STATE_KEY)
-        applySelection(chart, undrawnSelection)
-        return true
+      if (isNullOrEmptyString(undrawnSelection)) {
+        return false
       }
-      if (
-        !isNullOrEmptyString(selectionDefault) &&
-        widgetMgr.getStringValue(widgetInfo) === undefined
-      ) {
-        applySelection(chart, selectionDefault)
-        return true
-      }
-      return false
+      widgetMgr.deleteElementState(chartId, UNDRAWN_SELECTION_STATE_KEY)
+      applySelection(chart, undrawnSelection)
+      return true
     },
-    [applySelection, chartId, widgetInfo, widgetMgr]
+    [applySelection, chartId, widgetMgr]
   )
 
   const restoreSelection = useCallback(
@@ -831,11 +843,27 @@ export function useEChartsSelections(
     // the next submit.
     if (resetBoundSelectionRef.current) {
       resetBoundSelectionRef.current()
-    } else {
-      // No chart is bound yet, so only the stored selection needs clearing.
-      clearSelection(null)
+      return
     }
-  }, [clearSelection])
+    // No chart is bound yet, so only the stored selection changes. This also
+    // replaces a selection from Python that still waits to be drawn.
+    const { selectionDefault } = elementRef.current
+    if (isNullOrEmptyString(selectionDefault)) {
+      widgetMgr.deleteElementState(chartId, UNDRAWN_SELECTION_STATE_KEY)
+      clearSelection(null)
+    } else {
+      widgetMgr.setElementState(
+        chartId,
+        UNDRAWN_SELECTION_STATE_KEY,
+        selectionDefault
+      )
+      widgetMgr.setStringValue(chartId, selectionDefault, {
+        formId,
+        fragmentId,
+        fromUser: true,
+      })
+    }
+  }, [chartId, clearSelection, formId, fragmentId, widgetMgr])
 
   const prunePixelOnlyBrushAfterResize = useCallback(
     (chart: EChartsSelectionInstance): void => {
