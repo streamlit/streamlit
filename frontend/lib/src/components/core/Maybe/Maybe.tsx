@@ -15,10 +15,9 @@
  */
 import { memo, type PropsWithChildren } from "react"
 
-// eslint-disable-next-line @typescript-eslint/no-empty-object-type
-interface MaybeProps extends PropsWithChildren<{
+type MaybeProps = PropsWithChildren<{
   enable: boolean
-}> {}
+}>
 
 const Maybe: React.FC<MaybeProps> = memo(
   function Maybe({ children }) {

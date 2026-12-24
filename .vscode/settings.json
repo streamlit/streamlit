@@ -51,17 +51,13 @@
     "lib/build/**": true
   },
   "makefile.configureOnOpen": false,
-  "eslint.workingDirectories": [
-    {
-      "mode": "auto"
-    }
-  ],
-  "eslint.lintTask.enable": true,
   "editor.codeActionsOnSave": {
     "source.fixAll": "always",
     "source.fixAll.oxc": "always"
   },
   "editor.formatOnSaveMode": "file",
+  "oxc.configPath": "frontend/.oxlintrc.json",
+  "oxc.path.tsgolint": "frontend/node_modules/.bin",
   "oxc.fmt.configPath": "frontend/.oxfmtrc.json",
   "vitest.maximumConfigs": 5,
   "mypy-type-checker.importStrategy": "fromEnvironment",

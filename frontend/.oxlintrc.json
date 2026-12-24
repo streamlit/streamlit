@@ -1,5 +1,9 @@
 {
-  "ignorePatterns": ["lib/src/vendor/**"],
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "options": {
+    "typeAware": true,
+    "reportUnusedDisableDirectives": "error"
+  },
   "plugins": [
     "unicorn",
     "typescript",
@@ -9,8 +13,187 @@
     "vitest",
     "promise"
   ],
+  "jsPlugins": [
+    {
+      "name": "@eslint-react",
+      "specifier": "./lint-plugins/react.mjs"
+    },
+    {
+      "name": "react-hooks-js",
+      "specifier": "eslint-plugin-react-hooks"
+    },
+    {
+      "name": "import-x-js",
+      "specifier": "eslint-plugin-import-x"
+    },
+    {
+      "name": "testing-library",
+      "specifier": "eslint-plugin-testing-library"
+    },
+    {
+      "name": "streamlit-custom",
+      "specifier": "./lint-plugins/streamlit.mjs"
+    },
+    {
+      "name": "eslint-core",
+      "specifier": "./lint-plugins/eslint.mjs"
+    },
+    {
+      "name": "no-relative-import-paths",
+      "specifier": "./lint-plugins/no-relative-import-paths.mjs"
+    }
+  ],
+  "env": {
+    "builtin": true,
+    "es2018": true,
+    "browser": true
+  },
+  "globals": {
+    "process": "readonly",
+    "Buffer": "readonly",
+    "__dirname": "readonly",
+    "__filename": "readonly"
+  },
+  "ignorePatterns": [
+    "vitest.config.mts",
+    "vitest.jsdom-env.ts",
+    "vitest.setup.ts",
+    "**/vite.config.ts",
+    "lib/src/proto.js",
+    "lib/src/proto.d.ts",
+    "**/node_modules/*",
+    "**/dist/*",
+    "**/build/*"
+  ],
+  "settings": {
+    "react-x": {
+      "version": "detect",
+      "importSource": "react",
+      "polymorphicPropName": "as"
+    },
+    "import-x/resolver": {
+      "typescript": {
+        "project": ["./tsconfig.json", "./frontend/tsconfig.json"]
+      }
+    }
+  },
   "rules": {
-    "eslint/no-unused-vars": [
+    "@eslint-react/dom-no-dangerously-set-innerhtml": "warn",
+    "@eslint-react/dom-no-dangerously-set-innerhtml-with-children": "error",
+    "@eslint-react/dom-no-find-dom-node": "error",
+    "@eslint-react/dom-no-flush-sync": "error",
+    "@eslint-react/dom-no-hydrate": "error",
+    "@eslint-react/dom-no-render": "error",
+    "@eslint-react/dom-no-render-return-value": "error",
+    "@eslint-react/dom-no-script-url": "warn",
+    "@eslint-react/dom-no-unsafe-iframe-sandbox": "warn",
+    "@eslint-react/dom-no-use-form-state": "error",
+    "@eslint-react/dom-no-void-elements-with-children": "error",
+    "@eslint-react/jsx-no-children-prop": "warn",
+    "@eslint-react/jsx-no-children-prop-with-children": "error",
+    "@eslint-react/jsx-no-comment-textnodes": "warn",
+    "@eslint-react/jsx-no-leaked-dollar": "warn",
+    "@eslint-react/jsx-no-leaked-semicolon": "warn",
+    "@eslint-react/jsx-no-namespace": "error",
+    "@eslint-react/naming-convention-context-name": "warn",
+    "@eslint-react/naming-convention-id-name": "warn",
+    "@eslint-react/naming-convention-ref-name": "warn",
+    "@eslint-react/rsc-function-definition": "error",
+    "@eslint-react/web-api-no-leaked-event-listener": "warn",
+    "@eslint-react/web-api-no-leaked-fetch": "warn",
+    "@eslint-react/web-api-no-leaked-intersection-observer": "warn",
+    "@eslint-react/web-api-no-leaked-interval": "warn",
+    "@eslint-react/web-api-no-leaked-resize-observer": "warn",
+    "@eslint-react/web-api-no-leaked-timeout": "warn",
+    "array-callback-return": "error",
+    "constructor-super": "error",
+    "eqeqeq": [
+      "error",
+      "always",
+      {
+        "null": "ignore"
+      }
+    ],
+    "for-direction": "error",
+    "getter-return": "error",
+    "import-x-js/default": "error",
+    "import-x-js/export": "error",
+    "import-x-js/named": "error",
+    "import-x-js/namespace": "error",
+    "import-x-js/no-duplicates": "warn",
+    "import-x-js/no-named-as-default": "warn",
+    "import-x-js/no-named-as-default-member": "warn",
+    "import-x-js/no-self-import": "warn",
+    "import-x-js/no-unresolved": "error",
+    "jsx-a11y/control-has-associated-label": "error",
+    "jsx-a11y/lang": "off",
+    "jsx-a11y/no-aria-hidden-on-focusable": "error",
+    "jsx-a11y/no-autofocus": [
+      "error",
+      {
+        "ignoreNonDOM": true
+      }
+    ],
+    "jsx-a11y/no-noninteractive-element-interactions": "error",
+    "jsx-a11y/no-noninteractive-element-to-interactive-role": "error",
+    "jsx-a11y/no-noninteractive-tabindex": "error",
+    "jsx-a11y/no-static-element-interactions": "error",
+    "jsx-a11y/prefer-tag-over-role": "off",
+    "no-array-constructor": "error",
+    "no-async-promise-executor": "error",
+    "no-case-declarations": "error",
+    "no-class-assign": "error",
+    "no-compare-neg-zero": "error",
+    "no-cond-assign": "error",
+    "no-const-assign": "error",
+    "no-constant-binary-expression": "error",
+    "no-constant-condition": "error",
+    "no-control-regex": "error",
+    "no-debugger": "error",
+    "no-delete-var": "error",
+    "no-dupe-class-members": "error",
+    "no-dupe-else-if": "error",
+    "no-dupe-keys": "error",
+    "no-duplicate-case": "error",
+    "no-duplicate-imports": "error",
+    "no-empty": "error",
+    "no-empty-character-class": "error",
+    "no-empty-pattern": "error",
+    "no-empty-static-block": "error",
+    "no-ex-assign": "error",
+    "no-extra-boolean-cast": "error",
+    "no-fallthrough": "error",
+    "no-func-assign": "error",
+    "no-global-assign": "error",
+    "no-import-assign": "error",
+    "no-invalid-regexp": "error",
+    "no-irregular-whitespace": "error",
+    "no-loss-of-precision": "error",
+    "no-misleading-character-class": "error",
+    "no-new-native-nonconstructor": "error",
+    "no-nonoctal-decimal-escape": "error",
+    "no-obj-calls": "error",
+    "no-promise-executor-return": "error",
+    "no-prototype-builtins": "error",
+    "no-redeclare": "error",
+    "no-regex-spaces": "error",
+    "no-self-assign": "error",
+    "no-setter-return": "error",
+    "no-shadow-restricted-names": "error",
+    "no-sparse-arrays": "error",
+    "no-this-before-super": "error",
+    "no-unassigned-vars": "error",
+    "no-undef": "error",
+    "no-unexpected-multiline": "error",
+    "no-unneeded-ternary": "error",
+    "no-unreachable": "error",
+    "no-unsafe-finally": "error",
+    "no-unsafe-negation": "error",
+    "no-unsafe-optional-chaining": "error",
+    "no-unused-expressions": "error",
+    "no-unused-labels": "error",
+    "no-unused-private-class-members": "error",
+    "no-unused-vars": [
       "warn",
       {
         "argsIgnorePattern": "^_",
@@ -19,65 +202,127 @@
         "destructuredArrayIgnorePattern": "^_"
       }
     ],
-    "eslint/prefer-const": "error",
-    "eslint/array-callback-return": "error",
-    "eslint/preserve-caught-error": "error",
-    "eslint/radix": "error",
-    "eslint/no-unneeded-ternary": "error",
-    "eslint/eqeqeq": ["error", "always", { "null": "ignore" }],
-    "eslint/no-duplicate-imports": "error",
-    "eslint/no-promise-executor-return": "error",
+    "no-useless-assignment": "error",
+    "no-useless-backreference": "error",
+    "no-useless-catch": "error",
+    "no-useless-escape": "error",
+    "no-with": "error",
     "oxc/no-accumulating-spread": "error",
-    "typescript/no-dynamic-delete": "error",
-    "typescript/no-import-type-side-effects": "error",
+    "prefer-const": "error",
+    "preserve-caught-error": "error",
+    "promise/always-return": "error",
+    "promise/catch-or-return": "error",
+    "promise/no-callback-in-promise": "error",
+    "promise/no-new-statics": "error",
+    "promise/valid-params": "error",
+    "radix": "error",
+    "react-hooks-js/exhaustive-deps": "warn",
+    "react-hooks-js/rules-of-hooks": "error",
+    "react/error-boundaries": "error",
+    "react/exhaustive-deps": "off",
+    "react/forward-ref-uses-ref": "off",
+    "react/globals": "error",
+    "react/immutability": "error",
+    "react/incompatible-library": "warn",
+    "react/jsx-key": [
+      "error",
+      {
+        "checkFragmentShorthand": true,
+        "checkKeyMustBeforeSpread": true,
+        "warnOnDuplicates": false
+      }
+    ],
+    "react/jsx-no-duplicate-props": "off",
+    "react/jsx-no-undef": "off",
+    "react/jsx-no-useless-fragment": "error",
+    "react/jsx-props-no-spread-multi": "off",
+    "react/no-array-index-key": "error",
+    "react/no-children-prop": "off",
+    "react/no-clone-element": "warn",
+    "react/no-danger-with-children": "off",
+    "react/no-deriving-state-in-effects": "error",
+    "react/no-did-mount-set-state": "warn",
+    "react/no-did-update-set-state": "warn",
+    "react/no-direct-mutation-state": "error",
+    "react/no-find-dom-node": "off",
+    "react/no-is-mounted": "off",
+    "react/no-object-type-as-default-prop": "error",
+    "react/no-react-children": "warn",
+    "react/no-render-return-value": "off",
+    "react/no-string-refs": "off",
+    "react/no-this-in-sfc": "off",
+    "react/no-unsafe": [
+      "warn",
+      {
+        "checkAliases": true
+      }
+    ],
+    "react/no-unstable-nested-components": "error",
+    "react/no-will-update-set-state": "warn",
+    "react/preserve-manual-memoization": "error",
+    "react/purity": "error",
+    "react/refs": "off",
+    "react/rules-of-hooks": "off",
+    "react/set-state-in-effect": "off",
+    "react/set-state-in-render": "error",
+    "react/static-components": "error",
+    "react/unsupported-syntax": "warn",
+    "react/use-memo": "error",
+    "react/void-dom-elements-no-children": "off",
+    "react/void-use-memo": "error",
+    "require-yield": "error",
+    "typescript/await-thenable": "error",
+    "typescript/ban-ts-comment": "error",
     "typescript/consistent-type-imports": [
       "error",
       {
         "fixStyle": "inline-type-imports"
       }
     ],
-    "jsx-a11y/control-has-associated-label": "error",
-    "jsx-a11y/lang": "off",
-    "jsx-a11y/no-aria-hidden-on-focusable": "error",
-    "jsx-a11y/no-autofocus": ["error", { "ignoreNonDOM": true }],
-    "jsx-a11y/no-noninteractive-element-interactions": "error",
-    "jsx-a11y/no-noninteractive-element-to-interactive-role": "error",
-    "jsx-a11y/no-noninteractive-tabindex": "error",
-    "jsx-a11y/no-static-element-interactions": "error",
-    "jsx-a11y/prefer-tag-over-role": "off",
-    "react/error-boundaries": "off",
-    "react/exhaustive-deps": "off",
-    "react/forward-ref-uses-ref": "off",
-    "react/globals": "off",
-    "react/immutability": "off",
-    "react/incompatible-library": "off",
-    "react/jsx-key": "off",
-    "react/jsx-no-duplicate-props": "off",
-    "react/jsx-no-undef": "off",
-    "react/jsx-no-useless-fragment": "error",
-    "react/jsx-props-no-spread-multi": "off",
-    "react/no-children-prop": "off",
-    "react/no-danger-with-children": "off",
-    "react/no-did-mount-set-state": "off",
-    "react/no-did-update-set-state": "off",
-    "react/no-direct-mutation-state": "off",
-    "react/no-find-dom-node": "off",
-    "react/no-is-mounted": "off",
-    "react/no-render-return-value": "off",
-    "react/no-string-refs": "off",
-    "react/no-this-in-sfc": "off",
-    "react/no-unsafe": "off",
-    "react/no-unstable-nested-components": "off",
-    "react/no-will-update-set-state": "off",
-    "react/preserve-manual-memoization": "off",
-    "react/purity": "off",
-    "react/refs": "off",
-    "react/set-state-in-effect": "off",
-    "react/set-state-in-render": "off",
-    "react/static-components": "off",
-    "react/use-memo": "off",
-    "react/void-dom-elements-no-children": "off",
-    "react/void-use-memo": "off",
+    "typescript/no-array-delete": "error",
+    "typescript/no-base-to-string": "error",
+    "typescript/no-duplicate-enum-values": "error",
+    "typescript/no-duplicate-type-constituents": "error",
+    "typescript/no-dynamic-delete": "error",
+    "typescript/no-empty-object-type": "error",
+    "typescript/no-explicit-any": "error",
+    "typescript/no-extra-non-null-assertion": "error",
+    "typescript/no-floating-promises": "error",
+    "typescript/no-for-in-array": "error",
+    "typescript/no-implied-eval": "error",
+    "typescript/no-import-type-side-effects": "error",
+    "typescript/no-meaningless-void-operator": "off",
+    "typescript/no-misused-new": "error",
+    "typescript/no-misused-promises": "error",
+    "typescript/no-misused-spread": "off",
+    "typescript/no-namespace": "error",
+    "typescript/no-non-null-asserted-optional-chain": "error",
+    "typescript/no-redundant-type-constituents": "error",
+    "typescript/no-require-imports": "error",
+    "typescript/no-this-alias": "error",
+    "typescript/no-unnecessary-type-assertion": "error",
+    "typescript/no-unnecessary-type-constraint": "error",
+    "typescript/no-unsafe-argument": "error",
+    "typescript/no-unsafe-assignment": "error",
+    "typescript/no-unsafe-call": "error",
+    "typescript/no-unsafe-declaration-merging": "error",
+    "typescript/no-unsafe-enum-comparison": "error",
+    "typescript/no-unsafe-function-type": "error",
+    "typescript/no-unsafe-member-access": "error",
+    "typescript/no-unsafe-return": "error",
+    "typescript/no-unsafe-unary-minus": "error",
+    "typescript/no-useless-default-assignment": "off",
+    "typescript/no-wrapper-object-types": "error",
+    "typescript/only-throw-error": "error",
+    "typescript/prefer-as-const": "error",
+    "typescript/prefer-namespace-keyword": "error",
+    "typescript/prefer-promise-reject-errors": "error",
+    "typescript/require-array-sort-compare": "off",
+    "typescript/require-await": "error",
+    "typescript/restrict-plus-operands": "error",
+    "typescript/restrict-template-expressions": "error",
+    "typescript/triple-slash-reference": "error",
+    "typescript/unbound-method": "error",
     "unicorn/no-abusive-eslint-disable": "error",
     "unicorn/no-array-reverse": "error",
     "unicorn/no-array-sort": "error",
@@ -99,6 +344,8 @@
     "unicorn/prefer-string-replace-all": "error",
     "unicorn/prefer-string-slice": "error",
     "unicorn/require-post-message-target-origin": "error",
+    "use-isnan": "error",
+    "valid-typeof": "error",
     "vitest/expect-expect": "off",
     "vitest/no-commented-out-tests": "error",
     "vitest/no-conditional-expect": "off",
@@ -113,11 +360,803 @@
     "vitest/valid-expect": "off",
     "vitest/valid-expect-in-promise": "off",
     "vitest/valid-title": "off",
-    "vitest/warn-todo": "off",
-    "promise/always-return": "error",
-    "promise/catch-or-return": "error",
-    "promise/no-callback-in-promise": "error",
-    "promise/no-new-statics": "error",
-    "promise/valid-params": "error"
-  }
+    "vitest/warn-todo": "off"
+  },
+  "overrides": [
+    {
+      "files": ["**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts"],
+      "rules": {
+        "constructor-super": "off",
+        "getter-return": "off",
+        "no-class-assign": "off",
+        "no-const-assign": "off",
+        "no-dupe-class-members": "off",
+        "no-dupe-keys": "off",
+        "no-func-assign": "off",
+        "no-import-assign": "off",
+        "no-new-native-nonconstructor": "off",
+        "no-obj-calls": "off",
+        "no-redeclare": "off",
+        "no-setter-return": "off",
+        "no-this-before-super": "off",
+        "no-undef": "off",
+        "no-unreachable": "off",
+        "no-unsafe-negation": "off",
+        "no-var": "error",
+        "no-with": "off",
+        "prefer-const": "error",
+        "prefer-rest-params": "error",
+        "prefer-spread": "error"
+      }
+    },
+    {
+      "files": ["**/*.{ts,tsx}"],
+      "rules": {
+        "@eslint-react/dom-no-missing-iframe-sandbox": "error",
+        "@eslint-react/dom-no-unsafe-target-blank": "error",
+        "default-case-last": "error",
+        "eslint-core/no-restricted-globals": [
+          "error",
+          {
+            "name": "localStorage",
+            "message": "Please use window.localStorage instead since localStorage is not supported in some browsers (e.g. Android WebView)."
+          },
+          {
+            "name": "innerWidth",
+            "message": "Please use the `useWindowDimensionsContext` hook instead."
+          },
+          {
+            "name": "innerHeight",
+            "message": "Please use the `useWindowDimensionsContext` hook instead."
+          }
+        ],
+        "eslint-core/no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "timezone-mock",
+                "message": "Please use the withTimezones test harness instead"
+              },
+              {
+                "name": "@emotion/react",
+                "message": "Please use the useEmotionTheme hook instead of useTheme for type-safety",
+                "importNames": ["useTheme"]
+              },
+              {
+                "name": "axios",
+                "importNames": ["CancelToken"],
+                "message": "Please use the `AbortController` API instead of `CancelToken`"
+              },
+              {
+                "name": "lodash",
+                "message": "Please import from `lodash-es` for tree-shaking."
+              },
+              {
+                "name": "react",
+                "importNames": ["default"],
+                "message": "Please use named imports for React (e.g., import { useState } from 'react';)"
+              },
+              {
+                "name": "@streamlit/lib/testing",
+                "message": "Test utilities must stay in test files."
+              },
+              {
+                "name": "react",
+                "importNames": ["createRef"],
+                "message": "Use useRef in function components."
+              }
+            ],
+            "patterns": [
+              {
+                "regex": "^protobufjs$|^protobufjs/(?!minimal(\\.js)?$)",
+                "message": "Please import from `protobufjs/minimal` to keep the reflection layer and .proto parser out of the bundle."
+              }
+            ]
+          }
+        ],
+        "eslint-core/no-restricted-syntax": [
+          "error",
+          "ForInStatement",
+          "LabeledStatement",
+          "WithStatement",
+          {
+            "selector": "CallExpression[callee.name='withTheme']",
+            "message": "The use of withTheme HOC is not allowed for functional components. Please use the useEmotionTheme hook instead."
+          }
+        ],
+        "guard-for-in": "error",
+        "import-x-js/extensions": [
+          "error",
+          "ignorePackages",
+          {
+            "js": "never",
+            "jsx": "never",
+            "ts": "never",
+            "tsx": "never"
+          }
+        ],
+        "import-x-js/no-empty-named-blocks": "error",
+        "import-x-js/no-self-import": "error",
+        "import-x-js/no-useless-path-segments": "error",
+        "import-x-js/order": [
+          "error",
+          {
+            "pathGroups": [
+              {
+                "pattern": "react",
+                "group": "external",
+                "position": "before"
+              },
+              {
+                "pattern": "@streamlit/**",
+                "group": "internal",
+                "position": "before"
+              },
+              {
+                "pattern": "~lib/**",
+                "group": "internal",
+                "position": "before"
+              }
+            ],
+            "pathGroupsExcludedImportTypes": ["react"],
+            "groups": [
+              "external",
+              "builtin",
+              "internal",
+              "parent",
+              "sibling",
+              "index"
+            ],
+            "newlines-between": "always",
+            "alphabetize": {
+              "order": "asc",
+              "caseInsensitive": true
+            }
+          }
+        ],
+        "max-classes-per-file": "off",
+        "no-console": "error",
+        "eslint-core/no-else-return": [
+          "error",
+          {
+            "allowElseIf": true
+          }
+        ],
+        "no-empty-function": "off",
+        "no-extend-native": "error",
+        "no-labels": "error",
+        "no-param-reassign": "off",
+        "no-plusplus": "off",
+        "no-proto": "error",
+        "no-restricted-properties": [
+          "error",
+          {
+            "object": "window",
+            "property": "innerWidth",
+            "message": "Please use the `useWindowDimensionsContext` hook instead."
+          },
+          {
+            "object": "window",
+            "property": "innerHeight",
+            "message": "Please use the `useWindowDimensionsContext` hook instead."
+          },
+          {
+            "object": "navigator",
+            "property": "clipboard",
+            "message": "Please use the `useCopyToClipboard` hook instead."
+          },
+          {
+            "object": "window",
+            "property": "__streamlit",
+            "message": "Please access window.__streamlit properties via StreamlitConfig in '@streamlit/utils' instead."
+          }
+        ],
+        "no-return-assign": ["error", "always"],
+        "no-self-compare": "error",
+        "no-sequences": [
+          "error",
+          {
+            "allowInParentheses": false
+          }
+        ],
+        "no-shadow": "off",
+        "no-template-curly-in-string": "error",
+        "no-unused-vars": [
+          "error",
+          {
+            "vars": "all",
+            "args": "all",
+            "ignoreRestSiblings": false,
+            "argsIgnorePattern": "^_",
+            "varsIgnorePattern": "^_"
+          }
+        ],
+        "no-use-before-define": [
+          "warn",
+          {
+            "functions": false
+          }
+        ],
+        "no-var": "error",
+        "sort-imports": [
+          "error",
+          {
+            "ignoreCase": true,
+            "ignoreDeclarationSort": true
+          }
+        ],
+        "streamlit-custom/enforce-memo": "off",
+        "streamlit-custom/no-access-state-in-setstate": "error",
+        "streamlit-custom/no-aria-hidden-with-focusable-children": "error",
+        "streamlit-custom/no-force-reflow-access": "error",
+        "streamlit-custom/no-hardcoded-theme-values": "error",
+        "streamlit-custom/no-missing-context-display-name": "error",
+        "streamlit-custom/no-nested-lazy-component-declarations": "error",
+        "streamlit-custom/use-strict-null-equality-checks": "error",
+        "typescript/ban-ts-comment": [
+          "error",
+          {
+            "ts-expect-error": "allow-with-description",
+            "ts-nocheck": false,
+            "ts-check": false,
+            "ts-ignore": true
+          }
+        ],
+        "typescript/explicit-function-return-type": [
+          "warn",
+          {
+            "allowExpressions": true
+          }
+        ],
+        "typescript/explicit-module-boundary-types": "off",
+        "typescript/no-deprecated": "error",
+        "typescript/no-empty-interface": "off",
+        "typescript/no-mixed-enums": "error",
+        "typescript/no-non-null-assertion": "error",
+        "typescript/no-unsafe-argument": "off",
+        "typescript/no-unsafe-assignment": "off",
+        "typescript/no-unsafe-call": "off",
+        "typescript/no-unsafe-member-access": "off",
+        "typescript/no-unsafe-return": "off",
+        "typescript/prefer-optional-chain": "error",
+        "typescript/prefer-readonly": "warn",
+        "typescript/return-await": ["error", "in-try-catch"],
+        "typescript/switch-exhaustiveness-check": [
+          "error",
+          {
+            "considerDefaultExhaustiveForUnions": true
+          }
+        ],
+        "typescript/unbound-method": "off",
+        "typescript/use-unknown-in-catch-callback-variable": "error"
+      }
+    },
+    {
+      "files": ["**/src/**/*.ts", "**/src/**/*.tsx"],
+      "excludeFiles": ["**/*.test.{ts,tsx}"],
+      "rules": {
+        "@eslint-react/dom-no-missing-button-type": "error",
+        "eslint-core/no-restricted-globals": [
+          "error",
+          {
+            "name": "localStorage",
+            "message": "Please use window.localStorage instead since localStorage is not supported in some browsers (e.g. Android WebView)."
+          },
+          {
+            "name": "innerWidth",
+            "message": "Please use the `useWindowDimensionsContext` hook instead."
+          },
+          {
+            "name": "innerHeight",
+            "message": "Please use the `useWindowDimensionsContext` hook instead."
+          },
+          {
+            "name": "setTimeout",
+            "message": "Please use the `useTimeout` hook or another shared timeout helper instead of direct `setTimeout` in non-test source files."
+          }
+        ],
+        "no-restricted-properties": [
+          "error",
+          {
+            "object": "window",
+            "property": "innerWidth",
+            "message": "Please use the `useWindowDimensionsContext` hook instead."
+          },
+          {
+            "object": "window",
+            "property": "innerHeight",
+            "message": "Please use the `useWindowDimensionsContext` hook instead."
+          },
+          {
+            "object": "navigator",
+            "property": "clipboard",
+            "message": "Please use the `useCopyToClipboard` hook instead."
+          },
+          {
+            "object": "window",
+            "property": "__streamlit",
+            "message": "Please access window.__streamlit properties via StreamlitConfig in '@streamlit/utils' instead."
+          },
+          {
+            "object": "window",
+            "property": "setTimeout",
+            "message": "Please use the `useTimeout` hook or another shared timeout helper instead of `window.setTimeout` in non-test source files."
+          },
+          {
+            "object": "globalThis",
+            "property": "setTimeout",
+            "message": "Please use the `useTimeout` hook or another shared timeout helper instead of `globalThis.setTimeout` in non-test source files."
+          }
+        ],
+        "typescript/no-misused-spread": "error",
+        "typescript/no-unsafe-argument": "error",
+        "typescript/no-unsafe-call": "error",
+        "typescript/no-unsafe-return": "error",
+        "typescript/unbound-method": "error"
+      }
+    },
+    {
+      "files": [
+        "**/ArrowVegaLiteChart/useVegaElementPreprocessor.ts",
+        "**/dataframes/arrowFormatUtils.ts",
+        "**/dataframes/arrowParseUtils.ts",
+        "**/dataframes/arrowTypeUtils.ts",
+        "**/dataframes/Quiver.ts",
+        "**/PlotlyChart/PlotlyChart.tsx",
+        "**/DeckGlJsonChart/useDeckGl.tsx",
+        "**/DataFrame/hooks/EditingState.ts"
+      ],
+      "rules": {
+        "typescript/no-unsafe-assignment": "error",
+        "typescript/no-unsafe-member-access": "error"
+      }
+    },
+    {
+      "files": ["**/*.{ts,tsx}"],
+      "rules": {
+        "typescript/prefer-nullish-coalescing": "error",
+        "typescript/strict-boolean-expressions": [
+          "error",
+          {
+            "allowString": true,
+            "allowNumber": true,
+            "allowNullableObject": true,
+            "allowNullableBoolean": false,
+            "allowNullableString": true,
+            "allowNullableNumber": true,
+            "allowNullableEnum": true,
+            "allowAny": true
+          }
+        ]
+      }
+    },
+    {
+      "files": ["**/*.{ts,tsx}"],
+      "excludeFiles": ["**/*.test.{ts,tsx}"],
+      "rules": {
+        "typescript/no-unnecessary-condition": "error"
+      }
+    },
+    {
+      "files": ["**/*.{ts,tsx}"],
+      "excludeFiles": ["**/*.test.{ts,tsx}", "lib/src/test_util.tsx"],
+      "rules": {
+        "react/jsx-no-constructed-context-values": "error"
+      }
+    },
+    {
+      "files": ["**/*.test.{ts,tsx}"],
+      "rules": {
+        "eslint-core/no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "timezone-mock",
+                "message": "Please use the withTimezones test harness instead"
+              },
+              {
+                "name": "@emotion/react",
+                "message": "Please use the useEmotionTheme hook instead of useTheme for type-safety",
+                "importNames": ["useTheme"]
+              },
+              {
+                "name": "axios",
+                "importNames": ["CancelToken"],
+                "message": "Please use the `AbortController` API instead of `CancelToken`"
+              },
+              {
+                "name": "lodash",
+                "message": "Please import from `lodash-es` for tree-shaking."
+              },
+              {
+                "name": "react",
+                "importNames": ["default"],
+                "message": "Please use named imports for React (e.g., import { useState } from 'react';)"
+              },
+              {
+                "name": "react",
+                "importNames": ["createRef"],
+                "message": "Use useRef in function components."
+              }
+            ],
+            "patterns": [
+              {
+                "regex": "^protobufjs$|^protobufjs/(?!minimal(\\.js)?$)",
+                "message": "Please import from `protobufjs/minimal` to keep the reflection layer and .proto parser out of the bundle."
+              }
+            ]
+          }
+        ],
+        "streamlit-custom/no-force-reflow-access": "off",
+        "streamlit-custom/no-hardcoded-theme-values": "off",
+        "testing-library/await-async-events": [
+          "error",
+          {
+            "eventModule": "userEvent"
+          }
+        ],
+        "testing-library/await-async-queries": "error",
+        "testing-library/await-async-utils": "error",
+        "testing-library/no-await-sync-events": [
+          "error",
+          {
+            "eventModules": ["fire-event"]
+          }
+        ],
+        "testing-library/no-await-sync-queries": "error",
+        "testing-library/no-debugging-utils": "warn",
+        "testing-library/no-dom-import": ["error", "react"],
+        "testing-library/no-global-regexp-flag-in-query": "error",
+        "testing-library/no-promise-in-fire-event": "error",
+        "testing-library/no-render-in-lifecycle": "error",
+        "testing-library/no-wait-for-multiple-assertions": "error",
+        "testing-library/no-wait-for-side-effects": "error",
+        "testing-library/no-wait-for-snapshot": "error",
+        "testing-library/prefer-find-by": "error",
+        "testing-library/prefer-query-by-disappearance": "error",
+        "testing-library/prefer-screen-queries": "warn",
+        "testing-library/prefer-user-event": "error",
+        "vitest/consistent-test-it": [
+          "error",
+          {
+            "fn": "it"
+          }
+        ],
+        "vitest/expect-expect": "error",
+        "vitest/no-conditional-expect": "error",
+        "vitest/no-disabled-tests": "warn",
+        "vitest/no-identical-title": "error",
+        "vitest/no-import-node-test": "error",
+        "vitest/no-interpolation-in-snapshots": "error",
+        "vitest/no-mocks-import": "error",
+        "vitest/no-standalone-expect": "error",
+        "vitest/no-unneeded-async-expect-function": "error",
+        "vitest/prefer-called-exactly-once-with": "error",
+        "vitest/require-local-test-context-for-concurrent-snapshots": "error",
+        "vitest/valid-describe-callback": "error",
+        "vitest/valid-expect": "error",
+        "vitest/valid-expect-in-promise": "error",
+        "vitest/valid-title": "error"
+      }
+    },
+    {
+      "files": ["**/vendor/**"],
+      "rules": {
+        "radix": "off",
+        "unicorn/no-new-array": "off",
+        "unicorn/prefer-number-properties": "off",
+        "unicorn/prefer-string-replace-all": "off",
+        "unicorn/prefer-string-slice": "off"
+      }
+    },
+    {
+      "files": [
+        "utils/src/config/index.test.ts",
+        "lib/src/theme/utils.test.ts",
+        "utils/src/config/index.ts"
+      ],
+      "rules": {
+        "no-restricted-properties": [
+          "error",
+          {
+            "object": "window",
+            "property": "innerWidth",
+            "message": "Please use the `useWindowDimensionsContext` hook instead."
+          },
+          {
+            "object": "window",
+            "property": "innerHeight",
+            "message": "Please use the `useWindowDimensionsContext` hook instead."
+          },
+          {
+            "object": "navigator",
+            "property": "clipboard",
+            "message": "Please use the `useCopyToClipboard` hook instead."
+          }
+        ]
+      }
+    },
+    {
+      "files": ["lib/src/theme/**/*"],
+      "rules": {
+        "streamlit-custom/no-hardcoded-theme-values": "off"
+      }
+    },
+    {
+      "files": ["**/components/elements/**/*", "**/components/widgets/**/*"],
+      "rules": {
+        "streamlit-custom/enforce-memo": "error"
+      }
+    },
+    {
+      "files": [
+        "lib/src/components/elements/**/*.{ts,tsx}",
+        "lib/src/components/shared/**/*.{ts,tsx}",
+        "lib/src/components/widgets/**/*.{ts,tsx}"
+      ],
+      "rules": {
+        "typescript/strict-boolean-expressions": [
+          "error",
+          {
+            "allowString": true,
+            "allowNumber": true,
+            "allowNullableObject": true,
+            "allowNullableBoolean": false,
+            "allowNullableString": false,
+            "allowNullableNumber": true,
+            "allowNullableEnum": true,
+            "allowAny": true
+          }
+        ]
+      }
+    },
+    {
+      "files": ["**/styled-components.ts", "**/styled-components.tsx"],
+      "rules": {
+        "typescript/restrict-template-expressions": "off"
+      }
+    },
+    {
+      "files": ["app/**/*.{ts,tsx}"],
+      "excludeFiles": ["**/*.test.{ts,tsx}"],
+      "rules": {
+        "eslint-core/no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "timezone-mock",
+                "message": "Please use the withTimezones test harness instead"
+              },
+              {
+                "name": "@emotion/react",
+                "message": "Please use the useEmotionTheme hook instead of useTheme for type-safety",
+                "importNames": ["useTheme"]
+              },
+              {
+                "name": "axios",
+                "importNames": ["CancelToken"],
+                "message": "Please use the `AbortController` API instead of `CancelToken`"
+              },
+              {
+                "name": "lodash",
+                "message": "Please import from `lodash-es` for tree-shaking."
+              },
+              {
+                "name": "react",
+                "importNames": ["default"],
+                "message": "Please use named imports for React (e.g., import { useState } from 'react';)"
+              },
+              {
+                "name": "@streamlit/lib/testing",
+                "message": "Test utilities must stay in test files."
+              },
+              {
+                "name": "react",
+                "importNames": ["createRef"],
+                "message": "Use useRef in function components."
+              }
+            ],
+            "patterns": [
+              {
+                "group": ["~lib/*"],
+                "message": "Direct imports from '~lib/*' are not allowed. Please import from '@streamlit/lib' instead."
+              },
+              {
+                "regex": "^protobufjs$|^protobufjs/(?!minimal(\\.js)?$)",
+                "message": "Please import from `protobufjs/minimal` to keep the reflection layer and .proto parser out of the bundle."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["app/**/*.test.{ts,tsx}"],
+      "rules": {
+        "eslint-core/no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "timezone-mock",
+                "message": "Please use the withTimezones test harness instead"
+              },
+              {
+                "name": "@emotion/react",
+                "message": "Please use the useEmotionTheme hook instead of useTheme for type-safety",
+                "importNames": ["useTheme"]
+              },
+              {
+                "name": "axios",
+                "importNames": ["CancelToken"],
+                "message": "Please use the `AbortController` API instead of `CancelToken`"
+              },
+              {
+                "name": "lodash",
+                "message": "Please import from `lodash-es` for tree-shaking."
+              },
+              {
+                "name": "react",
+                "importNames": ["default"],
+                "message": "Please use named imports for React (e.g., import { useState } from 'react';)"
+              },
+              {
+                "name": "react",
+                "importNames": ["createRef"],
+                "message": "Use useRef in function components."
+              }
+            ],
+            "patterns": [
+              {
+                "group": ["~lib/*"],
+                "message": "Direct imports from '~lib/*' are not allowed. Please import from '@streamlit/lib' instead."
+              },
+              {
+                "regex": "^protobufjs$|^protobufjs/(?!minimal(\\.js)?$)",
+                "message": "Please import from `protobufjs/minimal` to keep the reflection layer and .proto parser out of the bundle."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["app/src/App.tsx"],
+      "rules": {
+        "eslint-core/no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "timezone-mock",
+                "message": "Please use the withTimezones test harness instead"
+              },
+              {
+                "name": "@emotion/react",
+                "message": "Please use the useEmotionTheme hook instead of useTheme for type-safety",
+                "importNames": ["useTheme"]
+              },
+              {
+                "name": "axios",
+                "importNames": ["CancelToken"],
+                "message": "Please use the `AbortController` API instead of `CancelToken`"
+              },
+              {
+                "name": "lodash",
+                "message": "Please import from `lodash-es` for tree-shaking."
+              },
+              {
+                "name": "react",
+                "importNames": ["default"],
+                "message": "Please use named imports for React (e.g., import { useState } from 'react';)"
+              },
+              {
+                "name": "@streamlit/lib/testing",
+                "message": "Test utilities must stay in test files."
+              }
+            ],
+            "patterns": [
+              {
+                "group": ["~lib/*"],
+                "message": "Direct imports from '~lib/*' are not allowed. Please import from '@streamlit/lib' instead."
+              },
+              {
+                "regex": "^protobufjs$|^protobufjs/(?!minimal(\\.js)?$)",
+                "message": "Please import from `protobufjs/minimal` to keep the reflection layer and .proto parser out of the bundle."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["app/src/**/*.{ts,tsx}"],
+      "rules": {
+        "no-relative-import-paths/no-relative-import-paths": [
+          "error",
+          {
+            "allowSameFolder": true,
+            "rootDir": "app/src",
+            "prefix": "@streamlit/app/src"
+          }
+        ]
+      }
+    },
+    {
+      "files": ["component-lib/src/**/*.{ts,tsx}"],
+      "rules": {
+        "no-relative-import-paths/no-relative-import-paths": [
+          "error",
+          {
+            "allowSameFolder": true,
+            "rootDir": "component-lib/src"
+          }
+        ]
+      }
+    },
+    {
+      "files": ["component-v2-lib/src/**/*.{ts,tsx}"],
+      "rules": {
+        "no-relative-import-paths/no-relative-import-paths": [
+          "error",
+          {
+            "allowSameFolder": true,
+            "rootDir": "component-v2-lib/src"
+          }
+        ]
+      }
+    },
+    {
+      "files": ["connection/src/**/*.{ts,tsx}"],
+      "rules": {
+        "no-relative-import-paths/no-relative-import-paths": [
+          "error",
+          {
+            "allowSameFolder": true,
+            "rootDir": "connection/src"
+          }
+        ]
+      }
+    },
+    {
+      "files": ["eslint-plugin-streamlit-custom/src/**/*.{ts,tsx}"],
+      "rules": {
+        "no-relative-import-paths/no-relative-import-paths": [
+          "error",
+          {
+            "allowSameFolder": true,
+            "rootDir": "eslint-plugin-streamlit-custom/src"
+          }
+        ]
+      }
+    },
+    {
+      "files": ["lib/src/**/*.{ts,tsx}"],
+      "rules": {
+        "no-relative-import-paths/no-relative-import-paths": [
+          "error",
+          {
+            "allowSameFolder": true,
+            "rootDir": "lib/src",
+            "prefix": "~lib"
+          }
+        ]
+      }
+    },
+    {
+      "files": ["utils/src/**/*.{ts,tsx}"],
+      "rules": {
+        "no-relative-import-paths/no-relative-import-paths": [
+          "error",
+          {
+            "allowSameFolder": true,
+            "rootDir": "utils/src"
+          }
+        ]
+      }
+    }
+  ]
 }

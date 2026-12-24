@@ -130,6 +130,7 @@ updates:
       oxc:
         patterns:
           - "oxlint"
+          - "oxlint-tsgolint"
           - "oxfmt"
       # Catch unmatched frontend minor/patch updates after the more specific groups.
       frontend-minor-patch:

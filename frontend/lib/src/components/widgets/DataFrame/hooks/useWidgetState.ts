@@ -332,7 +332,7 @@ function useWidgetState({
       setEditStateHydrationCount(count => count + 1)
     },
     // We only want to run this effect once during the initial component load
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks-js/exhaustive-deps
     []
   )
 

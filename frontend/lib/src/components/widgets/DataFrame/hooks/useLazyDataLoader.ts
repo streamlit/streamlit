@@ -134,7 +134,7 @@ function useLazyDataLoader({
       cache.addChunk(0, initialChunk)
     }
     return { cache, inFlight: new Set<number>() }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- sortKey captures sortState
+    // eslint-disable-next-line react-hooks-js/exhaustive-deps -- sortKey captures sortState
   }, [sourceId, effectivePageSize, sortKey, initialChunk])
 
   const requestChunk = useCallback(
@@ -289,7 +289,7 @@ function useLazyDataLoader({
     // `cacheVersion` is not read in the body; it is intentionally included so
     // this getter changes identity whenever a chunk arrives, prompting
     // glide-data-grid to repaint.
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- cacheVersion is an intentional repaint signal
+    // eslint-disable-next-line react-hooks-js/exhaustive-deps -- cacheVersion is an intentional repaint signal
     [
       columns,
       numRows,

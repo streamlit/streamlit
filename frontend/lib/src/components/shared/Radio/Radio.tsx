@@ -74,7 +74,7 @@ function Radio({
     setValue(defaultValue ?? null)
 
     // Exclude value from the dependency list on purpose to avoid a loop.
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- TODO: Update to match React best practices
+    // eslint-disable-next-line react-hooks-js/exhaustive-deps -- TODO: Update to match React best practices
   }, [defaultValue])
 
   const handleChange = useCallback(
@@ -141,7 +141,7 @@ function Radio({
 
           return (
             <StyledRadioField
-              // eslint-disable-next-line @eslint-react/no-array-index-key
+              // eslint-disable-next-line react/no-array-index-key
               key={index}
               value={index.toString()}
             >

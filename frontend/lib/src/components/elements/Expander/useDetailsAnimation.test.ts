@@ -260,6 +260,11 @@ describe("useDetailsAnimation", () => {
   })
 
   describe("backend sync", () => {
+    const expandedProps: Pick<UseDetailsAnimationOptions, "backendExpanded"> =
+      {
+        backendExpanded: true,
+      }
+
     it("syncs isOpen when backendExpanded changes", () => {
       const { result, rerender } = renderHook(
         ({ backendExpanded }) =>
@@ -267,7 +272,7 @@ describe("useDetailsAnimation", () => {
             backendExpanded,
             label: "Test",
           }),
-        { initialProps: { backendExpanded: false as boolean | null } }
+        { initialProps: { backendExpanded: false } }
       )
 
       expect(result.current.isOpen).toBe(false)
@@ -284,7 +289,7 @@ describe("useDetailsAnimation", () => {
             backendExpanded,
             label: "Test",
           }),
-        { initialProps: { backendExpanded: true as boolean | null } }
+        { initialProps: expandedProps }
       )
 
       expect(result.current.isOpen).toBe(true)
@@ -312,11 +317,7 @@ describe("useDetailsAnimation", () => {
             backendExpanded,
             label: "Test",
           }),
-        {
-          initialProps: {
-            backendExpanded: true as boolean | null | undefined,
-          },
-        }
+        { initialProps: expandedProps }
       )
 
       expect(result.current.isOpen).toBe(true)
@@ -336,7 +337,7 @@ describe("useDetailsAnimation", () => {
           }),
         {
           initialProps: {
-            backendExpanded: true as boolean | null,
+            backendExpanded: true,
             label: "Old Label",
           },
         }

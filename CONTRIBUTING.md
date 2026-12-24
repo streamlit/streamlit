@@ -159,7 +159,7 @@ Streamlit ships user-facing skills with the library under `lib/streamlit/.agents
 
 ## Style Guide
 
-Check out [Streamlit's style guide](./wiki/code-style-guide.md). We use [oxfmt](https://oxc.rs/docs/guide/usage/formatter), [oxlint](https://oxc.rs/docs/guide/usage/linter), [ESLint](https://eslint.org/), and [Ruff](https://github.com/astral-sh/ruff) to format and lint code, but some things go beyond what auto-formatters and linters can do. So please take a look!
+We use [Oxfmt](https://oxc.rs/docs/guide/usage/formatter), [Oxlint](https://oxc.rs/docs/guide/usage/linter), and [Ruff](https://github.com/astral-sh/ruff) to format and lint code. For other conventions, read [Streamlit's style guide](./wiki/code-style-guide.md).
 
 ## How to build Streamlit
 
@@ -446,9 +446,9 @@ For type-checking, run:
 make python-types
 ```
 
-### Javascript / Typescript
+### JavaScript / TypeScript
 
-For Javascript/Typescript, we utilize oxfmt, oxlint, ESLint, and Knip.
+For JavaScript and TypeScript, use Oxfmt, Oxlint, and Knip.
 
 #### Formatting
 
@@ -500,7 +500,9 @@ Please review the changes after lint has failed and commit them again,
 the second commit should pass,
 because the files were linted after trying to do the first commit.
 
-But you can run pre-commit hooks manually as needed.
+`make all-dev` builds the frontend type declarations that Oxlint needs.
+
+You can run pre-commit hooks manually.
 
 - Run all checks on your staged files by using:
 

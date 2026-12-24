@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-// eslint-disable-next-line no-restricted-imports
+// eslint-disable-next-line eslint-core/no-restricted-imports
 import timezoneMock from "timezone-mock"
 
 /**

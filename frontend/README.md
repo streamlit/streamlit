@@ -12,7 +12,7 @@ The following are packages:
 - **component-lib** - Library for building Streamlit custom components v1.
 - **component-v2-lib** - Support library for Streamlit Components v2.
 - **connection** - Code to establish the Websocket connection
-- **eslint-plugin-streamlit-custom** - ESLint plugin with custom rules.
+- **eslint-plugin-streamlit-custom** - Streamlit lint rules for Oxlint.
 - **lib** - Right now, this is a catchall, but this is being refactored to be more focused. Namely, it supports a Streamlit "View" that contains elements, widgets, and layouts.
 - **protobuf** - Our protobuf code in one library.
 - **typescript-config** - configuration for typescript across all the packages.
