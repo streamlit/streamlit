@@ -12,6 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+
+import operator
+
 import numpy as np
 import pandas as pd
 
@@ -285,3 +288,13 @@ st.write("Ignore select slider value:", ignore_select_slider)
 
 if st.button("Apply ignore select slider", key="apply_ignore_select_slider"):
     st.write("Applied ignore select slider value:", ignore_select_slider)
+
+# --- Shared-label range select slider ---
+shared_label_range = st.select_slider(
+    "Shared label range",
+    options=["jan1", "feb1", "mar1", "jan2"],
+    value=("jan1", "feb1"),
+    format_func=operator.itemgetter(slice(3)),
+    key="shared_label_range",
+)
+st.write("Shared label range:", shared_label_range)

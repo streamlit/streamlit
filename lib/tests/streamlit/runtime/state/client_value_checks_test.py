@@ -296,6 +296,10 @@ def _menu(element_id: str, label: str) -> WidgetState:
         ("chat", "submitted=False name= choice=None message=hi locked=False"),
         # Each trigger is checked at registration, against this run's widget.
         ("locked", "submitted=False name= choice=None message=None locked=False"),
+        (
+            "unknown_label",
+            "submitted=False name= choice=None message=None locked=False",
+        ),
     ],
 )
 def test_first_trigger_in_new_session_follows_registered_constraints(
@@ -316,6 +320,7 @@ def test_first_trigger_in_new_session_follows_registered_constraints(
         "menu": [_menu(ids["actions"], "Delete")],
         "chat": [_chat(ids["chat"], "hi")],
         "locked": [WidgetState(id=ids["locked"], trigger_value=True)],
+        "unknown_label": [_menu(ids["actions"], "Drop table")],
     }[trigger]
 
     fresh = AppTest.from_function(_first_trigger_app)
@@ -476,6 +481,663 @@ def test_a_wrong_type_for_a_disabled_widget_does_not_stick_the_session() -> None
     assert at.slider[0].value == 10
 
 
+def _labels(*labels: str) -> dict[str, list[str]]:
+    """A ``string_array_value`` for ``forged``."""
+    return {"data": list(labels)}
+
+
+# The key of each widget in the option apps, which its callback records.
+_OPTION_KEYS = {"selectbox": "pick", "radio": "size", "multiselect": "tags"}
+
+
+def _option_app() -> None:
+    import streamlit as st
+
+    def on_change(name: str) -> None:
+        st.session_state.calls = [*st.session_state.get("calls", []), name]
+
+    st.selectbox(
+        "Pick", ["a", "b", "c"], key="pick", on_change=on_change, args=["pick"]
+    )
+    st.radio("Size", ["S", "M", "L"], key="size", on_change=on_change, args=["size"])
+    st.multiselect(
+        "Tags",
+        ["x", "y", "z"],
+        max_selections=2,
+        key="tags",
+        on_change=on_change,
+        args=["tags"],
+    )
+
+
+@pytest.mark.parametrize(
+    ("widget", "field"),
+    [
+        ("selectbox", {"string_value": "zzz"}),
+        ("radio", {"string_value": "XL"}),
+        ("multiselect", {"string_array_value": _labels("x", "q")}),
+        # Over `max_selections`, which is refused rather than raised.
+        ("multiselect", {"string_array_value": _labels("x", "y", "z")}),
+        ("multiselect", {"string_array_value": _labels("y", "y")}),
+    ],
+)
+def test_a_value_outside_the_options_is_refused(
+    widget: str, field: dict[str, Any]
+) -> None:
+    """A forged choice runs no callback, keeps the previous value, and re-syncs."""
+    at = AppTest.from_function(_option_app).run()
+    at.selectbox[0].select("b")
+    at.radio[0].set_value("M")
+    at.multiselect[0].select("y")
+    at.run()
+    assert at.session_state.calls == ["pick", "size", "tags"]
+
+    at._run(widget_state=forged(at.get(widget)[0].id, **field))
+
+    assert not at.exception
+    assert at.session_state.calls == ["pick", "size", "tags"]
+    assert at.selectbox[0].value == "b"
+    assert at.radio[0].value == "M"
+    assert at.multiselect[0].value == ["y"]
+    assert at.get(widget)[0].proto.set_value is True
+
+
+@pytest.mark.parametrize(
+    ("widget", "field", "expected"),
+    [
+        ("selectbox", {"string_value": "c"}, "c"),
+        ("radio", {"string_value": "L"}, "L"),
+        ("multiselect", {"string_array_value": _labels("z", "x")}, ["z", "x"]),
+    ],
+)
+def test_one_of_the_options_is_accepted(
+    widget: str, field: dict[str, Any], expected: Any
+) -> None:
+    """A legal choice runs its callback once, and then passes as unchanged."""
+    at = AppTest.from_function(_option_app).run()
+
+    at._run(widget_state=forged(at.get(widget)[0].id, **field))
+
+    assert at.get(widget)[0].value == expected
+    assert at.session_state.calls == [_OPTION_KEYS[widget]]
+    at.run()
+    assert at.session_state.calls == [_OPTION_KEYS[widget]]
+
+
+def _shared_label_app() -> None:
+    import streamlit as st
+
+    def on_change(name: str) -> None:
+        st.session_state.calls = [*st.session_state.get("calls", []), name]
+
+    def parity(number: int) -> str:
+        return "odd" if number % 2 else "even"
+
+    for widget, key in [
+        ("selectbox", "pick"),
+        ("radio", "size"),
+        ("multiselect", "tags"),
+    ]:
+        getattr(st, widget)(
+            widget,
+            [1, 2, 3],
+            format_func=parity,
+            key=key,
+            on_change=on_change,
+            args=[key],
+        )
+
+
+@pytest.mark.parametrize(
+    ("widget", "field", "expected"),
+    [
+        # Selectbox and radio resolve a shared label to its last option.
+        ("selectbox", {"string_value": "odd"}, 3),
+        ("radio", {"string_value": "odd"}, 3),
+        # A multiselect resolves it to the first, also for "Select all", which
+        # lists the shared label once per option.
+        ("multiselect", {"string_array_value": _labels("odd")}, [1]),
+        (
+            "multiselect",
+            {"string_array_value": _labels("odd", "even", "odd")},
+            [1, 2, 1],
+        ),
+    ],
+)
+def test_a_shared_label_is_accepted(
+    widget: str, field: dict[str, Any], expected: Any
+) -> None:
+    """A browser sends a shared format_func label as shown, so it is kept."""
+    at = AppTest.from_function(_shared_label_app).run()
+
+    at._run(widget_state=forged(at.get(widget)[0].id, **field))
+
+    assert at.get(widget)[0].value == expected
+    assert at.session_state.calls == [_OPTION_KEYS[widget]]
+    assert at.get(widget)[0].proto.set_value is False
+
+
+def test_a_shared_label_repeated_past_its_options_is_refused() -> None:
+    """A label is listed at most as often as options show it."""
+    at = AppTest.from_function(_shared_label_app).run()
+
+    at._run(
+        widget_state=forged(
+            at.multiselect[0].id, string_array_value=_labels("odd", "odd", "odd")
+        )
+    )
+
+    assert at.multiselect[0].value == []
+    assert "calls" not in at.session_state
+
+
+def _repeated_default_app() -> None:
+    import streamlit as st
+
+    def on_change() -> None:
+        st.session_state.calls = st.session_state.get("calls", 0) + 1
+
+    st.multiselect(
+        "Tags",
+        ["a", "b", "c"],
+        default=["a", "a"],
+        select_all=True,
+        key="tags",
+        on_change=on_change,
+    )
+
+
+@pytest.mark.parametrize(
+    ("labels", "accepted"),
+    [
+        # "Select all" adds the options not yet selected and keeps the rest.
+        (("a", "a", "b", "c"), True),
+        # Adding one option keeps the repeat too.
+        (("a", "a", "c"), True),
+        (("a", "b"), True),
+        # A browser never repeats a label more often than the held value does.
+        (("a", "a", "a", "b"), False),
+        (("a", "a", "b", "b"), False),
+    ],
+)
+def test_multiselect_limits_repeats_to_held_count(
+    labels: tuple[str, ...], accepted: bool, refusal_logs: list[str]
+) -> None:
+    """An author's default may repeat an option, and the browser keeps the repeat."""
+    at = AppTest.from_function(_repeated_default_app).run()
+
+    with patch_config_options({"global.e2eTest": True}):
+        at._run(
+            widget_state=forged(
+                at.multiselect[0].id, string_array_value=_labels(*labels)
+            )
+        )
+
+    if accepted:
+        assert at.multiselect[0].value == list(labels)
+        assert at.session_state.calls == 1
+        assert refusal_logs == []
+    else:
+        assert at.multiselect[0].value == ["a", "a"]
+        assert "calls" not in at.session_state
+        assert len(refusal_logs) == 1
+        assert "(duplicate_items" in refusal_logs[0]
+
+
+def _repeated_default_form_app() -> None:
+    import streamlit as st
+
+    with st.form("tags_form", clear_on_submit=True):
+        st.multiselect("Tags", ["a", "b", "c"], default=["a", "a"], key="tags")
+        st.pills(
+            "Pills",
+            ["a", "b", "c"],
+            selection_mode="multi",
+            default=["a", "a"],
+            key="pills",
+        )
+        st.form_submit_button("Save", key="save")
+
+
+def _submit_tags(at: AppTest, labels: tuple[str, ...]) -> None:
+    at._run(
+        widget_state=forged_many(
+            WidgetState(id=_widget_id(at, "tags"), string_array_value=_labels(*labels)),
+            WidgetState(
+                id=_widget_id(at, "pills"), string_array_value=_labels(*labels)
+            ),
+            WidgetState(id=_widget_id(at, "save"), trigger_value=True),
+        )
+    )
+
+
+def test_a_form_that_clears_on_submit_restores_a_repeated_default(
+    refusal_logs: list[str],
+) -> None:
+    """A default that repeats an option passes when a cleared form sends it back.
+
+    After a submit of ``["b"]``, neither the held value nor the options repeat
+    ``"a"``, yet the form sends the default ``["a", "a"]`` with the next submit.
+    A repeat past the default's is still refused.
+    """
+    at = AppTest.from_function(_repeated_default_form_app).run()
+
+    with patch_config_options({"global.e2eTest": True}):
+        _submit_tags(at, ("b",))
+        assert at.multiselect(key="tags").value == ["b"]
+        assert at.pills(key="pills").value == ["b"]
+        _submit_tags(at, ("a", "a"))
+        assert at.multiselect(key="tags").value == ["a", "a"]
+        assert at.pills(key="pills").value == ["a", "a"]
+        assert refusal_logs == []
+
+        _submit_tags(at, ("a", "a", "a"))
+
+    assert at.multiselect(key="tags").value == ["a", "a"]
+    assert at.pills(key="pills").value == ["a", "a"]
+    assert len(refusal_logs) == 2
+    assert all("(duplicate_items" in log for log in refusal_logs)
+
+
+def _shared_label_range_app() -> None:
+    import streamlit as st
+
+    st.select_slider(
+        "Months",
+        ["jan1", "feb1", "mar1", "jan2"],
+        value=("jan1", "mar1"),
+        format_func=lambda option: option[:3],
+        key="months",
+    )
+
+
+def test_a_shared_label_at_a_range_end_is_accepted(refusal_logs: list[str]) -> None:
+    """A select_slider range whose start shares its label with a later option.
+
+    The browser sends the labels of the options it holds, jan1 to mar1, and
+    "jan" also names jan2. The labels resolve as before, to the last option
+    with each label, and the range is sorted.
+    """
+    at = AppTest.from_function(_shared_label_range_app).run()
+
+    with patch_config_options({"global.e2eTest": True}):
+        at._run(
+            widget_state=forged(
+                at.select_slider[0].id, string_array_value=_labels("jan", "mar")
+            )
+        )
+
+    assert refusal_logs == []
+    assert at.select_slider[0].value == ("mar1", "jan2")
+    # Order-only normalization must not resend swapped labels, which would make
+    # the browser resolve the shared label to its first index and collapse the range.
+    assert at.select_slider[0].proto.set_value is False
+
+
+def _swapped_unique_range_labels_app() -> None:
+    import streamlit as st
+
+    swapped = st.toggle("Swap", key="swap")
+    labels = (
+        {"a": "C", "b": "B", "c": "A", "d": "D"}
+        if swapped
+        else {"a": "A", "b": "B", "c": "C", "d": "D"}
+    )
+    st.select_slider(
+        "Range",
+        ["a", "b", "c", "d"],
+        value=("a", "c"),
+        format_func=labels.__getitem__,
+        key="rng",
+    )
+
+
+def test_swapped_unique_range_labels_resync_on_format_func_change(
+    refusal_logs: list[str],
+) -> None:
+    """Swapping two unique endpoint labels via format_func still resyncs the browser."""
+    at = AppTest.from_function(_swapped_unique_range_labels_app).run()
+
+    with patch_config_options({"global.e2eTest": True}):
+        at._run(
+            widget_state=forged_many(
+                WidgetState(id=_widget_id(at, "swap"), bool_value=True),
+                WidgetState(
+                    id=_widget_id(at, "rng"), string_array_value=_labels("A", "C")
+                ),
+            )
+        )
+
+    assert refusal_logs == []
+    assert at.select_slider[0].value == ("a", "c")
+    assert at.select_slider[0].proto.set_value is True
+    assert list(at.select_slider[0].proto.raw_value) == ["C", "A"]
+
+
+def test_a_new_session_keeps_a_shared_label() -> None:
+    """A browser map with shared labels, resent to a new session, keeps them."""
+    first = AppTest.from_function(_shared_label_app).run()
+    first.selectbox[0].set_value(1)
+    first.multiselect[0].set_value([1, 3])
+    first.run()
+    restored = first._tree.get_widget_states()
+
+    fresh = AppTest.from_function(_shared_label_app)
+    fresh._run(widget_state=restored)
+
+    # Each label resolves as it does for a browser.
+    assert fresh.selectbox[0].value == 3
+    assert fresh.multiselect[0].value == [1, 1]
+    assert "calls" not in fresh.session_state
+
+
+def _new_option_app() -> None:
+    import streamlit as st
+
+    def on_change() -> None:
+        st.session_state.changes = st.session_state.get("changes", 0) + 1
+
+    st.selectbox(
+        "City",
+        ["Paris", "Berlin"],
+        accept_new_options=True,
+        key="city",
+        on_change=on_change,
+    )
+    st.multiselect(
+        "Tags", ["a", "b"], accept_new_options=True, key="tags", on_change=on_change
+    )
+
+
+@pytest.mark.parametrize(
+    ("widget", "field", "expected"),
+    [
+        # The browser sends typed text as it is, untrimmed.
+        ("selectbox", {"string_value": " Rome "}, " Rome "),
+        ("multiselect", {"string_array_value": _labels("a", "new")}, ["a", "new"]),
+    ],
+)
+def test_accept_new_options_takes_new_text(
+    widget: str, field: dict[str, Any], expected: Any
+) -> None:
+    """With accept_new_options, any non-empty text is legal."""
+    at = AppTest.from_function(_new_option_app).run()
+
+    at._run(widget_state=forged(at.get(widget)[0].id, **field))
+
+    assert at.get(widget)[0].value == expected
+    assert at.session_state.changes == 1
+
+
+@pytest.mark.parametrize(
+    ("widget", "field"),
+    [
+        ("selectbox", {"string_value": ""}),
+        ("multiselect", {"string_array_value": _labels("new", "new")}),
+    ],
+)
+def test_accept_new_options_refuses_empty_or_repeated_text(
+    widget: str, field: dict[str, Any]
+) -> None:
+    """Empty text is no option, and a new option can be listed once."""
+    at = AppTest.from_function(_new_option_app).run()
+
+    at._run(widget_state=forged(at.get(widget)[0].id, **field))
+
+    assert at.selectbox[0].value == "Paris"
+    assert at.multiselect[0].value == []
+    assert "changes" not in at.session_state
+
+
+def _narrowing_app() -> None:
+    import streamlit as st
+
+    def narrow() -> None:
+        st.session_state.narrow = True
+
+    options = ["a", "b"] if st.session_state.get("narrow") else ["a", "b", "c"]
+    st.selectbox("Pick", options, key="pick", on_change=narrow)
+
+
+def test_a_choice_is_checked_against_the_options_the_user_saw() -> None:
+    """Options the click itself removes are reconciled after the callback runs."""
+    at = AppTest.from_function(_narrowing_app).run()
+
+    at._run(widget_state=forged(at.selectbox[0].id, string_value="c"))
+
+    assert at.session_state.narrow is True
+    assert at.selectbox[0].options == ["a", "b"]
+    assert at.selectbox[0].value == "a"
+    assert at.selectbox[0].proto.set_value is True
+
+
+def _widget_id(at: AppTest, key: str) -> str:
+    """The element ID of the widget with ``key``, also for a container."""
+    widget_id = at.session_state._state._state.get_widget_id_from_key(key)
+    assert widget_id is not None
+    return widget_id
+
+
+def _choice_app() -> None:
+    import streamlit as st
+
+    def on_change(name: str) -> None:
+        st.session_state.calls = [*st.session_state.get("calls", []), name]
+
+    st.select_slider(
+        "Level",
+        ["a", "b", "c", "d"],
+        value=("b", "c"),
+        key="level",
+        on_change=on_change,
+        args=["level"],
+    )
+    st.pills("Pill", ["a", "b"], key="pill", on_change=on_change, args=["pill"])
+    st.segmented_control(
+        "Segments",
+        ["a", "b", "c"],
+        selection_mode="multi",
+        key="segments",
+        on_change=on_change,
+        args=["segments"],
+    )
+    st.feedback("thumbs", key="thumbs", on_change=on_change, args=["thumbs"])
+    st.tabs(["A", "B"], key="tab", on_change=on_change, args=["tab"])
+    st.menu_button("Menu", ["x", "y"], key="menu", on_click=on_change, args=["menu"])
+
+
+# A legal value other than the default for each value widget in _choice_app.
+_LEGAL_CHOICES: dict[str, dict[str, Any]] = {
+    "level": {"string_array_value": _labels("a", "d")},
+    "pill": {"string_array_value": _labels("b")},
+    "segments": {"string_array_value": _labels("c")},
+    "thumbs": {"string_value": "0"},
+    "tab": {"string_value": "B"},
+}
+
+
+def _send_legal_values(at: AppTest, legal: dict[str, dict[str, Any]]) -> None:
+    """Change each widget in ``legal`` away from its default, as a browser does."""
+    at._run(
+        widget_state=forged_many(
+            *(
+                WidgetState(id=_widget_id(at, key), **field)
+                for key, field in legal.items()
+            )
+        )
+    )
+    assert at.session_state.calls == list(legal)
+
+
+def _chosen_values(at: AppTest) -> dict[str, Any]:
+    return {key: at.session_state[key] for key in _LEGAL_CHOICES}
+
+
+@pytest.mark.parametrize(
+    ("key", "field", "resyncs"),
+    [
+        ("level", {"string_array_value": _labels("b", "zzz")}, True),
+        # A keyed button group reads a label it cannot resolve as the
+        # selection it holds, which keeps a relabel quiet, and resends the
+        # current label so the browser drops the stale one.
+        ("pill", {"string_array_value": _labels("zzz")}, True),
+        ("pill", {"string_array_value": _labels("a", "b")}, True),
+        ("segments", {"string_array_value": _labels("a", "zzz")}, True),
+        ("segments", {"string_array_value": _labels("a", "a")}, True),
+        ("thumbs", {"string_value": "7"}, True),
+        # Text that int() reads but the browser never sends.
+        ("thumbs", {"string_value": "+1"}, True),
+        # Tabs have no channel to tell the browser.
+        ("tab", {"string_value": "C"}, False),
+    ],
+)
+def test_a_choice_outside_the_options_is_refused(
+    key: str, field: dict[str, Any], resyncs: bool
+) -> None:
+    """A forged choice runs no callback and keeps every previous value."""
+    at = AppTest.from_function(_choice_app).run()
+    _send_legal_values(at, _LEGAL_CHOICES)
+    chosen = _chosen_values(at)
+
+    at._run(widget_state=forged(_widget_id(at, key), **field))
+
+    assert not at.exception
+    assert at.session_state.calls == list(_LEGAL_CHOICES)
+    assert _chosen_values(at) == chosen
+    if key != "tab":
+        assert at.get_by_key(key).proto.set_value is resyncs
+
+
+def test_a_menu_click_on_an_unknown_option_is_no_click() -> None:
+    """A trigger for an option the menu never showed fires nothing."""
+    at = AppTest.from_function(_choice_app).run()
+
+    at._run(
+        widget_state=forged(
+            _widget_id(at, "menu"), string_trigger_value={"data": "zzz"}
+        )
+    )
+
+    assert "calls" not in at.session_state
+    assert at.menu_button[0].value is None
+
+
+@pytest.mark.parametrize(
+    ("key", "url_value", "expected_value", "expected_param"),
+    [
+        # An unknown end of a range falls back to that end's default, and
+        # the URL is corrected.
+        ("level", ["a", "zzz"], ("a", "c"), ["a", "c"]),
+        ("level", ["zzz", "a"], ("a", "b"), ["a", "b"]),
+        # A repaired value that equals the default clears the param.
+        ("level", ["zzz", "c"], ("b", "c"), None),
+        # A reversed range is sorted; a wrong number of labels clears the param.
+        ("level", ["d", "a"], ("a", "d"), ["a", "d"]),
+        ("level", "a", ("b", "c"), None),
+        ("level", ["a", "b", "c"], ("b", "c"), None),
+        ("pill", "zzz", None, None),
+        # Unknown items are filtered from a multi-select array.
+        ("segments", ["a", "zzz"], ["a"], "a"),
+        ("thumbs", "7", None, None),
+        ("tab", "C", "A", None),
+        ("tab", "B", "B", "B"),
+    ],
+)
+def test_a_bound_url_value_outside_the_options_is_repaired_or_cleared(
+    key: str,
+    url_value: str | list[str],
+    expected_value: Any,
+    expected_param: str | list[str] | None,
+) -> None:
+    """A link is checked against the options, as a browser value is."""
+    script = (
+        "import streamlit as st\n"
+        "st.select_slider('Level', ['a', 'b', 'c', 'd'], value=('b', 'c'), "
+        "key='level', bind='query-params')\n"
+        "st.pills('Pill', ['a', 'b'], key='pill', bind='query-params')\n"
+        "st.segmented_control('Segments', ['a', 'b', 'c'], selection_mode='multi', "
+        "key='segments', bind='query-params')\n"
+        "st.feedback('thumbs', key='thumbs', bind='query-params')\n"
+        "st.tabs(['A', 'B'], key='tab', on_change='rerun', bind='query-params')\n"
+    )
+    at = AppTest.from_string(script)
+    at.query_params[key] = url_value
+    at.run()
+
+    assert not at.exception
+    assert at.session_state[key] == expected_value
+    assert at.query_params.get(key) == expected_param
+
+
+def _language_app() -> None:
+    import streamlit as st
+
+    def on_change(name: str) -> None:
+        st.session_state.calls = [*st.session_state.get("calls", []), name]
+
+    labels = (
+        {"A": "manzana", "B": "naranja"}
+        if st.session_state.get("lang") == "es"
+        else {"A": "apple", "B": "orange"}
+    )
+    st.pills(
+        "Keyed",
+        ["A", "B"],
+        format_func=labels.get,
+        key="keyed",
+        on_change=on_change,
+        args=["keyed"],
+    )
+    st.pills(
+        "Keyed multi",
+        ["A", "B"],
+        format_func=labels.get,
+        selection_mode="multi",
+        key="keyed_multi",
+        on_change=on_change,
+        args=["keyed_multi"],
+    )
+    st.pills("Keyless", ["A", "B"], format_func=labels.get, default="B")
+    st.segmented_control(
+        "Keyless multi",
+        ["A", "B"],
+        format_func=labels.get,
+        selection_mode="multi",
+        default=["A"],
+    )
+
+
+def test_a_language_switch_keeps_pills_without_a_refusal(
+    refusal_logs: list[str],
+) -> None:
+    """Relabeled pills keep their selection, and a stale echo is not refused.
+
+    A browser can still send the old labels once the server holds the new
+    ones. The stale-label recovery reads that echo as the held value.
+    """
+    at = AppTest.from_function(_language_app).run()
+    english_labels = forged_many(
+        WidgetState(id=at.button_group[0].id, string_array_value=_labels("orange")),
+        WidgetState(
+            id=at.button_group[1].id, string_array_value=_labels("apple", "orange")
+        ),
+    )
+    at._run(widget_state=english_labels)
+    assert at.session_state.calls == ["keyed", "keyed_multi"]
+
+    with patch_config_options({"global.e2eTest": True}):
+        at.session_state["lang"] = "es"
+        at.run()
+        # The old labels again, as a browser that has not applied the relabel.
+        at._run(widget_state=english_labels)
+
+    assert not at.exception
+    assert at.session_state.calls == ["keyed", "keyed_multi"]
+    assert [group.value for group in at.button_group] == ["B", ["A", "B"], "B", ["A"]]
+    assert at.button_group[0].options == ["manzana", "naranja"]
+    assert refusal_logs == []
+
+
 def _dismiss_app() -> None:
     import streamlit as st
 
@@ -516,3 +1178,259 @@ def test_a_dialog_the_browser_cannot_dismiss_refuses_a_dismiss(
 
     assert not at.exception
     assert at.session_state.get("dismissed", False) is fires
+
+
+def _dynamic_format_func_app() -> None:
+    import streamlit as st
+
+    labels = {
+        False: {"A": "apple", "B": "orange", "C": "pear"},
+        True: {"A": "manzana", "B": "naranja", "C": "pera"},
+    }
+
+    def toggle_lang() -> None:
+        st.session_state["es"] = not st.session_state.get("es", False)
+
+    # Reads st.session_state at call time, so re-running an old serializer
+    # after a callback or earlier widget would see the new locale.
+    def fmt(opt: str) -> str:
+        return labels[st.session_state.get("es", False)].get(opt, opt)
+
+    st.toggle("Spanish", key="es")
+    st.button("Switch", key="switch", on_click=toggle_lang)
+    st.multiselect("MS", ["A", "B", "C"], default=["A"], format_func=fmt, key="ms")
+    st.multiselect(
+        "MS open",
+        ["A", "B", "C"],
+        accept_new_options=True,
+        format_func=fmt,
+        key="ms_open",
+    )
+    st.selectbox("SB", ["A", "B", "C"], format_func=fmt, key="sb")
+    st.selectbox(
+        "SB open",
+        ["A", "B", "C"],
+        accept_new_options=True,
+        format_func=fmt,
+        key="sb_open",
+    )
+    st.radio("Rad", ["A", "B", "C"], format_func=fmt, key="rad")
+    st.select_slider("SS single", ["A", "B", "C"], format_func=fmt, key="ss_single")
+    st.select_slider(
+        "SS range",
+        ["A", "B", "C"],
+        value=("A", "B"),
+        format_func=fmt,
+        key="ss_range",
+    )
+
+
+@pytest.mark.parametrize("via", ["toggle", "callback"])
+def test_a_language_switch_resyncs_keyed_option_widgets_without_refusals(
+    via: str, refusal_logs: list[str]
+) -> None:
+    """Changing a session_state-backed format_func resends labels on all closed
+    option widgets without clobbering open-selector typed text or tripping refusals.
+    """
+    at = AppTest.from_function(_dynamic_format_func_app).run()
+
+    english_states = [
+        WidgetState(id=_widget_id(at, "ms"), string_array_value=_labels("apple")),
+        WidgetState(
+            id=_widget_id(at, "ms_open"), string_array_value=_labels("custom ")
+        ),
+        WidgetState(id=_widget_id(at, "sb"), string_value="orange"),
+        WidgetState(id=_widget_id(at, "sb_open"), string_value="custom "),
+        WidgetState(id=_widget_id(at, "rad"), string_value="orange"),
+        WidgetState(
+            id=_widget_id(at, "ss_single"), string_array_value=_labels("orange")
+        ),
+        WidgetState(
+            id=_widget_id(at, "ss_range"), string_array_value=_labels("apple", "pear")
+        ),
+    ]
+    # Select non-default values, then run an unchanged rerun to verify no
+    # spurious set_value churn when labels did not change.
+    at._run(widget_state=forged_many(*english_states))
+    at._run(widget_state=forged_many(*english_states))
+    for key in ("ms", "sb", "rad", "ss_single", "ss_range"):
+        assert at.get_by_key(key).proto.set_value is False
+
+    trigger = (
+        WidgetState(id=_widget_id(at, "es"), bool_value=True)
+        if via == "toggle"
+        else WidgetState(id=_widget_id(at, "switch"), trigger_value=True)
+    )
+    with patch_config_options({"global.e2eTest": True}):
+        at._run(widget_state=forged_many(trigger, *english_states))
+
+        assert not at.exception
+        assert refusal_logs == []
+        assert at.get_by_key("ms").proto.set_value is True
+        assert list(at.get_by_key("ms").proto.raw_values) == ["manzana"]
+        assert at.get_by_key("sb").proto.set_value is True
+        assert at.get_by_key("sb").proto.raw_value == "naranja"
+        assert at.get_by_key("rad").proto.set_value is True
+        assert at.get_by_key("rad").proto.raw_value == "naranja"
+        assert at.get_by_key("ss_single").proto.set_value is True
+        assert list(at.get_by_key("ss_single").proto.raw_value) == ["naranja"]
+        assert at.get_by_key("ss_range").proto.set_value is True
+        assert list(at.get_by_key("ss_range").proto.raw_value) == ["manzana", "pera"]
+        # Open selectors keep typed text without resyncing.
+        assert at.get_by_key("ms_open").proto.set_value is False
+        assert at.get_by_key("sb_open").proto.set_value is False
+        assert at.session_state["ms_open"] == ["custom "]
+        assert at.session_state["sb_open"] == "custom "
+
+        # Browser applies the resynced Spanish labels and edits multiselect +
+        # range select_slider on the next rerun without any refusal.
+        spanish_edit_states = [
+            WidgetState(id=_widget_id(at, "es"), bool_value=True),
+            WidgetState(
+                id=_widget_id(at, "ms"),
+                string_array_value=_labels("manzana", "naranja"),
+            ),
+            WidgetState(id=_widget_id(at, "sb"), string_value="naranja"),
+            WidgetState(id=_widget_id(at, "rad"), string_value="naranja"),
+            WidgetState(
+                id=_widget_id(at, "ss_single"), string_array_value=_labels("naranja")
+            ),
+            WidgetState(
+                id=_widget_id(at, "ss_range"),
+                string_array_value=_labels("naranja", "pera"),
+            ),
+        ]
+        at._run(widget_state=forged_many(*spanish_edit_states))
+
+    assert not at.exception
+    assert refusal_logs == []
+    assert at.session_state["ms"] == ["A", "B"]
+    assert at.session_state["sb"] == "B"
+    assert at.session_state["rad"] == "B"
+    assert at.session_state["ss_single"] == "B"
+    assert at.session_state["ss_range"] == ("B", "C")
+    for key in ("ms", "sb", "rad", "ss_single", "ss_range"):
+        assert at.get_by_key(key).proto.set_value is False
+
+
+def test_authored_none_option_stays_selected_and_resyncs_on_relabel(
+    refusal_logs: list[str],
+) -> None:
+    """Selecting an authored None option is not cleared by labels_changed."""
+
+    def app() -> None:
+        import streamlit as st
+
+        es = st.toggle("Spanish", key="es")
+
+        def fmt(x: str | None) -> str:
+            if x is None:
+                return "Ninguno" if es else "Empty"
+            return x
+
+        st.selectbox("Default None", ["Any", None], key="sb_default")
+        st.selectbox("Formatted None", [None, "A"], format_func=fmt, key="sb_fmt")
+        st.radio("Radio default None", ["Any", None], key="rad_default")
+        st.radio("Radio formatted None", [None, "A"], format_func=fmt, key="rad_fmt")
+
+    at = AppTest.from_function(app).run()
+
+    # Select the authored None option on all four widgets.
+    none_states = [
+        WidgetState(id=_widget_id(at, "sb_default"), string_value="None"),
+        WidgetState(id=_widget_id(at, "sb_fmt"), string_value="Empty"),
+        WidgetState(id=_widget_id(at, "rad_default"), string_value="None"),
+        WidgetState(id=_widget_id(at, "rad_fmt"), string_value="Empty"),
+    ]
+    with patch_config_options({"global.e2eTest": True}):
+        at._run(widget_state=forged_many(*none_states))
+
+        assert not at.exception
+        assert refusal_logs == []
+        for key in ("sb_default", "sb_fmt", "rad_default", "rad_fmt"):
+            assert at.session_state[key] is None
+            assert at.get_by_key(key).proto.set_value is False
+
+        # Switching format_func resyncs the authored None option to its new
+        # label rather than emitting an empty set_value that clears it.
+        at._run(
+            widget_state=forged_many(
+                WidgetState(id=_widget_id(at, "es"), bool_value=True),
+                *none_states,
+            )
+        )
+
+    assert not at.exception
+    assert refusal_logs == []
+    assert at.get_by_key("sb_default").proto.set_value is False
+    assert at.get_by_key("rad_default").proto.set_value is False
+    assert at.get_by_key("sb_fmt").proto.set_value is True
+    assert at.get_by_key("sb_fmt").proto.raw_value == "Ninguno"
+    assert at.get_by_key("rad_fmt").proto.set_value is True
+    assert at.get_by_key("rad_fmt").proto.raw_value == "Ninguno"
+
+
+def test_clearable_authored_none_option_stays_empty_on_clear_and_reset(
+    refusal_logs: list[str],
+) -> None:
+    """Clearing or resetting a clearable widget with a None option leaves it empty."""
+
+    def app() -> None:
+        import streamlit as st
+
+        def clear_both() -> None:
+            st.session_state["sb"] = None
+            st.session_state["rad"] = None
+
+        st.button("Clear", key="clear_btn", on_click=clear_both)
+        drop_a = st.toggle("Drop A", key="drop_a")
+        opts = [None, "B"] if drop_a else [None, "A"]
+
+        st.selectbox("Pick SB", opts, index=None, key="sb")
+        st.radio("Pick Radio", opts, index=None, key="rad")
+
+    at = AppTest.from_function(app).run()
+
+    # 1. Select "A" on both widgets, then clear programmatically via callback.
+    selected_a = [
+        WidgetState(id=_widget_id(at, "sb"), string_value="A"),
+        WidgetState(id=_widget_id(at, "rad"), string_value="A"),
+    ]
+    with patch_config_options({"global.e2eTest": True}):
+        at._run(widget_state=forged_many(*selected_a))
+        assert at.session_state["sb"] == "A"
+        assert at.session_state["rad"] == "A"
+
+        at._run(
+            widget_state=forged_many(
+                WidgetState(id=_widget_id(at, "clear_btn"), trigger_value=True),
+                *selected_a,
+            )
+        )
+        assert not at.exception
+        assert refusal_logs == []
+        for key in ("sb", "rad"):
+            proto = at.get_by_key(key).proto
+            assert at.session_state[key] is None
+            assert proto.set_value is True
+            assert not proto.HasField("raw_value")
+
+        # 2. Select "A" again, then remove "A" from options so value_needs_reset fires.
+        at._run(widget_state=forged_many(*selected_a))
+        assert at.session_state["sb"] == "A"
+        assert at.session_state["rad"] == "A"
+
+        at._run(
+            widget_state=forged_many(
+                WidgetState(id=_widget_id(at, "drop_a"), bool_value=True),
+                *selected_a,
+            )
+        )
+
+    assert not at.exception
+    assert refusal_logs == []
+    for key in ("sb", "rad"):
+        proto = at.get_by_key(key).proto
+        assert at.session_state[key] is None
+        assert proto.set_value is True
+        assert not proto.HasField("raw_value")

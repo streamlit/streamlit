@@ -44,12 +44,14 @@ from tests.streamlit.runtime.agent.snapshot_test_case import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
 
     from streamlit.proto.WidgetStates_pb2 import WidgetStates
     from streamlit.runtime.agent.snapshot import Snapshot
 
 _BERLIN: Final = ZoneInfo("Europe/Berlin")
+# "a" and "A" both show as "A" with `format_func=str.upper`.
+_SHARED_OPTIONS: Final = ["a", "A", "b"]
 
 
 class _Refused(NamedTuple):
@@ -80,7 +82,13 @@ def _render_option_widgets() -> None:
         accept_new_options=True,
         key="same_open",
     )
-    st.selectbox("Shared", ["a", "A"], format_func=str.upper, key="shared")
+    st.selectbox("Shared", ["x", "a", "A"], format_func=str.upper, key="shared")
+    st.selectbox(
+        "Shared default", ["a", "A"], format_func=str.upper, key="shared_default"
+    )
+    st.multiselect(
+        "Shared tags", ["x", "a", "A"], format_func=str.upper, key="shared_tags"
+    )
     st.selectbox("Rate", ["0.10", "0.25"], key="rate")
     st.selectbox("Count", [1, 12], key="count")
     st.multiselect("Repeated", ["a", "b"], default=["a", "a"], key="repeated")
@@ -152,14 +160,27 @@ class WidgetWritesTest(SnapshotCase):
         *,
         trigger: Mapping[str, Any] | None = None,
     ) -> None:
-        """Send a one-widget request and compare what the app reads, or the refusal."""
+        """Send a one-widget request and compare what the app reads, or the refusal.
+
+        An unchanged value is left out of the request's states, so the app
+        reads what the widget holds.
+        """
         if isinstance(expected, _Refused):
             error = self._refusal(widget_state, trigger=trigger)
             assert error.code == expected.code, error.message
             assert expected.message in error.message
             return
-        (encoded,) = self._write(widget_state, trigger=trigger).widgets
+        widgets = self._write(widget_state, trigger=trigger).widgets
+        if not widgets and widget_state is not None:
+            (key,) = widget_state
+            assert self._held(key) == expected
+            return
+        (encoded,) = widgets
         assert self._read_back(encoded) == expected
+
+    def _held(self, key: str) -> Any:
+        """The value the widget with ``key`` holds."""
+        return self._session_state().get_widget_value(self._element_id(key))
 
     def _element_id(self, key: str) -> str:
         element_id = self._session_state().get_widget_id_from_key(key)
@@ -173,8 +194,12 @@ class WidgetWritesTest(SnapshotCase):
         assert metadata is not None
         state._set_widget_metadata(replace(metadata, **changes))
 
-    def test_every_reported_value_is_accepted_and_reads_back_unchanged(self) -> None:
-        """Each reported value, sent alone or all at once, is what the widget holds."""
+    def test_every_reported_value_is_accepted_and_changes_nothing(self) -> None:
+        """Each reported value, sent alone or all at once, is what the widget holds.
+
+        It equals the stored value on the wire, so it is left out of the
+        states: the runtime has nothing to resolve, not even a shared label.
+        """
         render_value_widgets()
         snapshot = self._build()
         nodes = {
@@ -191,16 +216,42 @@ class WidgetWritesTest(SnapshotCase):
             reported
         )
 
-        session_state = self._session_state()
         for key, value in reported.items():
-            (encoded,) = self._write({key: value}, snapshot=snapshot).widgets
-            stored = session_state.get_widget_value(encoded.id)
-            assert self._read_back(encoded) == stored, key
+            assert not self._write({key: value}, snapshot=snapshot).widgets, key
 
-        batch = self._write(reported, snapshot=snapshot)
-        assert [encoded.id for encoded in batch.widgets] == [
-            self._element_id(key) for key in reported
+        assert not self._write(reported, snapshot=snapshot).widgets
+
+    @parameterized.expand(
+        [
+            ("selectbox", lambda held: {"index": _SHARED_OPTIONS.index(held)}, False),
+            ("radio", lambda held: {"index": _SHARED_OPTIONS.index(held)}, False),
+            ("pills", lambda held: {"default": held}, False),
+            ("select_slider", lambda held: {"value": held}, False),
+            ("multiselect", lambda held: {"default": [held]}, True),
         ]
+    )
+    def test_a_shared_label_names_only_the_held_option(
+        self, command: str, holding: Callable[[str], dict[str, Any]], as_list: bool
+    ) -> None:
+        """Sending back the label of the held option changes nothing.
+
+        "a" and "A" both show as "A". Sent, the label would resolve to the last
+        option that shows it, so the echo is left out rather than flipping the
+        widget to "A". Sent to a widget holding another option, the label does
+        not say which option it means, so it is refused.
+        """
+        widget = getattr(st, command)
+        for key, held in (("held", "a"), ("other", "b")):
+            widget(
+                key, _SHARED_OPTIONS, format_func=str.upper, key=key, **holding(held)
+            )
+        label: Any = ["A"] if as_list else "A"
+
+        assert not self._write({"held": label}).widgets
+        assert self._held("held") == (["a"] if as_list else "a")
+        error = self._refusal({"other": label})
+        assert error.code == "invalid_value"
+        assert "Several options for 'other' display as 'A'" in error.message
 
     def test_keys_resolve_like_session_state(self) -> None:
         """An authored key maps to its widget; IDs and non-widget keys stay as sent."""
@@ -455,7 +506,12 @@ class WidgetWritesTest(SnapshotCase):
                 7,
                 _Refused("7 is not one of the options for 'stars': 0, 1, 2, 3, 4."),
             ),
-            ("over_max_selections", "limited", ["a", "b", "c"], _Refused("at most 2")),
+            (
+                "over_max_selections",
+                "limited",
+                ["a", "b", "c"],
+                _Refused("'limited' takes at most 2 items, as its `max_selections`"),
+            ),
             ("within_max_selections", "limited", ["a", "c"], ["a", "c"]),
             (
                 "over_a_range",
@@ -472,10 +528,28 @@ class WidgetWritesTest(SnapshotCase):
                 1,
                 _Refused("must be a string"),
             ),
-            # Read as text, a shared label resolves the way the widget resolves
-            # it for a browser, which sends the same label.
-            ("accept_new_shared_label", "same_open", "Same", "y"),
-            ("shared_label", "shared", "A", _Refused("Several options")),
+            # The label of the held option, so it changes nothing, and the
+            # widget keeps the option it holds rather than the last with it.
+            ("accept_new_shared_label", "same_open", "Same", "x"),
+            (
+                "shared_label",
+                "shared",
+                "A",
+                _Refused("Several options for 'shared' display as 'A'"),
+            ),
+            ("unchanged_shared_label", "shared_default", "A", "a"),
+            (
+                "shared_label_in_a_list",
+                "shared_tags",
+                ["X", "A"],
+                _Refused("Several options for 'shared_tags' display as 'A'"),
+            ),
+            (
+                "duplicate_selection",
+                "many",
+                ["a", "b", "a"],
+                _Refused("'many' lists 'a' more than once"),
+            ),
             ("number_naming_an_option", "numbered", 2, "2"),
             ("tab_label", "tabs", "B", "B"),
             ("not_a_tab", "tabs", "C", _Refused("not one of the options")),
@@ -483,6 +557,7 @@ class WidgetWritesTest(SnapshotCase):
             ("select_slider_range", "span", ["a", "b"], ("a", "b")),
             ("select_slider_empty_range", "span", ["b", "b"], ("b", "b")),
             ("not_a_select_slider_option", "span", ["a", "z"], _Refused("'z' is not")),
+            ("short_range_unknown_label", "span", ["z"], _Refused("'z' is not")),
             # An app's default can repeat an option, so a reported value can too.
             ("repeated_selection", "repeated", ["a", "a"], ["a", "a"]),
         ]
@@ -527,8 +602,7 @@ class WidgetWritesTest(SnapshotCase):
         validator = MagicMock(return_value=None)
         self._patch_metadata("name", validator=validator)
 
-        (unchanged,) = self._write({"name": "Ada"}).widgets
-        assert unchanged.string_value == "Ada"
+        assert not self._write({"name": "Ada"}).widgets
         validator.assert_not_called()
         (changed,) = self._write({"name": "Bob"}).widgets
 
@@ -606,7 +680,14 @@ class WidgetWritesTest(SnapshotCase):
         st.session_state.emptied = None
         st.datetime_input("Emptied", dt.datetime(2026, 1, 1, 12, 0), key="emptied")
 
-        (encoded,) = self._write({key: sent}).widgets
+        widgets = self._write({key: sent}).widgets
+        if field is None:
+            # The unset form reads as the default, which the widget already
+            # holds, so nothing is sent.
+            assert not widgets
+            assert self._held(key) == expected
+            return
+        (encoded,) = widgets
         assert encoded.WhichOneof("value") == field
         assert self._read_back(encoded) == expected
 
@@ -1112,7 +1193,7 @@ def test_check_with_widget_falls_back_to_none_when_no_stored_value() -> None:
         value_type="string_value",
         validator=validator,
     )
-    sent = widget_writes._Sent(key="my_input")
+    sent = widget_writes._Sent(key="my_input", value="good", as_numbers=False)
 
     widget_writes._check_with_widget(
         session_state,
@@ -1133,3 +1214,51 @@ def test_check_with_widget_falls_back_to_none_when_no_stored_value() -> None:
     assert "'my_input'" in raised.value.message
     assert observed_previous == [None, None]
     serializer.assert_not_called()
+
+
+def test_check_with_widget_skips_serializer_unless_echoes_snapshot() -> None:
+    """``_check_with_widget`` defaults to ``echoes_snapshot=False`` and skips serialization."""
+    session_state = SessionState()
+    observed_previous: list[Any] = []
+    serializer = MagicMock(side_effect=lambda v: v)
+
+    def validator(
+        _ui_value: Any, *, previous: Any = None, value: Any = None
+    ) -> Violation | None:
+        observed_previous.append(previous)
+        return None
+
+    metadata: WidgetMetadata[str] = WidgetMetadata(
+        id="w-stored",
+        deserializer=lambda v: "" if v is None else v,
+        serializer=serializer,
+        value_type="string_value",
+        validator=validator,
+    )
+    session_state._old_state["w-stored"] = "same"
+    sent = widget_writes._Sent(key="my_input", value="same", as_numbers=False)
+
+    # Default (echoes_snapshot=False): skips serializing stored value and runs
+    # validator with previous="same" instead of taking the wire-equality bypass.
+    changed = widget_writes._check_with_widget(
+        session_state,
+        metadata,
+        WidgetState(id="w-stored", string_value="same"),
+        sent,
+    )
+    assert changed is True
+    assert observed_previous == ["same"]
+    serializer.assert_not_called()
+
+    # echoes_snapshot=True: serializes stored value and treats an equal wire
+    # value as unchanged without calling the validator.
+    changed = widget_writes._check_with_widget(
+        session_state,
+        metadata,
+        WidgetState(id="w-stored", string_value="same"),
+        sent,
+        echoes_snapshot=True,
+    )
+    assert changed is False
+    assert observed_previous == ["same"]
+    serializer.assert_called_once_with("same")
