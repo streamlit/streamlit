@@ -365,6 +365,7 @@ export function useBasicWidgetState<
       return
     }
 
+    widgetMgr.clearFormWidgetState(element.formId, element.id)
     setNextValueWithSource({
       value: incoming,
       fromUser: false,
@@ -374,6 +375,7 @@ export function useBasicWidgetState<
     getCurrStateFromProto,
     setNextValueWithSource,
     shouldApplyIncomingValue,
+    widgetMgr,
   ])
 
   return [currentValue, setNextValueWithSource]

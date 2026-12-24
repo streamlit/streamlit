@@ -1268,3 +1268,60 @@ def test_a_language_switch_resyncs_keyed_option_widgets_without_refusals(
     assert at.session_state["ss_range"] == ("B", "C")
     for key in ("ms", "sb", "rad", "ss_single", "ss_range"):
         assert at.get_by_key(key).proto.set_value is False
+
+
+def test_authored_none_option_stays_selected_and_resyncs_on_relabel(
+    refusal_logs: list[logging.LogRecord],
+) -> None:
+    """Selecting an authored None option is not cleared by labels_changed."""
+
+    def app() -> None:
+        import streamlit as st
+
+        es = st.toggle("Spanish", key="es")
+
+        def fmt(x: str | None) -> str:
+            if x is None:
+                return "Ninguno" if es else "Empty"
+            return x
+
+        st.selectbox("Default None", ["Any", None], key="sb_default")
+        st.selectbox("Formatted None", [None, "A"], format_func=fmt, key="sb_fmt")
+        st.radio("Radio default None", ["Any", None], key="rad_default")
+        st.radio("Radio formatted None", [None, "A"], format_func=fmt, key="rad_fmt")
+
+    at = AppTest.from_function(app).run()
+
+    # Select the authored None option on all four widgets.
+    none_states = [
+        WidgetState(id=_widget_id(at, "sb_default"), string_value="None"),
+        WidgetState(id=_widget_id(at, "sb_fmt"), string_value="Empty"),
+        WidgetState(id=_widget_id(at, "rad_default"), string_value="None"),
+        WidgetState(id=_widget_id(at, "rad_fmt"), string_value="Empty"),
+    ]
+    with patch_config_options({"global.e2eTest": True}):
+        at._run(widget_state=forged_many(*none_states))
+
+        assert not at.exception
+        assert refusal_logs == []
+        for key in ("sb_default", "sb_fmt", "rad_default", "rad_fmt"):
+            assert at.session_state[key] is None
+            assert at.get_by_key(key).proto.set_value is False
+
+        # Switching format_func resyncs the authored None option to its new
+        # label rather than emitting an empty set_value that clears it.
+        at._run(
+            widget_state=forged_many(
+                WidgetState(id=_widget_id(at, "es"), bool_value=True),
+                *none_states,
+            )
+        )
+
+    assert not at.exception
+    assert refusal_logs == []
+    assert at.get_by_key("sb_default").proto.set_value is False
+    assert at.get_by_key("rad_default").proto.set_value is False
+    assert at.get_by_key("sb_fmt").proto.set_value is True
+    assert at.get_by_key("sb_fmt").proto.raw_value == "Ninguno"
+    assert at.get_by_key("rad_fmt").proto.set_value is True
+    assert at.get_by_key("rad_fmt").proto.raw_value == "Ninguno"

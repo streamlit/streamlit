@@ -642,7 +642,16 @@ class RadioMixin:
         # the next run.
         labels_changed = False
         if widget_state.incoming_serialized_value is not None:
-            serialized_value = serde.serialize(current_value)
+            if current_value is None:
+                # Distinguish an authored None option from an empty/cleared
+                # widget: serde.serialize(None) always returns None, so look up
+                # the authored None option's formatted label directly.
+                none_idx = next((i for i, o in enumerate(opt) if o is None), None)
+                serialized_value = (
+                    formatted_options[none_idx] if none_idx is not None else None
+                )
+            else:
+                serialized_value = serde.serialize(current_value)
             labels_changed = widget_state.incoming_serialized_value != serialized_value
 
         if value_needs_reset or widget_state.value_changed or labels_changed:

@@ -484,8 +484,8 @@ apart from one case in the last bullet. The other changes affect only forged val
   `st.color_picker` returns a hex color. A frontend fix keeps the previous color, and
   the server refuses the word from any other client.
 - **Keyed `st.pills` and `st.segmented_control` still read a label they cannot resolve
-  as their held selection.** A forged label therefore counts as unchanged: no callback
-  runs, and the browser is not re-synced.
+  as their held selection.** A forged label therefore runs no callback, and the server
+  resends the current label so the browser drops the stale one.
 - **A `st.pills` or `st.segmented_control` option whose label has an icon and edge
   whitespace,** such as `"🔥 Fire "`, can be selected. The browser trims the label it
   sends, so today the click changes nothing. Links and the agent API use the trimmed

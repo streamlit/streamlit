@@ -7876,3 +7876,22 @@ def test_register_widget_preserves_incoming_wire_labels_when_serializer_reads_mu
     serialized = ss._new_widget_state.get_serialized("w-array")
     assert serialized is not None
     assert list(serialized.string_array_value.data) == ["manzana", "naranja"]
+
+
+def test_wstates_cache_value_copies_label_wire_proto() -> None:
+    """Retained label protos are copied so they do not pin the parent BackMsg arena."""
+    ws = WStates()
+    incoming = WidgetStateProto(id="w-label", string_value="apple")
+    ws.cache_value("w-label", "A", incoming)
+
+    cached = ws.get_incoming_serialized("w-label")
+    assert cached is not None
+    assert cached is not incoming
+    assert cached.string_value == "apple"
+
+    # Non-label protos (such as large bytes payloads) are not retained.
+    bytes_proto = WidgetStateProto(id="w-bytes", bytes_value=b"payload")
+    ws.cache_value("w-bytes", b"payload", bytes_proto)
+    cached_state = ws.states["w-bytes"]
+    assert isinstance(cached_state, Value)
+    assert cached_state.wire_proto is None

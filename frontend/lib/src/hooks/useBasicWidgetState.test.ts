@@ -15,6 +15,7 @@
  */
 
 import { act, renderHook } from "@testing-library/react"
+import type { Mock } from "vitest"
 
 import { WidgetStateManager } from "~lib/WidgetStateManager"
 
@@ -810,5 +811,145 @@ describe("useBasicWidgetState - in-flight value", () => {
     // Not "default-value" then "committed": the hook must not lag one effect
     // behind, or useUpdateUiValue would flash the previous widget value.
     expect(seen[0]).toBe("committed")
+  })
+})
+
+describe("useBasicWidgetState - form staged state on setValue", () => {
+  let widgetMgr: WidgetStateManager
+  let sendRerunBackMsg: Mock
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    sendRerunBackMsg = vi.fn()
+    widgetMgr = new WidgetStateManager({
+      formsDataChanged: vi.fn(),
+      sendRerunBackMsg,
+    })
+  })
+
+  it("clears staged form state when setValue is applied so submit matches displayed value", () => {
+    const formId = "form-1"
+    const elementId = "select-1"
+    const updateStringState = (
+      el: MockProto,
+      wm: WidgetStateManager,
+      vws: ValueWithSource<MockValue>,
+      fragmentId: string | undefined
+    ): void => {
+      wm.setStringValue(el.id, vws.value as string, {
+        formId: el.formId,
+        fragmentId,
+        fromUser: vws.fromUser,
+      })
+    }
+
+    const initial: MockProto = {
+      formId,
+      setValue: false,
+      id: elementId,
+      value: "Stable",
+      default: "Stable",
+    }
+
+    const { result, rerender } = renderHook(
+      ({ el }: { el: MockProto }) =>
+        useBasicWidgetState({
+          getStateFromWidgetMgr: (wm, e) => wm.getStringValue(e),
+          getCurrStateFromProto,
+          getDefaultStateFromProto,
+          updateWidgetMgrState: updateStringState,
+          element: el,
+          widgetMgr,
+          fragmentId: undefined,
+          formClearBehavior: "resetValueOnly",
+        }),
+      { initialProps: { el: initial } }
+    )
+
+    // Stage "Beta" in the form without submitting.
+    act(() => {
+      result.current[1]({ value: "Beta", fromUser: true })
+    })
+    expect(result.current[0]).toBe("Beta")
+    expect(widgetMgr.getStringValue({ id: elementId, formId })).toBe("Beta")
+
+    // Server sends setValue=true renaming the committed option to "Estable".
+    rerender({
+      el: {
+        ...initial,
+        setValue: true,
+        value: "Estable",
+      },
+    })
+
+    expect(result.current[0]).toBe("Estable")
+    expect(widgetMgr.getStringValue({ id: elementId, formId })).toBe("Estable")
+
+    // Submitting the form must send "Estable" (what is displayed), not "Beta".
+    act(() => {
+      widgetMgr.submitForm(formId, undefined)
+    })
+    expect(sendRerunBackMsg).toHaveBeenCalledTimes(1)
+    const widgets = sendRerunBackMsg.mock.calls[0][0].widgets as {
+      id: string
+      stringValue?: string
+    }[]
+    expect(widgets.find(w => w.id === elementId)?.stringValue).toBe("Estable")
+  })
+
+  it("keeps staged form state when shouldApplyIncomingValue rejects setValue", () => {
+    const formId = "form-2"
+    const elementId = "select-2"
+    const updateStringState = (
+      el: MockProto,
+      wm: WidgetStateManager,
+      vws: ValueWithSource<MockValue>,
+      fragmentId: string | undefined
+    ): void => {
+      wm.setStringValue(el.id, vws.value as string, {
+        formId: el.formId,
+        fragmentId,
+        fromUser: vws.fromUser,
+      })
+    }
+
+    const initial: MockProto = {
+      formId,
+      setValue: false,
+      id: elementId,
+      value: "Stable",
+      default: "Stable",
+    }
+
+    const { result, rerender } = renderHook(
+      ({ el }: { el: MockProto }) =>
+        useBasicWidgetState({
+          getStateFromWidgetMgr: (wm, e) => wm.getStringValue(e),
+          getCurrStateFromProto,
+          getDefaultStateFromProto,
+          updateWidgetMgrState: updateStringState,
+          element: el,
+          widgetMgr,
+          fragmentId: undefined,
+          formClearBehavior: "resetValueOnly",
+          shouldApplyIncomingValue: () => false,
+        }),
+      { initialProps: { el: initial } }
+    )
+
+    act(() => {
+      result.current[1]({ value: "Beta", fromUser: true })
+    })
+
+    rerender({
+      el: {
+        ...initial,
+        setValue: true,
+        value: "Estable",
+      },
+    })
+
+    expect(result.current[0]).toBe("Beta")
+    expect(widgetMgr.getStringValue({ id: elementId, formId })).toBe("Beta")
   })
 })

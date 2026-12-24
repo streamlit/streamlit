@@ -87,7 +87,7 @@ def _is_range_value(value: T | Sequence[T]) -> TypeGuard[Sequence[T]]:
 
 
 class _UnknownLabel(str):  # noqa: FURB189 - must stay a str
-    """An unknown label ``serialize`` keeps verbatim, not formatted into an option's."""
+    """An unknown wire label that ``serialize`` returns verbatim instead of passing to ``format_func``."""
 
     __slots__ = ()
 
@@ -128,9 +128,10 @@ class SelectSliderSerde(Generic[T]):
     ) -> Violation | None:
         """Refuse a label a client was not shown.
 
-        A single slider sends one label. A range sends two, and may repeat a
-        label, as both ends of an empty range do. Each label is checked even
-        when the count is wrong, a count ``deserialize`` reads as the default.
+        A single slider sends one label; a range sends two and may repeat a
+        label when both ends match. Check every supplied label for membership
+        even when the count is wrong (``deserialize`` still falls back to the
+        default when the count is wrong).
         """
         if not ui_value:
             return None
@@ -175,15 +176,6 @@ class SelectSliderSerde(Generic[T]):
                     return [self.formatted_options[idx]]
                 except Exception:  # noqa: S110
                     pass
-                # AppTest stores formatted strings as self.options, so fall back
-                # to format_func only for non-range lengths (ranges have 2 ends).
-                if len(v) != 2:
-                    try:
-                        formatted = self.format_func(v)
-                        if formatted in self.formatted_option_to_index:
-                            return [formatted]
-                    except Exception:  # noqa: S110
-                        pass
             return [self._format(x) for x in v]
 
         return [self._format(v)]

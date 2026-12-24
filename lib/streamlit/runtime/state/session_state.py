@@ -144,9 +144,9 @@ def _sanitize_url_array(
 def _validate_url_value(metadata: WidgetMetadata[T], value: T) -> tuple[T, bool]:
     """Check a value seeded from the URL against the widget's validator.
 
-    A label several options share is valid, as it is for a browser value at the
-    boundary. A value the widget's ``url_repairer`` can repair, such as a
-    select slider label that names no option, is repaired and checked again.
+    Accepts a label several options share, matching the browser boundary. When
+    the validator refuses the value and ``metadata.url_repairer`` returns a
+    repaired wire value, deserializes and validates the repaired value again.
 
     Returns
     -------
@@ -169,6 +169,9 @@ def _validate_url_value(metadata: WidgetMetadata[T], value: T) -> tuple[T, bool]
 # Fields whose incoming client proto is retained on a cached ``Value`` so
 # ``register_widget`` can read the exact wire labels the client sent without
 # re-running a serializer that reads mutable state (e.g. ``st.session_state``).
+# ``None`` is included so empty/unset client protos (such as a cleared
+# selectbox) are retained and ``get_incoming_serialized`` returns the empty
+# proto instead of falling back to ``get_serialized``.
 _INCOMING_WIRE_LABEL_FIELDS: Final[frozenset[ValueFieldName | None]] = frozenset(
     {"string_value", "string_array_value", None}
 )
@@ -298,7 +301,12 @@ class WStates(MutableMapping[str, Any]):
         exact labels the client sent.
         """
         wire_field = wire_proto.WhichOneof("value")
-        kept_proto = wire_proto if wire_field in _INCOMING_WIRE_LABEL_FIELDS else None
+        # Copy the small label proto so retaining it does not pin the parent
+        # BackMsg's upb protobuf arena (and unrelated large payloads) in memory.
+        kept_proto: WidgetStateProto | None = None
+        if wire_field in _INCOMING_WIRE_LABEL_FIELDS:
+            kept_proto = WidgetStateProto()
+            kept_proto.CopyFrom(wire_proto)
         self.states[widget_id] = Value(value, wire_field, kept_proto)
 
     def drop(self, widget_id: str) -> None:

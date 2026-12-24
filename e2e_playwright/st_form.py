@@ -330,10 +330,27 @@ offer_beta = st.toggle("Offer beta", value=True, key="offer_beta")
 with st.form("staged_option_form"):
     staged_channel = st.selectbox(
         "Channel",
-        ["stable", "beta"] if offer_beta else ["stable"],
+        ["stable", "lts", "beta"] if offer_beta else ["stable", "lts"],
         key="staged_channel",
     )
     staged_note = st.text_input("Note", key="staged_note")
     st.form_submit_button("Save channel")
 st.write("Staged channel:", staged_channel)
 st.write("Staged note:", staged_note)
+
+# A keyed form field whose committed option is renamed via format_func by a
+# rerun outside the form while another valid option is staged in the form.
+rename_committed = st.toggle("Rename stable", value=False, key="rename_committed")
+with st.form("relabeled_form"):
+    relabeled_channel = st.selectbox(
+        "Release track",
+        ["stable", "beta"],
+        format_func=lambda opt: (
+            ("Stable (LTS)" if rename_committed else "Stable")
+            if opt == "stable"
+            else "Beta"
+        ),
+        key="relabeled_channel",
+    )
+    st.form_submit_button("Save track")
+st.write("Relabeled track:", relabeled_channel)

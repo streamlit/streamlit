@@ -945,9 +945,10 @@ class MultiSelectMixin:
             )
 
         correct_serialization = serde.serialize(current_values)
-        # A format_func change, such as a language switch, leaves the browser
-        # showing the held value's old labels, and the server would refuse its
-        # next edit as outside the options. Typed options never match labels.
+        # After a format_func change (such as a language switch), resend the
+        # held value's new labels so the browser's next edit doesn't send stale
+        # labels that the server refuses. Skip when accept_new_options is set
+        # so user-entered text is kept as entered rather than overwritten.
         labels_changed = (
             not accept_new_options
             and widget_state.incoming_serialized_values is not None

@@ -1089,3 +1089,60 @@ def test_apptest_select_slider_range_with_fallback_format_func() -> None:
     assert at_url.select_slider[0].value == ("b", "c")
     assert at_url.query_params.get("pick") == ["Med", "High"]
     assert list(at_url.select_slider[0].proto.raw_value) == ["Med", "High"]
+
+
+def test_apptest_select_slider_two_item_sequence_options() -> None:
+    """AppTest preserves single and range edits when options are 2-item sequences."""
+    script = """
+import streamlit as st
+
+st.select_slider(
+    "List pair",
+    [[1, 2], [3, 4], [5, 6]],
+    format_func=lambda pair: f"{pair[0]}-{pair[1]}",
+    key="list_opt",
+)
+st.select_slider(
+    "Raw list pair",
+    [[1, 2], [3, 4], [5, 6]],
+    key="raw_list_opt",
+)
+st.select_slider(
+    "Range of list pairs",
+    [[1, 2], [3, 4], [5, 6]],
+    value=([1, 2], [5, 6]),
+    format_func=lambda pair: f"{pair[0]}-{pair[1]}",
+    key="list_range",
+)
+"""
+    at = AppTest.from_string(script).run()
+    assert at.select_slider(key="list_opt").value == [1, 2]
+    assert at.select_slider(key="raw_list_opt").value == [1, 2]
+    assert at.select_slider(key="list_range").value == ([1, 2], [5, 6])
+
+    at.select_slider(key="list_opt").set_value([3, 4])
+    at.select_slider(key="raw_list_opt").set_value([5, 6])
+    at.select_slider(key="list_range").set_range([3, 4], [5, 6])
+    at.run()
+
+    assert not at.exception
+    assert at.select_slider(key="list_opt").value == [3, 4]
+    assert at.select_slider(key="raw_list_opt").value == [5, 6]
+    assert at.select_slider(key="list_range").value == ([3, 4], [5, 6])
+
+    # Subsequent reruns without new edits must keep the selected 2-item options.
+    at.run()
+    assert not at.exception
+    assert at.select_slider(key="list_opt").value == [3, 4]
+    assert at.select_slider(key="raw_list_opt").value == [5, 6]
+    assert at.select_slider(key="list_range").value == ([3, 4], [5, 6])
+
+    # SelectSliderSerde.serialize also preserves single 2-tuple and 2-list options.
+    tuple_serde: SelectSliderSerde[tuple[str, int]] = SelectSliderSerde(
+        [("Low", 1), ("Med", 2), ("High", 3)],
+        formatted_options=["Low", "Med", "High"],
+        formatted_option_to_index={"Low": 0, "Med": 1, "High": 2},
+        default_indices=[0],
+        format_func=lambda o: o[0],
+    )
+    assert tuple_serde.serialize(("Med", 2)) == ["Med"]

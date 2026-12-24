@@ -909,15 +909,25 @@ class SelectboxMixin:
             )
 
         serialized_value: str | None = None
-        # A format_func change, such as a language switch, leaves the browser
-        # showing the held value's old label, which the server would refuse on
-        # the next run. Typed options never match labels.
+        # After a format_func change (such as a language switch), resend the
+        # held value's new label so the browser's next edit doesn't send a
+        # stale label that the server refuses. Skip when accept_new_options is
+        # set so user-entered text is kept as entered rather than overwritten.
         labels_changed = False
         if (
             not accept_new_options
             and widget_state.incoming_serialized_value is not None
         ):
-            serialized_value = serde.serialize(current_value)
+            if current_value is None:
+                # Distinguish an authored None option from an empty/cleared
+                # widget: serde.serialize(None) always returns None, so look up
+                # the authored None option's formatted label directly.
+                none_idx = next((i for i, o in enumerate(opt) if o is None), None)
+                serialized_value = (
+                    formatted_options[none_idx] if none_idx is not None else None
+                )
+            else:
+                serialized_value = serde.serialize(current_value)
             labels_changed = widget_state.incoming_serialized_value != serialized_value
 
         if value_needs_reset or widget_state.value_changed or labels_changed:
