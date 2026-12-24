@@ -145,7 +145,7 @@ vi.mock("@streamlit/connection", async () => {
       disconnect: vi.fn(),
       sendMessage: vi.fn(),
       incrementMessageCacheRunCount: vi.fn(),
-      getCachedMessageHashes: vi.fn(),
+      advertiseMessageHashes: vi.fn(),
       onHeartbeatSent: vi.fn(),
       onHeartbeatAckReceived: vi.fn(),
       getBaseUriParts() {
@@ -3000,26 +3000,29 @@ describe("App", () => {
       }
     })
 
-    it("sends cached messages if connection manager has cached messages", () => {
+    it("sends cached message hashes and an increasing request ID with every rerun", () => {
       renderApp(getProps())
 
       const widgetStateManager =
         getStoredValue<WidgetStateManager>(WidgetStateManager)
       const connectionManager = getMockConnectionManager()
 
-      // Mock the getCachedMessageHashes method to return some cached message hashes
-      connectionManager.getCachedMessageHashes = vi
+      connectionManager.advertiseMessageHashes = vi
         .fn()
         .mockReturnValue(["hash1", "hash2"])
 
       widgetStateManager.sendUpdateWidgetsMessage(undefined)
-      expect(connectionManager.sendMessage).toHaveBeenCalledTimes(1)
+      widgetStateManager.sendUpdateWidgetsMessage(undefined)
 
+      const requests = vi
+        .mocked(connectionManager.sendMessage)
+        .mock.calls.map(([msg]) => msg.rerunScript)
+      expect(requests[0]?.cachedMessageHashes).toEqual(["hash1", "hash2"])
+      expect(requests.map(request => request?.rerunRequestId)).toEqual([1, 2])
+      // The hashes are recorded under the ID that the request carries.
       expect(
-        // @ts-expect-error - sendMessage is not typed as a vitest mock
-        connectionManager.sendMessage.mock.calls[0][0].rerunScript
-          .cachedMessageHashes
-      ).toEqual(["hash1", "hash2"])
+        vi.mocked(connectionManager.advertiseMessageHashes).mock.calls
+      ).toEqual([[1], [2]])
     })
 
     it("sets fragmentId in BackMsg", () => {
@@ -5075,42 +5078,27 @@ describe("App", () => {
       const connectionManager = getMockConnectionManager()
       expect(
         connectionManager.incrementMessageCacheRunCount
-      ).toHaveBeenCalledWith(0, [])
+      ).toHaveBeenCalledWith(0, [], 0)
     })
 
-    it("will not increment cache count for a previous run's finish followed by the next NewSession before React commits", () => {
+    it("reports the finished run's own request to the cache when a newer request is pending", () => {
       renderApp(getProps())
-      sendNewSession(NEW_SESSION_JSON, {
-        scriptRunId: "run_a",
-        fragmentIds: [],
-      })
+      const run = { scriptRunId: "run_a", fragmentIds: [], rerunRequestId: 1 }
       const connectionManager = getMockConnectionManager()
+      const widgetStateManager =
+        getStoredValue<WidgetStateManager>(WidgetStateManager)
 
-      // Requesting a rerun marks finishes until the next NewSession as stale.
-      getStoredValue<WidgetStateManager>(
-        WidgetStateManager
-      ).sendUpdateWidgetsMessage(undefined)
-      expect(connectionManager.sendMessage).toHaveBeenCalledTimes(1)
-
-      // A single act() keeps React from committing between the two messages,
-      // so setState callbacks only run after the next NewSession arrived.
-      act(() => {
-        const finishedMsg = new ForwardMsg({
-          scriptFinished:
-            ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY,
-          metadata: { run: { scriptRunId: "run_a", fragmentIds: [] } },
-        })
-        const newSessionMsg = new ForwardMsg({
-          newSession: cloneDeep(NEW_SESSION_JSON),
-          metadata: { run: { scriptRunId: "run_b", fragmentIds: [] } },
-        })
-        getMockConnectionManagerProp("onMessage")(finishedMsg)
-        getMockConnectionManagerProp("onMessage")(newSessionMsg)
-      })
+      widgetStateManager.sendUpdateWidgetsMessage(undefined)
+      sendNewSession(NEW_SESSION_JSON, run)
+      widgetStateManager.sendUpdateWidgetsMessage(undefined)
+      sendScriptFinished(
+        ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY,
+        run
+      )
 
       expect(
         connectionManager.incrementMessageCacheRunCount
-      ).not.toHaveBeenCalled()
+      ).toHaveBeenCalledExactlyOnceWith(0, [], 1)
     })
 
     it("cleans only the finished run after a later start has updated state", async () => {
@@ -5206,7 +5194,7 @@ describe("App", () => {
       const connectionManager = getMockConnectionManager()
       expect(
         connectionManager.incrementMessageCacheRunCount
-      ).toHaveBeenCalledWith(0, ["frag_a"])
+      ).toHaveBeenCalledWith(0, ["frag_a"], 0)
     })
 
     it.each([
@@ -5272,7 +5260,7 @@ describe("App", () => {
         expect(screen.getByText("late output")).toBeVisible()
         expect(
           getMockConnectionManager().incrementMessageCacheRunCount
-        ).toHaveBeenLastCalledWith(0, fragmentIds)
+        ).toHaveBeenLastCalledWith(0, fragmentIds, 0)
       }
     )
 
@@ -5474,7 +5462,7 @@ describe("App", () => {
         expect(screen.getByText("stale from frag_b")).toBeVisible()
         expect(
           getMockConnectionManager().incrementMessageCacheRunCount
-        ).toHaveBeenCalledWith(0, ["frag_a"])
+        ).toHaveBeenCalledWith(0, ["frag_a"], 0)
         expect(getApp().state.scriptRunFinishedFragmentIds).toEqual(["frag_a"])
       })
 
@@ -6479,6 +6467,7 @@ describe("App", () => {
           pageScriptHash: "",
           queryString: "",
           widgetStates: {},
+          rerunRequestId: 1,
           contextInfo: {
             locale: "en-US",
             isEmbedded: false,
@@ -9025,6 +9014,7 @@ describe("App", () => {
           pageScriptHash: "",
           queryString: "",
           widgetStates: {},
+          rerunRequestId: 1,
           contextInfo: {
             locale: "en-US",
             isEmbedded: false,
@@ -9510,6 +9500,7 @@ describe("App", () => {
           pageScriptHash: "hash1",
           queryString: "",
           widgetStates: {},
+          rerunRequestId: 1,
           contextInfo: {
             locale: "en-US",
             isEmbedded: false,
@@ -10404,88 +10395,9 @@ describe("App", () => {
   })
 })
 
-describe("App.hasReceivedNewSession flag behavior", () => {
+describe("App toolbar, connection errors, and host config", () => {
   beforeEach(() => {
-    // Ensure a clean state for sessionInfo and connectionManager mocks
     vi.clearAllMocks()
-  })
-
-  it("ensures incrementMessageCacheRunCount is called when hasReceivedNewSession is true", () => {
-    renderApp(getProps())
-    const connectionManager = getMockConnectionManager(true) // isConnected = true
-    const sessionInfo = getStoredValue<SessionInfo>(SessionInfo)
-
-    // 1. Initialize SessionInfo (so this.sessionInfo.isSet is true)
-    act(() => {
-      const props = mockSessionInfoProps({
-        streamlitVersion: "streamlitVersion",
-      })
-      sessionInfo.setCurrent(props)
-    })
-    expect(sessionInfo.isSet).toBe(true)
-
-    // 2. Send newSession (sets hasReceivedNewSession = true internally in App.tsx)
-    sendNewSession(NEW_SESSION_JSON)
-
-    // 3. Send scriptFinished
-    sendScriptFinished(ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY)
-
-    // 4. Assert incrementMessageCacheRunCount was called
-    // It's called once because hasReceivedNewSession was true.
-    expect(
-      connectionManager.incrementMessageCacheRunCount
-    ).toHaveBeenCalledTimes(1)
-  })
-
-  it("ensures incrementMessageCacheRunCount is NOT called when hasReceivedNewSession is false", async () => {
-    const user = userEvent.setup({ advanceTimers: advanceUserEventTimers })
-    renderApp(getProps())
-    const connectionManager = getMockConnectionManager(true) // isConnected = true
-    const sessionInfo = getStoredValue<SessionInfo>(SessionInfo)
-
-    // 1. Initialize SessionInfo
-    act(() => {
-      const props = mockSessionInfoProps({
-        streamlitVersion: "streamlitVersion",
-      })
-      sessionInfo.setCurrent(props)
-    })
-    expect(sessionInfo.isSet).toBe(true)
-
-    // 2. Send newSession (sets hasReceivedNewSession = true)
-    sendNewSession(NEW_SESSION_JSON)
-
-    // Verify that if script finished now, incrementMessageCacheRunCount would be called
-    sendScriptFinished(ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY)
-    expect(
-      connectionManager.incrementMessageCacheRunCount
-    ).toHaveBeenCalledTimes(1)
-    vi.mocked(connectionManager.incrementMessageCacheRunCount).mockClear()
-
-    // 3. Trigger rerunScript (which calls sendRerunBackMsg, setting hasReceivedNewSession = false)
-    // Set scriptRunState to NOT_RUNNING so rerunScript proceeds
-    sendForwardMessage("sessionStatusChanged", {
-      runOnSave: false,
-      scriptIsRunning: false,
-    })
-
-    await user.keyboard("r")
-
-    // Wait for state updates from rerunScript to propagate if any were async.
-    // sendRerunBackMsg, which sets hasReceivedNewSession to false, is called synchronously in this path.
-    await act(async () => {
-      // Wrapping in act to ensure all microtasks related to keyboard event are flushed.
-      // Even if it appears as a no-op, it can be important for timing in RTL tests.
-      return Promise.resolve()
-    })
-
-    // 4. Send scriptFinished again
-    sendScriptFinished(ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY)
-
-    // 5. Assert incrementMessageCacheRunCount was NOT called this time
-    expect(
-      connectionManager.incrementMessageCacheRunCount
-    ).not.toHaveBeenCalled()
   })
 
   describe("Toolbar visibility in minimal mode", () => {
