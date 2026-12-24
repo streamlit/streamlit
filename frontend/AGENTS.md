@@ -1,6 +1,6 @@
 # TypeScript Development Guide
 
-- TypeScript 7 checks types and builds declarations through the `typescript-v7` alias. In VS Code, install the recommended TypeScript extension and select the workspace TypeScript version.
+- TypeScript 7 checks types and builds declarations. In VS Code, install the recommended TypeScript extension and select the workspace TypeScript version.
 - Oxlint runs frontend lint checks. It uses the native TypeScript backend and loads JavaScript plugins for rules it does not provide.
 - Formatter: oxfmt v0.x
 - Framework: React v18
