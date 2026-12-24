@@ -98,6 +98,18 @@ class TTLCleanupCache(TTLCache[K, V]):
 
         return items
 
+    def release_expired(self, on_error: Callable[[Exception], None]) -> None:
+        """Remove and release every expired entry.
+
+        Unlike ``expire``, a raising release hook is passed to ``on_error`` and
+        the remaining expired entries are still released.
+        """
+        for _, value in super().expire():
+            try:
+                self._on_release(value)
+            except Exception as exc:
+                on_error(exc)
+
     @override
     def clear(self) -> None:
         # Base clear() removes entries through _remove() and bypasses popitem(),
