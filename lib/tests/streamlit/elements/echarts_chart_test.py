@@ -2117,9 +2117,13 @@ class EChartsProgrammaticSelectionTest(DeltaGeneratorTestCase):
         (
             {**_BAR_SPEC, "brush": {}},
             _select(areas=[_LINE_X_AREA]),
-            "exactly one grid or geo",
+            "exactly one Cartesian grid",
         ),
-        (_TWO_GRID_SPEC, _select(areas=[_LINE_X_AREA]), "exactly one grid or geo"),
+        (
+            _TWO_GRID_SPEC,
+            _select(areas=[_LINE_X_AREA]),
+            "exactly one Cartesian grid",
+        ),
         (
             {
                 "grid": [{"id": "top"}, {"id": "bottom"}],
@@ -2129,7 +2133,7 @@ class EChartsProgrammaticSelectionTest(DeltaGeneratorTestCase):
                 "series": [],
             },
             _select(areas=[_LINE_X_AREA]),
-            "exactly one grid or geo",
+            "exactly one Cartesian grid",
         ),
         (
             {
@@ -2140,22 +2144,49 @@ class EChartsProgrammaticSelectionTest(DeltaGeneratorTestCase):
                 "series": [],
             },
             _select(areas=[_LINE_X_AREA]),
-            "exactly one grid or geo",
+            "exactly one Cartesian grid",
         ),
         (
             {**_BAR_SPEC, "brush": {"gridIndex": -1}},
             _select(areas=[_LINE_X_AREA]),
-            "exactly one grid or geo",
+            "exactly one Cartesian grid",
         ),
         (
             {**_BAR_SPEC, "brush": {"gridIndex": {"bad": 1}}},
             _select(areas=[_LINE_X_AREA]),
-            "exactly one grid or geo",
+            "exactly one Cartesian grid",
         ),
         (
-            {"geo": {"map": "world"}, "brush": {"geoIndex": -1}, "series": []},
+            {
+                **_TWO_GRID_SPEC,
+                "xAxis": [{"id": "left"}, {"id": "right", "gridIndex": 1}],
+                "brush": {"xAxisId": ["left", "right"]},
+            },
             _select(areas=[_LINE_X_AREA]),
-            "exactly one grid or geo",
+            "exactly one Cartesian grid",
+        ),
+        (
+            {**_TWO_GRID_SPEC, "brush": {"xAxisId": "missing"}},
+            _select(areas=[_LINE_X_AREA]),
+            "exactly one Cartesian grid",
+        ),
+        (
+            {
+                "series": [
+                    {
+                        "type": "treemap",
+                        "selectedMode": "multiple",
+                        "data": [{"name": "A", "value": 1}],
+                    }
+                ]
+            },
+            _select([{"series_index": 0, "data_type": "edge", "data_indices": [0]}]),
+            "doesn't have items of type 'edge'",
+        ),
+        (
+            _BAR_SPEC,
+            _select([{"series_index": 0, "data_type": "node", "data_indices": [0]}]),
+            "doesn't have items of type 'node'",
         ),
     ],
     ids=[
@@ -2169,7 +2200,10 @@ class EChartsProgrammaticSelectionTest(DeltaGeneratorTestCase):
         "missing_grid_id",
         "negative_grid_index",
         "unhashable_grid_index",
-        "negative_geo_index",
+        "multiple_xaxis_ids",
+        "missing_xaxis_id",
+        "incompatible_edge_on_treemap",
+        "incompatible_node_on_bar",
     ],
 )
 def test_selection_entries_that_do_not_fit_are_dropped(
@@ -2195,7 +2229,26 @@ def test_selection_entries_that_do_not_fit_are_dropped(
             "brush": {"xAxisIndex": 1},
             "series": [],
         },
-        {"geo": {"map": "world"}, "brush": {"geoIndex": "all"}, "series": []},
+        {
+            **_TWO_GRID_SPEC,
+            "xAxis": [{"id": "left"}, {"id": "right", "gridIndex": 1}],
+            "brush": {"xAxisId": "right"},
+        },
+        {
+            **_TWO_GRID_SPEC,
+            "yAxis": [{"name": "Y0"}, {"name": "Y1", "gridIndex": 1}],
+            "brush": {"yAxisName": "Y1"},
+        },
+        {
+            **_TWO_GRID_SPEC,
+            "grid": [{"id": "top"}, {"id": "bottom"}],
+            "brush": {"gridId": "bottom"},
+        },
+        {
+            **_TWO_GRID_SPEC,
+            "grid": [{"name": "Top"}, {"name": "Bottom"}],
+            "brush": {"gridName": "Bottom"},
+        },
         # Several axes of one grid are still one place to draw the area.
         {**_BAR_SPEC, "yAxis": [{}, {}], "brush": {"yAxisIndex": "all"}},
     ],

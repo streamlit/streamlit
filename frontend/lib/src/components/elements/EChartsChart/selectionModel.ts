@@ -15,8 +15,11 @@
  */
 
 import { isEqual, isPlainObject } from "lodash-es"
+import { getLogger } from "loglevel"
 
 import { isNullOrUndefined } from "~lib/util/utils"
+
+const LOG = getLogger("EChartsSelectionModel")
 
 /**
  * The shared selection-state contract serialized to the widget state. Keys are
@@ -202,6 +205,15 @@ const TREE_SERIES_TYPES: ReadonlySet<unknown> = new Set([
   "tree",
   "treemap",
   "sunburst",
+])
+
+/**
+ * Series whose data ECharts splits into linked ``node`` and ``edge`` tables.
+ */
+const LINKED_SERIES_TYPES: ReadonlySet<unknown> = new Set([
+  "graph",
+  "sankey",
+  "chord",
 ])
 
 interface SelectionGroup {
@@ -556,28 +568,80 @@ function toComponentList(value: unknown): Array<Record<string, unknown>> {
   )
 }
 
-/** Resolve a brush target, such as ``xAxisIndex``, to component indices. */
-function resolveTargetIndices(target: unknown, count: number): number[] {
-  return target === "all"
-    ? Array.from({ length: count }, (_, index) => index)
-    : getNumberArray(target).filter(
-        index => Number.isInteger(index) && index >= 0
-      )
+/** Convert an ECharts component ``id`` or ``name`` to its string key. */
+function toComponentKey(value: unknown): string | null {
+  if (typeof value === "number") {
+    return String(value)
+  }
+  if (typeof value === "string" && !value.includes("\0")) {
+    return value
+  }
+  return null
 }
 
 /**
- * Find the one grid or geo component that a brush covers.
+ * Resolve a brush's ``*Index`` / ``*Id`` / ``*Name`` selector to matching
+ * component indices, mirroring ECharts' ``queryReferringComponents``.
+ */
+function resolveTargetIndices(
+  brush: Record<string, unknown>,
+  componentKey: "grid" | "xAxis" | "yAxis",
+  components: Array<Record<string, unknown>>
+): number[] {
+  const indexOption = brush[`${componentKey}Index`]
+  const idOption = brush[`${componentKey}Id`]
+  const nameOption = brush[`${componentKey}Name`]
+  if (
+    isNullOrUndefined(indexOption) &&
+    isNullOrUndefined(idOption) &&
+    isNullOrUndefined(nameOption)
+  ) {
+    return []
+  }
+  if (indexOption === "none" || indexOption === false) {
+    return []
+  }
+  if (indexOption === "all") {
+    return Array.from({ length: components.length }, (_, index) => index)
+  }
+  if (!isNullOrUndefined(indexOption)) {
+    return getNumberArray(indexOption).filter(
+      index =>
+        Number.isInteger(index) && index >= 0 && index < components.length
+    )
+  }
+  const attr = !isNullOrUndefined(idOption) ? "id" : "name"
+  const rawTargets = !isNullOrUndefined(idOption) ? idOption : nameOption
+  const targetKeys = new Set(
+    (Array.isArray(rawTargets) ? rawTargets : [rawTargets])
+      .map(toComponentKey)
+      .filter((key): key is string => key !== null)
+  )
+  if (targetKeys.size === 0) {
+    return []
+  }
+  const matched: number[] = []
+  components.forEach((component, index) => {
+    const key = toComponentKey(component[attr])
+    if (key !== null && targetKeys.has(key)) {
+      matched.push(index)
+    }
+  })
+  return matched
+}
+
+/**
+ * Find the single Cartesian grid that a brush covers.
  *
- * ECharts can only place an area that names its component, and the public
- * payload has no field for it. Returns ``null`` for a brush that covers
- * several components, where the area could belong to any of them, or none.
- * Keep in sync with ``_brush_has_single_target`` in
- * ``lib/streamlit/elements/echarts_chart.py``.
+ * ECharts can only place an area that names its grid, and the public payload
+ * has no field for it. Returns ``null`` for a brush that covers several grids,
+ * where the area could belong to any of them, or none. Keep in sync with
+ * ``_brush_has_single_target`` in ``lib/streamlit/elements/echarts_chart.py``.
  */
 function getBrushBinding(
   liveOption: Record<string, unknown> | null,
   brushIndex: number
-): { gridIndex: number } | { geoIndex: number } | null {
+): { gridIndex: number } | null {
   const brush = toComponentList(liveOption?.brush)[brushIndex]
   if (isNullOrUndefined(brush)) {
     return null
@@ -587,14 +651,16 @@ function getBrushBinding(
     axis: Record<string, unknown>
   ): number | null => {
     if (typeof axis.gridIndex === "number") {
-      return axis.gridIndex
+      return Number.isInteger(axis.gridIndex) &&
+        axis.gridIndex >= 0 &&
+        axis.gridIndex < gridList.length
+        ? axis.gridIndex
+        : null
     }
-    if (typeof axis.gridId === "string" || typeof axis.gridId === "number") {
-      const targetId = String(axis.gridId)
+    const targetId = toComponentKey(axis.gridId)
+    if (targetId !== null) {
       const matched = gridList.findIndex(
-        grid =>
-          (typeof grid.id === "string" || typeof grid.id === "number") &&
-          String(grid.id) === targetId
+        grid => toComponentKey(grid.id) === targetId
       )
       return matched >= 0 ? matched : null
     }
@@ -602,28 +668,20 @@ function getBrushBinding(
   }
   const getGridsOfAxes = (axisKey: "xAxis" | "yAxis"): number[] => {
     const axes = toComponentList(liveOption?.[axisKey])
-    return resolveTargetIndices(brush[`${axisKey}Index`], axes.length)
-      .filter(index => index < axes.length)
+    return resolveTargetIndices(brush, axisKey, axes)
       .map(index => resolveAxisGridIndex(axes[index]))
       .filter((gridIndex): gridIndex is number => gridIndex !== null)
   }
   const grids = new Set([
-    ...resolveTargetIndices(brush.gridIndex, gridList.length),
+    ...resolveTargetIndices(brush, "grid", gridList),
     ...getGridsOfAxes("xAxis"),
     ...getGridsOfAxes("yAxis"),
   ])
-  const geos = new Set(
-    resolveTargetIndices(
-      brush.geoIndex,
-      toComponentList(liveOption?.geo).length
-    )
-  )
-  if (grids.size + geos.size !== 1) {
+  if (grids.size !== 1) {
     return null
   }
   const [gridIndex] = grids
-  const [geoIndex] = geos
-  return grids.size === 1 ? { gridIndex } : { geoIndex }
+  return { gridIndex }
 }
 
 /**
@@ -636,22 +694,59 @@ export function parseProgrammaticSelection(
   selection: EChartsSelectionState,
   liveOption: Record<string, unknown> | null
 ): { points: SelectedEntry[]; brushes: Map<number, BrushArea[]> } {
-  const points = selection.selected.map(entry => {
+  const points: SelectedEntry[] = []
+  for (const entry of selection.selected) {
     const seriesIndex = entry.series_index as number
-    const dataType = entry.data_type as string
-    const isTree = TREE_SERIES_TYPES.has(
-      getSeriesOption(liveOption, seriesIndex)?.type
-    )
-    return {
+    const rawDataType = entry.data_type as string
+    const seriesOption = getSeriesOption(liveOption, seriesIndex)
+    const seriesType = seriesOption?.type
+    const isLinked = LINKED_SERIES_TYPES.has(seriesType)
+    const isTree = TREE_SERIES_TYPES.has(seriesType)
+
+    if (seriesOption !== null) {
+      if (!isLinked && rawDataType !== "main") {
+        // Dispatching an incompatible dataType (for example "edge" on a
+        // treemap) throws inside ECharts' action handler before its update
+        // guard resets, freezing future setOption calls.
+        LOG.warn(
+          `Ignored selection for series ${seriesIndex}: data_type "${rawDataType}" is not supported by series type "${String(seriesType)}".`
+        )
+        continue
+      }
+      if (
+        isLinked &&
+        rawDataType !== "main" &&
+        rawDataType !== "node" &&
+        rawDataType !== "edge"
+      ) {
+        LOG.warn(
+          `Ignored selection for series ${seriesIndex}: unsupported data_type "${rawDataType}".`
+        )
+        continue
+      }
+    } else if (rawDataType !== "main") {
+      LOG.warn(
+        `Ignored selection for missing series ${seriesIndex} with data_type "${rawDataType}".`
+      )
+      continue
+    }
+
+    // Resolve omitted/"main" data_type on linked series (for example under
+    // baseOption) to "node" so ECharts receives a typed action instead of
+    // falling back to its shared node/edge snapshot.
+    const resolvedDataType =
+      isLinked && rawDataType === "main" ? "node" : rawDataType
+
+    points.push({
       seriesIndex,
-      // ECharts rejects "main" on series with typed data, such as graphs, and
-      // treats a missing type as "main" everywhere else.
-      ...(dataType === "main" ? {} : { dataType }),
+      // ECharts rejects "main" on series with typed data and treats a missing
+      // type as "main" everywhere else.
+      ...(resolvedDataType === "main" ? {} : { dataType: resolvedDataType }),
       dataIndex: (entry.data_indices as number[]).map(index =>
         isTree ? index + 1 : index
       ),
-    }
-  })
+    })
+  }
 
   const brushes = new Map<number, BrushArea[]>()
   for (const area of selection.areas) {
@@ -698,8 +793,8 @@ export function excludeBrushHits(
 }
 
 /**
- * True when both selections have the same selected groups (including series
- * metadata) and number of areas. Area coordinates are skipped because ECharts
+ * Return whether both selections have the same selected groups (including
+ * series metadata) and area count. Ignores area coordinates because ECharts
  * rounds ``coord_range`` on category axes.
  */
 export function selectionsMatch(

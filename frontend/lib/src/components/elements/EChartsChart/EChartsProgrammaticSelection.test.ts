@@ -18,6 +18,7 @@ import { createElement as createReactElement, type ReactNode } from "react"
 
 import { act, renderHook } from "@testing-library/react"
 import * as echarts from "echarts"
+import { getLogger } from "loglevel"
 import type { Mock } from "vitest"
 
 import { EChartsChart as EChartsChartProto } from "@streamlit/protobuf"
@@ -784,6 +785,135 @@ describe("selections set from Python", () => {
     expect(sendRerunBackMsg).not.toHaveBeenCalled()
   })
 
+  it("drops an incompatible edge selection on a treemap without freezing later redraws", () => {
+    const treemapOption = {
+      animation: false,
+      series: [
+        {
+          type: "treemap",
+          selectedMode: "multiple",
+          data: [
+            { name: "A", value: 1 },
+            { name: "B", value: 2 },
+          ],
+        },
+      ],
+    }
+    const { chart, update } = setup(treemapOption)
+    const warnSpy = vi
+      .spyOn(getLogger("EChartsSelectionModel"), "warn")
+      .mockImplementation(() => {})
+
+    try {
+      update({ selectionState: toJson([[0, "edge", [0]]]) })
+      flushTimers()
+
+      expect(warnSpy).toHaveBeenCalledOnce()
+      expect(warnSpy.mock.calls[0][0]).toContain("edge")
+      expect(warnSpy.mock.calls[0][0]).toContain("treemap")
+      expect(getHighlighted(chart)).toEqual([])
+      expect(getValue().selected).toEqual([])
+      expect(sendRerunBackMsg).toHaveBeenCalledTimes(1)
+    } finally {
+      warnSpy.mockRestore()
+    }
+
+    // ECharts' internal update guard (__flagInMainProcess) must stay clear so
+    // subsequent setOption redraws and valid selections still take effect.
+    act(() => {
+      chart.setOption(
+        {
+          animation: false,
+          series: [
+            {
+              type: "treemap",
+              selectedMode: "multiple",
+              data: [
+                { name: "X", value: 10 },
+                { name: "Y", value: 20 },
+                { name: "Z", value: 30 },
+              ],
+            },
+          ],
+        },
+        true
+      )
+    })
+    update({ selectionState: toJson([[0, "main", [2]]]) })
+    flushTimers()
+
+    expect(getHighlighted(chart)).toEqual([3])
+    expect(getValue().selected).toEqual([[0, "main", [2]]])
+  })
+
+  it("resolves omitted/main data_type to node for a baseOption graph series", () => {
+    const { update } = setup({
+      baseOption: {
+        animation: false,
+        timeline: { data: ["step1"] },
+        series: [
+          {
+            type: "graph",
+            layout: "circular",
+            selectedMode: "multiple",
+            data: [{ name: "a" }, { name: "b" }, { name: "c" }],
+            links: [
+              { source: "a", target: "b" },
+              { source: "b", target: "c" },
+            ],
+          },
+        ],
+      },
+      options: [{}],
+    })
+
+    // Under baseOption, Python defaults an omitted data_type to "main".
+    // The frontend must resolve it to "node" so ECharts does not report the
+    // same index as both a node and an edge.
+    update({ selectionState: toJson([[0, "main", [1]]]) })
+    flushTimers()
+
+    expect(getValue().selected).toEqual([[0, "node", [1]]])
+  })
+
+  it("skips empty brush dispatches on point-only charts while still clearing active brushes", () => {
+    const pointOnly = setup({
+      animation: false,
+      xAxis: { type: "category", data: ["a", "b", "c"] },
+      yAxis: {},
+      series: [{ type: "bar", selectedMode: "multiple", data: [1, 2, 3] }],
+    })
+    const pointOnlyDispatchSpy = vi.spyOn(pointOnly.chart, "dispatchAction")
+
+    pointOnly.update({ selectionState: toJson([[0, "main", [1]]]) })
+    pointOnly.update({ selectionState: toJson() })
+    flushTimers()
+
+    const brushCalls = pointOnlyDispatchSpy.mock.calls.filter(
+      ([payload]) => (payload as { type?: string }).type === "brush"
+    )
+    expect(brushCalls).toEqual([])
+
+    const withBrush = setup(SCATTER)
+    withBrush.update({
+      selectionState: toJson([], [[0, "lineX", [0.5, 2.5]]]),
+    })
+    flushTimers()
+    expect(getValue().areas).toHaveLength(1)
+
+    const withBrushDispatchSpy = vi.spyOn(withBrush.chart, "dispatchAction")
+    withBrush.update({ selectionState: toJson() })
+    flushTimers()
+
+    expect(withBrushDispatchSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "brush",
+        areas: [],
+      })
+    )
+    expect(getValue().areas).toEqual([])
+  })
+
   it("reports the corrected value when items don't exist", () => {
     const { update } = setup(SCATTER)
     update({ selectionState: toJson([[0, "main", [1, 99]]]) })
@@ -795,17 +925,51 @@ describe("selections set from Python", () => {
 
   it.each([
     ["a single grid of several", { xAxisIndex: 1 }, [[1, "main", [0]]], 1],
-    ["several grids", { xAxisIndex: "all" }, [], 0],
+    [
+      "an xAxisId on the second grid",
+      { xAxisId: "right-x" },
+      [[1, "main", [0]]],
+      1,
+    ],
+    [
+      "a yAxisId on the second grid",
+      { yAxisId: "right-y" },
+      [[1, "main", [0]]],
+      1,
+    ],
+    [
+      "a gridId and xAxisId on the second grid",
+      { gridId: "right-grid", xAxisId: "right-x" },
+      [[1, "main", [0]]],
+      1,
+    ],
+    [
+      "an xAxisName on the second grid",
+      { xAxisName: "Right X" },
+      [[1, "main", [0]]],
+      1,
+    ],
+    ["several grids by index", { xAxisIndex: "all" }, [], 0],
+    ["several grids by xAxisId", { xAxisId: ["left-x", "right-x"] }, [], 0],
+    [
+      "two grids via xAxisId and yAxisId",
+      { xAxisId: "left-x", yAxisId: "right-y" },
+      [],
+      0,
+    ],
     ["no component", {}, [], 0],
   ])("places an area for a brush on %s", (_, brush, selected, areaCount) => {
     const { update } = setup({
       animation: false,
-      grid: [{ width: 200 }, { left: 320, width: 200 }],
-      xAxis: [
-        { min: 0, max: 5 },
-        { gridIndex: 1, min: 0, max: 5 },
+      grid: [
+        { id: "left-grid", width: 200 },
+        { id: "right-grid", left: 320, width: 200 },
       ],
-      yAxis: [{}, { gridIndex: 1 }],
+      xAxis: [
+        { id: "left-x", name: "Left X", min: 0, max: 5 },
+        { id: "right-x", name: "Right X", gridIndex: 1, min: 0, max: 5 },
+      ],
+      yAxis: [{ id: "left-y" }, { id: "right-y", gridIndex: 1 }],
       brush,
       series: [
         { type: "scatter", data: [[1, 1]] },
@@ -815,6 +979,20 @@ describe("selections set from Python", () => {
     update({ selectionState: toJson([], [[0, "lineX", [0.5, 2.5]]]) })
     flushTimers()
 
+    expect(getValue().selected).toEqual(selected)
+    expect(getValue().areas).toHaveLength(areaCount)
+
+    // Round-tripping the returned value preserves both area and hits.
+    const returnedJson = widgetMgr.getStringValue({
+      id: "chart-id",
+      formId: "",
+    })
+    update({ selectionState: toJson() })
+    flushTimers()
+    expect(getValue().areas).toHaveLength(0)
+
+    update({ selectionState: returnedJson })
+    flushTimers()
     expect(getValue().selected).toEqual(selected)
     expect(getValue().areas).toHaveLength(areaCount)
   })

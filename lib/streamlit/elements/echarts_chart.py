@@ -711,8 +711,8 @@ def _get_selection_entries(selection: dict[str, Any], key: str) -> list[dict[str
 def _count_series_items(series: dict[str, Any], data_type: str) -> int | None:
     """Return how many items a series lists inline, or ``None`` if unknown.
 
-    Rows of a ``dataset`` and nested tree items are left to the browser, which
-    ignores indices that don't exist.
+    Returns ``None`` for ``dataset`` rows and nested tree items so the browser
+    ignores out-of-range indices.
     """
     if series.get("type") in {"tree", "treemap", "sunburst"}:
         return None
@@ -732,50 +732,86 @@ def _get_series_label(value: Any) -> str | int | float | None:
     return value if value != "" else None
 
 
-def _brush_has_single_target(option: dict[str, Any], brush: dict[str, Any]) -> bool:
-    """Return whether a brush covers exactly one grid or geo component.
+def _to_component_key(value: Any) -> str | None:
+    """Convert an ECharts component ``id`` or ``name`` to its string key."""
+    if isinstance(value, (str, int, float)) and not isinstance(value, bool):
+        return str(value)
+    return None
 
-    A public area has no field for the component it was drawn in, so it can only
+
+def _brush_has_single_target(option: dict[str, Any], brush: dict[str, Any]) -> bool:
+    """Return whether a brush covers exactly one Cartesian grid.
+
+    A public area has no field for the grid it was drawn in, so it can only
     be redrawn when the brush leaves no choice. Keep in sync with
     ``getBrushBinding`` in
     ``frontend/lib/src/components/elements/EChartsChart/selectionModel.ts``.
     """
+    grid_entries = list(_iter_config_entries(option.get("grid")))
+    implicit_grid_count = 1 if ("xAxis" in option or "yAxis" in option) else 0
+    grid_count = max(len(grid_entries), implicit_grid_count)
 
-    def get_targets(index_key: str, component_key: str) -> list[int]:
-        index = brush.get(index_key)
-        if index is None or index == "none":
+    def get_targets(component_key: str, entries: list[dict[str, Any]]) -> list[int]:
+        index_option = brush.get(f"{component_key}Index")
+        id_option = brush.get(f"{component_key}Id")
+        name_option = brush.get(f"{component_key}Name")
+        if index_option is None and id_option is None and name_option is None:
             return []
-        if index == "all":
-            count = len(list(_iter_config_entries(option.get(component_key))))
-            # A chart can use a grid without configuring one.
-            return list(range(max(count, 1 if component_key == "grid" else 0)))
-        raw_targets = index if isinstance(index, (list, tuple)) else [index]
-        return [int(item) for item in raw_targets if _is_index(item)]
+        if index_option == "none" or index_option is False:
+            return []
+        max_count = grid_count if component_key == "grid" else len(entries)
+        if index_option == "all":
+            return list(range(max_count))
+        if index_option is not None:
+            raw_targets = (
+                index_option
+                if isinstance(index_option, (list, tuple))
+                else [index_option]
+            )
+            return [
+                int(item)
+                for item in raw_targets
+                if _is_index(item) and int(item) < max_count
+            ]
+        attr = "id" if id_option is not None else "name"
+        raw_keys = id_option if id_option is not None else name_option
+        raw_key_list = raw_keys if isinstance(raw_keys, (list, tuple)) else [raw_keys]
+        target_keys = {
+            key for item in raw_key_list if (key := _to_component_key(item)) is not None
+        }
+        if not target_keys:
+            return []
+        return [
+            i
+            for i, entry in enumerate(entries)
+            if _to_component_key(entry.get(attr)) in target_keys
+        ]
 
     grid_index_by_id: dict[str, int] = {}
-    for i, grid in enumerate(_iter_config_entries(option.get("grid"))):
-        grid_id = grid.get("id")
-        if isinstance(grid_id, (str, int, float)) and not isinstance(grid_id, bool):
-            grid_index_by_id.setdefault(str(grid_id), i)
+    for i, grid in enumerate(grid_entries):
+        if (grid_key := _to_component_key(grid.get("id"))) is not None:
+            grid_index_by_id.setdefault(grid_key, i)
 
     def resolve_axis_grid(axis: dict[str, Any]) -> int | None:
         grid_index = axis.get("gridIndex")
-        if _is_index(grid_index):
-            return int(grid_index)
-        grid_id = axis.get("gridId")
-        if isinstance(grid_id, (str, int, float)) and not isinstance(grid_id, bool):
-            return grid_index_by_id.get(str(grid_id))
-        return 0
+        if grid_index is not None:
+            return (
+                int(grid_index)
+                if _is_index(grid_index) and int(grid_index) < grid_count
+                else None
+            )
+        if (grid_key := _to_component_key(axis.get("gridId"))) is not None:
+            return grid_index_by_id.get(grid_key)
+        return 0 if grid_count > 0 else None
 
-    grids = set(get_targets("gridIndex", "grid"))
-    for index_key, component_key in (("xAxisIndex", "xAxis"), ("yAxisIndex", "yAxis")):
+    grids = set(get_targets("grid", grid_entries))
+    for component_key in ("xAxis", "yAxis"):
         axes = list(_iter_config_entries(option.get(component_key)))
-        for index in get_targets(index_key, component_key):
-            if index < len(axes):
-                resolved_grid = resolve_axis_grid(axes[index])
-                if resolved_grid is not None:
-                    grids.add(resolved_grid)
-    return len(grids) + len(set(get_targets("geoIndex", "geo"))) == 1
+        for index in get_targets(component_key, axes):
+            resolved_grid = resolve_axis_grid(axes[index])
+            if resolved_grid is not None:
+                grids.add(resolved_grid)
+    return len(grids) == 1
 
 
 def _validate_areas(
@@ -804,8 +840,8 @@ def _validate_areas(
                 continue
             if not _brush_has_single_target(option, brushes[brush_index]):
                 dropped.append(
-                    f"`brush` {brush_index} must target exactly one grid or geo "
-                    "component (for example, with `xAxisIndex`) to place an area"
+                    f"`brush` {brush_index} must target exactly one Cartesian grid "
+                    "(for example, with `xAxisIndex` or `xAxisId`) to place an area"
                 )
                 continue
         areas.append(
@@ -864,6 +900,13 @@ def _validate_selected(
             if not series.get("selectedMode") and not has_areas:
                 dropped.append(f"series {series_index} doesn't set `selectedMode`")
                 continue
+            if not is_linked and data_type != "main":
+                dropped.append(
+                    f"series {series_index} doesn't have items of type '{data_type}'"
+                )
+                continue
+            if is_linked and data_type == "main":
+                data_type = "node"
             count = _count_series_items(series, data_type)
             if count is not None and any(index >= count for index in indices):
                 dropped.append(
@@ -914,7 +957,7 @@ def _validate_selection_state(value: Any, option: dict[str, Any]) -> dict[str, A
     -------
     dict
         The selection as plain JSON values, in the form the browser reports.
-        Entries that don't fit the chart are left out and logged.
+        Drops and logs entries that don't fit the chart.
 
     Raises
     ------
@@ -1775,8 +1818,8 @@ class EChartsMixin:
             follows its position in the app, so moving it can reset the chart
             and replay its entry animation. If this is ``None`` and selections
             are activated, identity also includes the chart's parameters, so a
-            change to the spec, theme, renderer, size, or ``alt`` resets the
-            selection.
+            change to the spec, theme, renderer, size, ``selection_default``,
+            or ``alt`` resets the selection.
 
             If selections are activated and ``key`` is provided, Streamlit
             will register the key in Session State to store the selection
@@ -1849,9 +1892,10 @@ class EChartsMixin:
             selection, and Streamlit logs a warning.
 
         selection_default : dict or None
-            The selection to show when the chart first renders. This uses the
-            schema that the chart returns and that you can assign to
-            ``st.session_state[key]``, for example:
+            The initial selection when the chart has no stored selection. A
+            selection you assign to ``st.session_state[key]`` before the chart
+            renders takes precedence. This uses the schema that the chart
+            returns, for example:
             ``{"selection": {"selected": [{"series_index": 0, "data_indices": [2]}]}}``.
             If this is ``None`` (default), Streamlit doesn't set an initial
             selection. ``selection_default`` can't be used with
@@ -1871,8 +1915,8 @@ class EChartsMixin:
               ``[1, 2]`` covers the second and third categories.
 
             A selection set from Python doesn't call an ``on_select`` callback.
-            Streamlit ignores entries that don't fit the chart and logs a
-            warning if it can detect them on the server.
+            Streamlit ignores entries that don't fit the chart and, when it can
+            tell from ``spec``, logs a warning.
 
             Setting a selection from Python has the following limitations:
 
@@ -1889,6 +1933,9 @@ class EChartsMixin:
               filter data right away, use ``coord_range``.
             - If you set an area on every run, your app never receives the
               items it covers. Set areas in a callback instead.
+            - To update a chart in a different ``st.fragment``, trigger a
+              full-app rerun (``st.rerun()``) so the target chart renders in
+              the same run that applies the assignment.
             - On a category axis, ECharts rounds ``coord_range`` to whole
               positions, so an area starts and ends at the center of a
               category. If a category has several bars side by side, the area

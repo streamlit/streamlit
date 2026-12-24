@@ -14,12 +14,14 @@
  * limitations under the License.
  */
 
+import { getLogger } from "loglevel"
 import { describe, expect, it, type Mock, vi } from "vitest"
 
 import {
   buildSelectionState,
   normalizeNativeSelection,
   parseOptionSpec,
+  parseProgrammaticSelection,
   resolveSelectionOption,
   type SelectChangedParams,
   type SelectedEntry,
@@ -275,4 +277,87 @@ describe("buildSelectionState", () => {
       ])
     }
   )
+})
+
+describe("parseProgrammaticSelection", () => {
+  it("drops incompatible data_type entries with a warning and resolves main on linked series", () => {
+    const warnSpy = vi
+      .spyOn(getLogger("EChartsSelectionModel"), "warn")
+      .mockImplementation(() => {})
+    try {
+      const liveOption = {
+        series: [
+          { type: "treemap", data: [{ name: "A", value: 1 }] },
+          { type: "graph", data: [{ name: "n0" }], links: [] },
+        ],
+      }
+      const { points } = parseProgrammaticSelection(
+        {
+          selected: [
+            { series_index: 0, data_type: "edge", data_indices: [0] },
+            { series_index: 1, data_type: "main", data_indices: [0] },
+            { series_index: 9, data_type: "node", data_indices: [0] },
+          ],
+          areas: [],
+        },
+        liveOption
+      )
+      expect(points).toEqual([
+        { seriesIndex: 1, dataType: "node", dataIndex: [0] },
+      ])
+      expect(warnSpy).toHaveBeenCalledTimes(2)
+    } finally {
+      warnSpy.mockRestore()
+    }
+  })
+
+  it.each([
+    ["gridId", { gridId: "g2" }, 1],
+    ["gridName", { gridName: "Second" }, 1],
+    ["xAxisId", { xAxisId: "x2" }, 1],
+    ["xAxisName", { xAxisName: "Right" }, 1],
+    [
+      "xAxisIndex: false suppresses id",
+      { xAxisIndex: false, xAxisId: "x2" },
+      null,
+    ],
+    [
+      "xAxisIndex: 'none' suppresses id",
+      { xAxisIndex: "none", xAxisId: "x2" },
+      null,
+    ],
+    ["missing id", { xAxisId: "nope" }, null],
+  ])("resolves brush binding for %s", (_label, brush, expectedGridIndex) => {
+    const liveOption = {
+      grid: [
+        { id: "g1", name: "First" },
+        { id: "g2", name: "Second" },
+      ],
+      xAxis: [
+        { id: "x1", name: "Left", gridIndex: 0 },
+        { id: "x2", name: "Right", gridIndex: 1 },
+      ],
+      brush,
+    }
+    const { brushes } = parseProgrammaticSelection(
+      {
+        selected: [],
+        areas: [
+          { brush_index: 0, brush_type: "lineX", coord_range: [0.5, 2.5] },
+        ],
+      },
+      liveOption
+    )
+    expect(brushes.get(0)).toEqual(
+      expectedGridIndex === null
+        ? undefined
+        : [
+            {
+              brushType: "lineX",
+              coordRange: [0.5, 2.5],
+              gridIndex: expectedGridIndex,
+            },
+          ]
+    )
+  })
 })
