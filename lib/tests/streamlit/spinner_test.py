@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from typing import TYPE_CHECKING
 from unittest.mock import patch
 
 import pytest
@@ -26,14 +27,25 @@ from streamlit.errors import NoSessionContext, StreamlitAPIException
 from tests.delta_generator_test_case import DeltaGeneratorTestCase
 from tests.streamlit.elements.layout_test_utils import WidthConfigFields
 
+if TYPE_CHECKING:
+    from streamlit.proto.Element_pb2 import Element as ElementProto
+
 
 class SpinnerTest(DeltaGeneratorTestCase):
+    def _wait_for_spinner_element(self, timeout: float = 10.0) -> ElementProto:
+        """Wait for the spinner's delayed timer thread to enqueue its element."""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            deltas = self.get_all_deltas_from_queue()
+            if deltas and deltas[-1].new_transient.elements:
+                return deltas[-1].new_transient.elements[0]
+            time.sleep(0.05)
+        pytest.fail("The spinner message was not enqueued in time.")
+
     def test_spinner(self):
         """Test st.spinner."""
         with st.spinner("some text"):
-            # Without the timeout, the spinner is sometimes not available
-            time.sleep(0.7)
-            el = self.get_delta_from_queue().new_transient.elements[0]
+            el = self._wait_for_spinner_element()
             assert el.spinner.text == "some text"
             assert not el.spinner.cache
         # Check if it gets reset to st.empty()
@@ -45,9 +57,7 @@ class SpinnerTest(DeltaGeneratorTestCase):
     def test_spinner_for_caching(self):
         """Test st.spinner in cache functions."""
         with st.spinner("some text", _cache=True):
-            # Without the timeout, the spinner is sometimes not available
-            time.sleep(0.7)
-            el = self.get_delta_from_queue().new_transient.elements[0]
+            el = self._wait_for_spinner_element()
             assert el.spinner.text == "some text"
             assert el.spinner.cache
         # Check if it gets reset to st.empty()
@@ -58,8 +68,7 @@ class SpinnerTest(DeltaGeneratorTestCase):
     def test_spinner_time(self):
         """Test st.spinner with show_time."""
         with st.spinner("some text", show_time=True):
-            time.sleep(0.7)
-            el = self.get_delta_from_queue().new_transient.elements[0]
+            el = self._wait_for_spinner_element()
             assert el.spinner.text == "some text"
             assert el.spinner.show_time
         # Check if it gets reset to st.empty()
@@ -83,8 +92,7 @@ class SpinnerTest(DeltaGeneratorTestCase):
         ) in enumerate(test_cases):
             with self.subTest(width_value=width_value):
                 with st.spinner(f"test text {index}", width=width_value):
-                    time.sleep(0.7)
-                    el = self.get_delta_from_queue().new_transient.elements[0]
+                    el = self._wait_for_spinner_element()
                     assert el.spinner.text == f"test text {index}"
 
                     assert (
@@ -123,8 +131,7 @@ class SpinnerTest(DeltaGeneratorTestCase):
     def test_spinner_default_width(self):
         """Test that st.spinner defaults to content width."""
         with st.spinner("test text"):
-            time.sleep(0.7)
-            el = self.get_delta_from_queue().new_transient.elements[0]
+            el = self._wait_for_spinner_element()
             assert el.spinner.text == "test text"
             assert (
                 el.width_config.WhichOneof("width_spec")

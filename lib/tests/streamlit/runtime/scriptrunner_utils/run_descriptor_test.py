@@ -67,6 +67,7 @@ def test_is_frozen() -> None:
     [
         RunDescriptor(script_run_id="full_run"),
         RunDescriptor(script_run_id="fragment_run", fragment_ids=("a", "b")),
+        RunDescriptor(script_run_id="browser_run", rerun_request_id=7),
     ],
 )
 def test_from_metadata_round_trip(run: RunDescriptor) -> None:
@@ -74,6 +75,7 @@ def test_from_metadata_round_trip(run: RunDescriptor) -> None:
     msg = ForwardMsg()
     msg.metadata.run.script_run_id = run.script_run_id
     msg.metadata.run.fragment_ids.extend(run.fragment_ids)
+    msg.metadata.run.rerun_request_id = run.rerun_request_id
 
     parsed = ForwardMsg()
     parsed.ParseFromString(msg.SerializeToString())

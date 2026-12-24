@@ -29,7 +29,7 @@ vi.mock("./WebsocketConnection", () => {
       sendMessage = vi.fn()
       getBaseUriParts = vi.fn()
       incrementMessageCacheRunCount = vi.fn()
-      getCachedMessageHashes = vi.fn().mockReturnValue([])
+      advertiseMessageHashes = vi.fn().mockReturnValue([])
     },
   }
 })
@@ -355,16 +355,18 @@ describe("ConnectionManager websocket delegation", () => {
     it("forwards to the WebsocketConnection when connected via websocket", () => {
       const ws = getWs(connectionManager)
 
-      connectionManager.incrementMessageCacheRunCount(123, [
-        "frag-1",
-        "frag-2",
-      ])
+      connectionManager.incrementMessageCacheRunCount(
+        123,
+        ["frag-1", "frag-2"],
+        7
+      )
 
       expect(ws.incrementMessageCacheRunCount).toHaveBeenCalledTimes(1)
-      expect(ws.incrementMessageCacheRunCount).toHaveBeenCalledWith(123, [
-        "frag-1",
-        "frag-2",
-      ])
+      expect(ws.incrementMessageCacheRunCount).toHaveBeenCalledWith(
+        123,
+        ["frag-1", "frag-2"],
+        7
+      )
     })
 
     it("is a no-op when not connected via websocket (e.g. static)", () => {
@@ -372,33 +374,33 @@ describe("ConnectionManager websocket delegation", () => {
       internals(connectionManager).websocketConnection = null
 
       expect(() =>
-        connectionManager.incrementMessageCacheRunCount(50, [])
+        connectionManager.incrementMessageCacheRunCount(50, [], 7)
       ).not.toThrow()
       expect(ws.incrementMessageCacheRunCount).not.toHaveBeenCalled()
     })
   })
 
-  describe("getCachedMessageHashes", () => {
+  describe("advertiseMessageHashes", () => {
     it("returns hashes from the WebsocketConnection cache", () => {
       const ws = getWs(connectionManager)
-      vi.mocked(ws.getCachedMessageHashes).mockReturnValue([
+      vi.mocked(ws.advertiseMessageHashes).mockReturnValue([
         "hash-1",
         "hash-2",
       ])
 
-      expect(connectionManager.getCachedMessageHashes()).toEqual([
+      expect(connectionManager.advertiseMessageHashes(7)).toEqual([
         "hash-1",
         "hash-2",
       ])
-      expect(ws.getCachedMessageHashes).toHaveBeenCalledTimes(1)
+      expect(ws.advertiseMessageHashes).toHaveBeenCalledExactlyOnceWith(7)
     })
 
     it("returns an empty array when not connected via websocket (e.g. static)", () => {
       const ws = getWs(connectionManager)
       internals(connectionManager).websocketConnection = null
 
-      expect(connectionManager.getCachedMessageHashes()).toEqual([])
-      expect(ws.getCachedMessageHashes).not.toHaveBeenCalled()
+      expect(connectionManager.advertiseMessageHashes(7)).toEqual([])
+      expect(ws.advertiseMessageHashes).not.toHaveBeenCalled()
     })
   })
 })

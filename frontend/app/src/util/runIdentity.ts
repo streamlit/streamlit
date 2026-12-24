@@ -24,6 +24,8 @@ export interface RunIdentity {
    * Empty for a full-app run.
    */
   fragmentIds: string[]
+  /** The latest rerun request this run covers, or 0 if unknown. */
+  rerunRequestId: number
 }
 
 /**
@@ -40,6 +42,7 @@ export function getRunIdentity(
   return {
     scriptRunId: run.scriptRunId,
     fragmentIds: run.fragmentIds ?? [],
+    rerunRequestId: run.rerunRequestId ?? 0,
   }
 }
 
