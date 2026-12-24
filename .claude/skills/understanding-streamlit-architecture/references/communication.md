@@ -223,7 +223,7 @@ ForwardMsgs include `hash` for deduplication:
 3. For unchanged content, backend sends `ref_hash` instead of full message
 4. Frontend retrieves from cache using hash
 
-**Expiry**: Each rerun request lists the cached hashes, so the backend can answer it with a `ref_hash` for any of them. `ForwardMsgCache` stops advertising a message once it's older than `global.maxCachedMessageAge` runs, and deletes it only when a finished run covers the last request that advertised it (`metadata.run.rerun_request_id`).
+**Expiry**: Each rerun request lists the cached hashes, so the backend can answer it with a `ref_hash` for any of them. Once a message exceeds `global.maxCachedMessageAge` runs, `ForwardMsgCache` stops listing its hash. If a pending request already listed that hash, the cache keeps the payload until a full or fragment completion covers that request (`metadata.run.rerun_request_id`); `FINISHED_EARLY_FOR_RERUN` does not count because the follow-up run can still reference the hash.
 
 **Benefit**: Reduces bandwidth for large/unchanged elements.
 

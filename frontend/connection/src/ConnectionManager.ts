@@ -142,7 +142,8 @@ export class ConnectionManager {
   }
 
   /**
-   * Increment the runCount on our message cache, which expires old entries.
+   * Tell the message cache that a run finished. It expires old entries and
+   * removes expired ones that no pending rerun request can still reference.
    */
   public incrementMessageCacheRunCount(
     maxMessageAge: number,

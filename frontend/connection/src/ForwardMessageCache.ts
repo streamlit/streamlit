@@ -28,7 +28,10 @@ class CacheEntry {
 
   public scriptRunCount = 0
 
-  /** The last rerun request that told the server this message is cached. */
+  /**
+   * The last rerun request that told the server this message is cached, or 0
+   * if no request has listed it yet.
+   */
   public lastAdvertisedRequestId = 0
 
   /**

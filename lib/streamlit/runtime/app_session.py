@@ -676,6 +676,9 @@ class AppSession:
             return
 
         if client_state:
+            # Record the ID even if the request starts no run below (e.g. for a
+            # removed fragment), so later server-started reruns cover the hashes
+            # it listed.
             if client_state.rerun_request_id:
                 self._last_rerun_request_id = client_state.rerun_request_id
 

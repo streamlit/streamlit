@@ -389,9 +389,11 @@ export class App extends PureComponent<Props, State> {
 
   private isInitializingConnectionManager: boolean = true
 
-  // Best-effort signal for attributing runs to a history navigation: whether a
-  // NewSession arrived after the latest rerun request. It can still belong to an
-  // earlier request.
+  /**
+   * Best-effort signal for attributing runs to a history navigation: whether a
+   * NewSession arrived after the latest rerun request. That NewSession can still
+   * belong to an earlier request.
+   */
   private hasReceivedNewSession: boolean = false
 
   /**

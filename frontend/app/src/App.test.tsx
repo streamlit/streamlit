@@ -5089,8 +5089,8 @@ describe("App", () => {
         getStoredValue<WidgetStateManager>(WidgetStateManager)
 
       widgetStateManager.sendUpdateWidgetsMessage(undefined)
-      widgetStateManager.sendUpdateWidgetsMessage(undefined)
       sendNewSession(NEW_SESSION_JSON, run)
+      widgetStateManager.sendUpdateWidgetsMessage(undefined)
       sendScriptFinished(
         ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY,
         run
