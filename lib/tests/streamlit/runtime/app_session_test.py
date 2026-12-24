@@ -42,6 +42,7 @@ from streamlit.proto.NewSession_pb2 import (
     FontFace,
     FontSource,
 )
+from streamlit.proto.RootContainer_pb2 import RootContainer
 from streamlit.runtime import Runtime, app_session, caching
 from streamlit.runtime.app_session import (
     AppSession,
@@ -3983,6 +3984,20 @@ def test_create_exception_message_survives_marshalling_failure() -> None:
         "Failed to marshall exception for the frontend"
     )
     assert not msg.HasField("delta")
+
+
+def test_create_exception_message_delta_path() -> None:
+    """The exception for a failed browser request is the main container's first element.
+
+    ``handle_backmsg_exception`` clears that container with a stand-in run
+    before sending this message, so index 0 is the empty slot.
+    """
+    session = _create_test_session()
+
+    msg = session._create_exception_message(RuntimeError("I am error"))
+
+    assert list(msg.metadata.delta_path) == [RootContainer.MAIN, 0]
+    assert msg.delta.new_element.WhichOneof("type") == "exception"
 
 
 # ---- Tests for the settle signal ----

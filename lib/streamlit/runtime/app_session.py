@@ -39,6 +39,7 @@ from streamlit.proto.NewSession_pb2 import (
     NewSession,
     UserInfo,
 )
+from streamlit.proto.RootContainer_pb2 import RootContainer
 from streamlit.runtime import caching
 from streamlit.runtime.backend_operation_handler import (
     BackendOperationDispatcher,
@@ -1402,6 +1403,12 @@ class AppSession:
         except Exception:
             # Marshalling the error must not replace the original failure.
             _LOGGER.exception("Failed to marshall exception for the frontend")
+            return msg
+
+        # handle_backmsg_exception empties the main container with a stand-in
+        # run before this message, so the exception is that container's first
+        # element.
+        msg.metadata.delta_path[:] = [RootContainer.MAIN, 0]
         return msg
 
     def _handle_git_information_request(self) -> None:
