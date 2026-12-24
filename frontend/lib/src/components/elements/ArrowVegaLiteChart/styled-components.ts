@@ -367,6 +367,11 @@ interface StyledVegaLiteChartContainerProps {
    * parent has no definite height to fill.
    */
   hasFallbackHeight: boolean
+  /**
+   * Hides and clips the drawing while the container measures 0px tall. The box
+   * stays in layout, so the chart shows again once it has room.
+   */
+  isCollapsed?: boolean
 }
 
 export const StyledVegaLiteChartContainer =
@@ -378,10 +383,15 @@ export const StyledVegaLiteChartContainer =
       isSizeContained,
       contentWidth,
       hasFallbackHeight,
+      isCollapsed = false,
     }) => {
       return {
         width: useContainerWidth ? "100%" : "auto",
         height: useContainerHeight ? "100%" : "auto",
+        ...(isCollapsed && {
+          visibility: "hidden" as const,
+          overflow: "hidden",
+        }),
         ...(isSizeContained && {
           contain: "size",
           containIntrinsicHeight: hasFallbackHeight

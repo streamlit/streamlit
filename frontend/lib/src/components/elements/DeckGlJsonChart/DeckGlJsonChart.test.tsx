@@ -22,6 +22,11 @@ import { userEvent } from "@testing-library/user-event"
 import { DeckGlJsonChart as DeckGlJsonChartProto } from "@streamlit/protobuf"
 import { isNullOrEmptyString } from "@streamlit/utils"
 
+import {
+  FlexContext,
+  type IFlexContext,
+} from "~lib/components/core/Layout/FlexContext"
+import { Direction } from "~lib/components/core/Layout/utils"
 import { render } from "~lib/components/shared/ElementFullscreen/testUtils"
 import type * as GetColors from "~lib/theme/getColors"
 import { WidgetStateManager } from "~lib/WidgetStateManager"
@@ -335,6 +340,60 @@ describe("DeckGlJsonChart", () => {
         setTimeout(resolve, 100)
       })
       expect(screen.queryByLabelText("Fullscreen")).not.toBeInTheDocument()
+    })
+  })
+
+  describe("stretch height", () => {
+    const flexContext: IFlexContext = {
+      direction: Direction.VERTICAL,
+      isInHorizontalLayout: false,
+      isDirectlyInColumn: false,
+      isInRoot: false,
+      isInContentWidthContainer: false,
+    }
+
+    const renderChart = (
+      heightConfig: DeckGLProps["heightConfig"],
+      hasDefiniteHeight = false
+    ): HTMLElement => {
+      render(
+        <FlexContext.Provider value={{ ...flexContext, hasDefiniteHeight }}>
+          <DeckGlJsonChart {...getProps()} heightConfig={heightConfig} />
+        </FlexContext.Provider>
+      )
+      return screen.getByTestId("stDeckGlJsonChart")
+    }
+
+    it("keeps the default map height as a minimum without a definite parent height", () => {
+      expect(renderChart({ useStretch: true })).toHaveStyle({
+        height: "100%",
+        minHeight: "31.25rem",
+      })
+    })
+
+    it("can shrink below the default map height in a parent with a definite height", () => {
+      expect(renderChart({ useStretch: true }, true)).toHaveStyle({
+        height: "100%",
+        minHeight: "6.25rem",
+      })
+    })
+
+    it("does not keep the default map height in fullscreen", async () => {
+      const user = userEvent.setup()
+      const chart = renderChart({ useStretch: true })
+
+      await user.hover(chart)
+      await user.click(await screen.findByLabelText("Fullscreen"))
+
+      expect(await screen.findByLabelText("Close fullscreen")).toBeVisible()
+      expect(chart).toHaveStyle({ minHeight: "6.25rem" })
+    })
+
+    it("has no minimum height with a pixel height", () => {
+      const chart = renderChart({ pixelHeight: 50 })
+
+      expect(chart).not.toHaveStyle("min-height: 31.25rem")
+      expect(chart).not.toHaveStyle("min-height: 6.25rem")
     })
   })
 

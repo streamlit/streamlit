@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-// Mock StreamlitConfig using global mock state (see vitest.setup.ts)
+// Read the current mock config after each reset or test override.
 vi.mock("@streamlit/utils", async () => {
   const actual = await vi.importActual("@streamlit/utils")
   return {
@@ -49,6 +49,10 @@ const MOCK_SERVER_URI = {
   port: "80",
   pathname: "/mock/base/path",
 } as URL
+
+beforeEach(() => {
+  globalThis.__mockStreamlitConfig = {}
+})
 
 afterEach(() => {
   vi.clearAllMocks()
@@ -191,10 +195,6 @@ describe("DefaultStreamlitEndpoints", () => {
       getServerUri: () => MOCK_SERVER_URI,
       csrfEnabled: false,
       sendClientError: vi.fn(),
-    })
-
-    beforeEach(() => {
-      globalThis.__mockStreamlitConfig = {}
     })
 
     it("builds URL correctly for streamlit-served media when DOWNLOAD_ASSETS_BASE_URL is not set", () => {

@@ -1262,6 +1262,55 @@ async def test_sending_every_reported_value_back_changes_nothing(
 
 
 @pytest.mark.anyio
+async def test_sending_back_a_reported_option_changes_nothing(
+    tmp_path: Path, options: dict[str, Any]
+) -> None:
+    """Sending back what the snapshot reports runs no `on_change`.
+
+    Each widget but "typed" keeps "a", shown as "A" like the option "A".
+    "typed" holds "US ", shown as its option "US", so choosing "US" is a change.
+    """
+    script = """
+    import streamlit as st
+
+    changed = st.session_state.setdefault("changed", []).append
+    st.session_state.setdefault("typed", "US ")
+    for command, key, held in (
+        (st.selectbox, "select", {}),
+        (st.radio, "radio", {}),
+        (st.pills, "pills", {"default": "a"}),
+        (st.select_slider, "size", {"value": "a"}),
+        (st.multiselect, "many", {"default": ["a"]}),
+    ):
+        command(key, ["a", "A", "b"], format_func=str.upper, key=key, on_change=changed, args=(key,), **held)
+    open_options = {"format_func": str.strip, "accept_new_options": True}
+    st.selectbox("typed", ["US"], key="typed", on_change=changed, args=("typed",), **open_options)
+    st.text(f"changed={st.session_state.changed}")
+    st.text(f"held={[st.session_state[k] for k in ('select', 'radio', 'pills', 'size', 'many', 'typed')]}")
+    """
+    async with _running_app(tmp_path, options, script) as app:
+        first = await app.call()
+        reported = {
+            action["key"]: _keyed(first, action["key"])["value"]
+            for action in first["actions"]
+            if action["kind"] == "value"
+        }
+        session = {"session_id": first["session_id"]}
+        echoed = await app.call({**session, "widget_state": reported})
+        chosen = await app.call({**session, "widget_state": {"typed": "US"}})
+
+    assert reported == {
+        **dict.fromkeys(("select", "radio", "pills", "size"), "A"),
+        "many": ["A"],
+        "typed": "US ",
+    }
+    assert _line(echoed, "changed") == "[]"
+    assert _line(echoed, "held") == "['a', 'a', 'a', 'a', ['a'], 'US ']"
+    assert _line(chosen, "changed") == "['typed']"
+    assert _line(chosen, "held") == "['a', 'a', 'a', 'a', ['a'], 'US']"
+
+
+@pytest.mark.anyio
 async def test_a_refused_write_runs_nothing(
     tmp_path: Path, options: dict[str, Any]
 ) -> None:

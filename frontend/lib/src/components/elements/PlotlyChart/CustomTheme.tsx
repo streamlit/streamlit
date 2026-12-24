@@ -44,6 +44,42 @@ function plotlyTitleObject(title: unknown): Record<string, unknown> {
   return {}
 }
 
+/** Opening `<b>` / `<b ...>` at the start of a title. Rejects `<br>` / `<button>`. */
+const BOLD_OPEN_AT_START = /^<b(?:\s[^<>]*)?>/
+/** Opening or closing bold tags anywhere in a title string. */
+const BOLD_TAG = /<b(?:\s[^<>]*)?>|<\/b>/g
+
+/**
+ * True when a single `<b>` or `<b ...>` tag encloses all of `titleText`,
+ * meaning its matching `</b>` ends the string. Titles with separate bold
+ * sections like `<b>A</b> B <b>C</b>` return false so text between them
+ * still receives the theme's outer bold wrapper.
+ */
+function isFullyWrappedInBold(titleText: string): boolean {
+  if (!BOLD_OPEN_AT_START.test(titleText) || !titleText.endsWith("</b>")) {
+    return false
+  }
+  let depth = 0
+  for (const match of titleText.matchAll(BOLD_TAG)) {
+    depth += match[0] === "</b>" ? -1 : 1
+    if (depth === 0) {
+      return match.index + match[0].length === titleText.length
+    }
+  }
+  return false
+}
+
+/**
+ * Ensures a Plotly title has a single outer `<b>...</b>` for the Streamlit
+ * theme. Safe to call again on theme switches and remount restores.
+ */
+function ensureBoldTitle(titleText: string): string {
+  if (isFullyWrappedInBold(titleText)) {
+    return titleText
+  }
+  return `<b>${titleText}</b>`
+}
+
 /**
  * This applies general layout changes to things such as x axis,
  * y axis, legends, titles, grid changes, background, etc.
@@ -254,16 +290,20 @@ function replaceCategoricalColors(
 
   if (elementTheme === "streamlit") {
     const categoryColors = theme.colors.chartCategoricalColors
-    spec = spec.replaceAll(CATEGORY_0, categoryColors[0])
-    spec = spec.replaceAll(CATEGORY_1, categoryColors[1])
-    spec = spec.replaceAll(CATEGORY_2, categoryColors[2])
-    spec = spec.replaceAll(CATEGORY_3, categoryColors[3])
-    spec = spec.replaceAll(CATEGORY_4, categoryColors[4])
-    spec = spec.replaceAll(CATEGORY_5, categoryColors[5])
-    spec = spec.replaceAll(CATEGORY_6, categoryColors[6])
-    spec = spec.replaceAll(CATEGORY_7, categoryColors[7])
-    spec = spec.replaceAll(CATEGORY_8, categoryColors[8])
-    spec = spec.replaceAll(CATEGORY_9, categoryColors[9])
+    // Reuse short palettes cyclically, as documented for
+    // theme.chartCategoricalColors (validated non-empty).
+    const colorAt = (index: number): string =>
+      categoryColors[index % categoryColors.length]
+    spec = spec.replaceAll(CATEGORY_0, colorAt(0))
+    spec = spec.replaceAll(CATEGORY_1, colorAt(1))
+    spec = spec.replaceAll(CATEGORY_2, colorAt(2))
+    spec = spec.replaceAll(CATEGORY_3, colorAt(3))
+    spec = spec.replaceAll(CATEGORY_4, colorAt(4))
+    spec = spec.replaceAll(CATEGORY_5, colorAt(5))
+    spec = spec.replaceAll(CATEGORY_6, colorAt(6))
+    spec = spec.replaceAll(CATEGORY_7, colorAt(7))
+    spec = spec.replaceAll(CATEGORY_8, colorAt(8))
+    spec = spec.replaceAll(CATEGORY_9, colorAt(9))
   } else {
     // Default plotly colors
     spec = spec.replaceAll(CATEGORY_0, "#636efa")
@@ -433,6 +473,115 @@ export function replaceTemporaryColors(
   return spec
 }
 
+/** Matches the stand-in color range (#000001 to #000040) resolved by `replaceTemporaryColors`. */
+const TEMPORARY_COLOR_PATTERN = /#0000(?:0[1-9]|[1-3]\d|40)/
+
+/** Where a string with stand-in colors sits in the original figure spec. */
+export interface TemporaryColorLocation {
+  /** Keys and array indices from the figure root to the string. */
+  path: ReadonlyArray<string | number>
+  /** The original string, with its stand-ins unresolved. */
+  originalValue: string
+}
+
+/** Whether `value` is a string or container, the only values that can hold colors. */
+function canContainColors(value: unknown): boolean {
+  return (
+    typeof value === "string" || (typeof value === "object" && value !== null)
+  )
+}
+
+function collectTemporaryColorLocations(
+  value: unknown,
+  path: Array<string | number>,
+  locations: TemporaryColorLocation[]
+): void {
+  if (typeof value === "string") {
+    if (TEMPORARY_COLOR_PATTERN.test(value)) {
+      locations.push({ path: [...path], originalValue: value })
+    }
+  } else if (Array.isArray(value)) {
+    // Skip numbers and other primitives so large data arrays are cheap to scan.
+    for (let index = 0; index < value.length; index++) {
+      const item: unknown = value[index]
+      if (canContainColors(item)) {
+        path.push(index)
+        collectTemporaryColorLocations(item, path, locations)
+        path.pop()
+      }
+    }
+  } else if (isRecord(value)) {
+    for (const [key, item] of Object.entries(value)) {
+      if (canContainColors(item)) {
+        path.push(key)
+        collectTemporaryColorLocations(item, path, locations)
+        path.pop()
+      }
+    }
+  }
+}
+
+/**
+ * Lists every string in the figure spec that contains stand-in colors,
+ * with its path and original value. Theme changes use these locations to
+ * recolor the live figure, which no longer contains the stand-ins.
+ */
+export function findTemporaryColorLocations(
+  spec: unknown
+): TemporaryColorLocation[] {
+  const locations: TemporaryColorLocation[] = []
+  collectTemporaryColorLocations(spec, [], locations)
+  return locations
+}
+
+function getOwnProperty(node: unknown, key: string | number): unknown {
+  return typeof node === "object" && node !== null && Object.hasOwn(node, key)
+    ? (node as Record<string | number, unknown>)[key]
+    : undefined
+}
+
+/**
+ * Recolors, in place, each stand-in location in `spec` for the current theme,
+ * skipping locations missing from `spec`. With `previousTheme`, it also skips
+ * values that no longer match that theme's color, since a chart control (such
+ * as an `updatemenus` restyle) changed them, and does nothing when
+ * `previousTheme` is `theme`.
+ */
+export function applyTemporaryColorLocations(
+  spec: Record<string, unknown>,
+  locations: readonly TemporaryColorLocation[],
+  theme: EmotionTheme,
+  elementTheme: string,
+  previousTheme?: EmotionTheme
+): void {
+  if (previousTheme === theme) {
+    return
+  }
+  for (const { path, originalValue } of locations) {
+    const parent = path
+      .slice(0, -1)
+      .reduce<unknown>((node, key) => getOwnProperty(node, key), spec)
+    const lastKey = path.at(-1)
+    if (
+      lastKey === undefined ||
+      typeof parent !== "object" ||
+      parent === null ||
+      !Object.hasOwn(parent, lastKey)
+    ) {
+      continue
+    }
+    if (
+      previousTheme &&
+      (parent as Record<string | number, unknown>)[lastKey] !==
+        replaceTemporaryColors(originalValue, previousTheme, elementTheme)
+    ) {
+      continue
+    }
+    ;(parent as Record<string | number, unknown>)[lastKey] =
+      replaceTemporaryColors(originalValue, theme, elementTheme)
+  }
+}
+
 /**
  * Applies the Streamlit theme by overriding properties in
  * spec.data, spec.layout.template.data, and spec.layout.template.layout
@@ -475,7 +624,7 @@ export function applyStreamlitTheme(
     const title = plotlyTitleObject(layout.title)
     const titleText = typeof title.text === "string" ? title.text : ""
     layout.title = merge({}, title, {
-      text: `<b>${titleText}</b>`,
+      text: ensureBoldTitle(titleText),
     })
   }
 }

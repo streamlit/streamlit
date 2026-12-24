@@ -20,7 +20,7 @@ import json
 import logging
 import unittest
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, PropertyMock, patch
@@ -49,6 +49,9 @@ from streamlit.proto.Common_pb2 import (
     FileURLs as FileURLsProto,
 )
 from streamlit.proto.Common_pb2 import (
+    StringArray as StringArrayProto,
+)
+from streamlit.proto.Common_pb2 import (
     StringTriggerValue as StringTriggerValueProto,
 )
 from streamlit.proto.WidgetStates_pb2 import WidgetState as WidgetStateProto
@@ -72,6 +75,7 @@ from streamlit.runtime.state.common import (
     BindOption,
     PersistStateOption,
     WidgetMetadata,
+    WidgetUrlRepairer,
     WidgetValidator,
 )
 from streamlit.runtime.state.session_state import (
@@ -93,6 +97,8 @@ from tests.testutil import patch_config_options
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
+
+    from streamlit.runtime.state.common import ValueFieldName
 
 
 def identity(x):
@@ -128,6 +134,7 @@ def _create_test_widget_metadata(
     clearable: bool = False,
     max_array_length: int | None = None,
     validator: WidgetValidator | None = None,
+    url_repairer: WidgetUrlRepairer | None = None,
 ) -> WidgetMetadata:
     """Helper to create widget metadata for query param binding tests."""
     return WidgetMetadata(
@@ -140,6 +147,7 @@ def _create_test_widget_metadata(
         clearable=clearable,
         max_array_length=max_array_length,
         validator=validator,
+        url_repairer=url_repairer,
     )
 
 
@@ -5638,6 +5646,10 @@ class ConditionalRemountBoundBehaviorTest(DeltaGeneratorTestCase):
         assert "my_widget" not in self.query_params._query_params
 
 
+# The labels the widgets in the URL repair tests show.
+_SPAN_LABELS = {"a": 1, "b": 1, "c": 1}
+
+
 class SeedWidgetFromUrlTest(DeltaGeneratorTestCase):
     """Tests for _seed_widget_from_url method."""
 
@@ -5700,21 +5712,19 @@ class SeedWidgetFromUrlTest(DeltaGeneratorTestCase):
         assert seeded is False
         assert "my_bool" not in self.query_params._query_params
 
-    def test_seed_widget_clears_invalid_value_that_falls_back_to_default(self) -> None:
-        """Test that invalid URL values are cleared when deserializer falls back."""
+    def test_seed_widget_clears_a_value_the_validator_refuses(self) -> None:
+        """A deserializer passes an invalid value through, and validate refuses it."""
         self.query_params._query_params["color"] = "invalid"
-
-        def color_deserializer(value):
-            default = "#000000"
-            if value is None:
-                return default
-            return value if value.startswith("#") else default
 
         metadata = _create_test_widget_metadata(
             "widget_1",
             value_type="string_value",
-            deserializer=color_deserializer,
-            serializer=lambda x: x,
+            deserializer=lambda value: "#000000" if value is None else value,
+            validator=lambda ui_value, **_kwargs: (
+                None
+                if ui_value.startswith("#")
+                else widget_checks.Violation("not_an_option")
+            ),
         )
 
         seeded = self.session_state._seed_widget_from_url(
@@ -5723,6 +5733,54 @@ class SeedWidgetFromUrlTest(DeltaGeneratorTestCase):
 
         assert seeded is False
         assert "color" not in self.query_params._query_params
+        assert "widget_1" not in self.session_state._new_widget_state
+
+    def test_seed_widget_repairs_a_value_with_the_widgets_repairer(self) -> None:
+        """A refused URL value is repaired by the widget's repairer and checked again."""
+        self.query_params._query_params["span"] = ["b", "zzz"]
+
+        metadata = _create_test_widget_metadata(
+            "widget_1",
+            value_type="string_array_value",
+            deserializer=lambda value: ("a", "c") if value is None else tuple(value),
+            serializer=list,
+            validator=lambda ui_value, **_kwargs: widget_checks.items_of(
+                _SPAN_LABELS, ui_value
+            ),
+            url_repairer=lambda wire, _violation: [
+                item if item in _SPAN_LABELS else "c" for item in wire
+            ],
+        )
+
+        seeded = self.session_state._seed_widget_from_url(
+            metadata, "span", "widget_1", ["b", "zzz"]
+        )
+
+        assert seeded is True
+        assert self.session_state._new_widget_state["widget_1"] == ("b", "c")
+        assert self.query_params._query_params["span"] == ["b", "c"]
+
+    def test_seed_widget_clears_a_refused_value_without_a_repairer(self) -> None:
+        """A widget without a repairer, such as st.multiselect, clears the param."""
+        self.query_params._query_params["span"] = ["b", "zzz"]
+
+        metadata = _create_test_widget_metadata(
+            "widget_1",
+            value_type="string_array_value",
+            deserializer=lambda value: ("a", "c") if value is None else tuple(value),
+            serializer=list,
+            validator=lambda ui_value, **_kwargs: widget_checks.items_of(
+                _SPAN_LABELS, ui_value
+            ),
+        )
+
+        seeded = self.session_state._seed_widget_from_url(
+            metadata, "span", "widget_1", ["b", "zzz"]
+        )
+
+        assert seeded is False
+        assert "span" not in self.query_params._query_params
+        assert "widget_1" not in self.session_state._new_widget_state
 
     def test_seed_widget_clears_valid_value_that_equals_default(self) -> None:
         """Test that valid URL values matching the default are cleared from the URL."""
@@ -7296,10 +7354,10 @@ def test_a_new_session_counts_a_click_when_its_widget_registers(
             _button_metadata(
                 "button",
                 validator=lambda *_args, **_kwargs: widget_checks.Violation(
-                    "wrong_type"
+                    "not_an_option"
                 ),
             ),
-            "wrong_type",
+            "not_an_option",
         ),
     ],
 )
@@ -7657,3 +7715,227 @@ def test_dispatch_json_change_callbacks_noops_without_callbacks() -> None:
 
     assert votes.pending_reruns == []
     assert votes.wants_interaction_default is False
+
+
+def test_call_callbacks_skips_changed_widget_id_without_metadata() -> None:
+    """``_call_callbacks`` skips changed widget IDs that have no ``widget_metadata`` entry."""
+    called: list[str] = []
+    ss = _session_with(
+        _boundary_metadata("known", callback=lambda: called.append("known")),
+        old_state={"known": "old"},
+    )
+    ss._new_widget_state.set_from_value("known", "new")
+
+    ss._call_callbacks(["missing_metadata", "known"])
+
+    assert called == ["known"]
+
+
+@pytest.mark.parametrize(
+    "preexisting_value",
+    [None, "already_deserialized"],
+    ids=["absent", "already_value"],
+)
+def test_check_unregistered_client_value_returns_false_when_not_serialized(
+    preexisting_value: str | None,
+) -> None:
+    """``_check_unregistered_client_value`` returns False unless state is Serialized."""
+    deserializer = MagicMock(side_effect=lambda v: "default" if v is None else v)
+    metadata: WidgetMetadata[str] = WidgetMetadata(
+        id="w-unreg",
+        deserializer=deserializer,
+        serializer=lambda v: v,
+        value_type="string_value",
+    )
+    ss = SessionState()
+    if preexisting_value is not None:
+        ss._new_widget_state.set_from_value(metadata.id, preexisting_value)
+
+    refused = ss._check_unregistered_client_value(metadata, user_key=None)
+
+    assert refused is False
+    deserializer.assert_not_called()
+    if preexisting_value is None:
+        assert metadata.id not in ss._new_widget_state.states
+    else:
+        assert ss._new_widget_state.states[metadata.id] == Value(preexisting_value)
+
+
+def test_url_param_matches_rejects_empty_param_for_non_clearable_widget() -> None:
+    """Non-clearable disabled bound widgets reject empty URL params and rewrite them."""
+    ss = SessionState()
+    ss.query_params.populate_from_query_string("k=")
+    non_clearable: WidgetMetadata[str] = WidgetMetadata(
+        id="w-non-clearable",
+        deserializer=lambda v: "default" if v is None else v,
+        serializer=lambda v: v,
+        value_type="string_value",
+        disabled=True,
+        bind="query-params",
+        clearable=False,
+    )
+    clearable = replace(non_clearable, id="w-clearable", clearable=True)
+
+    # Non-clearable widgets reject an empty URL param even when their serialized value is "".
+    assert ss._url_param_matches(non_clearable, "k", "") is False
+    assert ss._url_param_matches(clearable, "k", "") is True
+
+    ss._correct_disabled_param(non_clearable, "k", "kept")
+
+    assert ss.query_params.get("k") == "kept"
+
+
+@pytest.mark.parametrize(
+    ("query_string", "value_type", "default", "held", "expected_param"),
+    [
+        ("k=notanumber", "double_value", 0.0, 3.5, "3.5"),
+        ("k=notabool", "bool_value", False, True, "true"),
+    ],
+    ids=["unparseable_double", "unparseable_bool"],
+)
+def test_correct_disabled_param_rewrites_unparseable_url_param(
+    query_string: str,
+    value_type: ValueFieldName,
+    default: Any,
+    held: Any,
+    expected_param: str,
+) -> None:
+    """``_correct_disabled_param`` rewrites unparseable URL params to the held value."""
+    ss = SessionState()
+    ss.query_params.populate_from_query_string(query_string)
+    metadata: WidgetMetadata[Any] = WidgetMetadata(
+        id="w-disabled-parse",
+        deserializer=lambda v: default if v is None else v,
+        serializer=lambda v: v,
+        value_type=value_type,
+        disabled=True,
+        bind="query-params",
+        clearable=False,
+    )
+
+    assert ss._url_param_matches(metadata, "k", held) is False
+
+    ss._correct_disabled_param(metadata, "k", held)
+
+    assert ss.query_params.get("k") == expected_param
+
+
+@patch(
+    "streamlit.runtime.state.session_state.get_script_run_ctx",
+    return_value=MockScriptRunCtx(),
+)
+def test_register_widget_preserves_incoming_wire_labels_when_serializer_reads_mutable_state(
+    _mock_ctx: MagicMock,
+) -> None:
+    """Cached client values keep their incoming wire labels across state changes."""
+    lang = "en"
+    labels = {
+        "en": {"A": "apple", "B": "orange"},
+        "es": {"A": "manzana", "B": "naranja"},
+    }
+    single_meta = WidgetMetadata(
+        id="w-single",
+        deserializer=lambda v: "A" if v in {None, "apple", "manzana"} else "B",
+        serializer=lambda v: labels[lang][v],
+        value_type="string_value",
+        formatted_options=["apple", "orange"],
+    )
+    array_meta = WidgetMetadata(
+        id="w-array",
+        deserializer=lambda v: (
+            ["A"]
+            if v is None
+            else ["A" if x in {"apple", "manzana"} else "B" for x in v]
+        ),
+        serializer=lambda v: [labels[lang][x] for x in v],
+        value_type="string_array_value",
+    )
+    ss = _session_with(
+        single_meta, array_meta, old_state={"w-single": "A", "w-array": ["A"]}
+    )
+
+    ss.on_script_will_rerun(
+        _message(
+            WidgetStateProto(id="w-single", string_value="apple"),
+            WidgetStateProto(
+                id="w-array", string_array_value=StringArrayProto(data=["apple"])
+            ),
+        )
+    )
+
+    # Simulate a callback or earlier widget switching the locale before
+    # register_widget runs: the previous serializer would now return Spanish,
+    # but incoming_serialized_value(s) must still reflect the English wire data.
+    lang = "es"
+    single_res = ss.register_widget(single_meta, "single")
+    array_res = ss.register_widget(array_meta, "array")
+
+    assert single_res.incoming_serialized_value == "apple"
+    assert array_res.incoming_serialized_values == ["apple"]
+
+    # Mutating a cached list in place must still be reflected by get_serialized.
+    ss._new_widget_state["w-array"].append("B")
+    serialized = ss._new_widget_state.get_serialized("w-array")
+    assert serialized is not None
+    assert list(serialized.string_array_value.data) == ["manzana", "naranja"]
+
+
+def test_wstates_cache_value_copies_label_wire_proto() -> None:
+    """Only label wire protos are copied; large string/bytes payloads are not retained."""
+    ws = WStates()
+    ws.set_widget_metadata(
+        WidgetMetadata(
+            id="w-label",
+            deserializer=lambda v: v,
+            serializer=lambda v: v,
+            value_type="string_value",
+            formatted_options=["apple", "orange"],
+        )
+    )
+    incoming = WidgetStateProto(id="w-label", string_value="apple")
+    ws.cache_value("w-label", "A", incoming)
+
+    cached = ws.get_incoming_serialized("w-label")
+    assert cached is not None
+    assert cached is not incoming
+    assert cached.string_value == "apple"
+
+    # string_array_value and empty protos are also copied and retained.
+    array_proto = WidgetStateProto(
+        id="w-array", string_array_value=StringArrayProto(data=["apple"])
+    )
+    ws.cache_value("w-array", ["A"], array_proto)
+    cached_array = ws.get_incoming_serialized("w-array")
+    assert cached_array is not None
+    assert cached_array is not array_proto
+    assert list(cached_array.string_array_value.data) == ["apple"]
+
+    empty_proto = WidgetStateProto(id="w-empty")
+    ws.cache_value("w-empty", None, empty_proto)
+    cached_empty = ws.get_incoming_serialized("w-empty")
+    assert cached_empty is not None
+    assert cached_empty is not empty_proto
+    assert cached_empty.WhichOneof("value") is None
+
+    # Non-option string_value widgets (such as st.data_editor and st.text_area)
+    # do not retain a copy of their potentially large payload.
+    ws.set_widget_metadata(
+        WidgetMetadata(
+            id="w-editor",
+            deserializer=lambda v: v,
+            serializer=lambda v: v,
+            value_type="string_value",
+        )
+    )
+    editor_proto = WidgetStateProto(id="w-editor", string_value='{"edited_rows":{}}')
+    ws.cache_value("w-editor", {"edited_rows": {}}, editor_proto)
+    editor_state = ws.states["w-editor"]
+    assert isinstance(editor_state, Value)
+    assert editor_state.wire_proto is None
+
+    # Non-label protos (such as large bytes payloads) are not retained.
+    bytes_proto = WidgetStateProto(id="w-bytes", bytes_value=b"payload")
+    ws.cache_value("w-bytes", b"payload", bytes_proto)
+    cached_state = ws.states["w-bytes"]
+    assert isinstance(cached_state, Value)
+    assert cached_state.wire_proto is None

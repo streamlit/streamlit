@@ -90,7 +90,6 @@ import {
   isLoadedPlugin,
   type KatexPlugin,
   loadKatexPlugin,
-  loadKatexStyles,
   loadRehypeRaw,
   loadRemarkEmoji,
   type RawPlugin,
@@ -1395,7 +1394,6 @@ export const RenderedMarkdown = memo(function RenderedMarkdown({
     needed: needsMath,
     load: loadKatexPlugin,
     pluginName: "rehype-katex",
-    onBeforeLoad: loadKatexStyles,
   })
 
   const rawPlugin = useLazyPlugin<RawPlugin>({

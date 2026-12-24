@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import functools
+import sys
 import threading
 import unittest
 import weakref
@@ -38,6 +39,7 @@ from streamlit.runtime.caching import (
     clear_session_resource_cache,
     get_resource_cache_stats_provider,
 )
+from streamlit.runtime.caching.cache_errors import CacheKeyNotFoundError
 from streamlit.runtime.caching.cache_resource_api import ResourceCache, _resource_caches
 from streamlit.runtime.caching.hashing import UserHashError
 from streamlit.runtime.scriptrunner import add_script_run_ctx
@@ -1148,6 +1150,31 @@ class CacheResourceBackgroundRefreshTest(unittest.TestCase):
         # its resource released rather than repopulating the ended session's cache.
         captured[0]()
         assert released == [1, 2]
+
+
+def test_ttl_expiring_during_read_is_a_miss() -> None:
+    """An entry that expires during the read is a miss, not a KeyError."""
+    ttl_seconds = 10.0
+
+    def now() -> float:
+        # Expire the entry only when `__getitem__` samples the clock, so a single
+        # lookup misses and any separate check-then-read reproduces the race.
+        if sys._getframe(1).f_code.co_name == "__getitem__":
+            return ttl_seconds
+        return 0.0
+
+    with patch("streamlit.runtime.caching.cache_utils.TTLCACHE_TIMER", new=now):
+        cache: ResourceCache[int] = ResourceCache(
+            key="ttl-read-race",
+            max_entries=float("inf"),
+            ttl_seconds=ttl_seconds,
+            validate=None,
+            display_name="ttl-read-race",
+            on_release=lambda _value: None,
+        )
+        cache.write_result("k", 1, [])
+        with pytest.raises(CacheKeyNotFoundError):
+            cache.read_result("k")
 
 
 @patch_config_options({"browser.gatherUsageStats": True})

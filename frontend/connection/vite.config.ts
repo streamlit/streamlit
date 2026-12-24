@@ -62,9 +62,10 @@ export default defineConfig({
   },
   test: {
     globals: true,
+    // Use threads for faster startup. These tests skip the shared React setup.
+    pool: "threads",
     environment: "jsdom",
     css: true,
     reporters: ["verbose"],
-    setupFiles: ["../vitest.setup.ts"],
   },
 })

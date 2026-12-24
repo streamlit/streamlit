@@ -63,10 +63,8 @@ const SURVIVING_NON_WOFF2 = /\.(?:woff|ttf)\b/
  * assets keeps those urls from becoming files at all. Only `src` declarations
  * change; faces, weights and `font-display` are untouched.
  *
- * `frontend/lib` imports the stylesheet twice -- statically in
- * `StreamlitMarkdown/Heading.tsx` and as a prefetch in `StreamlitMarkdown/utils.ts`
- * -- and only `frontend/app/build/` is rsynced into `lib/streamlit/static/`, so
- * this is the build whose font output ships.
+ * StreamlitMarkdown loads the stylesheet when it renders math. The app build
+ * supplies the font files that Streamlit serves.
  *
  * If this plugin ever stops matching, the fonts simply come back: that is a ~600
  * KiB jump in total bundle size, which CI's bundle check flags at 0.5%. The one

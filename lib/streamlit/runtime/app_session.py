@@ -39,6 +39,7 @@ from streamlit.proto.NewSession_pb2 import (
     NewSession,
     UserInfo,
 )
+from streamlit.proto.RootContainer_pb2 import RootContainer
 from streamlit.runtime import caching
 from streamlit.runtime.backend_operation_handler import (
     BackendOperationDispatcher,
@@ -1402,6 +1403,12 @@ class AppSession:
         except Exception:
             # Marshalling the error must not replace the original failure.
             _LOGGER.exception("Failed to marshall exception for the frontend")
+            return msg
+
+        # handle_backmsg_exception empties the main container with a stand-in
+        # run before this message, so the exception is that container's first
+        # element.
+        msg.metadata.delta_path[:] = [RootContainer.MAIN, 0]
         return msg
 
     def _handle_git_information_request(self) -> None:
@@ -1577,7 +1584,7 @@ def _get_toolbar_mode() -> Config.ToolbarMode.ValueType:
     config_key = "client.toolbarMode"
     config_value = config.get_option(config_key)
     enum_value: Config.ToolbarMode.ValueType | None = getattr(
-        Config.ToolbarMode, config_value.upper()
+        Config.ToolbarMode, config_value.upper(), None
     )
     if enum_value is None:
         allowed_values = ", ".join(k.lower() for k in Config.ToolbarMode.keys())  # noqa: SIM118

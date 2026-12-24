@@ -15,8 +15,8 @@
  */
 
 /**
- * Type declarations for test-only globals.
- * These are initialized in vitest.setup.ts.
+ * Types for test-only globals.
+ * The shared Vitest setup or individual tests initialize these globals.
  */
 
 import type { HostWindowConfig } from "@streamlit/utils"
@@ -41,4 +41,4 @@ declare global {
   var __mockStreamlitConfig: MockStreamlitConfigState
 }
 
-export { }
+export {}

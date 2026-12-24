@@ -159,6 +159,15 @@ export default defineConfig(({ command }) => ({
     open: true,
     port: DEV_SERVER_PORT,
     host: true,
+    // Warm the renderer and its element imports to shorten the first app load.
+    // Vitest also loads this config. Skip warmup during test startup.
+    warmup: process.env.VITEST
+      ? undefined
+      : {
+          clientFiles: [
+            "../lib/src/components/core/Block/ElementNodeRenderer.tsx",
+          ],
+        },
     proxy: {
       // These endpoints need to be kept in sync with the endpoints in
       // lib/streamlit/web/server/server.py

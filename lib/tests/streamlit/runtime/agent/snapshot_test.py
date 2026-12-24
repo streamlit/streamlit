@@ -373,6 +373,7 @@ class SnapshotBuilderTest(SnapshotCase):
         st.pills("Required", ["a", "b"], required=True, key="required")
         st.pills("Several", ["a", "b"], selection_mode="multi", key="several")
         st.segmented_control("Mode", ["a", "b"], key="mode")
+        st.pills("Icons", ["🔥 Fire ", "🔥- Hot"], key="icons")
         st.selectbox("City", ["Paris"], accept_new_options=True, key="open_city")
         st.selectbox("Closed", ["Paris"], key="closed_city")
         st.multiselect("Pick", ["a", "b", "c"], max_selections=2, key="limited")
@@ -384,12 +385,15 @@ class SnapshotBuilderTest(SnapshotCase):
         days = _state(snapshot, "date_input", "days")
         assert days.max_items == 2
         assert days.schema_type == "array"
-        assert _state(snapshot, "multiselect", "limited").max_items == 2
+        # A multiselect's `max_selections` is its validator's to check.
+        assert _state(snapshot, "multiselect", "limited").max_items is None
         assert _state(snapshot, "multiselect", "any").max_items is None
         assert _state(snapshot, "pills", "mood").clearable is True
         assert _state(snapshot, "pills", "required").clearable is False
         assert _state(snapshot, "pills", "several").clearable is False
         assert _state(snapshot, "segmented_control", "mode").clearable is True
+        # The labels the browser sends, not the raw option strings.
+        assert _state(snapshot, "pills", "icons").options == ["🔥 Fire", "🔥 Hot"]
         # New text is legal, so there is no closed list to check against.
         assert _state(snapshot, "selectbox", "open_city").options is None
         assert _state(snapshot, "selectbox", "closed_city").options == ["Paris"]

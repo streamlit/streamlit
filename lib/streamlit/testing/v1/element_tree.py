@@ -43,7 +43,7 @@ from typing import (
 from streamlit import dataframe_util, util
 from streamlit.elements.heading import HeadingProtoTag
 from streamlit.elements.lib.layout_utils import SIZE_TO_REM_MAPPING, SpaceSize
-from streamlit.elements.widgets.select_slider import SelectSliderSerde
+from streamlit.elements.widgets.button_group import _sent_label
 from streamlit.elements.widgets.slider import SliderSerde, SliderStep
 from streamlit.elements.widgets.time_widgets import (
     DateInputSerde,
@@ -401,18 +401,6 @@ def _format_value_for_widget(format_func: Callable[[Any], str], value: Any) -> s
         if isinstance(value, str):
             return value
         raise
-
-
-def _button_group_option_label(option: ButtonGroupProto.Option) -> str:
-    """Rebuild the full ``format_func`` label that the frontend sends as the value.
-
-    The backend stores a leading icon in ``content_icon`` and still matches the
-    submitted value against this unsplit label. Keep this in step with
-    ``getOptionBaseContent`` in the frontend's ``ButtonGroup.tsx``.
-    """
-    if option.content_icon:
-        return f"{option.content_icon} {option.content}".strip()
-    return option.content
 
 
 @dataclass
@@ -1716,7 +1704,7 @@ class ButtonGroup(Widget, Generic[T]):
         super().__init__(proto, root)
         self._value = InitialValue()
         self.type = "button_group"
-        self.options = [_button_group_option_label(opt) for opt in proto.options]
+        self.options = [_sent_label(opt) for opt in proto.options]
 
     @property
     def _is_single_select(self) -> bool:
@@ -1767,7 +1755,7 @@ class ButtonGroup(Widget, Generic[T]):
 
     @property
     def format_func(self) -> Callable[[Any], Any]:
-        """The widget's formatting function for displaying options. (callable)"""  # noqa: D400
+        """The function that converts an option to the label the widget sends. (callable)"""  # noqa: D400
         ss = self.root.session_state
         return cast("Callable[[Any], Any]", ss[TESTING_KEY][self.id])
 
@@ -2986,29 +2974,23 @@ class SelectSlider(Widget, Generic[T]):
 
     @property
     def _widget_state(self) -> WidgetState:
-        # Build formatted options mapping
-        # Note: self.options already contains formatted strings from the proto,
-        # so we should NOT apply format_func to them again
         format_func = self.format_func
-        formatted_option_to_index = {opt: idx for idx, opt in enumerate(self.options)}
 
-        # Determine if this is a range value
-        is_range = isinstance(self.value, (list, tuple)) and len(self.value) == 2
+        # Derive range mode from the proto (default or raw_value), not from
+        # len(self.value) == 2, because a single option may itself be a 2-item
+        # tuple or list (e.g., ("Med", 2) or [3, 4]).
+        is_range = len(self.proto.default) >= 2 or len(self.proto.raw_value) >= 2
 
-        serde = SelectSliderSerde(
-            self.options,
-            formatted_option_to_index=formatted_option_to_index,
-            default_indices=[0] if not is_range else [0, len(self.options) - 1],
-            format_func=format_func,
-        )
+        def _format(item: Any) -> str:
+            try:
+                return str(format_func(item))
+            except builtins.Exception:
+                return str(item)
 
-        try:
-            if is_range:
-                v = serde.serialize(tuple(self.value))  # type: ignore
-            else:
-                v = serde.serialize(self.value)  # type: ignore
-        except (ValueError, TypeError) as e:
-            raise ValueError(f"Could not serialize value {self.value}") from e
+        if is_range and isinstance(self.value, (list, tuple)):
+            v = [_format(x) for x in self.value]
+        else:
+            v = [_format(self.value)]
 
         ws = WidgetState()
         ws.id = self.id

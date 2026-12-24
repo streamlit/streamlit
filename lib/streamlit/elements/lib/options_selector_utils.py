@@ -491,6 +491,35 @@ def resolve_value_against_options(
     return new_value, True
 
 
+def resolve_single_option_label_resync(
+    current_value: T | None,
+    opt: Sequence[T],
+    formatted_options: Sequence[str],
+    serializer: Callable[[T | None], str | None],
+    incoming_serialized_value: str | None,
+) -> tuple[str | None, bool]:
+    """Return the held value's current label and whether the client's label differs.
+
+    Returns ``(None, False)`` when no incoming client label is available. Look
+    up the option's label in ``formatted_options`` when ``current_value`` is an
+    authored ``None``, since ``serializer(None)`` returns ``None``.
+
+    Callers should skip this helper when the widget accepts new options, was
+    reset to default, or changed via ``st.session_state``, where ``None`` means
+    cleared.
+    """
+    if incoming_serialized_value is None:
+        return None, False
+
+    if current_value is None:
+        none_idx = next((i for i, o in enumerate(opt) if o is None), None)
+        serialized_value = formatted_options[none_idx] if none_idx is not None else None
+    else:
+        serialized_value = serializer(current_value)
+
+    return serialized_value, incoming_serialized_value != serialized_value
+
+
 def validate_and_sync_multiselect_value_with_options(
     current_values: list[T] | list[T | str],
     opt: Sequence[T],

@@ -24,15 +24,22 @@ import { hasLightBackgroundColor } from "~lib/theme/getColors"
 
 interface StyledDeckGlChartProps {
   isStretchHeight?: boolean
+  /**
+   * Whether a stretch chart keeps the default map height as its minimum,
+   * because its parent has no definite height to fill.
+   */
+  hasFallbackHeight?: boolean
 }
 
 export const StyledDeckGlChart = styled.div<StyledDeckGlChartProps>(
-  ({ isStretchHeight = false }) => ({
+  ({ theme, isStretchHeight = false, hasFallbackHeight = false }) => ({
     position: "relative",
     height: "100%",
     width: "100%",
     // Minimum height is not used when pixel height is provided by user so we don't restrict users from setting small heights.
-    ...(isStretchHeight && { minHeight: "6.25rem" }),
+    ...(isStretchHeight && {
+      minHeight: hasFallbackHeight ? theme.sizes.defaultMapHeight : "6.25rem",
+    }),
     ...printWidthCapStyles,
   })
 )

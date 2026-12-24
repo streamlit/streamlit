@@ -907,3 +907,30 @@ def test_pills_size_layout(app: Page):
     assert box is not None
     assert box["height"] == pytest.approx(24, abs=0.5)
     assert box["width"] <= 150.5
+
+
+def test_pills_select_options_with_normalized_icon_labels(app: Page):
+    """A label the browser rebuilds around its icon still selects its option.
+
+    The browser sends "🔥 Fire" for the label "🔥 Fire " and "🔥 Hot" for
+    "🔥- Hot", and the server reads each as its option. " Ice" has no icon, so
+    the browser sends it unchanged.
+    """
+    pills = get_button_group(app, "icon_label_pills")
+    expect_text(app, "icon_label_pills: None")
+
+    get_pill_button(pills, "Fire").click()
+    wait_for_app_run(app)
+    expect_text(app, "icon_label_pills: fire")
+    expect(get_pill_button(pills, "Fire")).to_have_attribute("data-selected", "true")
+
+    get_pill_button(pills, "Hot").click()
+    wait_for_app_run(app)
+    expect_text(app, "icon_label_pills: hot")
+    expect(get_pill_button(pills, "Hot")).to_have_attribute("data-selected", "true")
+
+    get_pill_button(pills, "Ice").click()
+    wait_for_app_run(app)
+    expect_text(app, "icon_label_pills: ice")
+    expect(get_pill_button(pills, "Ice")).to_have_attribute("data-selected", "true")
+    expect(get_pill_button(pills, "Hot")).not_to_have_attribute("data-selected", "true")

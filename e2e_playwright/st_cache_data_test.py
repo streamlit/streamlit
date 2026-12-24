@@ -28,6 +28,7 @@ from e2e_playwright.conftest import (
 from e2e_playwright.shared.app_utils import (
     click_button,
     click_checkbox,
+    expect_font,
     get_button,
     get_image,
 )
@@ -164,8 +165,25 @@ def test_cached_image_replay(app: Page):
 
 def test_cached_code_replay(app: Page, assert_snapshot: ImageCompareFunction):
     """Test that the code is cached and replayed correctly with width and height."""
+    # Wait for the video above the code block to load its metadata and settle
+    # to its intrinsic height (153px vs 180px placeholder) so it doesn't shift
+    # the code block mid-screenshot on WebKit.
+    video_player = app.get_by_test_id("stVideo")
+    wait_until(
+        app,
+        lambda: video_player.evaluate(
+            "el => el.readyState >= 1 && el.videoWidth > 0"
+            " && Math.abs(el.getBoundingClientRect().height"
+            " - (el.getBoundingClientRect().width * el.videoHeight / el.videoWidth)) < 1"
+        ),
+        timeout=15000,
+    )
+
     code_element = app.get_by_test_id("stCode").first
     expect(code_element).to_be_visible()
+    # Wait for the monospace webfont to finish loading so WebKit doesn't capture
+    # invisible or fallback text on the initial snapshot.
+    expect_font(app, "Source Code Pro")
 
     # Test dimensions with snapshots since the width/height is set on the element container.
     assert_snapshot(code_element, name="st_cache_data-st_code_before_caching")

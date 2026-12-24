@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from itertools import pairwise
+
 from playwright.sync_api import Locator, Page, expect
 
 from e2e_playwright.conftest import ImageCompareFunction, wait_until
@@ -31,6 +33,9 @@ DEFAULT_CHART_WIDTH_PX = 400
 PLOTLY_FIGURE_HEIGHT_PX = 320
 # Match the dataframe's default height (defaultTableHeight, 25rem).
 DEFAULT_DATAFRAME_HEIGHT_PX = 400
+# Match theme.sizes.defaultMapHeight (31.25rem) and minElementHeight (2.5rem).
+DEFAULT_MAP_HEIGHT_PX = 500
+DEFAULT_SKELETON_HEIGHT_PX = 40
 
 CONTAINER_KEYS = [
     "container-horizontal-align-left",
@@ -273,6 +278,47 @@ def test_stretch_dataframe_default_height(app: Page):
     wait_until(app, _dataframe_fits)
 
 
+def test_stretch_map_and_skeleton_default_height(app: Page):
+    """Stretch maps and skeletons keep default heights and shrink in fixed cards."""
+    plain = get_element_by_key(app, "stretch-map-and-skeleton-plain")
+    expect(plain.get_by_test_id("stDeckGlJsonChart")).to_have_css(
+        "height", f"{DEFAULT_MAP_HEIGHT_PX}px"
+    )
+    expect(plain.get_by_test_id("stSkeletonElement")).to_have_css(
+        "height", f"{DEFAULT_SKELETON_HEIGHT_PX}px"
+    )
+
+    # The map sets the row height, and the skeleton in the other card grows to
+    # match it instead of staying at its default height.
+    card_map = get_element_by_key(app, "stretch-map-card").get_by_test_id(
+        "stDeckGlJsonChart"
+    )
+    card_skeleton = get_element_by_key(app, "stretch-skeleton-card").get_by_test_id(
+        "stSkeletonElement"
+    )
+    wait_until(
+        app,
+        lambda: _height(card_map) == _height(card_skeleton) == DEFAULT_MAP_HEIGHT_PX,
+    )
+
+    # In a definite-height card, both shrink to the space below the title
+    # instead of claiming their default heights and scrolling the card.
+    fixed_map_card = get_element_by_key(app, "fixed-card-title-and-map")
+    fixed_map = fixed_map_card.get_by_test_id("stDeckGlJsonChart")
+    fixed_skeleton_card = get_element_by_key(app, "fixed-card-title-and-skeleton")
+    fixed_skeleton = fixed_skeleton_card.get_by_test_id("stSkeletonElement")
+
+    def _map_and_skeleton_fit() -> bool:
+        return (
+            _content_fits(fixed_map_card)
+            and _content_fits(fixed_skeleton_card)
+            and 0 < (_height(fixed_map) or 0) < DEFAULT_MAP_HEIGHT_PX
+            and 0 < (_height(fixed_skeleton) or 0) < DEFAULT_SKELETON_HEIGHT_PX
+        )
+
+    wait_until(app, _map_and_skeleton_fit)
+
+
 def _bottom(locator: Locator) -> float:
     box = locator.bounding_box()
     assert box is not None
@@ -480,3 +526,50 @@ def test_checkbox_alignment_in_horizontal_container(app: Page):
     ).get_by_test_id("stCheckbox")
     expect(top_checkbox).to_have_css("margin-bottom", "0px")
     expect(top_checkbox).to_have_css("margin-top", "0px")
+
+
+def _expect_metrics_fill_own_lines(app: Page, row: Locator) -> None:
+    """Assert that wrapped metrics are equally tall, stacked, and fill the row."""
+    metrics = row.get_by_test_id("stMetric")
+    expect(metrics).to_have_count(3)
+
+    def _metrics_fill_own_lines() -> bool:
+        boxes = [box for metric in metrics.all() if (box := metric.bounding_box())]
+        if len(boxes) != 3:
+            return False
+        heights = [box["height"] for box in boxes]
+        return (
+            max(heights) - min(heights) <= 1
+            and all(
+                upper["y"] + upper["height"] < lower["y"]
+                for upper, lower in pairwise(boxes)
+            )
+            and abs(_bottom(metrics.last) - _bottom(row)) <= 1
+        )
+
+    wait_until(app, _metrics_fill_own_lines)
+
+
+def test_stretch_elements_fill_own_line_in_wrapping_rows(app: Page):
+    """Stretch elements match their own line, so they don't overflow the row."""
+    _expect_metrics_fill_own_lines(app, get_element_by_key(app, "wrapped-content-row"))
+
+    # The lines share the height of a stretch row, so its fixed-height parent fits.
+    card = get_element_by_key(app, "fixed-card-wrapped-stretch-row")
+    _expect_metrics_fill_own_lines(app, get_element_by_key(card, "wrapped-stretch-row"))
+    wait_until(app, lambda: _content_fits(card))
+
+
+def test_stretch_chart_hides_at_zero_height_and_recovers(app: Page):
+    """A chart squeezed to 0px doesn't paint over its siblings and comes back."""
+    card = get_element_by_key(app, "fixed-card-squeezed-chart")
+    chart = card.get_by_test_id("stVegaLiteChart")
+    drawing = chart.locator("canvas, svg").first
+    expect(drawing).to_be_visible()
+
+    app.set_viewport_size({"width": 375, "height": 800})
+    wait_until(app, lambda: _height(chart) == 0)
+    expect(drawing).to_be_hidden()
+
+    app.set_viewport_size({"width": 1280, "height": 800})
+    expect(drawing).to_be_visible()
