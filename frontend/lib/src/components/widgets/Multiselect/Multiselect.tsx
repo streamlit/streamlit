@@ -265,7 +265,8 @@ const Multiselect: FC<Props> = props => {
   const inputValueRef = useRef("")
   inputValueRef.current = inputValue
 
-  // Pasted values that could not be added, shown to the user as filter text.
+  // Pasted values that could not be added. Held here until the pasted selection
+  // updates the value, then moved into the filter by the reset below.
   const [pasteRemainder, setPasteRemainder] = useState("")
 
   // Reset the filter when the value changes (selection, rerun, session state,

@@ -34,6 +34,7 @@ describe("parsePastedValues", () => {
     ["commas", "apple, banana,kiwi", ["apple", "banana", "kiwi"]],
     ["newlines", "apple\nbanana\n", ["apple", "banana"]],
     ["Windows newlines", "apple\r\nbanana\r\n", ["apple", "banana"]],
+    ["commas and a trailing newline", "apple, banana\n", ["apple", "banana"]],
     ["tabs", "apple\tbanana", ["apple", "banana"]],
     ["empty entries", "apple,, banana,", ["apple", "banana"]],
     ["duplicates", "apple, apple, banana", ["apple", "banana"]],

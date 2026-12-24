@@ -335,8 +335,8 @@ class MultiSelectMixin:
         The multiselect widget starts as empty.
 
         Users can select several options at once by pasting a list of labels
-        separated by newlines, tabs, or commas. Labels must match exactly.
-        Values that can't be added stay in the input.
+        separated by newlines, tabs, or commas. Labels must match exactly,
+        including case. Values that can't be added stay in the input.
 
         Parameters
         ----------
@@ -481,9 +481,9 @@ class MultiSelectMixin:
             ``max_selections`` argument is still enforced.
 
             Users can add several new items at once by pasting a list
-            separated by newlines or tabs. Pasted items are matched to
-            ``options`` exactly, including case. A comma-separated list only
-            selects existing items because a comma can be part of a new item.
+            separated by newlines or tabs. A comma can be part of a new item,
+            so a comma-separated list is only split if every entry is an
+            existing label or already selected.
 
         filter_mode : "fuzzy", "contains", "prefix", or None
             The matching mode used to filter options while the user types.

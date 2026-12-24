@@ -70,11 +70,13 @@ export function parsePastedValues({
   // A comma can be part of a new option ("Smith, John"), so only lines and
   // cells create new options.
   const canCreate = acceptNewOptions && hasLinesOrCells
-  const matches = canCreate
+  const acceptedValues = canCreate
     ? uniqueValues
     : uniqueValues.filter(value => known.has(value))
-  const hasUnknownValues = matches.length < uniqueValues.length
-  if (matches.length === 0 || (acceptNewOptions && hasUnknownValues)) {
+  const hasUnknownValues = acceptedValues.length < uniqueValues.length
+  // With new options allowed, an unknown value in a comma list means the whole
+  // text may be one new option, so leave it for the user to add.
+  if (acceptedValues.length === 0 || (acceptNewOptions && hasUnknownValues)) {
     return null
   }
 
@@ -83,7 +85,7 @@ export function parsePastedValues({
     maxSelections > 0
       ? Math.max(0, maxSelections - selectedValues.length)
       : Infinity
-  const valuesToAdd = matches
+  const valuesToAdd = acceptedValues
     .filter(value => !selected.has(value))
     .slice(0, freeSlots)
 
