@@ -495,6 +495,8 @@ def test_staged_option_removed_by_a_rerun_keeps_the_previous_value(app: Page):
     # A rerun outside the form removes the staged option.
     click_toggle(app, "Offer beta")
     expect_prefixed_markdown(app, "Staged channel:", "lts")
+    # The browser keeps the staged draft visible so submit exercises server refusal.
+    expect(get_selectbox(app, "Channel").locator("input")).to_have_value("beta")
 
     click_form_button(app, "Save channel")
 

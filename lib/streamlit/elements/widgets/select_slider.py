@@ -129,9 +129,8 @@ class SelectSliderSerde(Generic[T]):
         """Refuse a label a client was not shown.
 
         A single slider sends one label; a range sends two and may repeat a
-        label when both ends match. Check every supplied label for membership
-        even when the count is wrong (``deserialize`` still falls back to the
-        default when the count is wrong).
+        label when both ends match. Every label is checked; a wrong count is
+        left to ``deserialize``, which falls back to the default.
         """
         if not ui_value:
             return None
@@ -172,13 +171,14 @@ class SelectSliderSerde(Generic[T]):
             if not self._is_range and not any(isinstance(x, _UnknownLabel) for x in v):
                 # Check if v is itself a single tuple/list option. Use format_func
                 # lookup so deep-copied or reconstructed custom objects without
-                # __eq__ still match, while requiring the matched option to be a
-                # tuple/list so a fallback format_func cannot collapse a range
-                # written via session_state into a non-sequence option's label.
+                # __eq__ still match, while requiring the matched option to have
+                # the same sequence type so a fallback format_func cannot collapse
+                # a tuple range written via session_state into a scalar or list
+                # option's label.
                 try:
                     formatted = self.format_func(v)
                     idx = self.formatted_option_to_index.get(formatted)
-                    if idx is not None and isinstance(self.options[idx], (tuple, list)):
+                    if idx is not None and type(self.options[idx]) is type(v):
                         return [formatted]
                 except Exception:  # noqa: S110
                     pass
@@ -719,11 +719,15 @@ class SelectSliderMixin:
         serialized_value: list[str] | None = None
         # A format_func change, such as a language switch, leaves the browser
         # showing the held value's old labels, which the server would refuse on
-        # the next run.
+        # the next run. Ignore order-only swaps from deserialize() sorting
+        # shared-label ranges (e.g. ["jan", "mar"] -> ["mar", "jan"]), since
+        # resending swapped labels collapses the browser's first-match lookup.
         labels_changed = False
         if widget_state.incoming_serialized_values is not None:
             serialized_value = serde.serialize(current_value)
-            labels_changed = widget_state.incoming_serialized_values != serialized_value
+            labels_changed = sorted(widget_state.incoming_serialized_values) != sorted(
+                serialized_value
+            )
 
         if value_needs_reset or widget_state.value_changed or labels_changed:
             if serialized_value is None:

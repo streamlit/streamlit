@@ -1053,7 +1053,9 @@ def test_select_slider_serde_serialize_range_with_fallback_format_func() -> None
     )
     assert single_serde.serialize(("a", "c")) == ["Low", "High"]
 
-    # A single option that is itself a list still serializes as one label.
+    # A single option that is itself a list still serializes as one label, while
+    # a tuple range written via session_state does not match a list option even
+    # when format_func maps non-strings to that list option's label.
     list_opt_serde: SelectSliderSerde[list[int]] = SelectSliderSerde(
         ([1], [2], [3]),
         formatted_options=["[1]", "[2]", "[3]"],
@@ -1061,6 +1063,16 @@ def test_select_slider_serde_serialize_range_with_fallback_format_func() -> None
         default_indices=[0],
     )
     assert list_opt_serde.serialize([2]) == ["[2]"]
+
+    mixed_serde: SelectSliderSerde[Any] = SelectSliderSerde(
+        ["a", "b", ["other"]],
+        formatted_options=["a", "b", "Other"],
+        formatted_option_to_index={"a": 0, "b": 1, "Other": 2},
+        default_indices=[0],
+        format_func=lambda x: x if isinstance(x, str) else "Other",
+    )
+    assert mixed_serde.serialize(("a", "b")) == ["a", "b"]
+    assert mixed_serde.serialize(["other"]) == ["Other"]
 
 
 def test_apptest_select_slider_range_with_fallback_format_func() -> None:

@@ -166,14 +166,10 @@ def _validate_url_value(metadata: WidgetMetadata[T], value: T) -> tuple[T, bool]
     return value, not widget_checks.browser_refuses(violation)
 
 
-# Fields whose incoming client proto is always retained on a cached ``Value``
-# so ``register_widget`` can read the exact wire labels the client sent without
-# re-running a serializer that reads mutable state (e.g. ``st.session_state``).
-# ``None`` is included so empty/unset client protos (such as a cleared
-# selectbox) are retained and ``get_incoming_serialized`` returns the empty
-# proto instead of falling back to ``get_serialized``. ``string_value`` is
-# retained separately in ``cache_value`` only when ``metadata.formatted_options``
-# is set, avoiding copies of large payloads such as ``st.data_editor``.
+# Wire fields whose client proto ``cache_value`` always copies onto the cached
+# ``Value`` so ``register_widget`` compares the labels the client sent instead
+# of reserializing with a ``format_func`` that may read changed state. ``None``
+# retains an unset proto, such as a cleared selectbox.
 _INCOMING_WIRE_LABEL_FIELDS: Final[frozenset[ValueFieldName | None]] = frozenset(
     {"string_array_value", None}
 )
@@ -303,6 +299,8 @@ class WStates(MutableMapping[str, Any]):
         """
         wire_field = wire_proto.WhichOneof("value")
         metadata = self.widget_metadata.get(widget_id)
+        # Retain ``string_value`` only for option widgets so large payloads
+        # such as ``st.data_editor`` or ``st.text_area`` are not copied.
         keep_wire_proto = wire_field in _INCOMING_WIRE_LABEL_FIELDS or (
             wire_field == "string_value"
             and metadata is not None
@@ -2388,10 +2386,12 @@ class SessionState:
             return True
 
         except Exception as e:
-            # Any widget code may raise for a hand-edited URL: the parser, the
-            # deserializer, the serializer, or the validator. Omit the message
-            # because it may quote the value.
-            _LOGGER.debug(
+            # Expected parse/lookup errors come from hand-edited URLs; log
+            # anything else at warning level so internal regressions stay
+            # visible. Omit the message because it may quote the value.
+            expected = isinstance(e, (ValueError, TypeError, IndexError, KeyError))
+            log = _LOGGER.debug if expected else _LOGGER.warning
+            log(
                 "Invalid URL value for bound widget '%s', clearing param (%s).",
                 user_key,
                 type(e).__name__,

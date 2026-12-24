@@ -769,6 +769,9 @@ def test_a_shared_label_at_a_range_end_is_accepted(refusal_logs: list[str]) -> N
 
     assert refusal_logs == []
     assert at.select_slider[0].value == ("mar1", "jan2")
+    # Order-only normalization must not resend swapped labels, which would make
+    # the browser resolve the shared label to its first index and collapse the range.
+    assert at.select_slider[0].proto.set_value is False
 
 
 def test_a_new_session_keeps_a_shared_label() -> None:

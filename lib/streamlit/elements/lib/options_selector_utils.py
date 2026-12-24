@@ -498,17 +498,16 @@ def resolve_single_option_label_resync(
     serializer: Callable[[T | None], str | None],
     incoming_serialized_value: str | None,
 ) -> tuple[str | None, bool]:
-    """Check whether a closed single-select widget's wire label changed.
+    """Return the held value's current label and whether the client's label differs.
 
-    Distinguishes an authored ``None`` option from an empty/cleared widget
-    (whose ``incoming_serialized_value`` is ``None``): ``serializer(None)``
-    always returns ``None``, so an authored ``None`` option's current formatted
-    label is looked up directly in ``opt``.
+    Returns ``(None, False)`` when no incoming client label is available. A held
+    ``None`` can be an authored ``None`` option rather than an empty widget;
+    ``serializer(None)`` returns ``None``, so the option's label is looked up in
+    ``formatted_options``.
 
     Callers should skip this helper when the widget accepts new options, was
-    reset to default, or changed via ``st.session_state``; otherwise an
-    explicit clear to ``None`` while the client still holds a prior label
-    would select an authored ``None`` option.
+    reset to default, or changed via ``st.session_state``, where ``None`` means
+    cleared.
     """
     if incoming_serialized_value is None:
         return None, False

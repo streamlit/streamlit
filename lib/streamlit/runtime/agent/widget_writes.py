@@ -263,6 +263,9 @@ def _ambiguous_option(violation: Violation, sent: _Sent) -> AgentRequestError:
 
 
 def _too_many_items(violation: Violation, sent: _Sent) -> AgentRequestError:
+    # Range ``maxItems`` is rejected earlier in ``_check_json_type``, and
+    # single-select widgets encode as one-item lists, so only
+    # ``st.multiselect`` reaches ``too_many_items`` here.
     max_items = violation.detail.get("max_items")
     return AgentRequestError(
         "invalid_value",
@@ -312,6 +315,14 @@ def _check_with_widget(
     convert onto the stored one still reaches the widget's validator. Unlike
     a browser session, the agent API also refuses a label several options
     share.
+
+    Parameters
+    ----------
+    echoes_snapshot : bool
+        Whether the request sent back the exact value the last snapshot
+        reported. When ``False``, the wire-equality bypass is disabled so typed
+        text in an open selector whose ``format_func`` maps to an option's
+        label still counts as changed.
 
     Returns
     -------

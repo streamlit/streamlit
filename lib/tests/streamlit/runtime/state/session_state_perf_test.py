@@ -66,6 +66,7 @@ def _register(
             value_type=value_type,
             callback=lambda: None,
             validator=getattr(serde, "validate", None),
+            formatted_options=getattr(serde, "formatted_options", None),
         )
     )
 
