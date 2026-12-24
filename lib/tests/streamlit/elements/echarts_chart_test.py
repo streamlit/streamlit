@@ -2270,6 +2270,32 @@ def test_single_selected_mode_keeps_one_item(indices_by_entry: list[list[int]]) 
     assert [group["data_indices"] for group in result["selection"]["selected"]] == [[1]]
 
 
+def test_single_selected_mode_keeps_one_item_across_graph_data_types() -> None:
+    """``selectedMode: "single"`` allows only one item across nodes and edges."""
+    spec = {
+        "series": {
+            "type": "graph",
+            "selectedMode": "single",
+            "data": [{"name": "a"}, {"name": "b"}],
+            "links": [{"source": "a", "target": "b"}],
+        }
+    }
+    value = _select(
+        [
+            {"series_index": 0, "data_type": "node", "data_indices": [1]},
+            {"series_index": 0, "data_type": "edge", "data_indices": [0]},
+        ]
+    )
+    with patch.object(echarts_chart_module, "_LOGGER") as logger:
+        result = _validate_selection_state(value, spec)
+    assert [
+        (group["data_type"], group["data_indices"])
+        for group in result["selection"]["selected"]
+    ] == [("node", [1])]
+    logger.warning.assert_called_once()
+    assert "allows only one selected item" in logger.warning.call_args.args[1]
+
+
 def test_graph_selection_defaults_to_nodes() -> None:
     """Graph entries select nodes unless they name edges, each with its own size."""
     spec = {

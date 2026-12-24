@@ -714,8 +714,8 @@ def _get_selection_entries(selection: dict[str, Any], key: str) -> list[dict[str
 def _count_series_items(series: dict[str, Any], data_type: str) -> int | None:
     """Return how many items a series lists inline, or ``None`` if unknown.
 
-    Returns ``None`` for ``dataset`` rows and nested tree items so the browser
-    ignores out-of-range indices.
+    Leaves range checks to the browser for ``dataset`` rows and nested tree
+    items, whose item counts aren't visible in ``series.data``.
     """
     if series.get("type") in {"tree", "treemap", "sunburst"}:
         return None
@@ -923,6 +923,7 @@ def _validate_selected(
             )
 
     selected: list[dict[str, Any]] = []
+    seen_single_series: set[int] = set()
     for series_index, data_type in sorted(
         indices_by_group,
         key=lambda group: (group[0], _SELECTION_DATA_TYPES.index(group[1])),
@@ -930,9 +931,14 @@ def _validate_selected(
         series = all_series[series_index] if can_check_entries else {}
         merged_indices = sorted(indices_by_group[series_index, data_type])
         is_single = series.get("selectedMode") in {True, "single"}
-        if is_single and not has_areas and len(merged_indices) > 1:
-            dropped.append(f"series {series_index} allows only one selected item")
-            merged_indices = merged_indices[:1]
+        if is_single and not has_areas:
+            if series_index in seen_single_series:
+                dropped.append(f"series {series_index} allows only one selected item")
+                continue
+            seen_single_series.add(series_index)
+            if len(merged_indices) > 1:
+                dropped.append(f"series {series_index} allows only one selected item")
+                merged_indices = merged_indices[:1]
         selected.append(
             {
                 "series_index": series_index,
@@ -1902,9 +1908,8 @@ class EChartsMixin:
             ``{"selection": {"selected": [{"series_index": 0, "data_indices": [2]}]}}``.
             If this is ``None`` (default), Streamlit doesn't set an initial
             selection. ``selection_default`` can't be used with
-            ``on_select="ignore"``, and it doesn't override later selections.
-            Changing ``selection_default`` does not replace the current
-            selection on a keyed chart. In a form with
+            ``on_select="ignore"``. Changing ``selection_default`` does not
+            replace the current selection on a keyed chart. In a form with
             ``clear_on_submit=True``, the chart returns to this default, or
             clears the selection if no default was provided.
 
@@ -1928,9 +1933,10 @@ class EChartsMixin:
               their grid. The same applies to a ``brush`` without an axis or
               grid target.
             - Only the browser knows which items an area covers. The run that
-              sets an area returns ``selected`` as you set it. If the browser
-              adjusts the selection, for example to report which items a brush
-              covers, Streamlit reruns the app, or the fragment whose run set
+              sets an area returns the validated selection without computing
+              which items the area covers. If the browser adjusts the
+              selection, for example to report which items a brush covers,
+              Streamlit reruns the app, or the fragment whose run set
               the selection, at most once after the current run finishes.
               Inside a form, the browser sends the adjustment on submit. To
               filter data right away, use ``coord_range``.

@@ -805,7 +805,7 @@ export function excludeBrushHits(
  * series metadata) and area count. Ignores area coordinates because ECharts
  * rounds ``coord_range`` on category axes.
  */
-export function selectionsMatch(
+export function selectionsMatchForHitReport(
   left: EChartsSelectionState,
   right: EChartsSelectionState
 ): boolean {

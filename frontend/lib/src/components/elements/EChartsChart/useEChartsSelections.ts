@@ -55,7 +55,7 @@ import {
   resolveSelectionOption,
   type SelectChangedParams,
   type SelectedEntry,
-  selectionsMatch,
+  selectionsMatchForHitReport,
 } from "./selectionModel"
 
 const LOG = getLogger("useEChartsSelections")
@@ -126,11 +126,12 @@ interface UndrawnSelection {
 const SELECTION_WIDGET_INITIALIZED_KEY = "selectionInitialized"
 /**
  * Element protos whose ``selectionState`` this hook already recorded. The
- * backend sends that field only in the run that assigned the selection, but
- * the element stays in the tree, so a remount must not reapply it over a
- * later user selection. Because the backend marks these messages with
- * ``has_one_shot_effect``, ``AppRoot`` creates a fresh element object on
- * each assignment, letting an equal selection apply again.
+ * backend sends that field only on the first run that renders the chart after
+ * the app assigned a selection, but the element stays in the tree, so a
+ * remount must not reapply it over a later user selection. Because the backend
+ * marks these messages with ``has_one_shot_effect``, ``AppRoot`` creates a
+ * fresh element object on each assignment, letting an equal selection apply
+ * again.
  */
 const acceptedSelectionElements = new WeakSet<EChartsChartProto>()
 
@@ -293,8 +294,8 @@ export interface UseEChartsSelectionsOutput {
    */
   runWithoutSelectionEvents: (run: () => void) => void
   /**
-   * Reset the selection to ``selectionDefault``, or clear it (widget state +
-   * persisted selection element state).
+   * Reset the widget value and the persisted selection to
+   * ``selectionDefault``, or clear both when there is no default.
    */
   onFormCleared: () => void
   /**
@@ -510,9 +511,8 @@ export function useEChartsSelections(
     [chartId, formId]
   )
 
-  // True after a write that did not request a rerun (`fromUser: false`).
-  // A later user commit of that same JSON still has to call `setStringValue`
-  // so the gesture reruns. Identical user writes stay skipped.
+  // Allow one matching user commit when an automatic update stored the value
+  // without notifying Python. Identical user writes stay skipped.
   const pendingUserRerunRef = useRef(false)
   // Set while a stored hit report still needs a rerun to reach the app.
   const unsentHitReportRef = useRef<{
@@ -734,7 +734,7 @@ export function useEChartsSelections(
       )
       // Python already holds the requested value, so only a difference, such as
       // the items under a new area, needs a report.
-      const isAsRequested = selectionsMatch(applied, requested)
+      const isAsRequested = selectionsMatchForHitReport(applied, requested)
       const nextJson = isAsRequested
         ? JSON.stringify({ selection: requested })
         : toHitReportJson(JSON.stringify({ selection: applied }))
