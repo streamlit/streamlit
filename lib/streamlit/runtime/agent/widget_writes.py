@@ -272,6 +272,9 @@ def _ambiguous_option(violation: Violation, sent: _Sent) -> AgentRequestError:
 
 
 def _too_many_items(violation: Violation, sent: _Sent) -> AgentRequestError:
+    # Range ``maxItems`` is rejected earlier in ``_check_json_type``, and
+    # single-select widgets encode as one-item lists, so only
+    # ``st.multiselect`` reaches ``too_many_items`` here.
     max_items = violation.detail.get("max_items")
     return AgentRequestError(
         "invalid_value",
@@ -400,7 +403,7 @@ def _check_with_widget(
     metadata: WidgetMetadata[Any],
     encoded: WidgetState,
     sent: _Sent,
-    echoes_snapshot: bool = True,
+    echoes_snapshot: bool = False,
 ) -> bool:
     """Refuse an encoded state that the widget's own checks refuse.
 
@@ -413,6 +416,14 @@ def _check_with_widget(
     allowance a browser needs for its rounding. Unlike a browser session, the
     agent API also refuses a label several options share.
 
+    Parameters
+    ----------
+    echoes_snapshot : bool
+        Whether the request sent back the exact value the last snapshot
+        reported. When ``False``, the wire-equality bypass is disabled so typed
+        text in an open selector whose ``format_func`` maps to an option's
+        label still counts as changed.
+
     Returns
     -------
     bool
@@ -424,16 +435,19 @@ def _check_with_widget(
     except KeyError:
         stored = None
     else:
-        try:
-            # The serializer calls the author's `format_func`. Copy the value
-            # first so a formatter that edits its argument cannot change the
-            # stored value of a request that is then refused.
-            stored_state = pack_widget_state_value(
-                encoded.id, metadata.value_type, metadata.serializer(deepcopy(stored))
-            )
-        except Exception:
-            # With no stored wire form, the value counts as changed.
-            stored_state = None
+        if echoes_snapshot:
+            try:
+                # The serializer calls the author's `format_func`. Copy the value
+                # first so a formatter that edits its argument cannot change the
+                # stored value of a request that is then refused.
+                stored_state = pack_widget_state_value(
+                    encoded.id,
+                    metadata.value_type,
+                    metadata.serializer(deepcopy(stored)),
+                )
+            except Exception:
+                # With no stored wire form, the value counts as changed.
+                stored_state = None
     result = widget_checks.check_client_value(
         encoded,
         metadata=metadata,
@@ -442,7 +456,7 @@ def _check_with_widget(
         compare_wire=True,
         # Text typed into an open selector can format to an option's label, so
         # only the value the snapshot reported can be unchanged on the wire.
-        stored_state=stored_state if echoes_snapshot else None,
+        stored_state=stored_state,
     )
     if result.violation is not None:
         raise _VIOLATION_ERRORS[result.violation.kind](result.violation, sent)

@@ -1530,25 +1530,27 @@ describe("WebsocketConnection", () => {
     )
 
     const TEST_MAX_MESSAGE_AGE = 10
-    client.incrementMessageCacheRunCount(TEST_MAX_MESSAGE_AGE, ["testId"])
+    client.incrementMessageCacheRunCount(TEST_MAX_MESSAGE_AGE, ["testId"], 7)
 
-    expect(incrementRunCountSpy).toHaveBeenCalledWith(TEST_MAX_MESSAGE_AGE, [
-      "testId",
-    ])
+    expect(incrementRunCountSpy).toHaveBeenCalledWith(
+      TEST_MAX_MESSAGE_AGE,
+      ["testId"],
+      7
+    )
   })
 
   it("gets cached message hashes from cache", () => {
-    const getCachedMessageHashesSpy = vi
+    const advertiseMessageHashesSpy = vi
       .spyOn(
         // @ts-expect-error - cache is private
         client.cache,
-        "getCachedMessageHashes"
+        "advertiseMessageHashes"
       )
       .mockReturnValue(["hash1", "hash2"])
 
-    const result = client.getCachedMessageHashes()
+    const result = client.advertiseMessageHashes(7)
 
-    expect(getCachedMessageHashesSpy).toHaveBeenCalledTimes(1)
+    expect(advertiseMessageHashesSpy).toHaveBeenCalledExactlyOnceWith(7)
     expect(result).toEqual(["hash1", "hash2"])
   })
 

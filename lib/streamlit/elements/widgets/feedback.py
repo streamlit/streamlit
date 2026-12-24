@@ -123,10 +123,11 @@ class FeedbackSerde:
         return "" if value is None else str(value)
 
     def deserialize(self, ui_value: str | None) -> int | None:
-        """Deserialize string wire format back to int value.
+        """Deserialize string wire format back to an int index.
 
-        Parse a selected index as an integer, kept even outside the options
-        so it never reads as the stored value: ``validate`` refuses it.
+        Keep out-of-range indices verbatim instead of falling back to the
+        default so the value never matches the stored state and ``validate``
+        refuses it.
         """
         if ui_value is None:
             return self.default_value  # No UI interaction yet

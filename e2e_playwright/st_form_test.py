@@ -484,15 +484,40 @@ def test_staged_option_removed_by_a_rerun_keeps_the_previous_value(app: Page):
     The browser keeps the option staged, and the server refuses it as a value
     the field no longer offers, while the rest of the submit lands.
     """
+    # Commit a non-default choice first so a reset to default cannot pass.
+    select_selectbox_option(app, "Channel", "lts")
+    click_form_button(app, "Save channel")
+    expect_prefixed_markdown(app, "Staged channel:", "lts")
+
     select_selectbox_option(app, "Channel", "beta")
     get_text_input(app, "Note").locator("input").fill("hello")
 
     # A rerun outside the form removes the staged option.
     click_toggle(app, "Offer beta")
-    expect_prefixed_markdown(app, "Staged channel:", "stable")
+    expect_prefixed_markdown(app, "Staged channel:", "lts")
+    # The browser keeps the staged draft visible so submit exercises server refusal.
+    expect(get_selectbox(app, "Channel").locator("input")).to_have_value("beta")
 
     click_form_button(app, "Save channel")
 
     expect_prefixed_markdown(app, "Staged note:", "hello")
-    expect_prefixed_markdown(app, "Staged channel:", "stable")
-    expect(get_selectbox(app, "Channel")).not_to_contain_text("beta")
+    expect_prefixed_markdown(app, "Staged channel:", "lts")
+    expect(get_selectbox(app, "Channel").locator("input")).to_have_value("lts")
+
+
+def test_label_refresh_in_form_submits_displayed_value(app: Page):
+    """A label-only refresh inside a keyed form keeps display and submit in sync."""
+    track_input = get_selectbox(app, "Release track").locator("input")
+
+    # Stage "Beta" while committed selection is "Stable".
+    select_selectbox_option(app, "Release track", "Beta")
+    expect(track_input).to_have_value("Beta")
+
+    # Outside toggle renames committed "Stable" -> "Stable (LTS)".
+    click_toggle(app, "Rename stable")
+    expect(track_input).to_have_value("Stable (LTS)")
+
+    # Submitting must send the displayed value ("stable"), not stale staged "Beta".
+    click_form_button(app, "Save track")
+    expect_prefixed_markdown(app, "Relabeled track:", "stable")
+    expect(track_input).to_have_value("Stable (LTS)")

@@ -588,10 +588,10 @@ Rules:
   wire value is the formatted string, and reporting the authored object would make both
   `options` and `value` unusable as input. Full fidelity is not automatically better here:
   the snapshot's job is to report what the *next request* can say. So
-  `st.pills(options=[1, 12], format_func=month_name)` reports `"December"`, not `12`, and
-  a client that echoes a value back is always making a legal request that changes
-  nothing, even with a label several options share. Sending such a label to change a
-  widget is refused, since it identifies none of the options. This holds for
+  `st.pills(options=[1, 12], format_func=month_name)` reports `"December"`, not `12`.
+  Echoing a reported option label leaves the selection unchanged, even if several
+  options share it. A shared label cannot select a different option. `null` follows the
+  reset and clear rules below. This holds for
   every widget that lists options, `st.select_slider` included. Text typed into a widget
   that accepts new options is reported as typed, since formatting it would change it on
   every round trip. A single-value widget whose selected option is `None` reads back as
@@ -1570,9 +1570,9 @@ v1 ships when:
 - JSON encodings are pinned, each with a codec test fixture, for dates, datetimes,
   decimals, large integers, non-finite numbers, ranges, nulls, and object-valued options,
   including options that share a label.
-- Whatever the snapshot reports as the value of an element in `actions` can be sent
-  straight back, except a label several options share, and matches its
-  `value_schema` unless it is `null`.
+- A widget's reported value matches `value_schema` unless it is `null`. Echoing a
+  reported option value, even a shared label, leaves the selection unchanged. `null`
+  follows the reset and clear rules.
 - A filtered dashboard, a form with two submit buttons, a chat flow, and a multi-turn
   dialog all complete without a browser, through Streamlit's production execution path,
   and conformance tests show each matches an equivalent browser session on callback

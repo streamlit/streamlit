@@ -71,6 +71,7 @@ const ELEMENT = new PlotlyChartProto({
       },
     ],
     layout: {
+      title: { text: "Sales Overview" },
       template: {
         data: {
           candlestick: [{ increasing: { line: { color: "#000032" } } }],
@@ -131,6 +132,7 @@ describe("PlotlyChart theme switching", () => {
     expect(get(light, "data[0].marker.color")).toBe(
       lightTheme.emotion.colors.chartCategoricalColors[0]
     )
+    expect(get(light, "layout.title.text")).toBe("<b>Sales Overview</b>")
 
     rerender(chart(darkTheme.emotion))
     const dark = lastFigure()
@@ -147,6 +149,7 @@ describe("PlotlyChart theme switching", () => {
     expect(getIncreasingGreen(darkTheme.emotion)).not.toBe(
       getIncreasingGreen(lightTheme.emotion)
     )
+    expect(get(dark, "layout.title.text")).toBe("<b>Sales Overview</b>")
 
     rerender(chart(lightTheme.emotion))
     const lightAgain = lastFigure()
@@ -160,6 +163,7 @@ describe("PlotlyChart theme switching", () => {
         "layout.template.data.candlestick[0].increasing.line.color"
       )
     ).toBe(getIncreasingGreen(lightTheme.emotion))
+    expect(get(lightAgain, "layout.title.text")).toBe("<b>Sales Overview</b>")
   })
 
   it("preserves zoom and legend visibility when switching themes", () => {

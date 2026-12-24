@@ -37,6 +37,7 @@ from streamlit.elements.lib.options_selector_utils import (
     SelectWidgetFilterMode,
     create_mappings,
     maybe_coerce_enum,
+    resolve_single_option_label_resync,
     resolve_value_against_options,
     validate_select_widget_filter_mode,
 )
@@ -926,16 +927,25 @@ class SelectboxMixin:
             )
 
         serialized_value: str | None = None
-        # A format_func change, such as a language switch, leaves the browser
-        # showing the held value's old label, which the server would refuse on
-        # the next run. Typed options never match labels.
+        # After a format_func change (such as a language switch), resend the
+        # held value's new label so the browser's next edit doesn't send a
+        # stale label that the server refuses. Skip when accept_new_options is
+        # set (keep user-entered text) or when the value is already being
+        # reset/updated (so clearing to None does not select an authored None
+        # option).
         labels_changed = False
         if (
             not accept_new_options
-            and widget_state.incoming_serialized_value is not None
+            and not value_needs_reset
+            and not widget_state.value_changed
         ):
-            serialized_value = serde.serialize(current_value)
-            labels_changed = widget_state.incoming_serialized_value != serialized_value
+            serialized_value, labels_changed = resolve_single_option_label_resync(
+                current_value,
+                opt,
+                formatted_options,
+                serde.serialize,
+                widget_state.incoming_serialized_value,
+            )
 
         if value_needs_reset or widget_state.value_changed or labels_changed:
             if serialized_value is None and current_value is not None:

@@ -370,6 +370,9 @@ export function useBasicWidgetState<
       return
     }
 
+    // A server-set value replaces any staged form draft so submitting sends
+    // what the field displays.
+    widgetMgr.clearFormWidgetState(element.formId, element.id)
     setNextValueWithSource({
       value: incoming,
       fromUser: false,
@@ -379,6 +382,7 @@ export function useBasicWidgetState<
     getCurrStateFromProto,
     setNextValueWithSource,
     shouldApplyIncomingValue,
+    widgetMgr,
   ])
 
   return [currentValue, setNextValueWithSource]

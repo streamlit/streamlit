@@ -14,7 +14,7 @@ on:
         description: "Model to use for QA testing"
         required: false
         type: string
-        default: "gemini-4-neon-high"
+        default: "claude-opus-5-6-high"
   workflow_call:
     inputs:
       pr_number:
@@ -25,7 +25,7 @@ on:
         description: "Model to use for QA testing"
         required: false
         type: string
-        default: "gemini-4-neon-high"
+        default: "claude-opus-5-6-high"
     outputs:
       verdict:
         description: "QA testing verdict (PASS, FAIL, BLOCKED, or UNKNOWN)"
@@ -33,7 +33,7 @@ on:
 
 env:
   PR_NUMBER: ${{ inputs.pr_number || github.event.pull_request.number }}
-  MODEL: ${{ inputs.model || 'gemini-4-neon-high' }}
+  MODEL: ${{ inputs.model || 'claude-opus-5-6-high' }}
 
 jobs:
   check-secrets:

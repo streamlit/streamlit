@@ -45,17 +45,25 @@ class RunDescriptor:
     fragment_ids : tuple[str, ...]
         Fragments this run reruns, with parent fragments before nested ones.
         Empty for a full-app run.
+    rerun_request_id : int
+        The latest browser rerun request this run covers, or 0 if unknown.
     """
 
     script_run_id: str
     fragment_ids: tuple[str, ...] = ()
+    rerun_request_id: int = 0
 
     @classmethod
-    def create(cls, fragment_ids: Iterable[str] | None = None) -> RunDescriptor:
+    def create(
+        cls,
+        fragment_ids: Iterable[str] | None = None,
+        rerun_request_id: int = 0,
+    ) -> RunDescriptor:
         """Create a descriptor with a newly generated run ID."""
         return cls(
             script_run_id=_generate_scriptrun_id(),
             fragment_ids=tuple(fragment_ids or ()),
+            rerun_request_id=rerun_request_id,
         )
 
     @classmethod
@@ -66,4 +74,5 @@ class RunDescriptor:
         return cls(
             script_run_id=metadata.run.script_run_id,
             fragment_ids=tuple(metadata.run.fragment_ids),
+            rerun_request_id=metadata.run.rerun_request_id,
         )

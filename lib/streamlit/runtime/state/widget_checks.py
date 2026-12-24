@@ -311,10 +311,10 @@ def items_of(
 ) -> Violation | None:
     """Check a list of labels against the labels a widget shows.
 
-    A label that several options share may be listed as often as they share
-    it, as a multiselect's "Select all" does. That is ``ambiguous_option``,
-    which is reported only when nothing else is wrong. A label may also be
-    listed as often as the held value lists it.
+    A client may repeat a label up to the highest of how many options share it
+    (as a multiselect's "Select all" sends) and how often ``held`` lists it.
+    Any shared label produces ``ambiguous_option``, reported only when nothing
+    else is wrong.
 
     Parameters
     ----------

@@ -573,6 +573,53 @@ class ScriptRequestsTest(unittest.TestCase):
         lock.__enter__.assert_called_once_with()
         lock.__exit__.assert_called_once()
 
+    def test_follow_up_rerun_inherits_running_request_id(self):
+        """A rerun without a browser request ID (st.rerun) keeps the running one's."""
+        reqs = ScriptRequests()
+        reqs.request_rerun(RerunData(rerun_request_id=3))
+        reqs.on_scriptrunner_ready()
+        assert reqs._state == ScriptRequestType.CONTINUE
+
+        reqs.request_rerun(RerunData())
+
+        assert reqs.on_scriptrunner_yield().rerun_data.rerun_request_id == 3
+
+    def test_newer_browser_request_replaces_pending_request_id(self):
+        """A coalesced rerun covers the newest browser request and uses its hashes."""
+        reqs = ScriptRequests()
+        reqs.request_rerun(
+            RerunData(rerun_request_id=3, cached_message_hashes=frozenset({"old"}))
+        )
+        reqs.request_rerun(
+            RerunData(rerun_request_id=4, cached_message_hashes=frozenset({"new"}))
+        )
+
+        rerun_data = reqs.on_scriptrunner_ready().rerun_data
+        assert rerun_data.rerun_request_id == 4
+        assert rerun_data.cached_message_hashes == frozenset({"new"})
+
+    def test_st_rerun_with_pending_browser_request_takes_newer_id(self):
+        """st.rerun() on top of a pending browser request combines the running run's
+        older hashes with the pending request's newer ID.
+
+        This can't cause a cache miss: st.rerun() ends the running run early, and the
+        browser deletes cached messages only after a run finishes. The combined run is
+        the first one to do so, and by then the older hashes are no longer needed.
+        """
+        reqs = ScriptRequests()
+        running_hashes = frozenset({"running"})
+        reqs.request_rerun(
+            RerunData(rerun_request_id=3, cached_message_hashes=running_hashes)
+        )
+        reqs.on_scriptrunner_ready()
+        reqs.request_rerun(RerunData(rerun_request_id=4))
+
+        reqs.request_rerun(RerunData(cached_message_hashes=running_hashes))
+
+        rerun_data = reqs.on_scriptrunner_yield().rerun_data
+        assert rerun_data.rerun_request_id == 4
+        assert rerun_data.cached_message_hashes == running_hashes
+
     def test_on_script_yield_with_no_request(self):
         """Return None; remain in the CONTINUE state."""
         reqs = ScriptRequests()

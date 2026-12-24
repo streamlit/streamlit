@@ -87,7 +87,7 @@ def _is_range_value(value: T | Sequence[T]) -> TypeGuard[Sequence[T]]:
 
 
 class _UnknownLabel(str):  # noqa: FURB189 - must stay a str
-    """An unknown label ``serialize`` keeps verbatim, not formatted into an option's."""
+    """An unknown wire label that ``serialize`` returns verbatim instead of passing to ``format_func``."""
 
     __slots__ = ()
 
@@ -190,18 +190,22 @@ class SelectSliderSerde(Generic[T]):
 
     def serialize(self, v: T | tuple[T, T] | list[T] | str) -> list[str]:
         """Convert option value(s) to formatted string list."""
-        if isinstance(v, _UnknownLabel):
-            return [str(v)]
-        # Check if v is a single option (handles options that are tuples/lists)
-        try:
-            formatted = self.format_func(v)
-            if formatted in self.formatted_option_to_index:
-                return [formatted]
-        except Exception:  # noqa: S110
-            pass
-
-        # Handle as range/sequence
         if isinstance(v, (tuple, list)):
+            # A range slider always serializes a sequence element-wise, as does
+            # any sequence containing an _UnknownLabel from deserialize().
+            if not self._is_range and not any(isinstance(x, _UnknownLabel) for x in v):
+                # An option can itself be a tuple or list, such as ("Med", 2).
+                # Match it by label so deep-copied objects without __eq__ still
+                # match, and require the same sequence type so a tuple range
+                # from session_state never matches an option that only formats
+                # alike.
+                try:
+                    formatted = self.format_func(v)
+                    idx = self.formatted_option_to_index.get(formatted)
+                    if idx is not None and type(self.options[idx]) is type(v):
+                        return [formatted]
+                except Exception:  # noqa: S110
+                    pass
             return [self._format(x) for x in v]
 
         return [self._format(v)]
@@ -215,8 +219,8 @@ class SelectSliderSerde(Generic[T]):
         try:
             return self.format_func(v)
         except Exception:
-            # A value format_func cannot read, such as one AppTest sets, is
-            # sent as its text, which names no option.
+            # Keep a wire representation if format_func fails so the validator
+            # can check membership separately.
             return str(v)
 
     def deserialize(self, ui_value: list[str] | None) -> T | tuple[T, T] | str:
@@ -737,11 +741,19 @@ class SelectSliderMixin:
         serialized_value: list[str] | None = None
         # A format_func change, such as a language switch, leaves the browser
         # showing the held value's old labels, which the server would refuse on
-        # the next run.
+        # the next run. Ignore order-only swaps caused by deserialize() sorting
+        # a range with a shared label (e.g. ["jan", "mar"] -> ["mar", "jan"]),
+        # since resending swapped labels collapses the browser's first-match
+        # lookup, while still resyncing when format_func swaps unique labels.
         labels_changed = False
         if widget_state.incoming_serialized_values is not None:
             serialized_value = serde.serialize(current_value)
-            labels_changed = widget_state.incoming_serialized_values != serialized_value
+            incoming_values = widget_state.incoming_serialized_values
+            if incoming_values != serialized_value:
+                is_shared_label_swap = sorted(incoming_values) == sorted(
+                    serialized_value
+                ) and any(serde._label_counts[label] > 1 for label in serialized_value)
+                labels_changed = not is_shared_label_swap
 
         if value_needs_reset or widget_state.value_changed or labels_changed:
             if serialized_value is None:

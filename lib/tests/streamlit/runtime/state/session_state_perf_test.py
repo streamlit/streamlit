@@ -75,6 +75,7 @@ def _register(
             callback=lambda: None,
             validator=getattr(serde, "validate", None),
             fragment_id=fragment_id,
+            formatted_options=getattr(serde, "formatted_options", None),
         )
     )
     ss._new_widget_state.rendered_ids.add(widget_id)

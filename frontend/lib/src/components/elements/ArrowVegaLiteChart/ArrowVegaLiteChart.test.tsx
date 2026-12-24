@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { useMemo } from "react"
+import { type ReactElement, useMemo } from "react"
 
 import { act, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
@@ -295,6 +295,51 @@ describe("ArrowVegaLiteChart", () => {
       expect(chart).toHaveStyle("contain: size;")
       expect(chart).toHaveStyle("contain-intrinsic-height: none;")
       expect(chart).not.toHaveStyle("contain-intrinsic-height: 21.875rem;")
+    })
+
+    const mockContainerHeight = (height: number): void => {
+      vi.spyOn(UseResizeObserver, "useResizeObserver").mockReturnValue({
+        elementRef: { current: null },
+        values: [250, height],
+      })
+    }
+
+    it("hides the chart while a definite-height parent leaves it no height", () => {
+      const renderChart = (): ReactElement => (
+        <FlexContext.Provider value={definiteHeightContext}>
+          <ArrowVegaLiteChart {...getProps({}, stretchConfigs)} />
+        </FlexContext.Provider>
+      )
+      const getCopySpecButton = (): HTMLElement | null =>
+        screen.queryByRole("button", { name: "Copy Vega-Lite spec" })
+      mockContainerHeight(200)
+      const { rerender } = render(renderChart())
+      const chart = screen.getByTestId("stVegaLiteChart")
+      expect(chart).toBeVisible()
+      expect(getCopySpecButton()).toBeInTheDocument()
+
+      mockContainerHeight(0)
+      rerender(renderChart())
+      expect(chart).not.toBeVisible()
+      // Clipping keeps the last drawing out of a scrolling parent's area.
+      expect(chart).toHaveStyle("overflow: hidden")
+      // No hidden toolbar buttons stay in the tab order.
+      expect(screen.queryAllByRole("button")).toHaveLength(0)
+
+      mockContainerHeight(200)
+      rerender(renderChart())
+      expect(chart).toBeVisible()
+      expect(chart).not.toHaveStyle("overflow: hidden")
+      expect(getCopySpecButton()).toBeInTheDocument()
+    })
+
+    it("keeps the chart visible at 0px without a definite-height parent", () => {
+      // The fallback height keeps the chart sized here, so 0px is only a
+      // transient measurement.
+      mockContainerHeight(0)
+      render(<ArrowVegaLiteChart {...getProps({}, stretchConfigs)} />)
+
+      expect(screen.getByTestId("stVegaLiteChart")).toBeVisible()
     })
 
     const contentWidthConfigs = {

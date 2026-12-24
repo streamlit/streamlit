@@ -400,6 +400,21 @@ export class WidgetStateManager {
   }
 
   /**
+   * Remove a widget's staged value from its form, if any. Called when a
+   * server-driven `setValue` update replaces the widget's displayed value so
+   * submitting the form sends what is displayed rather than a stale draft.
+   */
+  public clearFormWidgetState(
+    formId: string | undefined,
+    widgetId: string
+  ): void {
+    if (!isValidFormId(formId)) {
+      return
+    }
+    this.forms.get(formId)?.widgetStates.deleteState(widgetId)
+  }
+
+  /**
    * Commit pending changes for widgets that belong to the given form,
    * and send a rerunBackMsg to the server.
    *

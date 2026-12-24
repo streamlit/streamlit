@@ -369,6 +369,13 @@ const ArrowVegaLiteChart: FC<Props> = ({
   const availableHeight =
     (isFullScreen ? fullScreenHeight : chartContainerHeight) ?? 0
 
+  // Siblings can squeeze a stretch chart to 0px in a definite-height parent.
+  // Vega's last drawing stays in the DOM then, so hide it instead of letting it
+  // paint over other elements. Drop the toolbar too, so its hidden buttons
+  // leave the tab order.
+  const isCollapsed =
+    useStretchHeight && !hasFallbackHeight && availableHeight <= 0
+
   // Whether each dimension is container-driven (stretch / fullscreen) rather than
   // a fixed size from the spec. These flags drive both spec generation and which
   // dimensions we update via Vega's native resize API. Nested compositions must
@@ -666,46 +673,48 @@ const ArrowVegaLiteChart: FC<Props> = ({
       useContainerWidth={isFullScreen ? true : useStretchWidth}
       useContainerHeight={passesContainerHeight}
     >
-      <Toolbar
-        target={StyledToolbarElementContainer}
-        isFullScreen={isFullScreen}
-        onExpand={expand}
-        onCollapse={collapse}
-        disableFullscreenMode={disableFullscreenMode}
-        labelContext={labelContext}
-      >
-        {enableShowData && (
-          <ToolbarAction
-            label="Show data"
-            icon={TableChart}
-            onClick={() => {
-              setShowData(true)
-            }}
-            labelContext={labelContext}
-          />
-        )}
-        {isViewReady && !disableDataExport && (
-          <ToolbarAction
-            label="Download as PNG"
-            icon={FileDownload}
-            onClick={handleDownloadPng}
-            labelContext={labelContext}
-          />
-        )}
-        {showCopySpecAction && (
-          <ToolbarAction
-            // Announce the copied state to assistive tech (the icon swap alone
-            // is not exposed as an accessible name change). Keep the default
-            // label as the spec-specific name so e2e/queries stay stable.
-            label={isCopied ? "Copied!" : "Copy Vega-Lite spec"}
-            icon={isCopied ? Check : ContentCopy}
-            onClick={handleCopySpec}
-            // Skip context while on the transient "Copied!" label so the name
-            // stays "Copied!" rather than "Copied!: {context}".
-            labelContext={isCopied ? undefined : labelContext}
-          />
-        )}
-      </Toolbar>
+      {!isCollapsed && (
+        <Toolbar
+          target={StyledToolbarElementContainer}
+          isFullScreen={isFullScreen}
+          onExpand={expand}
+          onCollapse={collapse}
+          disableFullscreenMode={disableFullscreenMode}
+          labelContext={labelContext}
+        >
+          {enableShowData && (
+            <ToolbarAction
+              label="Show data"
+              icon={TableChart}
+              onClick={() => {
+                setShowData(true)
+              }}
+              labelContext={labelContext}
+            />
+          )}
+          {isViewReady && !disableDataExport && (
+            <ToolbarAction
+              label="Download as PNG"
+              icon={FileDownload}
+              onClick={handleDownloadPng}
+              labelContext={labelContext}
+            />
+          )}
+          {showCopySpecAction && (
+            <ToolbarAction
+              // Announce the copied state to assistive tech (the icon swap alone
+              // is not exposed as an accessible name change). Keep the default
+              // label as the spec-specific name so e2e/queries stay stable.
+              label={isCopied ? "Copied!" : "Copy Vega-Lite spec"}
+              icon={isCopied ? Check : ContentCopy}
+              onClick={handleCopySpec}
+              // Skip context while on the transient "Copied!" label so the name
+              // stays "Copied!" rather than "Copied!: {context}".
+              labelContext={isCopied ? undefined : labelContext}
+            />
+          )}
+        </Toolbar>
+      )}
       <Global key={tooltipRuleKey} styles={StyledVegaLiteChartTooltips} />
       <StyledVegaLiteChartContainer
         onPointerEnter={handlePointerEnter}
@@ -720,6 +729,7 @@ const ArrowVegaLiteChart: FC<Props> = ({
         isSizeContained={isSizeContained}
         contentWidth={isContentWidthContained ? specWidth : undefined}
         hasFallbackHeight={hasFallbackHeight}
+        isCollapsed={isCollapsed}
         ref={containerRef}
       />
     </StyledToolbarElementContainer>
