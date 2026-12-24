@@ -93,8 +93,9 @@ class NumberInputSerde:
         if ui_value is None:
             # An unset value reads as the default.
             return None
-        # NaN fails every comparison. An integer input can receive a double
-        # such as 2.5, because a number input accepts either numeric field.
+        # Refuse NaN and infinity as malformed before the bounds check, which
+        # would report them as out of range. An integer input can receive a
+        # double such as 2.5, because a number input accepts either field.
         violation = widget_checks.finite(ui_value)
         if violation is None and self.data_type == NumberInputProto.INT:
             violation = widget_checks.whole_number(ui_value)

@@ -1158,7 +1158,7 @@ class DateTimeInputSerde:
                 )
             except ValueError:
                 continue
-        # The value is left out of the message, which the boundary never logs.
+        # Leave the value out of the message, which a log line may quote.
         raise ValueError("Unable to parse the date and time.")
 
     def serialize(self, v: datetime | None) -> list[str]:
@@ -1396,7 +1396,7 @@ class DateInputSerde:
                 return datetime.strptime(value, fmt).date()
             except ValueError:
                 continue
-        # The value is left out of the message, which the boundary never logs.
+        # Leave the value out of the message, which a log line may quote.
         raise ValueError("Unable to parse the date.")
 
     def validate(
@@ -3420,8 +3420,7 @@ class TimeWidgetsMixin:
                     qp.remove_param(str(key))
 
         # Push set_value whenever the browser's value differs from the resolved
-        # one. The serde replaces an unavailable or out-of-range browser value
-        # with the default, so value_needs_reset alone misses that case
+        # one, such as a date the serde read in the legacy YYYY/MM/DD layout
         # (same pattern as button_group label changes).
         correct_serialization = serde.serialize(current_value)
         frontend_out_of_sync = (

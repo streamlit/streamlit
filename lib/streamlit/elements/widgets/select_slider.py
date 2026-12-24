@@ -170,8 +170,6 @@ class SelectSliderSerde(Generic[T]):
         if violation.kind != "not_an_option" or positions is None:
             return None
         default_wire = self.serialize(self.deserialize(None))
-        if len(default_wire) != len(wire):
-            return None
         return [
             default_wire[position] if position in positions else item
             for position, item in enumerate(wire)

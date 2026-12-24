@@ -289,7 +289,11 @@ def _browser_bounds(
     ``min_value=0.123`` with ``step=0.1`` commits ``0.12``. At the top it
     clamps to ``min_value + n * step``, with ``n`` from a rounded quotient,
     which can pass ``max_value`` too: ``max_value=0.9996`` commits ``1.0``.
-    This mirrors that arithmetic, which is the same in Python.
+    This mirrors that arithmetic, which is the same in Python. React Aria
+    snaps a range's second thumb relative to the first, which this doesn't
+    mirror, so a few edge configurations (a bound with more decimals than the
+    step, both thumbs parked together) can still commit a value outside these
+    bounds, which is then refused and keeps the previous value.
     """
     precision = _step_precision(step)
     if precision == 0 or precision > _MAX_MIRRORED_PRECISION:
@@ -336,10 +340,9 @@ class SliderSerde:
         if self.data_type == SliderProto.FLOAT:
             # The browser commits a bound rounded to the step's precision,
             # which can fall just past it. The user chose that bound.
-            low, high = self._browser_range
-            if low <= value < self.min_value:
+            if value < self.min_value and value >= self._browser_range[0]:
                 return self.min_value
-            if self.max_value < value <= high:
+            if value > self.max_value and value <= self._browser_range[1]:
                 return self.max_value
         if self.data_type == SliderProto.INT:
             return int(value)
@@ -909,7 +912,7 @@ class SliderMixin:
 
             Invalid query parameter values are ignored and removed
             from the URL. Range sliders use repeated parameters (e.g.,
-            ``?price=10&price=90``).
+            ``?price=10&price=90``), and a reversed range is sorted.
 
             When ``on_change="ignore"``, slider interactions still update
             the URL immediately, the same as widgets inside a form. Python

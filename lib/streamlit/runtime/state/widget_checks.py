@@ -398,8 +398,8 @@ def finite(value: float) -> Violation | None:
 def whole_number(value: float) -> Violation | None:
     """Refuse a number with a fraction, NaN, or infinity as ``malformed``.
 
-    An integer ``st.number_input`` can still receive a ``double_value``,
-    which AppTest and the agent API send, and an integer slider gets doubles.
+    Every client, the browser included, sends an integer ``st.number_input``
+    a ``double_value``, and an integer slider gets doubles.
     """
     if isinstance(value, int) or float(value).is_integer():
         return None

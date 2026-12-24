@@ -386,8 +386,8 @@ class PaginationMixin:
 
         current_value = widget_state.value
 
-        # Guard against invalid session_state-controlled values that can bypass
-        # PaginationSerde.deserialize via register_widget.
+        # Reset a page that session state set out of range, or that a lower
+        # `num_pages` left past the end.
         is_valid_current_value = (
             isinstance(current_value, int)
             and not isinstance(current_value, bool)
