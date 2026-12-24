@@ -22,8 +22,8 @@ env:
   MODEL_INPUT: ${{ github.event.inputs.model || '' }}
   # One reviewer per company (OpenAI, Anthropic, Google). The last model
   # reviews and then judges, so that run is paid twice.
-  DEFAULT_AI_PR_REVIEW_MODELS: ${{ vars.AI_PR_REVIEW_MODELS || 'gpt-6.2-sol-max,claude-opus-5-5-high,gemini-4-neon-medium' }}
-  FINAL_AI_PR_REVIEW_MODELS: "gpt-6.2-sol-max,claude-opus-5-5-xhigh,gemini-4-neon-high"
+  DEFAULT_AI_PR_REVIEW_MODELS: ${{ vars.AI_PR_REVIEW_MODELS || 'gpt-6.2-sol-max,gemini-4-neon-medium,claude-opus-5-6-high' }}
+  FINAL_AI_PR_REVIEW_MODELS: "gpt-6.2-sol-max,claude-opus-5-6-high,gemini-4-neon-high"
 
 jobs:
   # Job 1: Parse model list, check for API key, and determine if AI QA must run first
