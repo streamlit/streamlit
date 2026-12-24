@@ -142,26 +142,32 @@ export class ConnectionManager {
   }
 
   /**
-   * Increment the runCount on our message cache, and clear entries
-   * whose age is greater than the max.
+   * Tell the message cache that a run finished. It expires old entries and
+   * removes expired ones that no pending rerun request can still reference.
    */
   public incrementMessageCacheRunCount(
     maxMessageAge: number,
-    fragmentIdsThisRun: string[]
+    fragmentIdsThisRun: string[],
+    finishedRequestId: number
   ): void {
     // StaticConnection does not use a MessageCache.
     if (this.websocketConnection instanceof WebsocketConnection) {
       this.websocketConnection.incrementMessageCacheRunCount(
         maxMessageAge,
-        fragmentIdsThisRun
+        fragmentIdsThisRun,
+        finishedRequestId
       )
     }
   }
 
-  public getCachedMessageHashes(): string[] {
+  /**
+   * Return the hashes of cached messages to send with the given rerun request.
+   * The cache keeps these messages at least until that request is finished.
+   */
+  public advertiseMessageHashes(rerunRequestId: number): string[] {
     // StaticConnection does not use a MessageCache.
     if (this.websocketConnection instanceof WebsocketConnection) {
-      return this.websocketConnection.getCachedMessageHashes()
+      return this.websocketConnection.advertiseMessageHashes(rerunRequestId)
     }
     return []
   }

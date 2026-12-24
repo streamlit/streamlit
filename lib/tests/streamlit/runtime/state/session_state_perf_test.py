@@ -28,6 +28,7 @@ import pytest
 
 from streamlit.elements.widgets.checkbox import CheckboxSerde
 from streamlit.elements.widgets.data_editor import DataEditorSerde
+from streamlit.elements.widgets.selectbox import SelectboxSerde
 from streamlit.elements.widgets.text_widgets import TextInputSerde
 from streamlit.proto.WidgetStates_pb2 import WidgetState, WidgetStates
 from streamlit.runtime.scriptrunner_utils.script_run_context import (
@@ -65,6 +66,7 @@ def _register(
             value_type=value_type,
             callback=lambda: None,
             validator=getattr(serde, "validate", None),
+            formatted_options=getattr(serde, "formatted_options", None),
         )
     )
 
@@ -102,6 +104,37 @@ def test_a_thousand_widgets_with_one_change(benchmark: BenchmarkFixture) -> None
     rerun = _rerun_with(
         ss, [WidgetStates(widgets=states), WidgetStates(widgets=toggled)]
     )
+
+    benchmark(rerun)
+
+
+@pytest.mark.performance
+def test_a_large_selectbox_that_changes(benchmark: BenchmarkFixture) -> None:
+    """A selectbox with 10,000 options whose value changes on every rerun.
+
+    Each run registers a new serde, so its validator builds its label counts
+    again, as in an app.
+    """
+    options = [f"option {index}" for index in range(10_000)]
+    index_by_label = {label: i for i, label in enumerate(options)}
+    ss = SessionState()
+    rerun_once = _rerun_with(
+        ss,
+        [
+            WidgetStates(widgets=[WidgetState(id="select", string_value=label)])
+            for label in ("option 1", "option 9999")
+        ],
+    )
+
+    def rerun() -> None:
+        serde = SelectboxSerde(
+            options,
+            formatted_options=options,
+            formatted_option_to_option_index=index_by_label,
+            default_option_index=0,
+        )
+        _register(ss, "select", serde, "string_value")
+        rerun_once()
 
     benchmark(rerun)
 

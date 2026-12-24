@@ -933,6 +933,45 @@ class TestMultiSelectSerde:
         res = serde.serialize(deepcopied_values)
         assert res == ["a", "b"]
 
+    @pytest.mark.parametrize(
+        ("sent", "previous", "default_indices", "expected"),
+        [
+            # The held value repeats "a", and the browser keeps the repeat.
+            (["a", "a", "b"], ["a", "a"], None, None),
+            # No repeat to keep: a repeat is one the browser never sends.
+            (["a", "a", "b"], ["a"], None, "duplicate_items"),
+            (["a", "a", "b"], None, None, "duplicate_items"),
+            # A cleared form sends the default back, whatever the widget holds.
+            (["a", "a"], ["b"], [0, 0], None),
+            (["a", "a", "b"], None, [0, 0], None),
+            # The held value and the default each allow their own repeats.
+            (["a", "a", "b", "b"], ["b", "b"], [0, 0], None),
+            # A repeat past both is one the browser never sends.
+            (["a", "a", "a"], ["a", "a"], [0, 0], "duplicate_items"),
+            (["b", "b"], ["a"], [0, 0], "duplicate_items"),
+        ],
+    )
+    def test_validate_allows_the_repeats_the_held_value_or_default_has(
+        self,
+        sent: list[str],
+        previous: Any,
+        default_indices: list[int] | None,
+        expected: str | None,
+    ) -> None:
+        """A label may repeat as often as the held value or the default repeats it."""
+        options = ["a", "b", "c"]
+        formatted_options, formatted_option_to_option_index = create_mappings(options)
+        serde = MultiSelectSerde(
+            options,
+            formatted_options=formatted_options,
+            formatted_option_to_option_index=formatted_option_to_option_index,
+            default_options_indices=default_indices,
+        )
+
+        violation = serde.validate(sent, previous=previous)
+
+        assert (violation.kind if violation else None) == expected
+
 
 def test_multiselect_preserves_selection_when_options_expand():
     """Test that valid selections are preserved when options are expanded."""
@@ -1158,3 +1197,41 @@ class MultiselectOnChangeModeTest(DeltaGeneratorTestCase):
 
         c = self.get_delta_from_queue(1).new_element.multiselect
         assert c.ignore_rerun is True
+
+
+def test_a_format_func_change_resends_the_held_labels() -> None:
+    """A language switch resends the held value's labels to the browser.
+
+    Without it, the browser keeps the old labels, and the server refuses its
+    next edit as outside the options.
+    """
+
+    def script() -> None:
+        import streamlit as st
+
+        labels = {
+            "en": {"A": "apple", "B": "banana"},
+            "de": {"A": "Apfel", "B": "Banane"},
+        }[st.session_state.get("lang", "en")]
+        st.multiselect(
+            "Fruits",
+            ["A", "B"],
+            format_func=lambda option: labels[option],
+            default=["A"],
+            key="fruits",
+        )
+
+    at = AppTest.from_function(script).run()
+    assert not at.multiselect[0].proto.set_value
+
+    at.session_state["lang"] = "de"
+    at.run()
+
+    proto = at.multiselect[0].proto
+    assert proto.set_value
+    assert list(proto.raw_values) == ["Apfel"]
+    assert at.multiselect[0].value == ["A"]
+
+    # Labels that already match are not resent.
+    at.run()
+    assert not at.multiselect[0].proto.set_value

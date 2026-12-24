@@ -44,6 +44,42 @@ function plotlyTitleObject(title: unknown): Record<string, unknown> {
   return {}
 }
 
+/** Opening `<b>` / `<b ...>` at the start of a title. Rejects `<br>` / `<button>`. */
+const BOLD_OPEN_AT_START = /^<b(?:\s[^<>]*)?>/
+/** Opening or closing bold tags anywhere in a title string. */
+const BOLD_TAG = /<b(?:\s[^<>]*)?>|<\/b>/g
+
+/**
+ * True when a single `<b>` or `<b ...>` tag encloses all of `titleText`,
+ * meaning its matching `</b>` ends the string. Titles with separate bold
+ * sections like `<b>A</b> B <b>C</b>` return false so text between them
+ * still receives the theme's outer bold wrapper.
+ */
+function isFullyWrappedInBold(titleText: string): boolean {
+  if (!BOLD_OPEN_AT_START.test(titleText) || !titleText.endsWith("</b>")) {
+    return false
+  }
+  let depth = 0
+  for (const match of titleText.matchAll(BOLD_TAG)) {
+    depth += match[0] === "</b>" ? -1 : 1
+    if (depth === 0) {
+      return match.index + match[0].length === titleText.length
+    }
+  }
+  return false
+}
+
+/**
+ * Ensures a Plotly title has a single outer `<b>...</b>` for the Streamlit
+ * theme. Safe to call again on theme switches and remount restores.
+ */
+function ensureBoldTitle(titleText: string): string {
+  if (isFullyWrappedInBold(titleText)) {
+    return titleText
+  }
+  return `<b>${titleText}</b>`
+}
+
 /**
  * This applies general layout changes to things such as x axis,
  * y axis, legends, titles, grid changes, background, etc.
@@ -588,7 +624,7 @@ export function applyStreamlitTheme(
     const title = plotlyTitleObject(layout.title)
     const titleText = typeof title.text === "string" ? title.text : ""
     layout.title = merge({}, title, {
-      text: `<b>${titleText}</b>`,
+      text: ensureBoldTitle(titleText),
     })
   }
 }

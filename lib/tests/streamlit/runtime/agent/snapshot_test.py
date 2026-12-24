@@ -385,7 +385,8 @@ class SnapshotBuilderTest(SnapshotCase):
         days = _state(snapshot, "date_input", "days")
         assert days.max_items == 2
         assert days.schema_type == "array"
-        assert _state(snapshot, "multiselect", "limited").max_items == 2
+        # A multiselect's `max_selections` is its validator's to check.
+        assert _state(snapshot, "multiselect", "limited").max_items is None
         assert _state(snapshot, "multiselect", "any").max_items is None
         assert _state(snapshot, "pills", "mood").clearable is True
         assert _state(snapshot, "pills", "required").clearable is False

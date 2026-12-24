@@ -80,6 +80,13 @@ export interface IFlexContext {
    *   stretch elements size to their content.
    */
   hasDefiniteHeight?: boolean
+  /**
+   * Whether this container has its own pixel or rem height, or fills a
+   * fixed-height `st.grid` cell. Unlike `hasDefiniteHeight`, this is false for
+   * stretch-height containers in a fixed-height parent. Nested providers do
+   * not inherit this.
+   */
+  hasFixedHeight?: boolean
 }
 
 export const FlexContext = createContext<IFlexContext | null>(null)
@@ -144,6 +151,8 @@ export function getHasDefiniteHeight({
  *   grid cell.
  * @returns hasDefiniteHeight: Whether stretch-height children get a definite
  *   height from this container.
+ * @returns hasFixedHeight: Whether this container has its own fixed height or
+ *   fills a fixed-height grid cell, instead of stretching to its parent's.
  *
  * Search the codebase for `<FlexContextProvider` to see where this is used.
  *
@@ -215,6 +224,7 @@ export const FlexContextProvider: FC<
       ...(fillJustify && { fillJustify }),
       ...(verticalStretchGrows && { verticalStretchGrows: true }),
       hasDefiniteHeight,
+      hasFixedHeight,
     }
   }, [
     direction,

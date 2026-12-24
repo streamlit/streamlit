@@ -15,6 +15,7 @@
 """slider unit test."""
 
 import re
+from dataclasses import dataclass
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -33,6 +34,8 @@ from streamlit.errors import (
     StreamlitValueError,
 )
 from streamlit.proto.LabelVisibility_pb2 import LabelVisibility
+from streamlit.proto.WidgetStates_pb2 import WidgetState
+from streamlit.runtime.state.widget_checks import Violation
 from streamlit.testing.v1.app_test import AppTest
 from streamlit.testing.v1.util import patch_config_options
 from tests.delta_generator_test_case import DeltaGeneratorTestCase
@@ -808,6 +811,7 @@ def test_select_slider_serde_serialize(
     """serialize handles known singles, unknown singles, and range sequences."""
     serde: SelectSliderSerde[str] = SelectSliderSerde(
         ["a", "b", "c"],
+        formatted_options=["a", "b", "c"],
         formatted_option_to_index={"a": 0, "b": 1, "c": 2},
         default_indices=[0],
     )
@@ -818,6 +822,7 @@ def test_select_slider_serde_deserialize_none_returns_single_default() -> None:
     """deserialize(None) returns the single-value default for a non-range serde."""
     serde: SelectSliderSerde[str] = SelectSliderSerde(
         ["a", "b", "c"],
+        formatted_options=["a", "b", "c"],
         formatted_option_to_index={"a": 0, "b": 1, "c": 2},
         default_indices=[1],
     )
@@ -828,6 +833,7 @@ def test_select_slider_serde_deserialize_none_returns_range_default() -> None:
     """deserialize(None) returns the range default for a range serde."""
     serde: SelectSliderSerde[str] = SelectSliderSerde(
         ["a", "b", "c", "d"],
+        formatted_options=["a", "b", "c", "d"],
         formatted_option_to_index={"a": 0, "b": 1, "c": 2, "d": 3},
         default_indices=[0, 3],
     )
@@ -838,6 +844,7 @@ def test_select_slider_serde_deserialize_wrong_length_falls_back_to_default() ->
     """deserialize returns the default when the value count mismatches the range arity."""
     serde: SelectSliderSerde[str] = SelectSliderSerde(
         ["a", "b", "c", "d"],
+        formatted_options=["a", "b", "c", "d"],
         formatted_option_to_index={"a": 0, "b": 1, "c": 2, "d": 3},
         default_indices=[0, 3],
     )
@@ -845,31 +852,91 @@ def test_select_slider_serde_deserialize_wrong_length_falls_back_to_default() ->
     assert serde.deserialize(["b"]) == ("a", "d")
 
 
-def test_select_slider_serde_deserialize_unknown_value_uses_default_index() -> None:
-    """deserialize falls back to the position's default index when a value is unknown."""
+def test_select_slider_serde_deserialize_unknown_value_passes_through() -> None:
+    """deserialize keeps a label that names no option, which validate refuses."""
     serde: SelectSliderSerde[str] = SelectSliderSerde(
         ["a", "b", "c"],
+        formatted_options=["a", "b", "c"],
         formatted_option_to_index={"a": 0, "b": 1, "c": 2},
         default_indices=[1],
     )
-    assert serde.deserialize(["unknown"]) == "b"
+    assert serde.deserialize(["unknown"]) == "unknown"
 
 
 def test_select_slider_serde_deserialize_range_with_unknown_value() -> None:
-    """deserialize a range with one unknown value falls back to that position's default."""
+    """A range with an unknown end keeps it, in the order it arrived."""
     serde: SelectSliderSerde[str] = SelectSliderSerde(
         ["a", "b", "c", "d"],
+        formatted_options=["a", "b", "c", "d"],
         formatted_option_to_index={"a": 0, "b": 1, "c": 2, "d": 3},
         default_indices=[0, 3],
     )
-    # The second value is unknown, so it falls back to default_indices[1] = 3 ("d").
-    assert serde.deserialize(["b", "unknown"]) == ("b", "d")
+    assert serde.deserialize(["c", "unknown"]) == ("c", "unknown")
+    assert serde.deserialize(["unknown", "b"]) == ("unknown", "b")
+
+
+_SHARED_OPTIONS_MISSING = {"options": ("a", "b", "X", "c")}
+
+
+@pytest.mark.parametrize(
+    ("is_range", "labels", "expected"),
+    [
+        (False, None, None),
+        (False, ["b"], None),
+        # A shared label is accepted in a browser session.
+        (False, ["X"], Violation("ambiguous_option", {"positions": (0,)})),
+        # The empty label a browser sends for an index past the options.
+        (
+            False,
+            [""],
+            Violation("not_an_option", {**_SHARED_OPTIONS_MISSING, "positions": (0,)}),
+        ),
+        # A wrong number of labels reads as the default.
+        (False, ["a", "b"], None),
+        (False, [], None),
+        (True, ["a", "c"], None),
+        # An empty range lists one label twice.
+        (True, ["b", "b"], None),
+        (
+            True,
+            ["b", "zz"],
+            Violation("not_an_option", {**_SHARED_OPTIONS_MISSING, "positions": (1,)}),
+        ),
+        (True, ["b"], None),
+        # A wrong number of labels still has each label checked.
+        (
+            True,
+            ["zz"],
+            Violation("not_an_option", {**_SHARED_OPTIONS_MISSING, "positions": (0,)}),
+        ),
+        (True, ["X", "c"], Violation("ambiguous_option", {"positions": (0,)})),
+        (True, ["b", "X"], Violation("ambiguous_option", {"positions": (1,)})),
+        (True, ["X", "X"], Violation("ambiguous_option", {"positions": (0,)})),
+    ],
+)
+def test_select_slider_serde_validate(
+    is_range: bool, labels: list[str] | None, expected: Violation | None
+) -> None:
+    """Each label the slider sends names an option."""
+    serde: SelectSliderSerde[str] = SelectSliderSerde(
+        ["a", "b", "x1", "x2", "c"],
+        formatted_options=["a", "b", "X", "X", "c"],
+        formatted_option_to_index={"a": 0, "b": 1, "X": 3, "c": 4},
+        default_indices=[0, 4] if is_range else [0],
+    )
+    ui_value = (
+        None
+        if labels is None
+        else WidgetState(string_array_value={"data": labels}).string_array_value.data
+    )
+    assert serde.validate(ui_value) == expected
 
 
 def test_select_slider_serde_deserialize_range_sorts_ascending() -> None:
     """deserialize returns an out-of-order range in ascending option order."""
     serde: SelectSliderSerde[str] = SelectSliderSerde(
         ["a", "b", "c", "d"],
+        formatted_options=["a", "b", "c", "d"],
         formatted_option_to_index={"a": 0, "b": 1, "c": 2, "d": 3},
         default_indices=[0, 3],
     )
@@ -922,3 +989,222 @@ class SelectSliderOnChangeModeTest(DeltaGeneratorTestCase):
 
         c = self.get_delta_from_queue(1).new_element.slider
         assert c.ignore_rerun is True
+
+
+@pytest.mark.parametrize(
+    ("value", "url_value", "expected_value", "expected_param"),
+    [
+        # format_func reads "2" as the label "02", which is another option's.
+        ("1", "2", 1, None),
+        ("(1, 3)", ["02", "2"], (2, 3), ["02", "03"]),
+    ],
+)
+def test_apptest_select_slider_checks_url_labels_as_sent(
+    value: str, url_value: Any, expected_value: Any, expected_param: Any
+) -> None:
+    """A URL label that names no option is refused as it was sent."""
+    script = (
+        "import streamlit as st\n"
+        f'st.select_slider("Pick", [1, 2, 3], value={value}, '
+        'format_func=lambda x: f"{int(x):02d}", key="pick", '
+        'bind="query-params")\n'
+    )
+    at = AppTest.from_string(script)
+    at.query_params["pick"] = url_value
+    at.run()
+
+    assert not at.exception
+    assert at.select_slider[0].value == expected_value
+    assert at.query_params.get("pick") == expected_param
+
+
+def test_select_slider_serde_serialize_range_with_fallback_format_func() -> None:
+    """Range serialization does not collapse when format_func has a fallback."""
+    labels = {"a": "Low", "b": "Med", "c": "High"}
+    fmt = lambda x: labels.get(x, "Low")  # noqa: E731
+    formatted_options = ["Low", "Med", "High"]
+    mapping = {"Low": 0, "Med": 1, "High": 2}
+
+    range_serde: SelectSliderSerde[str] = SelectSliderSerde(
+        ["a", "b", "c"],
+        formatted_options=formatted_options,
+        formatted_option_to_index=mapping,
+        default_indices=[0, 2],
+        format_func=fmt,
+    )
+    assert range_serde.serialize(("a", "c")) == ["Low", "High"]
+    assert range_serde.serialize(("b", "c")) == ["Med", "High"]
+
+    unknown_range = range_serde.deserialize(["Med", "ZZZ"])
+    wire = range_serde.serialize(unknown_range)
+    assert wire == ["Med", "ZZZ"]
+    violation = range_serde.validate(wire)
+    assert violation is not None
+    assert range_serde.repair(wire, violation) == ["Med", "High"]
+
+    # A range written via session_state on a single-default slider also
+    # serializes element-wise rather than calling format_func on the tuple.
+    single_serde: SelectSliderSerde[str] = SelectSliderSerde(
+        ["a", "b", "c"],
+        formatted_options=formatted_options,
+        formatted_option_to_index=mapping,
+        default_indices=[0],
+        format_func=fmt,
+    )
+    assert single_serde.serialize(("a", "c")) == ["Low", "High"]
+
+    # A single option that is itself a list still serializes as one label, while
+    # a tuple range written via session_state does not match a list option even
+    # when format_func maps non-strings to that list option's label.
+    list_opt_serde: SelectSliderSerde[list[int]] = SelectSliderSerde(
+        ([1], [2], [3]),
+        formatted_options=["[1]", "[2]", "[3]"],
+        formatted_option_to_index={"[1]": 0, "[2]": 1, "[3]": 2},
+        default_indices=[0],
+    )
+    assert list_opt_serde.serialize([2]) == ["[2]"]
+
+    mixed_serde: SelectSliderSerde[Any] = SelectSliderSerde(
+        ["a", "b", ["other"]],
+        formatted_options=["a", "b", "Other"],
+        formatted_option_to_index={"a": 0, "b": 1, "Other": 2},
+        default_indices=[0],
+        format_func=lambda x: x if isinstance(x, str) else "Other",
+    )
+    assert mixed_serde.serialize(("a", "b")) == ["a", "b"]
+    assert mixed_serde.serialize(["other"]) == ["Other"]
+
+
+def test_apptest_select_slider_range_with_fallback_format_func() -> None:
+    """Range select_slider with a fallback format_func preserves edits and repairs URLs."""
+    script = (
+        "import streamlit as st\n"
+        'LABELS = {"a": "Low", "b": "Med", "c": "High"}\n'
+        'st.select_slider("Pick", ["a", "b", "c"], value=("a", "c"), '
+        'format_func=lambda x: LABELS.get(x, "Low"), key="pick", '
+        'bind="query-params")\n'
+    )
+
+    # Valid range edit must not trigger a labels_changed resync that collapses
+    # the 2-thumb slider to ["Low"].
+    at = AppTest.from_string(script).run()
+    at.select_slider[0].set_range("b", "c").run()
+    assert not at.exception
+    assert at.select_slider[0].value == ("b", "c")
+    assert at.select_slider[0].proto.set_value is False
+
+    # Invalid URL endpoint must be repaired to the default end rather than
+    # leaking _UnknownLabel("ZZZ") or rewriting the URL to "Low".
+    at_url = AppTest.from_string(script)
+    at_url.query_params["pick"] = ["Med", "ZZZ"]
+    at_url.run()
+    assert not at_url.exception
+    assert at_url.select_slider[0].value == ("b", "c")
+    assert at_url.query_params.get("pick") == ["Med", "High"]
+    assert list(at_url.select_slider[0].proto.raw_value) == ["Med", "High"]
+
+
+def test_apptest_select_slider_two_item_sequence_options() -> None:
+    """AppTest preserves single and range edits when options are 2-item sequences."""
+    script = """
+import streamlit as st
+
+st.select_slider(
+    "List pair",
+    [[1, 2], [3, 4], [5, 6]],
+    format_func=lambda pair: f"{pair[0]}-{pair[1]}",
+    key="list_opt",
+)
+st.select_slider(
+    "Raw list pair",
+    [[1, 2], [3, 4], [5, 6]],
+    key="raw_list_opt",
+)
+st.select_slider(
+    "Range of list pairs",
+    [[1, 2], [3, 4], [5, 6]],
+    value=([1, 2], [5, 6]),
+    format_func=lambda pair: f"{pair[0]}-{pair[1]}",
+    key="list_range",
+)
+"""
+    at = AppTest.from_string(script).run()
+    assert at.select_slider(key="list_opt").value == [1, 2]
+    assert at.select_slider(key="raw_list_opt").value == [1, 2]
+    assert at.select_slider(key="list_range").value == ([1, 2], [5, 6])
+
+    at.select_slider(key="list_opt").set_value([3, 4])
+    at.select_slider(key="raw_list_opt").set_value([5, 6])
+    at.select_slider(key="list_range").set_range([3, 4], [5, 6])
+    at.run()
+
+    assert not at.exception
+    assert at.select_slider(key="list_opt").value == [3, 4]
+    assert at.select_slider(key="raw_list_opt").value == [5, 6]
+    assert at.select_slider(key="list_range").value == ([3, 4], [5, 6])
+
+    # Subsequent reruns without new edits must keep the selected 2-item options.
+    at.run()
+    assert not at.exception
+    assert at.select_slider(key="list_opt").value == [3, 4]
+    assert at.select_slider(key="raw_list_opt").value == [5, 6]
+    assert at.select_slider(key="list_range").value == ([3, 4], [5, 6])
+
+    # SelectSliderSerde.serialize also preserves single 2-tuple and 2-list options.
+    tuple_serde: SelectSliderSerde[tuple[str, int]] = SelectSliderSerde(
+        [("Low", 1), ("Med", 2), ("High", 3)],
+        formatted_options=["Low", "Med", "High"],
+        formatted_option_to_index={"Low": 0, "Med": 1, "High": 2},
+        default_indices=[0],
+        format_func=lambda o: o[0],
+    )
+    assert tuple_serde.serialize(("Med", 2)) == ["Med"]
+
+
+def test_select_slider_single_list_option_without_eq_survives_rerun() -> None:
+    """Single list options with custom objects lacking __eq__ serialize as one label."""
+
+    @dataclass(eq=False)
+    class Item:
+        name: str
+
+    options = [[Item("a"), Item("b")], [Item("c"), Item("d")]]
+    serde: SelectSliderSerde[list[Item]] = SelectSliderSerde(
+        options,
+        formatted_options=["a-b", "c-d"],
+        formatted_option_to_index={"a-b": 0, "c-d": 1},
+        default_indices=[0],
+        format_func=lambda pair: f"{pair[0].name}-{pair[1].name}",
+    )
+    # Reconstructed/deepcopied list option fails == against self.options but
+    # must still serialize to its single formatted option label.
+    assert serde.serialize([Item("c"), Item("d")]) == ["c-d"]
+
+    script = """
+import streamlit as st
+
+class Item:
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+opts = [[Item("a"), Item("b")], [Item("c"), Item("d")], [Item("e"), Item("f")]]
+st.select_slider(
+    "Pick",
+    opts,
+    format_func=lambda pair: f"{pair[0].name}-{pair[1].name}",
+    key="pick",
+)
+"""
+    at = AppTest.from_string(script).run()
+    assert [x.name for x in at.select_slider(key="pick").value] == ["a", "b"]
+
+    # Pick a non-default option and trigger a rerun that reconstructs options.
+    at.select_slider(key="pick").set_value(at.select_slider(key="pick").options[1])
+    at.run()
+    assert not at.exception
+    assert [x.name for x in at.select_slider(key="pick").value] == ["c", "d"]
+
+    at.run()
+    assert not at.exception
+    assert [x.name for x in at.select_slider(key="pick").value] == ["c", "d"]
+    assert at.select_slider(key="pick").proto.set_value is False

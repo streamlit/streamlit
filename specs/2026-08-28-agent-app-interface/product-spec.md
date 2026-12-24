@@ -588,9 +588,10 @@ Rules:
   wire value is the formatted string, and reporting the authored object would make both
   `options` and `value` unusable as input. Full fidelity is not automatically better here:
   the snapshot's job is to report what the *next request* can say. So
-  `st.pills(options=[1, 12], format_func=month_name)` reports `"December"`, not `12`, and
-  a client that echoes a value back is always making a legal request, except with a
-  label several options share, which identifies none of them. This holds for
+  `st.pills(options=[1, 12], format_func=month_name)` reports `"December"`, not `12`.
+  Echoing a reported option label leaves the selection unchanged, even if several
+  options share it. A shared label cannot select a different option. `null` follows the
+  reset and clear rules below. This holds for
   every widget that lists options, `st.select_slider` included. Text typed into a widget
   that accepts new options is reported as typed, since formatting it would change it on
   every round trip. A single-value widget whose selected option is `None` reads back as
@@ -1059,7 +1060,7 @@ back to a browser rather than mistake it for missing content:
 | `run_every` fragment refresh                                               | Nothing refreshes until the client interacts again: the clock is the browser's, and background reruns on the server would be worse. The interval is not reported, since it would not change when a caller reruns and mostly invites a polling loop. |
 | `clear_on_submit`                                                          | Reported as authored and not applied — the reset is implemented in the browser. Fields keep their submitted values, so empty fields are not a submit signal, and a later submit that omits a field resends its old value: send every field with each submit. Follow-up #8. |
 | Validation only the browser performs                                       | `required` and `validate` are reported but not enforced, so an agent can submit an empty required field that a browser would block. A test that relies on them proves less than it appears to. [#16203](https://github.com/streamlit/streamlit/issues/16203) moves them server-side. |
-| Options that share a label                                                 | A value whose `format_func` label several options share is refused with `invalid_value` rather than resolved to one of them, so those options cannot be selected. A widget that accepts new options reads it as typed text and resolves it as it does for a browser. |
+| Options that share a label                                                 | A value whose `format_func` label several options share is refused with `invalid_value` rather than resolved to one of them, so those options cannot be selected. Sending back the value the widget holds is still accepted, and changes nothing. A widget that accepts new options reads it as typed text and resolves it as it does for a browser. |
 | `bind="query-params"` write-back                                           | Setting a bound widget drops its parameter from `query_params` instead of rewriting it, until the app writes it back. See [Actions in v1](#actions-in-v1); follow-up #8.      |
 | Browser-supplied context (`st.context`, `st.user`)                         | `st.context.headers` are the request's, minus `Cookie`, `Authorization`, and `Proxy-Authorization`; cookies are empty, and the other fields are `None` except the timezone and locale a request states in `context`, and the offset derived from that timezone. `st.user` comes only from trusted identity headers, so an app behind `st.login` shows its signed-out state; see [Enablement](#enablement). |
 | Elements replayed from a cache a browser filled                            | An element an `st.cache_data` function emitted is replayed from the cache on later runs. If a browser session filled the entry, no description was recorded, so the element is reported by its proto field and listed in `undescribed_types`, and a table's rows beyond the preview are `unavailable: "undescribed"`. A chart, a map, or a lazily loaded table reports no `data` then, since its command builds that while describing itself. |
@@ -1570,9 +1571,9 @@ v1 ships when:
 - JSON encodings are pinned, each with a codec test fixture, for dates, datetimes,
   decimals, large integers, non-finite numbers, ranges, nulls, and object-valued options,
   including options that share a label.
-- Whatever the snapshot reports as the value of an element in `actions` can be sent
-  straight back, except a label several options share, and matches its
-  `value_schema` unless it is `null`.
+- A widget's reported value matches `value_schema` unless it is `null`. Echoing a
+  reported option value, even a shared label, leaves the selection unchanged. `null`
+  follows the reset and clear rules.
 - A filtered dashboard, a form with two submit buttons, a chat flow, and a multi-turn
   dialog all complete without a browser, through Streamlit's production execution path,
   and conformance tests show each matches an equivalent browser session on callback

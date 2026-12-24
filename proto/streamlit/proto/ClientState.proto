@@ -41,4 +41,7 @@ message ClientState {
   // True when the rerun was triggered by browser back/forward (popstate).
   // Bound widgets should seed from the URL instead of stale frontend state.
   bool is_history_navigation = 9;
+  // Increases with every rerun request the browser sends. The server echoes it
+  // in RunIdentity.rerun_request_id. 0 means the client doesn't number requests.
+  uint32 rerun_request_id = 10;
 }

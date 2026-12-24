@@ -1328,6 +1328,29 @@ def test_update_watched_modules_is_noop_after_close(
 
 @patch("streamlit.file_util.file_in_pythonpath", MagicMock(return_value=False))
 @patch("streamlit.watcher.local_sources_watcher.PathWatcher")
+def test_close_clears_file_change_callbacks(
+    _mock_path_watcher: MagicMock,
+) -> None:
+    """``close`` drops registered file-change callbacks so a closed watcher
+    does not retain strong references to its owning session."""
+
+    class _Owner:
+        def on_change(self, _filepath: str) -> None: ...
+
+    lsw = local_sources_watcher.LocalSourcesWatcher(PagesManager(SCRIPT_PATH))
+    owner = _Owner()
+    owner_ref = weakref.ref(owner)
+    lsw.register_file_change_callback(owner.on_change)
+    del owner
+    assert owner_ref() is not None
+
+    lsw.close()
+
+    assert owner_ref() is None
+
+
+@patch("streamlit.file_util.file_in_pythonpath", MagicMock(return_value=False))
+@patch("streamlit.watcher.local_sources_watcher.PathWatcher")
 def test_deregister_watcher_returns_when_filepath_unknown(
     _mock_path_watcher: MagicMock,
 ) -> None:

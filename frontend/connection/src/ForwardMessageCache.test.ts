@@ -156,11 +156,11 @@ it("removes expired messages", () => {
   expect(getCachedMessage(msg.hash)).toEqual(msg)
 
   // Increment our age. Our message should still exist.
-  cache.incrementRunCount(1, [])
+  cache.incrementRunCount(1, [], 0)
   expect(getCachedMessage(msg.hash)).toEqual(msg)
 
   // Bump our age over the expiration threshold.
-  cache.incrementRunCount(1, [])
+  cache.incrementRunCount(1, [], 0)
   expect(getCachedMessage(msg.hash)).toBeUndefined()
 })
 
@@ -190,7 +190,7 @@ it("only expires messages with matching fragment IDs", () => {
   expect(getCachedMessage("msg3")).toEqual(msg3)
 
   // Increment run count with fragment-1 - should only consider msg1 for expiration
-  cache.incrementRunCount(1, ["fragment-1"])
+  cache.incrementRunCount(1, ["fragment-1"], 0)
 
   // Non-matching fragment IDs and messages without fragment ID should still be cached
   expect(getCachedMessage("msg1")).toEqual(msg1) // Not expired yet (age = 1)
@@ -198,7 +198,7 @@ it("only expires messages with matching fragment IDs", () => {
   expect(getCachedMessage("msg3")).toEqual(msg3) // Not considered for expiration
 
   // Another increment with fragment-1 - should expire fragment-1 message
-  cache.incrementRunCount(1, ["fragment-1"])
+  cache.incrementRunCount(1, ["fragment-1"], 0)
 
   // fragment1 (with fragment-1) should now be expired, others should remain
   expect(getCachedMessage("msg1")).toBeUndefined() // Now expired (age > 1)
@@ -207,11 +207,98 @@ it("only expires messages with matching fragment IDs", () => {
 
   // Now run with no fragment IDs -> all should expire since
   // we only allow an age of 1 after a fragment run (might be optimized at some point)
-  cache.incrementRunCount(1, [])
+  cache.incrementRunCount(1, [], 0)
 
   // Now all messages should be expired
   expect(getCachedMessage("msg2")).toBeUndefined()
   expect(getCachedMessage("msg3")).toBeUndefined()
+})
+
+describe("expiry of advertised messages", () => {
+  /** Finishes full-app runs that cover `requestId` until "msg" is expired. */
+  function expire(cache: ForwardMsgCache, requestId: number): void {
+    cache.incrementRunCount(1, [], requestId)
+    cache.incrementRunCount(1, [], requestId)
+  }
+
+  async function createCacheWithMessage(): Promise<
+    MockCache & { msg: ForwardMsg }
+  > {
+    const mockCache = createCache()
+    const msg = createForwardMsg("msg")
+    await mockCache.cache.processMessagePayload(
+      msg,
+      ForwardMsg.encode(msg).finish()
+    )
+    return { ...mockCache, msg }
+  }
+
+  it("resolves a reference for a pending request after an earlier run expired the message", async () => {
+    const { cache, msg } = await createCacheWithMessage()
+
+    // Request 2 is still pending when the runs for request 1 finish.
+    expect(cache.advertiseMessageHashes(1)).toEqual(["msg"])
+    expect(cache.advertiseMessageHashes(2)).toEqual(["msg"])
+    expire(cache, 1)
+
+    const refMsg = createRefMsg(msg)
+    await expect(
+      cache.processMessagePayload(refMsg, ForwardMsg.encode(refMsg).finish())
+    ).resolves.toEqual(msg)
+    // The message is in use again, so it is advertised again.
+    expect(cache.advertiseMessageHashes(3)).toEqual(["msg"])
+  })
+
+  it("stops advertising an expired message and removes it once the last request that advertised it is finished", async () => {
+    const { cache, getCachedMessage } = await createCacheWithMessage()
+
+    cache.advertiseMessageHashes(1)
+    cache.advertiseMessageHashes(2)
+    expire(cache, 1)
+
+    expect(cache.advertiseMessageHashes(3)).toEqual([])
+    expect(getCachedMessage("msg")).toBeDefined()
+
+    cache.incrementRunCount(1, [], 2)
+    expect(getCachedMessage("msg")).toBeUndefined()
+  })
+
+  it("removes an expired message when a run of another fragment covers its last request", async () => {
+    const { cache, getCachedMessage } = await createCacheWithMessage()
+
+    cache.advertiseMessageHashes(2)
+    expire(cache, 1)
+    cache.incrementRunCount(1, ["other-fragment"], 2)
+
+    expect(getCachedMessage("msg")).toBeUndefined()
+  })
+
+  it("keeps advertised messages when the finished request is unknown", async () => {
+    const { cache, getCachedMessage } = await createCacheWithMessage()
+
+    cache.advertiseMessageHashes(1)
+    expire(cache, 0)
+
+    expect(getCachedMessage("msg")).toBeDefined()
+    expect(cache.advertiseMessageHashes(2)).toEqual([])
+  })
+
+  it("stays bounded when a newer request is always pending", async () => {
+    const { cache } = createCache()
+
+    for (let requestId = 1; requestId <= 50; requestId++) {
+      // Two newer requests are in flight when each run delivers a new message.
+      const advertised = cache.advertiseMessageHashes(requestId + 2)
+      expect(advertised.length).toBeLessThanOrEqual(2)
+
+      const msg = createForwardMsg(`msg-${requestId}`)
+      await cache.processMessagePayload(msg, ForwardMsg.encode(msg).finish())
+      cache.incrementRunCount(1, [], requestId)
+
+      // @ts-expect-error accessing into internals for testing
+      expect(cache.messages.size).toBeLessThanOrEqual(5)
+    }
+  })
 })
 
 it("throws error when reference message has no metadata", async () => {
@@ -236,13 +323,13 @@ it("throws error when reference message has no metadata", async () => {
   ).rejects.toThrow("Reference ForwardMsg has no metadata")
 })
 
-it("getCachedMessageHashes returns an empty array when nothing is cached", () => {
+it("advertiseMessageHashes returns an empty array when nothing is cached", () => {
   const { cache } = createCache()
 
-  expect(cache.getCachedMessageHashes()).toEqual([])
+  expect(cache.advertiseMessageHashes(1)).toEqual([])
 })
 
-it("getCachedMessageHashes returns all hashes of cached messages", async () => {
+it("advertiseMessageHashes returns all hashes of cached messages", async () => {
   const { cache } = createCache()
 
   const msg1 = createForwardMsg("hash-1", true)
@@ -254,7 +341,7 @@ it("getCachedMessageHashes returns all hashes of cached messages", async () => {
   await cache.processMessagePayload(msg2, ForwardMsg.encode(msg2).finish())
   await cache.processMessagePayload(msg3, ForwardMsg.encode(msg3).finish())
 
-  const hashes = cache.getCachedMessageHashes()
+  const hashes = cache.advertiseMessageHashes(1)
   expect(hashes).toEqual(expect.arrayContaining(["hash-1", "hash-2"]))
   expect(hashes).toHaveLength(2)
 })
@@ -280,7 +367,7 @@ it("does not cache cacheable messages without a hash and logs an error", async (
       expect.anything()
     )
     expect(getCachedMessage("")).toBeUndefined()
-    expect(cache.getCachedMessageHashes()).toEqual([])
+    expect(cache.advertiseMessageHashes(1)).toEqual([])
   } finally {
     errorSpy.mockRestore()
   }
@@ -295,14 +382,14 @@ it("does not re-cache an already-cached message", () => {
   // @ts-expect-error accessing into internals for testing
   cache.maybeCacheMessage(msg, encodedMsg)
   expect(getCachedMessage("dup-hash")).toEqual(msg)
-  expect(cache.getCachedMessageHashes()).toEqual(["dup-hash"])
+  expect(cache.advertiseMessageHashes(1)).toEqual(["dup-hash"])
 
   // Caching the same hash again must hit the early-return branch and leave
   // the cache untouched (no duplicates).
   // @ts-expect-error accessing into internals for testing
   cache.maybeCacheMessage(msg, encodedMsg)
   expect(getCachedMessage("dup-hash")).toEqual(msg)
-  expect(cache.getCachedMessageHashes()).toEqual(["dup-hash"])
+  expect(cache.advertiseMessageHashes(1)).toEqual(["dup-hash"])
 })
 
 it("re-caching an existing message refreshes its scriptRunCount", () => {
@@ -315,7 +402,7 @@ it("re-caching an existing message refreshes its scriptRunCount", () => {
   cache.maybeCacheMessage(msg, encodedMsg)
 
   // Bump the script run count once; the entry should still exist (age = 1).
-  cache.incrementRunCount(1, [])
+  cache.incrementRunCount(1, [], 0)
   expect(getCachedMessage("refresh-hash")).toEqual(msg)
 
   // Re-caching hits the "already cached" branch which refreshes scriptRunCount.
@@ -323,7 +410,7 @@ it("re-caching an existing message refreshes its scriptRunCount", () => {
   cache.maybeCacheMessage(msg, encodedMsg)
 
   // Without the refresh the entry would have expired here (age > 1).
-  cache.incrementRunCount(1, [])
+  cache.incrementRunCount(1, [], 0)
   expect(getCachedMessage("refresh-hash")).toEqual(msg)
 })
 

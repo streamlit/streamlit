@@ -13,6 +13,8 @@
 # limitations under the License.
 from __future__ import annotations
 
+from collections import Counter
+from functools import cached_property
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -35,6 +37,7 @@ from streamlit.elements.lib.options_selector_utils import (
     SelectWidgetFilterMode,
     create_mappings,
     maybe_coerce_enum,
+    resolve_single_option_label_resync,
     resolve_value_against_options,
     validate_select_widget_filter_mode,
 )
@@ -67,6 +70,7 @@ from streamlit.runtime.state import (
     get_session_state,
     register_widget,
     validate_on_change_mode,
+    widget_checks,
 )
 from streamlit.string_util import to_help_str, validate_icon_or_emoji
 from streamlit.type_util import check_python_comparable
@@ -75,6 +79,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
     from streamlit.delta_generator import DeltaGenerator
+    from streamlit.runtime.state.widget_checks import Violation
 
 T = TypeVar("T")
 
@@ -85,6 +90,7 @@ class SelectboxSerde(Generic[T]):
     formatted_option_to_option_index: dict[str, int]
     default_option_index: int | None
     format_func: Callable[[Any], str]
+    accept_new_options: bool
 
     def __init__(
         self,
@@ -94,6 +100,7 @@ class SelectboxSerde(Generic[T]):
         formatted_option_to_option_index: dict[str, int],
         default_option_index: int | None = None,
         format_func: Callable[[Any], str] = str,
+        accept_new_options: bool = False,
     ) -> None:
         """Initialize the SelectboxSerde.
 
@@ -119,6 +126,8 @@ class SelectboxSerde(Generic[T]):
             string representation instead of using == directly. This is necessary because
             widget values are deepcopied, and for custom classes without __eq__, the
             deepcopied instances would fail identity comparison.
+        accept_new_options : bool, optional
+            Whether a client may send text that is not one of the options.
         """
 
         self.options = options
@@ -126,6 +135,21 @@ class SelectboxSerde(Generic[T]):
         self.formatted_option_to_option_index = formatted_option_to_option_index
         self.default_option_index = default_option_index
         self.format_func = format_func
+        self.accept_new_options = accept_new_options
+
+    @cached_property
+    def _label_counts(self) -> Counter[str]:
+        # Built on the first check, so a widget whose value never changes pays
+        # nothing for it.
+        return Counter(self.formatted_options)
+
+    def validate(self, ui_value: str | None, **_kwargs: Any) -> Violation | None:
+        """Refuse a label that is not one of the options a client was shown."""
+        if ui_value is None:
+            return None
+        return widget_checks.one_of(
+            self._label_counts, ui_value, accept_new=self.accept_new_options
+        )
 
     def serialize(self, v: T | str | None) -> str | None:
         if v is None:
@@ -843,6 +867,7 @@ class SelectboxMixin:
             formatted_option_to_option_index=formatted_option_to_option_index,
             default_option_index=index,
             format_func=format_func,
+            accept_new_options=accept_new_options,
         )
         widget_state = register_widget(
             selectbox_proto.id,
@@ -851,6 +876,7 @@ class SelectboxMixin:
             kwargs=kwargs,
             deserializer=serde.deserialize,
             serializer=serde.serialize,
+            validator=serde.validate,
             ctx=ctx,
             value_type="string_value",
             disabled=disabled,
@@ -883,8 +909,30 @@ class SelectboxMixin:
                 widget_state.incoming_serialized_value,
             )
 
-        if value_needs_reset or widget_state.value_changed:
-            serialized_value = serde.serialize(current_value)
+        serialized_value: str | None = None
+        # After a format_func change (such as a language switch), resend the
+        # held value's new label so the browser's next edit doesn't send a
+        # stale label that the server refuses. Skip when accept_new_options is
+        # set (keep user-entered text) or when the value is already being
+        # reset/updated (so clearing to None does not select an authored None
+        # option).
+        labels_changed = False
+        if (
+            not accept_new_options
+            and not value_needs_reset
+            and not widget_state.value_changed
+        ):
+            serialized_value, labels_changed = resolve_single_option_label_resync(
+                current_value,
+                opt,
+                formatted_options,
+                serde.serialize,
+                widget_state.incoming_serialized_value,
+            )
+
+        if value_needs_reset or widget_state.value_changed or labels_changed:
+            if serialized_value is None and current_value is not None:
+                serialized_value = serde.serialize(current_value)
             if serialized_value is not None:
                 selectbox_proto.raw_value = serialized_value
             selectbox_proto.set_value = True
@@ -926,7 +974,9 @@ class SelectboxMixin:
                 filter_mode=filter_mode,
                 on_change="ignore" if on_change == "ignore" else "rerun",
             ),
-            has_one_shot_effect=value_needs_reset or widget_state.value_changed,
+            has_one_shot_effect=value_needs_reset
+            or widget_state.value_changed
+            or labels_changed,
         )
         return current_value
 

@@ -44,7 +44,6 @@ from streamlit import dataframe_util, util
 from streamlit.elements.heading import HeadingProtoTag
 from streamlit.elements.lib.layout_utils import SIZE_TO_REM_MAPPING, SpaceSize
 from streamlit.elements.widgets.button_group import _sent_label
-from streamlit.elements.widgets.select_slider import SelectSliderSerde
 from streamlit.elements.widgets.slider import SliderSerde, SliderStep
 from streamlit.elements.widgets.time_widgets import (
     DateInputSerde,
@@ -2982,29 +2981,23 @@ class SelectSlider(Widget, Generic[T]):
 
     @property
     def _widget_state(self) -> WidgetState:
-        # Build formatted options mapping
-        # Note: self.options already contains formatted strings from the proto,
-        # so we should NOT apply format_func to them again
         format_func = self.format_func
-        formatted_option_to_index = {opt: idx for idx, opt in enumerate(self.options)}
 
-        # Determine if this is a range value
-        is_range = isinstance(self.value, (list, tuple)) and len(self.value) == 2
+        # Derive range mode from the proto (default or raw_value), not from
+        # len(self.value) == 2, because a single option may itself be a 2-item
+        # tuple or list (e.g., ("Med", 2) or [3, 4]).
+        is_range = len(self.proto.default) >= 2 or len(self.proto.raw_value) >= 2
 
-        serde = SelectSliderSerde(
-            self.options,
-            formatted_option_to_index=formatted_option_to_index,
-            default_indices=[0] if not is_range else [0, len(self.options) - 1],
-            format_func=format_func,
-        )
+        def _format(item: Any) -> str:
+            try:
+                return str(format_func(item))
+            except builtins.Exception:
+                return str(item)
 
-        try:
-            if is_range:
-                v = serde.serialize(tuple(self.value))  # type: ignore
-            else:
-                v = serde.serialize(self.value)  # type: ignore
-        except (ValueError, TypeError) as e:
-            raise ValueError(f"Could not serialize value {self.value}") from e
+        if is_range and isinstance(self.value, (list, tuple)):
+            v = [_format(x) for x in self.value]
+        else:
+            v = [_format(self.value)]
 
         ws = WidgetState()
         ws.id = self.id
