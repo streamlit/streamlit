@@ -480,13 +480,13 @@ debug:
 .PHONY: frontend-lint
 # Lint and check formatting of frontend files.
 frontend-lint:
-	cd frontend/ ; yarn formatCheck
-	cd frontend/ ; yarn lint
+	cd frontend && yarn run format-and-lint:check
 
 .PHONY: frontend-types
 # Run the frontend type checker.
 frontend-types:
-	cd frontend/ ; yarn workspaces foreach --all --parallel run typecheck
+	@# The root config lists only some workspaces.
+	cd frontend && yarn exec tsc --build --noEmit */tsconfig.json
 
 .PHONY: frontend-format
 # Format frontend files.

@@ -21,9 +21,10 @@
     "testCoverage": "vitest run --coverage",
     "format": "yarn workspaces foreach --all --parallel run format",
     "formatCheck": "yarn workspaces foreach --all --parallel run formatCheck",
-    "oxlint": "yarn exec oxlint --config ./.oxlintrc.json --deny-warnings app/src app/vite-plugins component-lib/src component-v2-lib/src connection/src eslint-plugin-streamlit-custom/src lib/src utils/src",
-    "oxlint:fix": "yarn exec oxlint --config ./.oxlintrc.json --fix --deny-warnings app/src app/vite-plugins component-lib/src component-v2-lib/src connection/src eslint-plugin-streamlit-custom/src lib/src utils/src",
+    "oxlint": "yarn exec oxlint --config .oxlintrc.json --deny-warnings */src app/vite-plugins",
+    "oxlint:fix": "yarn exec oxlint --config .oxlintrc.json --fix --deny-warnings */src app/vite-plugins",
     "lint": "yarn oxlint",
+    "format-and-lint:check": "oxfmt --check --config .oxfmtrc.json '*/src/**/*.{js,ts,jsx,tsx}' 'app/vite-plugins/**/*.{js,ts,jsx,tsx}' && oxlint --config .oxlintrc.json --deny-warnings */src app/vite-plugins",
     "lint:fix": "yarn oxlint:fix",
     "knip": "knip"
   },
