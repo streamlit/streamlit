@@ -240,3 +240,5 @@ with st.container(horizontal=True, key="metric_elevated_row"):
 
 # An integer height must not clip the shadow.
 st.metric("Shadow fixed height", "5", "+1", elevated=True, height=160, width=240)
+# Content taller than an integer height scrolls inside the surface.
+st.metric("Shadow short height", "6", "+1", elevated=True, height=80, width=240)

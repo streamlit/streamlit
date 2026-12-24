@@ -200,6 +200,11 @@ def test_elevated(app: Page):
     expect(container).to_have_css("height", "160px")
     expect(container).to_have_css("overflow", "visible")
 
+    # Content taller than the height scrolls inside the surface.
+    short_metric = get_metric(app, "Shadow short height")
+    expect(short_metric).to_have_css("overflow", "auto")
+    assert short_metric.evaluate("el => el.scrollHeight > el.clientHeight")
+
 
 def test_elevated_snapshot(themed_app: Page, assert_snapshot: ImageCompareFunction):
     _get_metric_after_sparkline_draws(themed_app, "Shadow with chart")

@@ -54,7 +54,7 @@ export const StyledMetricContainer = styled.div<StyledMetricContainerProps>(
         showBorder ? theme.colors.borderColor : "transparent"
       }`,
       borderRadius: theme.radii.default,
-      overflow: "hidden",
+      overflow: "auto",
     }),
     // Paints the raised surface: in dark themes, Metric provides a theme with a
     // lightened bgColor.
