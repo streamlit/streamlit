@@ -17,7 +17,6 @@ from __future__ import annotations
 import math
 import numbers
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Final, Literal, TypeAlias, cast, overload
 
 from streamlit.elements.lib import agent_spec
@@ -98,8 +97,9 @@ class NumberInputSerde:
             # default when the user empties a field that has one. It is empty
             # only without a default.
             return widget_checks.filled(self.value, required=self.required)
-        # NaN fails every comparison. An integer input can receive a double
-        # such as 2.5, because a number input accepts either numeric field.
+        # Refuse NaN and infinity as malformed before the bounds check, which
+        # would report them as out of range. An integer input can receive a
+        # double such as 2.5, because a number input accepts either field.
         violation = widget_checks.finite(ui_value)
         if violation is None and self.data_type == NumberInputProto.INT:
             violation = widget_checks.whole_number(ui_value)
@@ -121,21 +121,17 @@ class NumberInputSerde:
             if ui_value > self.max_value
             else f"down to {self.min_value}, the smallest"
         )
-        return widget_checks.Violation(
-            "malformed",
-            MappingProxyType(
-                {"expected": f"a whole number {limit} a browser holds exactly"}
-            ),
+        return widget_checks.malformed(
+            f"a whole number {limit} a browser holds exactly"
         )
 
     def serialize(self, v: Number | None) -> Number | None:
         return v
 
     def deserialize(self, ui_value: Number | None) -> Number | None:
-        # Converts a value, but never swaps an invalid one for the default:
-        # the boundary compares the result with the stored value, and
-        # validate refuses what a client may not send. URL seeding validates
-        # the result.
+        # Never swaps an invalid value for the default, which often equals the
+        # stored value: the boundary check validates only a changed value.
+        # URL seeding validates the result.
         val: Number | None = ui_value if ui_value is not None else self.value
         if (
             self.data_type == NumberInputProto.INT

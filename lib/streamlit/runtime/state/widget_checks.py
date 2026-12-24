@@ -164,14 +164,17 @@ _AMBIGUOUS: Final = Violation("ambiguous_option")
 _MAX_LOGGED_ITEMS: Final = 5
 
 
-def _malformed(expected: str) -> Violation:
+def malformed(expected: str) -> Violation:
+    """A ``malformed`` report whose ``expected`` names what the widget takes.
+
+    It never names what was sent, which may be a secret.
+    """
     return Violation("malformed", MappingProxyType({"expected": expected}))
 
 
-# Reports that carry no fact about the widget share one Violation each. Their
-# `expected` says what the widget takes, never what was sent.
-_NOT_FINITE: Final = _malformed("a finite number")
-_NOT_WHOLE: Final = _malformed("a whole number")
+# Reports that carry no fact about the widget share one Violation each.
+_NOT_FINITE: Final = malformed("a finite number")
+_NOT_WHOLE: Final = malformed("a whole number")
 _UNORDERED: Final = Violation("bad_shape", MappingProxyType({"order": True}))
 _EMPTY_REQUIRED: Final = Violation("empty_required")
 _UNREADABLE: Final = Violation("unreadable")
@@ -430,8 +433,8 @@ def finite(value: float) -> Violation | None:
 def whole_number(value: float) -> Violation | None:
     """Refuse a number with a fraction, NaN, or infinity as ``malformed``.
 
-    An integer ``st.number_input`` can still receive a ``double_value``,
-    which AppTest and the agent API send, and an integer slider gets doubles.
+    Every client, the browser included, sends an integer ``st.number_input``
+    a ``double_value``, and an integer slider gets doubles.
     """
     if isinstance(value, int) or float(value).is_integer():
         return None
