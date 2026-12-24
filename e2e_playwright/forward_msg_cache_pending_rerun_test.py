@@ -11,6 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
@@ -35,50 +36,49 @@ def test_cached_message_survives_while_a_newer_rerun_is_pending(
     run 2, which expires the dataframe, only after it has requested run 3, which shows
     the dataframe again.
     """
-    held_messages: list[str | bytes] = []
+    held_messages: list[bytes] = []
     sockets: list[WebSocketRoute] = []
     is_holding = False
-    finished_runs = 0
+    last_finished_run = -1
 
     def on_web_socket(ws: WebSocketRoute) -> None:
         sockets.append(ws)
 
         def on_server_message(message: str | bytes) -> None:
-            nonlocal finished_runs
+            nonlocal last_finished_run
+            assert isinstance(message, bytes)
             if is_holding:
                 held_messages.append(message)
             else:
                 ws.send(message)
-            assert isinstance(message, bytes)
             if ForwardMsg.FromString(message).WhichOneof("type") == "script_finished":
-                finished_runs += 1
+                last_finished_run += 1
 
         ws.connect_to_server().on_message(on_server_message)
 
     page.route_web_socket(lambda url: "_stcore/stream" in url, on_web_socket)
     goto_app(page, build_app_url(app_base_url, path="/"))
     expect(page.get_by_test_id("stDataFrame")).to_be_visible()
-    wait_until(page, lambda: finished_runs == 1)
+    wait_until(page, lambda: last_finished_run == 0)
 
     click_button(page, "Rerun")
     expect_markdown(page, "Run: 1")
     expect(page.get_by_test_id("stDataFrame")).not_to_be_attached()
-    wait_until(page, lambda: finished_runs == 2)
+    wait_until(page, lambda: last_finished_run == 1)
 
     is_holding = True
     rerun_button = page.get_by_role("button", name="Rerun")
     # Don't use click_button here: it waits for the run to finish in the browser.
     rerun_button.click()
-    wait_until(page, lambda: finished_runs == 3)
+    wait_until(page, lambda: last_finished_run == 2)
     rerun_button.click()
-    wait_until(page, lambda: finished_runs == 4)
+    wait_until(page, lambda: last_finished_run == 3)
 
     is_holding = False
     # The dataframe is sent as a reference to the cached message.
     assert any(
         ForwardMsg.FromString(message).WhichOneof("type") == "ref_hash"
         for message in held_messages
-        if isinstance(message, bytes)
     )
     for message in held_messages:
         sockets[0].send(message)

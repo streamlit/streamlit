@@ -3080,7 +3080,6 @@ export class App extends PureComponent<Props, State> {
       // and drop one-shot triggers (e.g. button clicks or form submits).
       this.pendingUserFragmentIds.add(fragmentId)
     }
-    // The next NewSession is the first one after this request.
     this.hasReceivedNewSession = false
   }
 

@@ -3014,15 +3014,15 @@ describe("App", () => {
       widgetStateManager.sendUpdateWidgetsMessage(undefined)
       widgetStateManager.sendUpdateWidgetsMessage(undefined)
 
-      const [first, second] = vi
+      const requests = vi
         .mocked(connectionManager.sendMessage)
         .mock.calls.map(([msg]) => msg.rerunScript)
-      expect(first?.cachedMessageHashes).toEqual(["hash1", "hash2"])
+      expect(requests[0]?.cachedMessageHashes).toEqual(["hash1", "hash2"])
+      expect(requests.map(request => request?.rerunRequestId)).toEqual([1, 2])
       // The hashes are recorded under the ID that the request carries.
-      expect(second?.rerunRequestId).toBe((first?.rerunRequestId ?? 0) + 1)
       expect(
         vi.mocked(connectionManager.advertiseMessageHashes).mock.calls
-      ).toEqual([[first?.rerunRequestId], [second?.rerunRequestId]])
+      ).toEqual([[1], [2]])
     })
 
     it("sets fragmentId in BackMsg", () => {
@@ -10395,7 +10395,7 @@ describe("App", () => {
   })
 })
 
-describe("App toolbar visibility", () => {
+describe("App toolbar, connection errors, and host config", () => {
   beforeEach(() => {
     vi.clearAllMocks()
   })

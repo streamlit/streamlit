@@ -343,8 +343,9 @@ class ScriptRequests:
             return False
 
         if not new_data.rerun_request_id:
-            # self._rerun_data is the running request, or the pending one if there
-            # is any. A follow-up rerun covers the same browser request.
+            # A rerun that didn't come from the browser (e.g. st.rerun) covers the
+            # latest browser request. self._rerun_data holds it: the pending request
+            # if there is one, otherwise the running one.
             new_data = replace(
                 new_data, rerun_request_id=self._rerun_data.rerun_request_id
             )

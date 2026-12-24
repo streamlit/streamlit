@@ -142,8 +142,7 @@ export class ConnectionManager {
   }
 
   /**
-   * Increment the runCount on our message cache, and clear entries
-   * whose age is greater than the max.
+   * Increment the runCount on our message cache, which expires old entries.
    */
   public incrementMessageCacheRunCount(
     maxMessageAge: number,
@@ -160,6 +159,10 @@ export class ConnectionManager {
     }
   }
 
+  /**
+   * Return the hashes of cached messages to send with the given rerun request.
+   * The cache keeps these messages at least until that request is finished.
+   */
   public advertiseMessageHashes(rerunRequestId: number): string[] {
     // StaticConnection does not use a MessageCache.
     if (this.websocketConnection instanceof WebsocketConnection) {

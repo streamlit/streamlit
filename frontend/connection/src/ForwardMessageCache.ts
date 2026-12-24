@@ -105,8 +105,8 @@ export class ForwardMsgCache {
         entry.isExpired = true
       }
 
-      // A request that is still pending may have advertised this message, and
-      // the server can then answer it with a reference.
+      // Keep an expired message while a request that advertised it is pending,
+      // because the server can still answer that request with a reference.
       if (
         entry.isExpired &&
         entry.lastAdvertisedRequestId <= finishedRequestId

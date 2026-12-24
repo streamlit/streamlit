@@ -226,8 +226,8 @@ message RunIdentity {
   repeated string fragment_ids = 2;
 
   // ClientState.rerun_request_id of the latest browser request this run covers.
-  // Once the run finishes, the server no longer uses the cached message hashes
-  // of that request or any earlier one. 0 if unknown.
+  // Once the run finishes, the browser may delete expired cached messages that
+  // no later request has advertised. 0 if unknown.
   uint32 rerun_request_id = 3;
 }
 

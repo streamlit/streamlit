@@ -794,7 +794,7 @@ class ScriptRunner:
                 self._join_wake_coordinator = ctx.parallel_coordinator
 
             run_descriptor = RunDescriptor.create(
-                fragment_ids_this_run, rerun_data.rerun_request_id
+                fragment_ids_this_run, rerun_request_id=rerun_data.rerun_request_id
             )
             # AppSession._clear_queue and LocalScriptRunner take the fragment
             # list directly, so it's sent next to the descriptor.
