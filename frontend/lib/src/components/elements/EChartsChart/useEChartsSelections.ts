@@ -125,7 +125,7 @@ interface UndrawnSelection {
  */
 const SELECTION_WIDGET_INITIALIZED_KEY = "selectionInitialized"
 /**
- * Element protos whose ``selectionState`` this hook already applied. The
+ * Element protos whose ``selectionState`` this hook already recorded. The
  * backend sends that field only in the run that assigned the selection, but
  * the element stays in the tree, so a remount must not reapply it over a
  * later user selection. Because the backend marks these messages with
@@ -152,12 +152,15 @@ export interface EChartsSelectionInstance {
  * ``getModel`` is private on ECharts' public type. Declaring it here would
  * make ``EChartsType`` unassignable to ``EChartsSelectionInstance``.
  */
-interface BrushModelReader {
+interface ModelReader {
   getModel?: () => {
     eachComponent(
       query: { mainType: string },
       callback: (model: BrushComponentModel) => void
     ): void
+    getSeriesByIndex(
+      seriesIndex: number
+    ): { getData(dataType: string): unknown } | undefined
   }
 }
 
@@ -190,6 +193,21 @@ function brushSelectDispatcher(
 }
 
 /**
+ * Whether the chart can have a brush. The stored areas don't tell whether one is
+ * drawn, because ECharts reports a new brush only after its throttle.
+ */
+function hasBrushComponent(chart: EChartsSelectionInstance): boolean {
+  let hasBrush = false
+  // Call as a method so ECharts keeps its ``this``.
+  ;(chart as ModelReader)
+    .getModel?.()
+    .eachComponent({ mainType: "brush" }, () => {
+      hasBrush = true
+    })
+  return hasBrush
+}
+
+/**
  * Run ``run`` with every brush component's throttle disabled, so the
  * ``brushSelected`` it triggers fires on this turn.
  *
@@ -205,7 +223,7 @@ function runWithSynchronousBrushHitTest(
 ): void {
   const restores: Array<() => void> = []
   // Call as a method so ECharts keeps its ``this``.
-  ;(chart as BrushModelReader)
+  ;(chart as ModelReader)
     .getModel?.()
     .eachComponent({ mainType: "brush" }, model => {
       const option = model.option
@@ -307,13 +325,25 @@ function toHitReportJson(json: string): string {
  * Dispatch a native ``select``/``unselect`` action for each persisted point
  * entry. Used to re-apply (``select``) or clear (``unselect``) the visible point
  * selection after an option-replacing ``setOption`` or a remount.
+ *
+ * Skips entries whose data type the series doesn't have, such as an edge after
+ * the chart changed from a graph to a treemap. ECharts throws for them and then
+ * ignores all later updates of the chart.
  */
 function dispatchPointSelection(
   chart: EChartsSelectionInstance,
   entries: SelectedEntry[],
   action: "select" | "unselect"
 ): void {
+  const model = (chart as ModelReader).getModel?.()
   for (const entry of entries) {
+    if (
+      model &&
+      !isNullOrEmptyString(entry.dataType) &&
+      !model.getSeriesByIndex(entry.seriesIndex)?.getData(entry.dataType)
+    ) {
+      continue
+    }
     try {
       chart.dispatchAction({
         type: action,
@@ -644,15 +674,7 @@ export function useEChartsSelections(
       const captureHitTest = (raw: unknown): void => {
         brushSelection = (raw as BrushSelectedParams).batch ?? []
       }
-      const persistedBrushes = widgetMgr.getElementState<BrushSelection[]>(
-        chartId,
-        BRUSH_SELECTION_STATE_KEY
-      )
-      const hasExistingBrush =
-        (Array.isArray(persistedBrushes) &&
-          !hasNoBrushAreas(persistedBrushes)) ||
-        !hasNoBrushAreas(latestBrushSelectionRef.current)
-      const shouldUpdateBrushes = brushes.size > 0 || hasExistingBrush
+      const shouldUpdateBrushes = hasBrushComponent(chart)
       isRestoringRef.current = true
       try {
         dispatchPointSelection(
@@ -710,8 +732,8 @@ export function useEChartsSelections(
         nativeSelection,
         brushSelection
       )
-      // The app already has the requested value. Only a difference, such as
-      // the items under a new area, is news to it.
+      // Python already holds the requested value, so only a difference, such as
+      // the items under a new area, needs a report.
       const isAsRequested = selectionsMatch(applied, requested)
       const nextJson = isAsRequested
         ? JSON.stringify({ selection: requested })

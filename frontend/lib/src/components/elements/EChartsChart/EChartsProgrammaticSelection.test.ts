@@ -758,6 +758,53 @@ describe("selections set from Python", () => {
     expect(getValue().selected).toEqual([[0, "main", [2]]])
   })
 
+  it.each([
+    ["restoring it", undefined],
+    ["Python clears it", toJson()],
+  ])(
+    "keeps updating a chart whose selected edge is gone when %s",
+    (_, selectionState) => {
+      const { chart, instance, result, update } = setup({
+        animation: false,
+        series: [
+          {
+            type: "graph",
+            layout: "circular",
+            selectedMode: "multiple",
+            data: [{ name: "a" }, { name: "b" }],
+            links: [{ source: "a", target: "b" }],
+          },
+        ],
+      })
+      act(() => {
+        chart.dispatchAction({
+          type: "select",
+          seriesIndex: 0,
+          dataIndex: 0,
+          dataType: "edge",
+        })
+      })
+      flushTimers()
+
+      const treemap = {
+        animation: false,
+        series: [{ type: "treemap", data: [{ name: "A", value: 1 }] }],
+      }
+      chart.setOption(treemap as echarts.EChartsOption, true)
+      if (selectionState !== undefined) {
+        update({ spec: JSON.stringify(treemap), selectionState })
+      } else {
+        act(() => {
+          result.current.restoreSelection(instance)
+        })
+      }
+
+      // ECharts ignores every later update after it fails to select an item.
+      chart.setOption({ title: { text: "Updated" } })
+      expect(chart.getOption().title).toBeDefined()
+    }
+  )
+
   it("keeps graph nodes and edges separate", () => {
     const { update } = setup({
       animation: false,
@@ -874,6 +921,34 @@ describe("selections set from Python", () => {
     flushTimers()
 
     expect(getValue().selected).toEqual([[0, "node", [1]]])
+  })
+
+  it("removes a user's first brush that is not reported yet when Python clears", () => {
+    const { chart, update } = setup(SCATTER)
+    const getAreas = (): unknown[] =>
+      (
+        chart as unknown as {
+          getModel: () => {
+            getComponent: (type: string) => { areas: unknown[] }
+          }
+        }
+      )
+        .getModel()
+        .getComponent("brush").areas
+    act(() => {
+      // ``brushSelected`` waits for the 300 ms throttle of the spec.
+      chart.dispatchAction({
+        type: "brush",
+        areas: [{ brushType: "lineX", coordRange: [0.5, 2.5], gridIndex: 0 }],
+      })
+    })
+    expect(getAreas()).toHaveLength(1)
+
+    update({ selectionState: toJson() })
+    flushTimers()
+
+    expect(getAreas()).toEqual([])
+    expect(getValue()).toEqual({ selected: [], areas: [] })
   })
 
   it("skips empty brush dispatches on point-only charts while still clearing active brushes", () => {

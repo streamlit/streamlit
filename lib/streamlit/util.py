@@ -139,7 +139,8 @@ class ReadOnlyAttributeDictionary(AttributeDictionary):
     For widget states that support programmatic updates (e.g. dataframe
     selections), assign a new dictionary to the Session State key, e.g.
     ``st.session_state['key'] = {'selection': {'rows': [0]}}``. Other widget
-    states (e.g. chart selections) cannot be updated programmatically.
+    states (e.g. selections of charts other than ``st.echarts_chart``) cannot be
+    updated programmatically.
     """
 
     def __getitem__(self, key: Any) -> Any:

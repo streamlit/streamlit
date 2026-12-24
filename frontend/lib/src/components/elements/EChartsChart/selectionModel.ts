@@ -568,7 +568,10 @@ function toComponentList(value: unknown): Array<Record<string, unknown>> {
   )
 }
 
-/** Convert an ECharts component ``id`` or ``name`` to its string key. */
+/**
+ * Convert an ECharts component ``id`` or ``name`` to its string key. Returns
+ * ``null`` for the ones ECharts generates, which contain a NUL separator.
+ */
 function toComponentKey(value: unknown): string | null {
   if (typeof value === "number") {
     return String(value)
@@ -753,6 +756,11 @@ export function parseProgrammaticSelection(
     const brushIndex = area.brush_index as number
     const binding = getBrushBinding(liveOption, brushIndex)
     if (binding === null) {
+      // Python logs this too, unless the brush depends on a timeline or media
+      // variant.
+      LOG.warn(
+        `Ignored a selection area: brush ${brushIndex} doesn't cover exactly one grid.`
+      )
       continue
     }
     const areas = brushes.get(brushIndex) ?? []

@@ -667,15 +667,18 @@ def _to_list_if_array(value: Any) -> Any:
 
 def _normalize_coord_range(value: Any, brush_type: Any) -> list[Any]:
     """Return ``coord_range`` as plain lists, or raise if it doesn't fit the brush."""
-    is_line = isinstance(brush_type, str) and brush_type in {"lineX", "lineY"}
-    if not is_line and (
-        not isinstance(brush_type, str) or brush_type not in {"rect", "polygon"}
-    ):
+    if not isinstance(brush_type, str) or brush_type not in {
+        "rect",
+        "lineX",
+        "lineY",
+        "polygon",
+    }:
         raise _invalid_selection_error(
             "`brush_type` must be 'rect', 'lineX', 'lineY', or 'polygon', but got "
             f"{brush_type!r}."
         )
 
+    is_line = brush_type in {"lineX", "lineY"}
     value = _to_list_if_array(value)
     # Line brushes take a single pair of numbers, the others a list of pairs.
     pairs = [value] if is_line else value

@@ -627,8 +627,11 @@ nested dicts but not into lists.
 Apps can set, clear, and seed a selection with the schema the chart returns, like `st.dataframe`:
 
 ```python
-# Clear
-st.session_state.trend = {"selection": {"selected": [], "areas": []}}
+def clear_trend():
+    st.session_state.trend = {"selection": {"selected": [], "areas": []}}
+
+
+st.button("Clear", on_click=clear_trend)
 
 # Start with a brushed range on a time axis
 st.echarts_chart(
