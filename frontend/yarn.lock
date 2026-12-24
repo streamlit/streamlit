@@ -2676,9 +2676,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@microlink/react-json-view@npm:^1.31.60":
-  version: 1.31.60
-  resolution: "@microlink/react-json-view@npm:1.31.60"
+"@microlink/react-json-view@npm:^1.31.61":
+  version: 1.31.61
+  resolution: "@microlink/react-json-view@npm:1.31.61"
   dependencies:
     react-base16-styling: "npm:~0.10.0"
     react-lifecycles-compat: "npm:~3.0.4"
@@ -2686,7 +2686,7 @@ __metadata:
   peerDependencies:
     react: ">= 15"
     react-dom: ">= 15"
-  checksum: 10c0/526f1528656cadd8b92f08afb27c3bc1ddda6d59ba7d42fb7864a495e36df7182a35ffdea6540604fd5e81072769df11be3e5e547c341c1c3a628954664d3dfb
+  checksum: 10c0/fc358570893ba5192c77435f48b9197459207105db4ba472d2ab96903f87877e9af5d44291e6695baf18d469d2d472217b23015d680f60b008dc9a298c910434
   languageName: node
   linkType: hard
 
@@ -3672,7 +3672,7 @@ __metadata:
     iframe-resizer: "npm:4.3.11"
     immer: "npm:^11.2.15"
     jsdom: "npm:24.1.3"
-    lighthouse: "npm:^13.9.0"
+    lighthouse: "npm:^13.9.1"
     lodash-es: "npm:^4.18.1"
     loglevel: "npm:^1.9.2"
     rc-overflow: "npm:^1.5.0"
@@ -3756,7 +3756,7 @@ __metadata:
     "@luma.gl/core": "npm:^9.4.3"
     "@luma.gl/engine": "npm:^9.4.3"
     "@luma.gl/shadertools": "npm:^9.4.2"
-    "@microlink/react-json-view": "npm:^1.31.60"
+    "@microlink/react-json-view": "npm:^1.31.61"
     "@sindresorhus/slugify": "npm:^4.0.1"
     "@streamlit/component-v2-lib": "workspace:^"
     "@streamlit/connection": "workspace:^"
@@ -9637,9 +9637,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"lighthouse@npm:^13.9.0":
-  version: 13.9.0
-  resolution: "lighthouse@npm:13.9.0"
+"lighthouse@npm:^13.9.1":
+  version: 13.9.1
+  resolution: "lighthouse@npm:13.9.1"
   dependencies:
     "@paulirish/trace_engine": "npm:0.0.72"
     axe-core: "npm:4.14.1"
@@ -9664,7 +9664,7 @@ __metadata:
     chrome-debug: core/scripts/manual-chrome-launcher.js
     lighthouse: cli/index.js
     smokehouse: cli/test/smokehouse/frontends/smokehouse-bin.js
-  checksum: 10c0/92ccd84cfec9bcb0ebdc685471e1bd9471925f40d02d3f306e25573e0de518a67d97684740baeac863ec803e1a05c036cec0555b14282074d29be25443307072
+  checksum: 10c0/5e7f558accbcac268f1f0221e060c54e4f68c0183eb0f1b45460ee198efa15284947bde92b9aa71150646c75827317b0cd019288d12b6e16a64d51ee7da2d74d
   languageName: node
   linkType: hard
 
