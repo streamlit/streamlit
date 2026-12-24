@@ -110,6 +110,7 @@ def _patched_snowpark(
     context_mod.get_active_session = MagicMock(return_value="active-session")
     session_mod.Session = MagicMock()
     session_mod._remove_session = MagicMock()
+    session_mod._session_management_lock = threading.RLock()
     with (
         patch.dict(
             sys.modules,
@@ -1410,6 +1411,30 @@ class TestSnowflakeConnectionSessionReuse:
 
             standard = SnowflakeConnection("my_snowflake_connection")
             assert registry == {standard.session()}
+
+    def test_callers_rights_session_is_unregistered_under_snowpark_lock(self) -> None:
+        """Snowpark's lookups can't see the session between creating and unregistering it."""
+        events: list[str] = []
+
+        class RecordingLock:
+            def __enter__(self) -> None:
+                events.append("lock")
+
+            def __exit__(self, *_: object) -> None:
+                events.append("unlock")
+
+        def create_session(connection: MagicMock) -> MagicMock:
+            events.append("create")
+            return _fake_snowpark_session(connection)
+
+        with _patched_session_builder(session_factory=create_session):
+            snowpark_session_mod = sys.modules["snowflake.snowpark.session"]
+            snowpark_session_mod._session_management_lock = RecordingLock()
+            snowpark_session_mod._remove_session = lambda _: events.append("remove")
+
+            SnowflakeCallersRightsConnection("snowflake-callers-rights").session()
+
+        assert events == ["lock", "create", "remove", "unlock"]
 
     def test_callers_rights_close_without_script_run_context(self) -> None:
         """``close()`` works without the owner's context, as when a viewer disconnects."""

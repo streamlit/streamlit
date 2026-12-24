@@ -337,9 +337,11 @@ class BaseSnowflakeConnection(BaseConnection["InternalSnowflakeConnection"]):
         When Snowpark's thread-safe sessions are enabled (see below), the
         connection creates one Snowpark session on the first call and returns
         that same session from later calls, including calls from other threads.
-        A standard connection is shared by all users of the app, so they share
-        its session too. A caller's rights connection and its session belong to
-        one user, so ``get_active_session()`` never returns that session. After
+        All users of the app share a standard connection and its session. A
+        caller's rights connection and its session belong to one user, so
+        Streamlit keeps that session out of Snowpark's ``get_active_session()``.
+        Pass it explicitly to Snowpark APIs that otherwise use the active
+        session, such as the ``session`` parameter of ``@udf``. After
         ``conn.reset()``, the next call creates a new session.
         In Streamlit in Snowflake on warehouses, this returns the app's active
         session instead.
@@ -356,10 +358,13 @@ class BaseSnowflakeConnection(BaseConnection["InternalSnowflakeConnection"]):
         Prefer per-call options where they exist, such as
         ``statement_params`` on DataFrame actions or ``imports`` and
         ``packages`` in ``session.udf.register()``. If you need a session of
-        your own, create one with
+        your own on a standard connection, create one with
         ``Session.builder.configs({"connection": conn.raw_connection}).create()``
         once rather than on every rerun, and create it again after
         ``conn.reset()``. It uses the same connection, so don't close it either.
+        On a caller's rights connection, use per-call options instead: a
+        session created this way stays registered with Snowpark, where other
+        users' ``get_active_session()`` calls can get it.
 
         Reusing the session requires Snowpark's thread-safe sessions, which are
         available in ``snowflake-snowpark-python`` 1.24.0 and later and enabled
@@ -411,26 +416,29 @@ class BaseSnowflakeConnection(BaseConnection["InternalSnowflakeConnection"]):
                     # already watches.
                     query_telemetry.watch_snowpark_session(shared_session)
                     return shared_session
-                # The shared session was closed (for example by
-                # ``with conn.session()``), which also closed its connection, so
-                # reconnect before building a new session.
+                # Reset and reconnect before building a new session: the connection
+                # was closed (for example by ``with conn.session()``, which closes
+                # both the shared session and its connection).
                 self.reset()
                 connection = self._instance
 
-            session = cast(
-                "Session",
-                Session.builder.configs({"connection": connection}).create(),
-            )
+            builder = Session.builder.configs({"connection": connection})
             if self.scope() == "session":
                 from snowflake.snowpark.session import (  # type:ignore[import]
                     _remove_session,
+                    _session_management_lock,
                 )
 
-                # Snowpark registers every session for process-wide lookups such as
-                # get_active_session(), which return the only registered session
-                # without checking who it belongs to. Unregister a session bound to
-                # one viewer so other viewers' lookups can't run as this viewer.
-                _remove_session(session)
+                # Unregister a viewer-bound session so other viewers can't get it
+                # from process-wide lookups such as get_active_session(), which
+                # return the only registered session without checking who owns it.
+                # Holding Snowpark's registry lock (reentrant) makes those lookups
+                # wait until the new session is unregistered.
+                with _session_management_lock:
+                    session = cast("Session", builder.create())
+                    _remove_session(session)
+            else:
+                session = cast("Session", builder.create())
             query_telemetry.watch_snowpark_session(session)
             # Share the session only in Snowpark's thread-safe mode. Otherwise,
             # threads sharing it also share one cursor and can read each other's
