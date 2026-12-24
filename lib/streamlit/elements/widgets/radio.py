@@ -28,6 +28,7 @@ from streamlit.elements.lib.layout_utils import (
 from streamlit.elements.lib.options_selector_utils import (
     create_mappings,
     maybe_coerce_enum,
+    resolve_single_option_label_resync,
     validate_and_sync_value_with_options,
 )
 from streamlit.elements.lib.policies import (
@@ -639,20 +640,17 @@ class RadioMixin:
         serialized_value: str | None = None
         # A format_func change, such as a language switch, leaves the browser
         # showing the held value's old label, which the server would refuse on
-        # the next run.
+        # the next run. Skip when the value is already being reset/updated so
+        # clearing to None does not select an authored None option.
         labels_changed = False
-        if widget_state.incoming_serialized_value is not None:
-            if current_value is None:
-                # Distinguish an authored None option from an empty/cleared
-                # widget: serde.serialize(None) always returns None, so look up
-                # the authored None option's formatted label directly.
-                none_idx = next((i for i, o in enumerate(opt) if o is None), None)
-                serialized_value = (
-                    formatted_options[none_idx] if none_idx is not None else None
-                )
-            else:
-                serialized_value = serde.serialize(current_value)
-            labels_changed = widget_state.incoming_serialized_value != serialized_value
+        if not value_needs_reset and not widget_state.value_changed:
+            serialized_value, labels_changed = resolve_single_option_label_resync(
+                current_value,
+                opt,
+                formatted_options,
+                serde.serialize,
+                widget_state.incoming_serialized_value,
+            )
 
         if value_needs_reset or widget_state.value_changed or labels_changed:
             if serialized_value is None and current_value is not None:

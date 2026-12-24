@@ -166,14 +166,16 @@ def _validate_url_value(metadata: WidgetMetadata[T], value: T) -> tuple[T, bool]
     return value, not widget_checks.browser_refuses(violation)
 
 
-# Fields whose incoming client proto is retained on a cached ``Value`` so
-# ``register_widget`` can read the exact wire labels the client sent without
+# Fields whose incoming client proto is always retained on a cached ``Value``
+# so ``register_widget`` can read the exact wire labels the client sent without
 # re-running a serializer that reads mutable state (e.g. ``st.session_state``).
 # ``None`` is included so empty/unset client protos (such as a cleared
 # selectbox) are retained and ``get_incoming_serialized`` returns the empty
-# proto instead of falling back to ``get_serialized``.
+# proto instead of falling back to ``get_serialized``. ``string_value`` is
+# retained separately in ``cache_value`` only when ``metadata.formatted_options``
+# is set, avoiding copies of large payloads such as ``st.data_editor``.
 _INCOMING_WIRE_LABEL_FIELDS: Final[frozenset[ValueFieldName | None]] = frozenset(
-    {"string_value", "string_array_value", None}
+    {"string_array_value", None}
 )
 
 
@@ -294,17 +296,22 @@ class WStates(MutableMapping[str, Any]):
     ) -> None:
         """Replace a client value with its deserialized form.
 
-        Keeps the wire field ``wire_proto`` arrived in so serializing the value
-        again writes to that field (such as a Components v1 value's
-        ``bytes_value``, which the registered ``json_value`` cannot hold), and
-        keeps the proto itself for label fields so ``register_widget`` sees the
-        exact labels the client sent.
+        Records the field the value arrived in so serializing it again writes to
+        that field (such as a Components v1 value's ``bytes_value``). For label
+        fields, also keeps a copy of the proto so ``register_widget`` compares
+        against the exact labels the client sent.
         """
         wire_field = wire_proto.WhichOneof("value")
+        metadata = self.widget_metadata.get(widget_id)
+        keep_wire_proto = wire_field in _INCOMING_WIRE_LABEL_FIELDS or (
+            wire_field == "string_value"
+            and metadata is not None
+            and metadata.formatted_options is not None
+        )
         # Copy the small label proto so retaining it does not pin the parent
         # BackMsg's upb protobuf arena (and unrelated large payloads) in memory.
         kept_proto: WidgetStateProto | None = None
-        if wire_field in _INCOMING_WIRE_LABEL_FIELDS:
+        if keep_wire_proto:
             kept_proto = WidgetStateProto()
             kept_proto.CopyFrom(wire_proto)
         self.states[widget_id] = Value(value, wire_field, kept_proto)

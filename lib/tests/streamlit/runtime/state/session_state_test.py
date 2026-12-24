@@ -7837,6 +7837,7 @@ def test_register_widget_preserves_incoming_wire_labels_when_serializer_reads_mu
         deserializer=lambda v: "A" if v in {None, "apple", "manzana"} else "B",
         serializer=lambda v: labels[lang][v],
         value_type="string_value",
+        formatted_options=["apple", "orange"],
     )
     array_meta = WidgetMetadata(
         id="w-array",
@@ -7879,8 +7880,17 @@ def test_register_widget_preserves_incoming_wire_labels_when_serializer_reads_mu
 
 
 def test_wstates_cache_value_copies_label_wire_proto() -> None:
-    """Retained label protos are copied so they do not pin the parent BackMsg arena."""
+    """Only label wire protos are copied; large string/bytes payloads are not retained."""
     ws = WStates()
+    ws.set_widget_metadata(
+        WidgetMetadata(
+            id="w-label",
+            deserializer=lambda v: v,
+            serializer=lambda v: v,
+            value_type="string_value",
+            formatted_options=["apple", "orange"],
+        )
+    )
     incoming = WidgetStateProto(id="w-label", string_value="apple")
     ws.cache_value("w-label", "A", incoming)
 
@@ -7888,6 +7898,39 @@ def test_wstates_cache_value_copies_label_wire_proto() -> None:
     assert cached is not None
     assert cached is not incoming
     assert cached.string_value == "apple"
+
+    # string_array_value and empty protos are also copied and retained.
+    array_proto = WidgetStateProto(
+        id="w-array", string_array_value=StringArrayProto(data=["apple"])
+    )
+    ws.cache_value("w-array", ["A"], array_proto)
+    cached_array = ws.get_incoming_serialized("w-array")
+    assert cached_array is not None
+    assert cached_array is not array_proto
+    assert list(cached_array.string_array_value.data) == ["apple"]
+
+    empty_proto = WidgetStateProto(id="w-empty")
+    ws.cache_value("w-empty", None, empty_proto)
+    cached_empty = ws.get_incoming_serialized("w-empty")
+    assert cached_empty is not None
+    assert cached_empty is not empty_proto
+    assert cached_empty.WhichOneof("value") is None
+
+    # Non-option string_value widgets (such as st.data_editor and st.text_area)
+    # do not retain a copy of their potentially large payload.
+    ws.set_widget_metadata(
+        WidgetMetadata(
+            id="w-editor",
+            deserializer=lambda v: v,
+            serializer=lambda v: v,
+            value_type="string_value",
+        )
+    )
+    editor_proto = WidgetStateProto(id="w-editor", string_value='{"edited_rows":{}}')
+    ws.cache_value("w-editor", {"edited_rows": {}}, editor_proto)
+    editor_state = ws.states["w-editor"]
+    assert isinstance(editor_state, Value)
+    assert editor_state.wire_proto is None
 
     # Non-label protos (such as large bytes payloads) are not retained.
     bytes_proto = WidgetStateProto(id="w-bytes", bytes_value=b"payload")

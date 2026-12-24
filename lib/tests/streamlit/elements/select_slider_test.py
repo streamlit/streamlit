@@ -15,6 +15,7 @@
 """slider unit test."""
 
 import re
+from dataclasses import dataclass
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -1146,3 +1147,52 @@ st.select_slider(
         format_func=lambda o: o[0],
     )
     assert tuple_serde.serialize(("Med", 2)) == ["Med"]
+
+
+def test_select_slider_single_list_option_without_eq_survives_rerun() -> None:
+    """Single list options with custom objects lacking __eq__ serialize as one label."""
+
+    @dataclass(eq=False)
+    class Item:
+        name: str
+
+    options = [[Item("a"), Item("b")], [Item("c"), Item("d")]]
+    serde: SelectSliderSerde[list[Item]] = SelectSliderSerde(
+        options,
+        formatted_options=["a-b", "c-d"],
+        formatted_option_to_index={"a-b": 0, "c-d": 1},
+        default_indices=[0],
+        format_func=lambda pair: f"{pair[0].name}-{pair[1].name}",
+    )
+    # Reconstructed/deepcopied list option fails == against self.options but
+    # must still serialize to its single formatted option label.
+    assert serde.serialize([Item("c"), Item("d")]) == ["c-d"]
+
+    script = """
+import streamlit as st
+
+class Item:
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+opts = [[Item("a"), Item("b")], [Item("c"), Item("d")], [Item("e"), Item("f")]]
+st.select_slider(
+    "Pick",
+    opts,
+    format_func=lambda pair: f"{pair[0].name}-{pair[1].name}",
+    key="pick",
+)
+"""
+    at = AppTest.from_string(script).run()
+    assert [x.name for x in at.select_slider(key="pick").value] == ["a", "b"]
+
+    # Pick a non-default option and trigger a rerun that reconstructs options.
+    at.select_slider(key="pick").set_value(at.select_slider(key="pick").options[1])
+    at.run()
+    assert not at.exception
+    assert [x.name for x in at.select_slider(key="pick").value] == ["c", "d"]
+
+    at.run()
+    assert not at.exception
+    assert [x.name for x in at.select_slider(key="pick").value] == ["c", "d"]
+    assert at.select_slider(key="pick").proto.set_value is False

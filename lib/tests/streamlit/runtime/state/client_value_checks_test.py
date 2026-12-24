@@ -1271,7 +1271,7 @@ def test_a_language_switch_resyncs_keyed_option_widgets_without_refusals(
 
 
 def test_authored_none_option_stays_selected_and_resyncs_on_relabel(
-    refusal_logs: list[logging.LogRecord],
+    refusal_logs: list[str],
 ) -> None:
     """Selecting an authored None option is not cleared by labels_changed."""
 
@@ -1325,3 +1325,69 @@ def test_authored_none_option_stays_selected_and_resyncs_on_relabel(
     assert at.get_by_key("sb_fmt").proto.raw_value == "Ninguno"
     assert at.get_by_key("rad_fmt").proto.set_value is True
     assert at.get_by_key("rad_fmt").proto.raw_value == "Ninguno"
+
+
+def test_clearable_authored_none_option_stays_empty_on_clear_and_reset(
+    refusal_logs: list[str],
+) -> None:
+    """Clearing or resetting a clearable widget with a None option leaves it empty."""
+
+    def app() -> None:
+        import streamlit as st
+
+        def clear_both() -> None:
+            st.session_state["sb"] = None
+            st.session_state["rad"] = None
+
+        st.button("Clear", key="clear_btn", on_click=clear_both)
+        drop_a = st.toggle("Drop A", key="drop_a")
+        opts = [None, "B"] if drop_a else [None, "A"]
+
+        st.selectbox("Pick SB", opts, index=None, key="sb")
+        st.radio("Pick Radio", opts, index=None, key="rad")
+
+    at = AppTest.from_function(app).run()
+
+    # 1. Select "A" on both widgets, then clear programmatically via callback.
+    selected_a = [
+        WidgetState(id=_widget_id(at, "sb"), string_value="A"),
+        WidgetState(id=_widget_id(at, "rad"), string_value="A"),
+    ]
+    with patch_config_options({"global.e2eTest": True}):
+        at._run(widget_state=forged_many(*selected_a))
+        assert at.session_state["sb"] == "A"
+        assert at.session_state["rad"] == "A"
+
+        at._run(
+            widget_state=forged_many(
+                WidgetState(id=_widget_id(at, "clear_btn"), trigger_value=True),
+                *selected_a,
+            )
+        )
+        assert not at.exception
+        assert refusal_logs == []
+        for key in ("sb", "rad"):
+            proto = at.get_by_key(key).proto
+            assert at.session_state[key] is None
+            assert proto.set_value is True
+            assert not proto.HasField("raw_value")
+
+        # 2. Select "A" again, then remove "A" from options so value_needs_reset fires.
+        at._run(widget_state=forged_many(*selected_a))
+        assert at.session_state["sb"] == "A"
+        assert at.session_state["rad"] == "A"
+
+        at._run(
+            widget_state=forged_many(
+                WidgetState(id=_widget_id(at, "drop_a"), bool_value=True),
+                *selected_a,
+            )
+        )
+
+    assert not at.exception
+    assert refusal_logs == []
+    for key in ("sb", "rad"):
+        proto = at.get_by_key(key).proto
+        assert at.session_state[key] is None
+        assert proto.set_value is True
+        assert not proto.HasField("raw_value")

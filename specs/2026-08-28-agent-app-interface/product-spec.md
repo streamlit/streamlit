@@ -1571,9 +1571,9 @@ v1 ships when:
 - JSON encodings are pinned, each with a codec test fixture, for dates, datetimes,
   decimals, large integers, non-finite numbers, ranges, nulls, and object-valued options,
   including options that share a label.
-- Whatever the snapshot reports as the value of an element in `actions` can be sent
-  straight back, except a label several options share, and matches its
-  `value_schema` unless it is `null`.
+- A widget's reported value matches `value_schema` unless it is `null`. Echoing a
+  reported option value, even a shared label, leaves the selection unchanged. `null`
+  follows the reset and clear rules.
 - A filtered dashboard, a form with two submit buttons, a chat flow, and a multi-turn
   dialog all complete without a browser, through Streamlit's production execution path,
   and conformance tests show each matches an equivalent browser session on callback

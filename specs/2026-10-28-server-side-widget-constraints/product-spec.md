@@ -499,10 +499,13 @@ apart from one case in the last bullet. The other changes affect only forged val
   the callback sees the removed option, and the widget then resets to its default. See
   [Option 3](#how-to-handle-a-violation-in-a-browser-session) for why the submit is not
   refused as a whole.
-- **The agent API accepts a shared label that is unchanged on the wire,** such as the
-  reported value sent back, and it changes nothing: the widget keeps the option it
-  holds, and no `on_change` runs. Any other label several options share is still
-  refused.
+- **A server-driven value update (`setValue`) replaces a form field's staged draft**
+  so submitting the form sends what the field displays instead of a stale pre-update
+  draft. This applies to programmatic `st.session_state` writes, option resets, and
+  label resyncs after a `format_func` change.
+- **The agent API accepts a shared label sent back as the snapshot reported it,** and
+  it changes nothing: the widget keeps the option it holds, and no `on_change` runs.
+  Any other label several options share is still refused.
 - **A Components v2 component's trigger key** (`"<key>__events"`) can no longer be
   assigned in `st.session_state` after the component renders. The key holds the
   component's events and is read-only, so the assignment raises

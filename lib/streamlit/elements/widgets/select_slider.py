@@ -170,10 +170,16 @@ class SelectSliderSerde(Generic[T]):
             # A range slider always serializes a sequence element-wise, as does
             # any sequence containing an _UnknownLabel from deserialize().
             if not self._is_range and not any(isinstance(x, _UnknownLabel) for x in v):
-                # Check if v is itself a single tuple/list option.
+                # Check if v is itself a single tuple/list option. Use format_func
+                # lookup so deep-copied or reconstructed custom objects without
+                # __eq__ still match, while requiring the matched option to be a
+                # tuple/list so a fallback format_func cannot collapse a range
+                # written via session_state into a non-sequence option's label.
                 try:
-                    idx = index_(self.options, v)
-                    return [self.formatted_options[idx]]
+                    formatted = self.format_func(v)
+                    idx = self.formatted_option_to_index.get(formatted)
+                    if idx is not None and isinstance(self.options[idx], (tuple, list)):
+                        return [formatted]
                 except Exception:  # noqa: S110
                     pass
             return [self._format(x) for x in v]
@@ -189,8 +195,8 @@ class SelectSliderSerde(Generic[T]):
         try:
             return self.format_func(v)
         except Exception:
-            # A value format_func cannot read, such as one AppTest sets, is
-            # sent as its text, which names no option.
+            # Keep a wire representation if format_func fails so the validator
+            # can check membership separately.
             return str(v)
 
     def deserialize(self, ui_value: list[str] | None) -> T | tuple[T, T] | str:
