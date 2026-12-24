@@ -813,7 +813,7 @@ def _validate_selected(
         series_index = int(series_index)
         series = all_series[series_index] if series_index < len(all_series) else {}
         is_linked = series.get("type") in {"graph", "sankey", "chord"}
-        data_type = entry.get("data_type") or ("node" if is_linked else "main")
+        data_type = entry.get("data_type", "node" if is_linked else "main")
         if data_type not in _SELECTION_DATA_TYPES:
             raise _invalid_selection_error(
                 f"`data_type` must be 'main', 'node', or 'edge', but got {data_type!r}."
@@ -2282,10 +2282,17 @@ class EChartsMixin:
             value_type="string_value",
         )
         selection_state = widget_state.value
-        # Session State keeps the assigned value as is until a run reaches the
-        # chart, which can be a later run. Only then is it an ``EChartsState``.
-        must_apply_selection = widget_state.value_changed or not isinstance(
-            selection_state, EChartsState
+        # The app can also assign a selection in a run that doesn't render the
+        # chart, for example while it is hidden. ``value_changed`` misses that, but
+        # the browser then sends no value for the chart. Session State keeps the
+        # assigned value as is, so it can still be a plain dictionary.
+        must_apply_selection = (
+            widget_state.value_changed
+            or not isinstance(selection_state, EChartsState)
+            or (
+                widget_state.incoming_serialized_value is None
+                and selection_state != serde.deserialize(None)
+            )
         )
         if must_apply_selection:
             selection_state_json = json.dumps(

@@ -274,6 +274,11 @@ describe("selections set from Python", () => {
       first.update({ selectionState })
       second.update({ id: "other-id", selectionState })
 
+      // Another fragment's run must not change the scope of the report.
+      fragmentIdsThisRun = ["unrelated"]
+      first.update({})
+      second.update({ id: "other-id" })
+
       scriptRunState = ScriptRunState.NOT_RUNNING
       act(() => {
         first.update({})
@@ -379,6 +384,8 @@ describe("selections set from Python", () => {
       const { chart } = setup(SCATTER, { formId, selectionDefault })
       expect(getHighlighted(chart)).toEqual(indices)
       expect(getValue(formId).selected).toEqual(expected)
+      // The app keeps the last submitted value until the next submit.
+      expect(getValue().selected).toEqual([[0, "main", [2]]])
       expect(sendRerunBackMsg).not.toHaveBeenCalled()
     }
   )

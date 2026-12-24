@@ -2183,6 +2183,7 @@ def test_responsive_spec_is_left_to_the_browser() -> None:
         {"selection": {"selected": [0]}},
         {"selection": {"selected": False}},
         {"selection": {"areas": {}}},
+        _select([{"series_index": 0, "data_type": "", "data_indices": [0]}]),
         _select([{"data_indices": [0]}]),
         _select([{"series_index": True, "data_indices": [0]}]),
         _select([{"series_index": 0, "data_indices": 0}]),
@@ -2204,6 +2205,44 @@ def test_malformed_selection_raises(value: Any) -> None:
     with pytest.raises(StreamlitAPIException) as exc:
         _validate_selection_state(value, _BAR_SPEC)
     assert exc.value.error_id == "echarts-invalid-selection-state"
+
+
+def test_returned_selection_assigned_while_chart_is_hidden() -> None:
+    """Restoring a returned selection while the chart is hidden reaches the browser."""
+
+    def script() -> None:
+        import streamlit as st
+
+        def show_chart(key: str, **kwargs: object) -> object:
+            return st.echarts_chart(
+                {"series": [{"type": "bar", "selectedMode": True, "data": [1, 2]}]},
+                key=key,
+                on_select="rerun",
+                **kwargs,
+            )
+
+        saved = show_chart(
+            "saved",
+            selection_default={
+                "selection": {"selected": [{"series_index": 0, "data_indices": [1]}]}
+            },
+        )
+        if st.button("Restore"):
+            st.session_state.chart = saved
+        elif st.checkbox("Show", value=True):
+            show_chart("chart")
+
+    at = AppTest.from_function(script).run()
+    assert not at.echarts_chart(key="chart").proto.HasField("selection_state")
+
+    at.button[0].click().run()
+    at.run()
+
+    assert not at.exception
+    proto = at.echarts_chart(key="chart").proto
+    assert json.loads(proto.selection_state) == at.session_state["saved"]
+    # A default that nothing replaced is not sent as an assignment.
+    assert not at.echarts_chart(key="saved").proto.HasField("selection_state")
 
 
 @pytest.mark.parametrize("is_valid", [True, False])
