@@ -128,7 +128,7 @@ runner's system Python.
 | Workflow | Trigger | Description |
 |----------|---------|-------------|
 | `enforce-pre-commit.yml` | Push/PR to `develop` | Runs all pre-commit hooks on the codebase |
-| `ensure-relative-imports.yml` | Push/PR to `develop` | Validates relative imports in `@streamlit/lib` build output |
+| `ensure-relative-imports.yml` | Push/PR to `develop` | Builds `@streamlit/lib` and its workspace dependencies, then scans `frontend/lib/dist` for `~lib` aliases |
 | `require-labels.yml` | PR events | Enforces required PR labels (change type, impact) |
 | `snapshot-hygiene.yml` | Push to `develop`, PR (`e2e_playwright/` changes) | Detects orphaned E2E test snapshots |
 | `spec-validation.yml` | PR with `change:spec` label | Validates product spec PRs in `specs/` directory |
