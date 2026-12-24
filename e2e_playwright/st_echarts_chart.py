@@ -1127,7 +1127,9 @@ def _count_set_callback() -> None:
 
 def _set_selection(**selection: Any) -> None:
     st.session_state.set_selection_chart = {"selection": selection}
-    # Also set a widget below the chart, and keep the run busy in between.
+    # Set a widget below the chart and pause in between so the brush hit report
+    # arrives while the script is still running, proving it waits instead of
+    # interrupting the checkbox update.
     st.session_state.echarts_below = bool(selection.get("areas"))
     st.session_state.echarts_slow_run = True
 

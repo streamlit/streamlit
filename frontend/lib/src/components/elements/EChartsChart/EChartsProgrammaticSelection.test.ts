@@ -78,6 +78,7 @@ function toJson(selected: Group[] = [], areas: Area[] = []): string {
 describe("selections set from Python", () => {
   let sendRerunBackMsg: Mock
   let widgetMgr: WidgetStateManager
+  let scriptRunId: string
   let scriptRunState: ScriptRunState
   let fragmentIdsThisRun: string[]
   const charts: echarts.ECharts[] = []
@@ -87,7 +88,7 @@ describe("selections set from Python", () => {
       ScriptRunContext.Provider,
       {
         value: {
-          scriptRunId: "run",
+          scriptRunId,
           scriptRunState,
           fragmentIdsThisRun,
         } as ScriptRunContextProps,
@@ -97,6 +98,7 @@ describe("selections set from Python", () => {
 
   beforeEach(() => {
     vi.useFakeTimers()
+    scriptRunId = "run"
     scriptRunState = ScriptRunState.NOT_RUNNING
     fragmentIdsThisRun = []
     sendRerunBackMsg = vi.fn()
@@ -355,6 +357,143 @@ describe("selections set from Python", () => {
     expect(getHighlighted(chart)).toEqual([2])
     expect(sendRerunBackMsg).not.toHaveBeenCalled()
   })
+
+  it("reports a deferred brush preset when an unopened tab opens after another chart's rerun", () => {
+    const brushSelection = toJson([], [[0, "lineX", [0.5, 2.5]]])
+    scriptRunId = "run-1"
+    scriptRunState = ScriptRunState.RUNNING
+
+    // Chart A is visible; Chart B sits inside an unopened passive tab/expander
+    // and mounts its selection hook without creating an ECharts instance yet.
+    const visible = setup(SCATTER, {
+      id: "visible-id",
+      selectionState: brushSelection,
+    })
+    const createHiddenElement = (
+      props: EChartsChartProto.$Properties
+    ): EChartsChartProto =>
+      new EChartsChartProto({
+        id: "hidden-id",
+        selectionActivated: true,
+        spec: JSON.stringify(SCATTER),
+        ...props,
+      })
+    const hidden = renderHook(
+      ({ element }) => useEChartsSelections(element, widgetMgr),
+      {
+        initialProps: {
+          element: createHiddenElement({ selectionState: brushSelection }),
+        },
+        wrapper,
+      }
+    )
+
+    // Run 1 finishes: the visible chart sends its hit report and triggers run 2.
+    scriptRunState = ScriptRunState.NOT_RUNNING
+    visible.update({ id: "visible-id" })
+    hidden.rerender({ element: createHiddenElement({}) })
+    flushTimers()
+    expect(sendRerunBackMsg).toHaveBeenCalledTimes(1)
+
+    // Run 2 executes (recording nextRunId = "run-2" in the restore rerun guard).
+    scriptRunId = "run-2"
+    scriptRunState = ScriptRunState.RUNNING
+    visible.update({ id: "visible-id" })
+    hidden.rerender({ element: createHiddenElement({}) })
+    scriptRunState = ScriptRunState.NOT_RUNNING
+    visible.update({ id: "visible-id" })
+    hidden.rerender({ element: createHiddenElement({}) })
+    flushTimers()
+    expect(sendRerunBackMsg).toHaveBeenCalledTimes(1)
+
+    // The user opens the passive tab/expander without starting a new script run.
+    // Chart B initializes its ECharts instance in place, draws its preset from
+    // run 1, and must report its hits once.
+    const hiddenChart = echarts.init(null, null, {
+      renderer: "svg",
+      ssr: true,
+      width: 600,
+      height: 400,
+    })
+    charts.push(hiddenChart)
+    hiddenChart.setOption(SCATTER as echarts.EChartsOption)
+    const hiddenInstance = hiddenChart as unknown as EChartsSelectionInstance
+    act(() => {
+      hidden.result.current.restoreSelection(hiddenInstance)
+      hidden.result.current.bindSelections(hiddenInstance)
+    })
+    flushTimers()
+    const hiddenValue = JSON.parse(
+      widgetMgr.getStringValue({ id: "hidden-id", formId: "" }) ?? "{}"
+    )
+    expect(hiddenValue.selection.selected).toEqual([
+      expect.objectContaining({ series_index: 0, data_indices: [0, 1] }),
+    ])
+    expect(hiddenValue.is_hit_report).toBe(true)
+    expect(sendRerunBackMsg).toHaveBeenCalledTimes(2)
+
+    // Run 3 follows Chart B's hit report; a same-run preset in run 3 must stay
+    // guarded so follow-up adjustments cannot loop.
+    scriptRunId = "run-3"
+    hidden.rerender({
+      element: createHiddenElement({ selectionState: brushSelection }),
+    })
+    act(() => {
+      hidden.result.current.applyProgrammaticSelection(hiddenInstance)
+    })
+    flushTimers()
+    expect(sendRerunBackMsg).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([
+    ["selectionDefault", (brush: string) => ({ selectionDefault: brush })],
+    ["selectionState", (brush: string) => ({ selectionState: brush })],
+  ])(
+    "holds a form brush %s hit report in pending state until submit",
+    (_, buildProps) => {
+      const formId = "form"
+      const brushSelection = toJson([], [[0, "lineX", [0.5, 2.5]]])
+      setup(SCATTER, { formId, ...buildProps(brushSelection) })
+      flushTimers()
+
+      // Committed state stays at the Python-requested value, while pending form
+      // state holds the browser-computed hits until submit.
+      expect(getValue().selected).toEqual([])
+      expect(getValue().areas).toHaveLength(1)
+      expect(getValue(formId).selected).toEqual([[0, "main", [0, 1]]])
+      expect(sendRerunBackMsg).not.toHaveBeenCalled()
+
+      // An unrelated widget rerun outside the form must send the committed
+      // Python-requested value, not the pending hit report.
+      widgetMgr.setStringValue("outside-widget", "clicked", {
+        formId: "",
+        fragmentId: undefined,
+        fromUser: true,
+      })
+      flushTimers()
+      expect(sendRerunBackMsg).toHaveBeenCalledTimes(1)
+      const outsideWidgets = sendRerunBackMsg.mock.calls[0][0]
+        .widgets as Array<{ id?: string; stringValue?: string }>
+      const outsideChartPayload = JSON.parse(
+        outsideWidgets.find(w => w.id === "chart-id")?.stringValue ?? "{}"
+      )
+      expect(outsideChartPayload.selection.selected).toEqual([])
+      expect(outsideChartPayload.is_hit_report).toBeUndefined()
+
+      // Submitting the form promotes the pending hit report to committed state.
+      widgetMgr.submitForm(formId, undefined)
+      expect(sendRerunBackMsg).toHaveBeenCalledTimes(2)
+      const submitWidgets = sendRerunBackMsg.mock.calls[1][0]
+        .widgets as Array<{ id?: string; stringValue?: string }>
+      const submittedChartPayload = JSON.parse(
+        submitWidgets.find(w => w.id === "chart-id")?.stringValue ?? "{}"
+      )
+      expect(submittedChartPayload.selection.selected).toEqual([
+        expect.objectContaining({ series_index: 0, data_indices: [0, 1] }),
+      ])
+      expect(submittedChartPayload.is_hit_report).toBe(true)
+    }
+  )
 
   it.each([
     ["the default", toJson([[0, "main", [1]]]), [1]],

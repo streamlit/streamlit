@@ -2142,6 +2142,21 @@ class EChartsProgrammaticSelectionTest(DeltaGeneratorTestCase):
             _select(areas=[_LINE_X_AREA]),
             "exactly one grid or geo",
         ),
+        (
+            {**_BAR_SPEC, "brush": {"gridIndex": -1}},
+            _select(areas=[_LINE_X_AREA]),
+            "exactly one grid or geo",
+        ),
+        (
+            {**_BAR_SPEC, "brush": {"gridIndex": {"bad": 1}}},
+            _select(areas=[_LINE_X_AREA]),
+            "exactly one grid or geo",
+        ),
+        (
+            {"geo": {"map": "world"}, "brush": {"geoIndex": -1}, "series": []},
+            _select(areas=[_LINE_X_AREA]),
+            "exactly one grid or geo",
+        ),
     ],
     ids=[
         "series",
@@ -2152,6 +2167,9 @@ class EChartsProgrammaticSelectionTest(DeltaGeneratorTestCase):
         "two_grids",
         "two_named_grids",
         "missing_grid_id",
+        "negative_grid_index",
+        "unhashable_grid_index",
+        "negative_geo_index",
     ],
 )
 def test_selection_entries_that_do_not_fit_are_dropped(

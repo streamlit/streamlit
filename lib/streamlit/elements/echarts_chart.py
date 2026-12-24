@@ -749,7 +749,8 @@ def _brush_has_single_target(option: dict[str, Any], brush: dict[str, Any]) -> b
             count = len(list(_iter_config_entries(option.get(component_key))))
             # A chart can use a grid without configuring one.
             return list(range(max(count, 1 if component_key == "grid" else 0)))
-        return list(index) if isinstance(index, (list, tuple)) else [index]
+        raw_targets = index if isinstance(index, (list, tuple)) else [index]
+        return [int(item) for item in raw_targets if _is_index(item)]
 
     grid_index_by_id: dict[str, int] = {}
     for i, grid in enumerate(_iter_config_entries(option.get("grid"))):
@@ -770,7 +771,7 @@ def _brush_has_single_target(option: dict[str, Any], brush: dict[str, Any]) -> b
     for index_key, component_key in (("xAxisIndex", "xAxis"), ("yAxisIndex", "yAxis")):
         axes = list(_iter_config_entries(option.get(component_key)))
         for index in get_targets(index_key, component_key):
-            if _is_index(index) and index < len(axes):
+            if index < len(axes):
                 resolved_grid = resolve_axis_grid(axes[index])
                 if resolved_grid is not None:
                     grids.add(resolved_grid)
@@ -1855,12 +1856,16 @@ class EChartsMixin:
             If this is ``None`` (default), Streamlit doesn't set an initial
             selection. ``selection_default`` can't be used with
             ``on_select="ignore"``, and it doesn't override later selections.
+            Changing ``selection_default`` does not replace the current
+            selection on a keyed chart. In a form with
+            ``clear_on_submit=True``, the chart returns to this default, or
+            clears the selection if no default was provided.
 
             - ``selected`` entries need ``series_index`` and ``data_indices``,
               and a series that sets ``selectedMode``. Add ``data_type`` to
               select the edges of a graph, sankey, or chord series.
             - ``areas`` entries need ``brush_type``, ``coord_range``, and a
-              ``brush`` that targets exactly one grid or geo component.
+              ``brush`` that targets exactly one Cartesian grid.
               ``brush_index`` defaults to ``0``. On a category axis,
               ``coord_range`` contains 0-based positions. For example,
               ``[1, 2]`` covers the second and third categories.
@@ -1873,15 +1878,15 @@ class EChartsMixin:
 
             - If a ``brush`` covers several grids, such as a price chart above
               a volume chart, its areas can't be set because they don't record
-              their grid. The same applies to a ``brush`` without an axis,
-              grid, or geo target.
+              their grid. The same applies to a ``brush`` without an axis or
+              grid target.
             - Only the browser knows which items an area covers. The run that
               sets an area returns ``selected`` as you set it. If the browser
               adjusts the selection, for example to report which items a brush
-              covers, Streamlit reruns the app or originating fragment at most
-              once after the current run finishes. Inside a form, the browser
-              sends the adjustment on submit. To filter data right away, use
-              ``coord_range``.
+              covers, Streamlit reruns the app, or the fragment whose run set
+              the selection, at most once after the current run finishes.
+              Inside a form, the browser sends the adjustment on submit. To
+              filter data right away, use ``coord_range``.
             - If you set an area on every run, your app never receives the
               items it covers. Set areas in a callback instead.
             - On a category axis, ECharts rounds ``coord_range`` to whole
@@ -2306,8 +2311,9 @@ class EChartsMixin:
 
         def call_on_select() -> None:
             # A hit report lists the items under areas that Python set, so it is
-            # not a user selection. The deserializer reads the mark from the
-            # incoming value just before callbacks run.
+            # not a user selection. Streamlit deserializes the incoming value,
+            # which sets ``serde.is_hit_report``, right before it runs widget
+            # callbacks.
             if on_select_callback is not None and not serde.is_hit_report:
                 on_select_callback()
 
@@ -2341,10 +2347,10 @@ class EChartsMixin:
             echarts_chart_proto.selection_state = selection_state_json
             selection_state = serde.deserialize(selection_state_json)
             if key is not None:
-                # The browser reports the completed value on the next run. Storing
-                # it here keeps that from looking like a change, which would call
-                # ``on_select``. It is a copy, so that the app can't change it
-                # through the return value.
+                # Store the validated selection under the key so the browser
+                # echoing it on the next run doesn't count as a change and call
+                # ``on_select``. Store a separate copy so mutations to the
+                # returned value can't reach Session State.
                 get_session_state().reset_state_value(
                     key, serde.deserialize(selection_state_json)
                 )

@@ -560,7 +560,9 @@ function toComponentList(value: unknown): Array<Record<string, unknown>> {
 function resolveTargetIndices(target: unknown, count: number): number[] {
   return target === "all"
     ? Array.from({ length: count }, (_, index) => index)
-    : getNumberArray(target)
+    : getNumberArray(target).filter(
+        index => Number.isInteger(index) && index >= 0
+      )
 }
 
 /**
@@ -601,9 +603,7 @@ function getBrushBinding(
   const getGridsOfAxes = (axisKey: "xAxis" | "yAxis"): number[] => {
     const axes = toComponentList(liveOption?.[axisKey])
     return resolveTargetIndices(brush[`${axisKey}Index`], axes.length)
-      .filter(
-        index => Number.isInteger(index) && index >= 0 && index < axes.length
-      )
+      .filter(index => index < axes.length)
       .map(index => resolveAxisGridIndex(axes[index]))
       .filter((gridIndex): gridIndex is number => gridIndex !== null)
   }
