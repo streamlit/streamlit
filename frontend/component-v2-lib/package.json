@@ -62,5 +62,5 @@
     "url": "https://github.com/streamlit/streamlit/issues"
   },
   "homepage": "https://github.com/streamlit/streamlit#readme",
-  "packageManager": "yarn@4.13.0"
+  "packageManager": "yarn@4.19.0"
 }
