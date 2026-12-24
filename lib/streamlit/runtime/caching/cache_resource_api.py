@@ -867,11 +867,12 @@ class ResourceCache(Cache[R]):
         Raise `CacheKeyNotFoundError` if the value doesn't exist.
         """
         with self._mem_cache_lock:
-            if value_key not in self._mem_cache:
-                # key does not exist in cache.
-                raise CacheKeyNotFoundError()
-
-            result = self._mem_cache[value_key]
+            try:
+                # TTLCache raises KeyError when the key is absent or its ttl has
+                # elapsed. Both are cache misses.
+                result = self._mem_cache[value_key]
+            except KeyError:
+                raise CacheKeyNotFoundError() from None
 
             if self.validate is not None and not self.validate(result.value):
                 # Validate failed: delete the entry and raise an error. The

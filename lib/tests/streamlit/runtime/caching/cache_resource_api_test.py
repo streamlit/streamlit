@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import functools
+import sys
 import threading
 import unittest
 import weakref
@@ -38,6 +39,7 @@ from streamlit.runtime.caching import (
     clear_session_resource_cache,
     get_resource_cache_stats_provider,
 )
+from streamlit.runtime.caching.cache_errors import CacheKeyNotFoundError
 from streamlit.runtime.caching.cache_resource_api import ResourceCache, _resource_caches
 from streamlit.runtime.caching.hashing import UserHashError
 from streamlit.runtime.scriptrunner import add_script_run_ctx
@@ -266,6 +268,31 @@ If you think this is actually a Streamlit bug, please
             timer.return_value = 11
             return_plus_one.clear(1)
             assert seen == [2]
+
+    def test_ttl_expiring_between_membership_check_and_read_is_a_miss(self) -> None:
+        """An entry that expires during the read is a miss, not a KeyError."""
+        ttl_seconds = 10.0
+
+        def now() -> float:
+            # Membership (`in`) and the value read (`__getitem__`) each sample the
+            # clock. Keep the entry live for every sample except the read, so the
+            # clock moves forward between the check and the lookup.
+            if sys._getframe(1).f_code.co_name == "__getitem__":
+                return ttl_seconds
+            return 0.0
+
+        with patch("streamlit.runtime.caching.cache_utils.TTLCACHE_TIMER", new=now):
+            cache: ResourceCache[int] = ResourceCache(
+                key="ttl-read-race",
+                max_entries=float("inf"),
+                ttl_seconds=ttl_seconds,
+                validate=None,
+                display_name="ttl-read-race",
+                on_release=lambda _value: None,
+            )
+            cache.write_result("k", 1, [])
+            with pytest.raises(CacheKeyNotFoundError):
+                cache.read_result("k")
 
     def test_on_release_fires_when_cleared_with_exceptions(self):
         """Tests that on_release functions are called.
