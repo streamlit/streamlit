@@ -223,8 +223,8 @@ const CHART_CONFIG = ElementContainerConfig.LARGE_OVERFLOW_VISIBLE.with({
   printLayout: PrintLayout.GRAPHIC,
 })
 
-// An elevated metric's shadow would be clipped by the `overflow: auto` that an
-// integer `height` puts on its element container.
+// Keep overflow visible so an integer `height` (which otherwise sets
+// `overflow: auto` on the element container) doesn't clip the drop shadow.
 const ELEVATED_METRIC_CONFIG = ElementContainerConfig.DEFAULT.with({
   styleOverrides: { overflow: "visible" },
 })

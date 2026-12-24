@@ -456,7 +456,7 @@ describe("Metric element", () => {
       })
     })
 
-    it("draws the sparkline on the lightened background in a dark theme", async () => {
+    it("uses the lightened dark-theme background in the sparkline spec", async () => {
       vi.mocked(embed).mockResolvedValue({
         finalize: vi.fn(),
       } as unknown as Awaited<ReturnType<typeof embed>>)

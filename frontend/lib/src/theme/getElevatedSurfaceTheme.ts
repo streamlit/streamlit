@@ -58,7 +58,7 @@ function createElevatedDarkTheme(theme: EmotionTheme): EmotionTheme {
 }
 
 /**
- * Returns the theme for the contents of an elevated `st.card` or `st.metric`.
+ * Returns the theme for an elevated `st.card` or `st.metric` and its contents.
  * Light themes and non-elevated surfaces keep the surrounding theme.
  */
 export function getElevatedSurfaceTheme(

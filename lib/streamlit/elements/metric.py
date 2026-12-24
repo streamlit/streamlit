@@ -20,7 +20,10 @@ from typing import TYPE_CHECKING, Any, Final, Literal, TypeAlias, cast
 
 from streamlit.dataframe_util import OptionSequence, convert_anything_to_list
 from streamlit.elements.lib import agent_spec
-from streamlit.elements.lib.layout_utils import create_layout_config
+from streamlit.elements.lib.layout_utils import (
+    create_layout_config,
+    validate_bool_arg,
+)
 from streamlit.elements.lib.policies import maybe_raise_label_warnings
 from streamlit.elements.lib.utils import (
     LabelVisibility,
@@ -239,7 +242,8 @@ class MetricMixin:
             metric has no border unless you set ``border=True``.
 
             A container that scrolls, such as ``st.container(height=...)``,
-            clips the shadow, so use ``border=True`` instead there.
+            clips the shadow, so use ``border=True`` instead of ``elevated``
+            there.
 
         height : "content", "stretch", or int
             The height of the metric element. This can be one of the following:
@@ -457,6 +461,7 @@ class MetricMixin:
 
         """
         label = maybe_raise_label_warnings(label, label_visibility)
+        validate_bool_arg("elevated", elevated)
 
         metric_proto = MetricProto()
         metric_proto.body = _parse_value(value)

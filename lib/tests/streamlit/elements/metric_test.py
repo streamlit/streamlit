@@ -92,13 +92,19 @@ class MetricTest(DeltaGeneratorTestCase):
             ("border_only", True, False),
         ]
     )
-    def test_elevated(self, _: str, border: bool, elevated: bool):
+    def test_elevated(self, _: str, border: bool, elevated: bool) -> None:
         """Test that elevated is sent independently of border."""
         st.metric("label_test", "123", border=border, elevated=elevated)
 
         c = self.get_delta_from_queue().new_element.metric
         assert c.show_border is border
         assert c.elevated is elevated
+
+    def test_non_bool_elevated_raises(self) -> None:
+        """Test that a non-boolean elevated raises an error naming the parameter."""
+        with pytest.raises(StreamlitInvalidParameterTypeError) as exc_info:
+            st.metric("label_test", "123", elevated="yes")  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
+        assert "elevated" in str(exc_info.value)
 
     def test_label_and_value_and_delta_and_delta_color(self):
         """Test that metric can be called with label, value, delta, and delta

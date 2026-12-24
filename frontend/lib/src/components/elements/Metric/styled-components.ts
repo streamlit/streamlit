@@ -56,7 +56,7 @@ export const StyledMetricContainer = styled.div<StyledMetricContainerProps>(
       borderRadius: theme.radii.default,
       overflow: "hidden",
     }),
-    // In dark themes, the theme from getElevatedSurfaceTheme provides the
+    // Paints the raised surface: in dark themes, Metric provides a theme with a
     // lightened bgColor.
     ...(isElevated && {
       boxShadow: theme.shadows.card,

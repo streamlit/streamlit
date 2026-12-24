@@ -382,6 +382,48 @@ describe("ElementNodeRenderer Block Component", () => {
       expect(config).toBe(ElementContainerConfig.DEFAULT)
       expect(config.minStretchWidth).toBe(MinStretchWidth.NONE)
     })
+
+    it("should keep overflow visible for an elevated metric without chartData", async () => {
+      const scriptRunId = "SCRIPT_RUN_ID"
+      const node = createMetricNode(scriptRunId, { elevated: true })
+      const props = getProps({ node })
+      renderWithContexts(<ElementNodeRenderer {...props} />, {
+        scriptRunContext: { scriptRunId },
+      })
+
+      await waitFor(() =>
+        expect(screen.queryByTestId("stSkeleton")).toBeNull()
+      )
+
+      const lastCall = mockElementContainer.mock.calls.at(-1)
+      if (!lastCall) throw new Error("Expected ElementContainer to be called")
+      const config = lastCall[0].config
+      expect(config.styleOverrides).toEqual({ overflow: "visible" })
+      expect(config.minStretchWidth).toBe(MinStretchWidth.NONE)
+    })
+
+    it("should use LARGE_OVERFLOW_VISIBLE config for an elevated metric with chartData", async () => {
+      const scriptRunId = "SCRIPT_RUN_ID"
+      const node = createMetricNode(scriptRunId, {
+        elevated: true,
+        chartData: [1, 2, 3],
+        chartType: MetricProto.ChartType.LINE,
+      })
+      const props = getProps({ node })
+      renderWithContexts(<ElementNodeRenderer {...props} />, {
+        scriptRunContext: { scriptRunId },
+      })
+
+      await waitFor(() =>
+        expect(screen.queryByTestId("stSkeleton")).toBeNull()
+      )
+
+      const lastCall = mockElementContainer.mock.calls.at(-1)
+      if (!lastCall) throw new Error("Expected ElementContainer to be called")
+      expect(lastCall[0].config).toBe(
+        ElementContainerConfig.LARGE_OVERFLOW_VISIBLE
+      )
+    })
   })
 
   describe("render Alert", () => {

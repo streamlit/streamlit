@@ -196,9 +196,7 @@ def test_elevated(app: Page):
     expect(fixed_height_metric).to_have_css(
         "box-shadow", styles["Shadow only"]["shadow"]
     )
-    container = fixed_height_metric.locator(
-        "xpath=ancestor::*[@data-testid='stElementContainer'][1]"
-    )
+    container = app.get_by_test_id("stElementContainer").filter(has=fixed_height_metric)
     expect(container).to_have_css("height", "160px")
     expect(container).to_have_css("overflow", "visible")
 

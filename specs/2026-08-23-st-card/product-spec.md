@@ -408,8 +408,7 @@ The shadow is the `card` elevation token next to `tooltip`, `popover`, `toolbar`
 elevated cards. Its `border` keeps the `False` default, so `elevated=True` alone gives a
 shadow without an outline and `border=True, elevated=True` gives both. An elevated metric
 uses the corner radius and padding of `st.metric(border=True)`, and in dark themes its
-sparkline uses the raised surface colors. A future theme option that makes cards elevated
-by default also covers metrics.
+sparkline uses the raised surface colors.
 
 There is no `background` parameter. A light-theme elevated card paints the theme's
 background color, so a fill that differs from the page, such as white cards on a gray
