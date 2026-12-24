@@ -433,8 +433,8 @@ with stretch_row_column.container(height=600, key="fixed-card-wrapped-stretch-ro
                 f"Metric {index}", index, border=True, width=160, height="stretch"
             )
 
-# One line on a wide screen. On a narrow screen, the chart wraps onto its own line,
-# and the metric lines below use up the height.
+# One line on a wide screen. On a narrow screen, the metrics wrap below the chart and
+# use up the card's height.
 with st.container(height=200, key="fixed-card-squeezed-chart"):
     with st.container(horizontal=True, height="stretch"):
         st.line_chart(df, x="x", y="y", width=180, height="stretch")

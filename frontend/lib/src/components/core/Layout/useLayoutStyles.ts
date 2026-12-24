@@ -369,10 +369,11 @@ export const useLayoutStyles = ({
           // stretch along the cross axis to match the tallest sibling instead.
           height = "auto"
           alignSelf = "stretch"
-          // Percentages resolve against the whole row, not the element's line.
-          // In a wrapping row, a 100% min height would make every line as tall
-          // as all lines together. A fixed-height row scrolls instead of
-          // overflowing, so its elements can fill it.
+          // Fill the whole row only in a single-line row or a row with its own
+          // fixed height. Percentages resolve against the whole row, not the
+          // element's line, so in other wrapping rows each line would grow as
+          // tall as all lines together. A fixed-height row scrolls its
+          // overflow, so its elements can fill it.
           if (
             flexContext?.wrap === false ||
             flexContext?.hasFixedHeight === true

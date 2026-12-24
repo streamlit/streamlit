@@ -550,20 +550,18 @@ def _expect_metrics_fill_own_lines(app: Page, row: Locator) -> None:
     wait_until(app, _metrics_fill_own_lines)
 
 
-def test_stretch_elements_stay_in_wrapped_content_height_row(app: Page):
+def test_stretch_elements_fill_own_line_in_wrapping_rows(app: Page):
     """Stretch elements match their own line, so they don't overflow the row."""
     _expect_metrics_fill_own_lines(app, get_element_by_key(app, "wrapped-content-row"))
 
-
-def test_stretch_elements_share_wrapped_stretch_height_row(app: Page):
-    """Wrapped lines share a stretch-height row, so its fixed-height parent fits."""
+    # The lines share the height of a stretch row, so its fixed-height parent fits.
     card = get_element_by_key(app, "fixed-card-wrapped-stretch-row")
     _expect_metrics_fill_own_lines(app, get_element_by_key(card, "wrapped-stretch-row"))
     wait_until(app, lambda: _content_fits(card))
 
 
-def test_stretch_chart_without_height_is_hidden(app: Page):
-    """A chart squeezed to 0px doesn't keep painting over its siblings."""
+def test_stretch_chart_hides_at_zero_height_and_recovers(app: Page):
+    """A chart squeezed to 0px doesn't paint over its siblings and comes back."""
     card = get_element_by_key(app, "fixed-card-squeezed-chart")
     chart = card.get_by_test_id("stVegaLiteChart")
     drawing = chart.locator("canvas, svg").first

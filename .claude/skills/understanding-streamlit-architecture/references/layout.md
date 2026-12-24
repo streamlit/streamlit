@@ -104,7 +104,7 @@ with st.container(key="vertical_parent_container", height=400):
   st.code("print('Additional content below')", height="stretch")
 ```
 
-- When the element is in a horizontal container, it should stretch to the height of its row (the tallest sibling). If the row wraps and has no pixel height, only siblings on the same line count.
+- When the element is in a horizontal container, it should stretch to the height of its row (the tallest sibling). If the row wraps and has no pixel or rem height, only siblings on the same line count.
 
 Examples:
 
