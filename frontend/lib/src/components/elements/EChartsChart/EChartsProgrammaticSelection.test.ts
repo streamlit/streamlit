@@ -390,6 +390,123 @@ describe("selections set from Python", () => {
     }
   )
 
+  it("replaces a stale form-reset value when Python assigns before the tab opens", () => {
+    const formId = "form"
+    const selectionDefault = toJson([[0, "main", [1]]])
+    const createElement = (
+      props: EChartsChartProto.$Properties
+    ): EChartsChartProto =>
+      new EChartsChartProto({
+        id: "chart-id",
+        formId,
+        selectionActivated: true,
+        spec: JSON.stringify(SCATTER),
+        selectionDefault,
+        ...props,
+      })
+    const { result, rerender, unmount } = renderHook(
+      ({ element }) => useEChartsSelections(element, widgetMgr),
+      {
+        initialProps: {
+          element: createElement({
+            selectionState: toJson([[0, "main", [2]]]),
+          }),
+        },
+        wrapper,
+      }
+    )
+
+    // First submit with clear_on_submit=True writes selectionDefault into
+    // pending form state while the chart is still undrawn.
+    act(() => {
+      result.current.onFormCleared()
+    })
+    expect(getValue(formId).selected).toEqual([[0, "main", [1]]])
+
+    // Python assigns a different selection before the tab opens. The pending
+    // form value must update so the next submit does not overwrite it.
+    rerender({
+      element: createElement({ selectionState: toJson([[0, "main", [0]]]) }),
+    })
+    expect(getValue(formId).selected).toEqual([[0, "main", [0]]])
+    expect(sendRerunBackMsg).not.toHaveBeenCalled()
+    unmount()
+
+    const { chart } = setup(SCATTER, { formId, selectionDefault })
+    expect(getHighlighted(chart)).toEqual([0])
+    expect(getValue(formId).selected).toEqual([[0, "main", [0]]])
+    expect(sendRerunBackMsg).not.toHaveBeenCalled()
+  })
+
+  it("reports resolved series metadata for a preset on a baseOption chart", () => {
+    const timelineOption = {
+      baseOption: {
+        animation: false,
+        timeline: { data: ["2025"] },
+        xAxis: { type: "category", data: ["A", "B", "C"] },
+        yAxis: {},
+        series: [
+          {
+            type: "bar",
+            id: "sales-id",
+            name: "Sales",
+            selectedMode: "multiple",
+          },
+        ],
+      },
+      options: [{ series: [{ data: [1, 2, 3] }] }],
+    }
+    const { update } = setup(timelineOption)
+
+    update({ selectionState: toJson([[0, "main", [1]]]) })
+    flushTimers()
+
+    const stored = JSON.parse(
+      widgetMgr.getStringValue({ id: "chart-id", formId: "" }) ?? "{}"
+    )
+    expect(stored.selection.selected).toEqual([
+      {
+        series_index: 0,
+        series_id: "sales-id",
+        series_name: "Sales",
+        data_type: "main",
+        data_indices: [1],
+      },
+    ])
+    expect(isHitReport()).toBe(true)
+    expect(sendRerunBackMsg).toHaveBeenCalledTimes(1)
+  })
+
+  it("does not clone getOption on static point updates or clears", () => {
+    const namedScatter = {
+      ...SCATTER,
+      series: [{ ...SCATTER.series[0], id: "sales-id", name: "Sales" }],
+    }
+    const { chart, update } = setup(namedScatter)
+    const getOptionSpy = vi.spyOn(chart, "getOption")
+
+    const selectionWithMetadata = JSON.stringify({
+      selection: {
+        selected: [
+          {
+            series_index: 0,
+            series_id: "sales-id",
+            series_name: "Sales",
+            data_type: "main",
+            data_indices: [2],
+          },
+        ],
+        areas: [],
+      },
+    })
+    update({ selectionState: selectionWithMetadata })
+    update({ selectionState: toJson() })
+    flushTimers()
+
+    expect(getOptionSpy).not.toHaveBeenCalled()
+    expect(sendRerunBackMsg).not.toHaveBeenCalled()
+  })
+
   it("drops a user gesture that is still waiting to be written", () => {
     const { chart, update } = setup(SCATTER)
     act(() => {
@@ -562,4 +679,36 @@ describe("selections set from Python", () => {
     expect(getValue().selected).toEqual(selected)
     expect(getValue().areas).toHaveLength(areaCount)
   })
+
+  it.each([
+    ["a single named grid", { xAxisIndex: 1 }, [[1, "main", [0]]], 1],
+    ["several named grids", { xAxisIndex: "all" }, [], 0],
+    ["a negative axis index", { xAxisIndex: -1 }, [], 0],
+  ])(
+    "resolves gridId bindings for a brush on %s",
+    (_, brush, selected, areaCount) => {
+      const { update } = setup({
+        animation: false,
+        grid: [
+          { id: "top", width: 200 },
+          { id: "bottom", left: 320, width: 200 },
+        ],
+        xAxis: [
+          { gridId: "top", min: 0, max: 5 },
+          { gridId: "bottom", min: 0, max: 5 },
+        ],
+        yAxis: [{ gridId: "top" }, { gridId: "bottom" }],
+        brush,
+        series: [
+          { type: "scatter", data: [[1, 1]] },
+          { type: "scatter", xAxisIndex: 1, yAxisIndex: 1, data: [[1, 1]] },
+        ],
+      })
+      update({ selectionState: toJson([], [[0, "lineX", [0.5, 2.5]]]) })
+      flushTimers()
+
+      expect(getValue().selected).toEqual(selected)
+      expect(getValue().areas).toHaveLength(areaCount)
+    }
+  )
 })

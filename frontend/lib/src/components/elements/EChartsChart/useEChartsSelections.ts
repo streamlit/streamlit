@@ -101,6 +101,7 @@ const restoreReruns = new WeakMap<WidgetStateManager, RestoreRerun>()
  */
 const UNDRAWN_SELECTION_STATE_KEY = "undrawnSelection"
 interface UndrawnSelection {
+  /** The selection to draw, as the widget's JSON value. */
   json: string
   /** The one fragment that the run setting the selection was limited to. */
   runFragmentId?: string
@@ -108,11 +109,12 @@ interface UndrawnSelection {
   isFormReset?: boolean
 }
 /**
- * Frontend-only element-state key that is set once the chart has rendered. The
- * app reads ``selectionDefault`` only on the first render, so a default that it
- * adds or changes later must not apply here either.
+ * Frontend-only element-state key recording that the widget has already
+ * processed its first element message. Python applies ``selection_default``
+ * only on first render, so the browser ignores defaults added or changed
+ * later even if the chart has not drawn yet.
  */
-const HAS_RENDERED_STATE_KEY = "hasRendered"
+const SELECTION_WIDGET_INITIALIZED_KEY = "hasRendered"
 /**
  * Elements whose ``selectionState`` was accepted. The app sends that field
  * once, but the element stays in the tree, so a remount must not apply it over
@@ -377,7 +379,11 @@ export function useEChartsSelections(
   const runFragmentId =
     fragmentIdsThisRun.length === 1 ? fragmentIdsThisRun[0] : undefined
 
-  // In a ref for the same reason as ``parsedOptionRef``.
+  // Keep the latest proto in a ref (like ``parsedOptionRef``) and record any
+  // programmatic ``selectionState`` or first-render ``selectionDefault`` before
+  // passive effects run. Storing the selection here ensures it persists even
+  // when no chart instance exists yet (for example, inside an unopened tab) and
+  // is sent back on the next rerun because later messages do not repeat it.
   const elementRef = useRef(element)
   useLayoutEffect(() => {
     elementRef.current = element
@@ -386,9 +392,11 @@ export function useEChartsSelections(
     }
     const { selectionState, selectionDefault } = element
     const isFirstRender =
-      widgetMgr.getElementState<boolean>(chartId, HAS_RENDERED_STATE_KEY) !==
-      true
-    widgetMgr.setElementState(chartId, HAS_RENDERED_STATE_KEY, true)
+      widgetMgr.getElementState<boolean>(
+        chartId,
+        SELECTION_WIDGET_INITIALIZED_KEY
+      ) !== true
+    widgetMgr.setElementState(chartId, SELECTION_WIDGET_INITIALIZED_KEY, true)
 
     let selection: string | null | undefined
     if (
@@ -403,17 +411,19 @@ export function useEChartsSelections(
     if (isNullOrEmptyString(selection)) {
       return
     }
-    // Store the selection even without a chart to draw it on. Later messages
-    // don't repeat it, and the next rerun has to send it back.
     widgetMgr.setElementState(chartId, UNDRAWN_SELECTION_STATE_KEY, {
       json: selection,
       runFragmentId,
     } satisfies UndrawnSelection)
-    widgetMgr.setStringValue(chartId, selection, {
-      formId,
-      fragmentId,
-      fromUser: false,
-    })
+    const update = { formId, fragmentId, fromUser: false }
+    widgetMgr.setStringValue(chartId, selection, update)
+    if (widgetMgr.getStringValue({ id: chartId, formId }) !== selection) {
+      // An unsubmitted form value would otherwise replace this one on submit.
+      widgetMgr.setStringValue(chartId, selection, {
+        ...update,
+        fromUser: true,
+      })
+    }
   }, [element, chartId, formId, fragmentId, runFragmentId, widgetMgr])
 
   // Tracks the current script run for the restore rerun guard:
@@ -578,7 +588,15 @@ export function useEChartsSelections(
       const requested = (
         JSON.parse(json) as { selection: EChartsSelectionState }
       ).selection
-      const liveOption = resolveSelectionOption(null, chart)
+      const resolvedOption = resolveSelectionOption(
+        parsedOptionRef.current,
+        chart
+      )
+      const liveOption =
+        requested.areas.length > 0 &&
+        resolvedOption === parsedOptionRef.current
+          ? resolveSelectionOption(null, chart)
+          : resolvedOption
       const { points, brushes } = parseProgrammaticSelection(
         requested,
         liveOption
@@ -591,7 +609,7 @@ export function useEChartsSelections(
         nativeSelection = normalizeNativeSelection(
           nativeSelection,
           raw as SelectChangedParams,
-          () => liveOption
+          () => resolvedOption
         )
       }
       const captureHitTest = (raw: unknown): void => {
@@ -646,7 +664,7 @@ export function useEChartsSelections(
       )
 
       const applied = buildSelectionState(
-        resolveSelectionOption(parsedOptionRef.current, chart),
+        resolvedOption,
         nativeSelection,
         brushSelection
       )

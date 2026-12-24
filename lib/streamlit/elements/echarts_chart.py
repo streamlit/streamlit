@@ -369,7 +369,7 @@ class EChartsState(ReadOnlyAttributeDictionary):
 
 
 class EChartsSelectionStateInput(TypedDict, total=False):
-    """Input for the ``selection`` of ``EChartsStateInput``."""
+    """The ``selection`` dictionary accepted by ``selection_default`` and Session State assignments."""
 
     selected: list[dict[str, Any]]
     areas: list[dict[str, Any]]
@@ -387,9 +387,10 @@ class EChartsChartSelectionSerde:
 
     # Validated ``selection_default`` as JSON.
     selection_default: str | None = None
-    # Whether the last browser value is a hit report: a selection set from Python
-    # plus the items its areas cover, which only the browser knows. The browser
-    # marks it next to ``selection``, and the mark is not part of the public state.
+    # ``deserialize`` sets this when the browser's value is a hit report: the
+    # selection that Python set, completed with the items its areas cover.
+    # ``echarts_chart`` skips ``on_select`` for it because the user did not
+    # trigger a selection change. The mark is not part of the public state.
     is_hit_report: bool = False
 
     def deserialize(self, ui_value: str | None) -> EChartsState:
@@ -404,8 +405,9 @@ class EChartsChartSelectionSerde:
         selection_state: Any = (
             empty_selection_state if json_value is None else json.loads(json_value)
         )
-        if ui_value is not None:
-            self.is_hit_report = selection_state.pop("is_hit_report", False)
+        self.is_hit_report = (
+            ui_value is not None and selection_state.pop("is_hit_report", False) is True
+        )
 
         if "selection" not in selection_state:  # pragma: no cover - defensive
             selection_state = empty_selection_state
@@ -645,13 +647,22 @@ def _is_index(value: Any) -> TypeGuard[int]:
 
 
 def _to_coordinate(value: Any) -> int | float:
-    """Return a plain, finite number, which is what ECharts coordinates are."""
+    """Convert a coordinate to a plain ``int`` or ``float``, or raise if it is not a finite number."""
     if not isinstance(value, bool) and isinstance(value, Real) and math.isfinite(value):
         return int(value) if isinstance(value, Integral) else float(value)
     raise _invalid_selection_error(
         f"`coord_range` must contain finite numbers, but got {value!r}. Use epoch "
         "milliseconds on a time axis and category positions on a category axis."
     )
+
+
+def _to_list_if_array(value: Any) -> Any:
+    """Convert array-like inputs (NumPy arrays, pandas Series/Index) via ``tolist()``."""
+    if not isinstance(value, (bytes, bytearray, memoryview)):
+        tolist = getattr(value, "tolist", None)
+        if callable(tolist):
+            return tolist()
+    return value
 
 
 def _normalize_coord_range(value: Any, brush_type: Any) -> list[Any]:
@@ -665,18 +676,26 @@ def _normalize_coord_range(value: Any, brush_type: Any) -> list[Any]:
             f"{brush_type!r}."
         )
 
+    value = _to_list_if_array(value)
     # Line brushes take a single pair of numbers, the others a list of pairs.
     pairs = [value] if is_line else value
+    if not isinstance(pairs, (list, tuple)):
+        raise _invalid_selection_error(
+            f"the `coord_range` of a `{brush_type}` area doesn't have the right shape."
+        )
+    normalized_pairs = [_to_list_if_array(pair) for pair in pairs]
     if (
-        not isinstance(pairs, (list, tuple))
-        or not all(isinstance(pair, (list, tuple)) and len(pair) == 2 for pair in pairs)
-        or (brush_type == "rect" and len(pairs) != 2)
-        or (brush_type == "polygon" and len(pairs) < 3)
+        not all(
+            isinstance(pair, (list, tuple)) and len(pair) == 2
+            for pair in normalized_pairs
+        )
+        or (brush_type == "rect" and len(normalized_pairs) != 2)
+        or (brush_type == "polygon" and len(normalized_pairs) < 3)
     ):
         raise _invalid_selection_error(
             f"the `coord_range` of a `{brush_type}` area doesn't have the right shape."
         )
-    coordinates = [[_to_coordinate(item) for item in pair] for pair in pairs]
+    coordinates = [[_to_coordinate(item) for item in pair] for pair in normalized_pairs]
     return coordinates[0] if is_line else coordinates
 
 
@@ -717,7 +736,9 @@ def _brush_has_single_target(option: dict[str, Any], brush: dict[str, Any]) -> b
     """Return whether a brush covers exactly one grid or geo component.
 
     A public area has no field for the component it was drawn in, so it can only
-    be redrawn when the brush leaves no choice.
+    be redrawn when the brush leaves no choice. Keep in sync with
+    ``getBrushBinding`` in
+    ``frontend/lib/src/components/elements/EChartsChart/selectionModel.ts``.
     """
 
     def get_targets(index_key: str, component_key: str) -> list[int]:
@@ -727,24 +748,39 @@ def _brush_has_single_target(option: dict[str, Any], brush: dict[str, Any]) -> b
         if index == "all":
             count = len(list(_iter_config_entries(option.get(component_key))))
             # A chart can use a grid without configuring one.
-            return list(range(max(count, component_key == "grid")))
+            return list(range(max(count, 1 if component_key == "grid" else 0)))
         return list(index) if isinstance(index, (list, tuple)) else [index]
+
+    grid_index_by_id: dict[str, int] = {}
+    for i, grid in enumerate(_iter_config_entries(option.get("grid"))):
+        grid_id = grid.get("id")
+        if isinstance(grid_id, (str, int, float)) and not isinstance(grid_id, bool):
+            grid_index_by_id.setdefault(str(grid_id), i)
+
+    def resolve_axis_grid(axis: dict[str, Any]) -> int | None:
+        grid_index = axis.get("gridIndex")
+        if _is_index(grid_index):
+            return int(grid_index)
+        grid_id = axis.get("gridId")
+        if isinstance(grid_id, (str, int, float)) and not isinstance(grid_id, bool):
+            return grid_index_by_id.get(str(grid_id))
+        return 0
 
     grids = set(get_targets("gridIndex", "grid"))
     for index_key, component_key in (("xAxisIndex", "xAxis"), ("yAxisIndex", "yAxis")):
         axes = list(_iter_config_entries(option.get(component_key)))
-        grids.update(
-            axes[index].get("gridIndex") or 0
-            for index in get_targets(index_key, component_key)
-            if _is_index(index) and index < len(axes)
-        )
+        for index in get_targets(index_key, component_key):
+            if _is_index(index) and index < len(axes):
+                resolved_grid = resolve_axis_grid(axes[index])
+                if resolved_grid is not None:
+                    grids.add(resolved_grid)
     return len(grids) + len(set(get_targets("geoIndex", "geo"))) == 1
 
 
 def _validate_areas(
     entries: list[dict[str, Any]],
     option: dict[str, Any],
-    is_static: bool,
+    can_check_entries: bool,
     dropped: list[str],
 ) -> list[dict[str, Any]]:
     """Complete the ``areas`` entries, leaving out those the chart can't draw.
@@ -761,7 +797,7 @@ def _validate_areas(
             )
         brush_type = area.get("brush_type")
         coord_range = _normalize_coord_range(area.get("coord_range"), brush_type)
-        if is_static:
+        if can_check_entries:
             if brush_index >= len(brushes):
                 dropped.append(f"the chart has no `brush` with index {brush_index}")
                 continue
@@ -784,7 +820,7 @@ def _validate_areas(
 def _validate_selected(
     entries: list[dict[str, Any]],
     option: dict[str, Any],
-    is_static: bool,
+    can_check_entries: bool,
     dropped: list[str],
     *,
     has_areas: bool,
@@ -799,7 +835,7 @@ def _validate_selected(
     indices_by_group: dict[tuple[int, str], set[int]] = {}
     for entry in entries:
         series_index = entry.get("series_index")
-        data_indices = entry.get("data_indices")
+        data_indices = _to_list_if_array(entry.get("data_indices"))
         if not _is_index(series_index):
             raise _invalid_selection_error(
                 "each `selected` entry needs a non-negative integer `series_index`."
@@ -820,7 +856,7 @@ def _validate_selected(
             )
 
         indices = {int(index) for index in data_indices}
-        if is_static:
+        if can_check_entries:
             if series_index >= len(all_series):
                 dropped.append(f"the chart has no series with index {series_index}")
                 continue
@@ -844,7 +880,7 @@ def _validate_selected(
         indices_by_group,
         key=lambda group: (group[0], _SELECTION_DATA_TYPES.index(group[1])),
     ):
-        series = all_series[series_index] if is_static else {}
+        series = all_series[series_index] if can_check_entries else {}
         merged_indices = sorted(indices_by_group[series_index, data_type])
         is_single = series.get("selectedMode") in {True, "single"}
         if is_single and not has_areas and len(merged_indices) > 1:
@@ -894,11 +930,13 @@ def _validate_selection_state(value: Any, option: dict[str, Any]) -> dict[str, A
     # Timeline and media variants can replace the series and brushes, and only
     # the browser knows which variant is active. Without them, entries can be
     # checked against the option.
-    is_static = not ({"baseOption", "options", "media", "timeline"} & option.keys())
+    can_check_entries = not (
+        {"baseOption", "options", "media", "timeline"} & option.keys()
+    )
     dropped: list[str] = []
-    areas = _validate_areas(area_entries, option, is_static, dropped)
+    areas = _validate_areas(area_entries, option, can_check_entries, dropped)
     selected = _validate_selected(
-        selected_entries, option, is_static, dropped, has_areas=bool(areas)
+        selected_entries, option, can_check_entries, dropped, has_areas=bool(areas)
     )
 
     if dropped:
@@ -1820,7 +1858,7 @@ class EChartsMixin:
 
             - ``selected`` entries need ``series_index`` and ``data_indices``,
               and a series that sets ``selectedMode``. Add ``data_type`` to
-              select the edges of a graph or sankey series.
+              select the edges of a graph, sankey, or chord series.
             - ``areas`` entries need ``brush_type``, ``coord_range``, and a
               ``brush`` that targets exactly one grid or geo component.
               ``brush_index`` defaults to ``0``. On a category axis,
@@ -1838,9 +1876,11 @@ class EChartsMixin:
               their grid. The same applies to a ``brush`` without an axis,
               grid, or geo target.
             - Only the browser knows which items an area covers. The run that
-              sets an area returns ``selected`` as you set it. Streamlit then
-              reruns the app once to report the items, or waits for the next
-              rerun inside a form. To filter data right away, use
+              sets an area returns ``selected`` as you set it. If the browser
+              adjusts the selection, for example to report which items a brush
+              covers, Streamlit reruns the app or originating fragment at most
+              once after the current run finishes. Inside a form, the browser
+              sends the adjustment on submit. To filter data right away, use
               ``coord_range``.
             - If you set an area on every run, your app never receives the
               items it covers. Set areas in a callback instead.
@@ -2282,10 +2322,10 @@ class EChartsMixin:
             value_type="string_value",
         )
         selection_state = widget_state.value
-        # The app can also assign a selection in a run that doesn't render the
-        # chart, for example while it is hidden. ``value_changed`` misses that, but
-        # the browser then sends no value for the chart. Session State keeps the
-        # assigned value as is, so it can still be a plain dictionary.
+        # Send the selection to the browser when Python assigned it in this run
+        # (``value_changed``) or in an earlier run that did not render the chart.
+        # In the earlier-run case, Session State holds either the raw assigned
+        # dict or a non-default ``EChartsState`` while the browser sends no value.
         must_apply_selection = (
             widget_state.value_changed
             or not isinstance(selection_state, EChartsState)

@@ -569,6 +569,8 @@ function resolveTargetIndices(target: unknown, count: number): number[] {
  * ECharts can only place an area that names its component, and the public
  * payload has no field for it. Returns ``null`` for a brush that covers
  * several components, where the area could belong to any of them, or none.
+ * Keep in sync with ``_brush_has_single_target`` in
+ * ``lib/streamlit/elements/echarts_chart.py``.
  */
 function getBrushBinding(
   liveOption: Record<string, unknown> | null,
@@ -578,20 +580,35 @@ function getBrushBinding(
   if (isNullOrUndefined(brush)) {
     return null
   }
+  const gridList = toComponentList(liveOption?.grid)
+  const resolveAxisGridIndex = (
+    axis: Record<string, unknown>
+  ): number | null => {
+    if (typeof axis.gridIndex === "number") {
+      return axis.gridIndex
+    }
+    if (typeof axis.gridId === "string" || typeof axis.gridId === "number") {
+      const targetId = String(axis.gridId)
+      const matched = gridList.findIndex(
+        grid =>
+          (typeof grid.id === "string" || typeof grid.id === "number") &&
+          String(grid.id) === targetId
+      )
+      return matched >= 0 ? matched : null
+    }
+    return 0
+  }
   const getGridsOfAxes = (axisKey: "xAxis" | "yAxis"): number[] => {
     const axes = toComponentList(liveOption?.[axisKey])
     return resolveTargetIndices(brush[`${axisKey}Index`], axes.length)
-      .filter(index => index < axes.length)
-      .map(index => {
-        const gridIndex = axes[index].gridIndex
-        return typeof gridIndex === "number" ? gridIndex : 0
-      })
+      .filter(
+        index => Number.isInteger(index) && index >= 0 && index < axes.length
+      )
+      .map(index => resolveAxisGridIndex(axes[index]))
+      .filter((gridIndex): gridIndex is number => gridIndex !== null)
   }
   const grids = new Set([
-    ...resolveTargetIndices(
-      brush.gridIndex,
-      toComponentList(liveOption?.grid).length
-    ),
+    ...resolveTargetIndices(brush.gridIndex, gridList.length),
     ...getGridsOfAxes("xAxis"),
     ...getGridsOfAxes("yAxis"),
   ])
@@ -681,8 +698,9 @@ export function excludeBrushHits(
 }
 
 /**
- * True when both selections cover the same items and number of areas. ECharts
- * draws an area with the coordinates it is given, so only the number can differ.
+ * True when both selections have the same selected groups (including series
+ * metadata) and number of areas. Area coordinates are skipped because ECharts
+ * rounds ``coord_range`` on category axes.
  */
 export function selectionsMatch(
   left: EChartsSelectionState,
@@ -691,6 +709,8 @@ export function selectionsMatch(
   const getItems = (selection: EChartsSelectionState): unknown[] =>
     selection.selected.map(group => [
       group.series_index,
+      group.series_id ?? null,
+      group.series_name ?? null,
       group.data_type,
       group.data_indices,
     ])

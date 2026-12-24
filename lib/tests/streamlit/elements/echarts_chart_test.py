@@ -2050,22 +2050,45 @@ class EChartsProgrammaticSelectionTest(DeltaGeneratorTestCase):
         # The mark is an internal detail that apps never see.
         assert report == _select()
 
-        deserialize(json.dumps(_select()))
+        # ``deserialize(None)`` resets ``is_hit_report`` after a hit report.
+        deserialize(None)
         call_on_select()
         on_select.assert_called_once_with()
 
-    def test_numpy_values_are_accepted(self) -> None:
-        """Indices and coordinates from NumPy become plain JSON numbers."""
+        # Non-boolean wire values are not treated as a hit report.
+        on_select.reset_mock()
+        deserialize(json.dumps({**_select(), "is_hit_report": "true"}))
+        call_on_select()
+        on_select.assert_called_once_with()
+
+    def test_numpy_and_pandas_values_are_accepted(self) -> None:
+        """Indices and coordinates from NumPy/pandas become plain JSON numbers."""
         event = st.echarts_chart(
             _BAR_SPEC,
             on_select="rerun",
             selection_default=_select(
-                [{"series_index": np.int64(0), "data_indices": list(np.arange(2))}],
-                [{"brush_type": "lineX", "coord_range": tuple(np.array([0.5, 1.5]))}],
+                [
+                    {"series_index": np.int64(0), "data_indices": np.arange(2)},
+                    {"series_index": 0, "data_indices": pd.Index([2])},
+                ],
+                [
+                    {"brush_type": "lineX", "coord_range": np.array([0.5, 1.5])},
+                    {
+                        "brush_type": "rect",
+                        "coord_range": np.array([[0.5, 1.5], [2.0, 3.0]]),
+                    },
+                ],
             ),
         )
-        assert event.selection.selected[0]["data_indices"] == [0, 1]
+        assert event.selection.selected[0]["data_indices"] == [0, 1, 2]
         assert event.selection.areas[0]["coord_range"] == [0.5, 1.5]
+        assert event.selection.areas[1]["coord_range"] == [[0.5, 1.5], [2.0, 3.0]]
+
+        series_result = _validate_selection_state(
+            _select([{"series_index": 0, "data_indices": pd.Series([1, 2])}]),
+            _BAR_SPEC,
+        )
+        assert series_result["selection"]["selected"][0]["data_indices"] == [1, 2]
 
 
 @pytest.mark.parametrize(
@@ -2097,8 +2120,39 @@ class EChartsProgrammaticSelectionTest(DeltaGeneratorTestCase):
             "exactly one grid or geo",
         ),
         (_TWO_GRID_SPEC, _select(areas=[_LINE_X_AREA]), "exactly one grid or geo"),
+        (
+            {
+                "grid": [{"id": "top"}, {"id": "bottom"}],
+                "xAxis": [{"gridId": "top"}, {"gridId": "bottom"}],
+                "yAxis": [{"gridId": "top"}, {"gridId": "bottom"}],
+                "brush": {"xAxisIndex": "all"},
+                "series": [],
+            },
+            _select(areas=[_LINE_X_AREA]),
+            "exactly one grid or geo",
+        ),
+        (
+            {
+                "grid": [{"id": "top"}],
+                "xAxis": [{"gridId": "missing"}],
+                "yAxis": [{}],
+                "brush": {"xAxisIndex": 0},
+                "series": [],
+            },
+            _select(areas=[_LINE_X_AREA]),
+            "exactly one grid or geo",
+        ),
     ],
-    ids=["series", "item", "selected_mode", "no_brush", "unbound", "two_grids"],
+    ids=[
+        "series",
+        "item",
+        "selected_mode",
+        "no_brush",
+        "unbound",
+        "two_grids",
+        "two_named_grids",
+        "missing_grid_id",
+    ],
 )
 def test_selection_entries_that_do_not_fit_are_dropped(
     spec: dict[str, Any], value: dict[str, Any], expected_message: str
@@ -2116,6 +2170,13 @@ def test_selection_entries_that_do_not_fit_are_dropped(
         {**_TWO_GRID_SPEC, "brush": {"xAxisIndex": 1}},
         {**_TWO_GRID_SPEC, "brush": {"xAxisIndex": 1, "yAxisIndex": [1]}},
         {**_TWO_GRID_SPEC, "brush": {"gridIndex": 0}},
+        {
+            "grid": [{"id": "top"}, {"id": "bottom"}],
+            "xAxis": [{"gridId": "top"}, {"gridId": "bottom"}],
+            "yAxis": [{"gridId": "top"}, {"gridId": "bottom"}],
+            "brush": {"xAxisIndex": 1},
+            "series": [],
+        },
         {"geo": {"map": "world"}, "brush": {"geoIndex": "all"}, "series": []},
         # Several axes of one grid are still one place to draw the area.
         {**_BAR_SPEC, "yAxis": [{}, {}], "brush": {"yAxisIndex": "all"}},
@@ -2187,6 +2248,7 @@ def test_responsive_spec_is_left_to_the_browser() -> None:
         _select([{"data_indices": [0]}]),
         _select([{"series_index": True, "data_indices": [0]}]),
         _select([{"series_index": 0, "data_indices": 0}]),
+        _select([{"series_index": 0, "data_indices": np.array(0)}]),
         _select([{"series_index": 0, "data_indices": [-1]}]),
         _select([{"series_index": 0, "data_type": "row", "data_indices": [0]}]),
         _select(areas=[{"brush_type": "circle", "coord_range": [0, 1]}]),
