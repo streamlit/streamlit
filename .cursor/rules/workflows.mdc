@@ -64,7 +64,7 @@ These trust boundaries apply to the repository's CI, bots, and agents, not to St
 - Handle fork PRs carefully (limited `GITHUB_TOKEN` permissions)
 - Use composite actions in `.github/actions/` for shared setup steps
 - `workflow_run` triggers match workflows by their `name:`. When you rename a workflow, or add one that runs on pushes to `develop`, update the workflow lists in `ai-fix-develop-ci.yml`. `snapshot-autofix.yml` also listens for `Playwright E2E Tests`, and `ai-fix-nightly.yml` for `Nightly Build`.
-- `ai-fix-ci-annotations.yml` looks up the `py-unit-tests (max)` and `js-unit-tests` jobs by name. Update it when you rename them.
+- `ai-fix-ci-annotations.yml` looks up the `py-unit-tests (max)` and `js-static-checks` jobs by name. Update it when you rename them.
 
 ### Bot PRs
 
@@ -86,7 +86,7 @@ Reusable composite actions in `.github/actions/` encapsulate common setup steps.
 |--------|-------------|
 | `build_info` | Sets Python version env vars (`PYTHON_MIN_VERSION`, `PYTHON_MAX_VERSION`, `PYTHON_VERSIONS`). Call early in workflows. |
 | `make_init` | Sets up the locked dev environment and generates protobufs. Set `setup_frontend: false` for Python-only jobs. Call `playwright_install` to install browsers. Keep lock enforcement on except in lock-repair workflows. |
-| `setup_frontend` | Installs the locked frontend dependencies, generates frontend protobufs, and builds test dependencies. |
+| `setup_frontend` | Installs the locked frontend dependencies and prepares the test dependencies. Set `build_test_dependencies: false` for jobs that only merge Vitest reports. |
 | `setup_automation` | Locked Python 3.12 environment containing only the dependencies used by lightweight CI and release utility scripts. |
 | `playwright_install` | Installs Playwright browsers with caching (by OS/arch/distro/version). Call after `make_init` for E2E tests. |
 | `apt_mirror_fix` | Fixes slow Azure apt mirrors on Ubuntu runners. Called automatically by `playwright_install`. |
@@ -119,7 +119,7 @@ runner's system Python.
 | Workflow | Trigger | Description |
 |----------|---------|-------------|
 | `python-tests.yml` | Push/PR to `develop` | Python unit tests, linting, type checking across all supported Python versions |
-| `js-tests.yml` | Push/PR to `develop` | Uses frontend-only setup and builds test dependencies. Runs lint, type checks, and Vitest with coverage. Knip emits annotations and JSON in one pass and blocks PRs on findings. |
+| `js-tests.yml` | Push/PR to `develop` | Runs lint, type checks, and Knip in parallel with two Vitest shards. The `js-unit-tests` job checks all results and merges coverage. |
 | `js-unit-tests.yml` | `workflow_call` | Reusable JS unit test workflow (called by other workflows) |
 | `playwright.yml` | Push/PR to `develop` | Runs the full E2E suite across WebKit, Chromium, and Firefox with `make playwright-tests`. |
 | `playwright-changed-files.yml` | PR | Runs E2E tests only for changed test files (faster feedback) |
@@ -185,7 +185,7 @@ runner's system Python.
 | `ai-fix-flaky-e2e-tests.yml` | Weekly (Fridays) or manual | AI-powered flaky E2E test diagnosis and fixing |
 | `ai-fix-nightly.yml` | Failed `nightly.yml` run or manual | AI-powered nightly failure triage: reruns transient failures, opens a fix PR for real breakages |
 | `ai-fix-develop-ci.yml` | All watched push runs for a `develop` commit finished and at least one failed, or manual | AI-powered triage of failed CI for commits merged into `develop`: reruns transient failures, opens a fix PR for real breakages |
-| `ai-fix-ci-annotations.yml` | Weekly (Thursdays) or manual | AI-powered cleanup of annotations (warnings, deprecations, tool notices) from the latest successful `py-unit-tests (max)` and `js-unit-tests` jobs on `develop`; opens a fix PR |
+| `ai-fix-ci-annotations.yml` | Weekly (Thursdays) or manual | Opens a PR to fix annotations from the latest successful `py-unit-tests (max)` and `js-static-checks` jobs on `develop` |
 | `ai-test-coverage.yml` | Weekly (Wednesdays) or manual | AI-powered test coverage improvement for frontend and Python |
 
 ### Maintenance & Updates

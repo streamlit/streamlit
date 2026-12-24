@@ -1,6 +1,6 @@
 ---
 name: fixing-ci-annotations
-description: Investigates the check-run annotations (deprecation warnings, resource warnings, logged errors, tool notices) from the latest successful py-unit-tests (max) and js-unit-tests jobs on develop, separates real problems from informational notices, and fixes the causes of the real ones. Use when asked to clean up CI warnings or annotations from passing unit-test jobs, or when the ai-fix-ci-annotations workflow runs.
+description: Investigates the check-run annotations (deprecation warnings, resource warnings, logged errors, tool notices) from the latest successful py-unit-tests (max) and js-static-checks jobs on develop, separates real problems from informational notices, and fixes the causes of the real ones. Use when asked to clean up CI warnings or annotations from passing jobs, or when the ai-fix-ci-annotations workflow runs.
 metadata:
   internal: "true"
 ---
@@ -18,7 +18,7 @@ Job URLs or IDs. Without them, use the latest successful `push` run on `develop`
 | Workflow | Job | Why this job |
 |----------|-----|--------------|
 | `python-tests.yml` | `py-unit-tests (max)` | Newest supported Python, so deprecations from new Python versions and the dependencies tied to them show up here first |
-| `js-tests.yml` | `js-unit-tests` | Knip configuration hints. Vitest console output, such as React `act()` warnings, shows up only in the job log, not as annotations |
+| `js-tests.yml` | `js-static-checks` | Knip configuration hints. Vitest console output appears in the test shard logs |
 
 GitHub's REST run filters (`--branch`, `--status`) can return stale results. Check the run's branch, event, and conclusion yourself.
 

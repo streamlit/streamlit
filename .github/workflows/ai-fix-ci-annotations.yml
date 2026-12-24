@@ -74,7 +74,7 @@ jobs:
           # Keep these job names in sync with python-tests.yml and js-tests.yml.
           WATCHED_JOBS=(
             "python-tests.yml|py-unit-tests (max)"
-            "js-tests.yml|js-unit-tests"
+            "js-tests.yml|js-static-checks"
           )
 
           job_lines=""
