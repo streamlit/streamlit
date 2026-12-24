@@ -1,6 +1,6 @@
 {
   "name": "streamlit",
-  "version": "1.69.0",
+  "version": "1.69.1-dev20261223",
   "private": true,
   "workspaces": [
     "app",
