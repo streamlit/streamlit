@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from itertools import pairwise
+
 from playwright.sync_api import Locator, Page, expect
 
 from e2e_playwright.conftest import ImageCompareFunction, wait_until
@@ -524,3 +526,52 @@ def test_checkbox_alignment_in_horizontal_container(app: Page):
     ).get_by_test_id("stCheckbox")
     expect(top_checkbox).to_have_css("margin-bottom", "0px")
     expect(top_checkbox).to_have_css("margin-top", "0px")
+
+
+def _expect_metrics_fill_own_lines(app: Page, row: Locator) -> None:
+    """Assert that wrapped metrics are equally tall, stacked, and fill the row."""
+    metrics = row.get_by_test_id("stMetric")
+    expect(metrics).to_have_count(3)
+
+    def _metrics_fill_own_lines() -> bool:
+        boxes = [box for metric in metrics.all() if (box := metric.bounding_box())]
+        if len(boxes) != 3:
+            return False
+        heights = [box["height"] for box in boxes]
+        return (
+            max(heights) - min(heights) <= 1
+            and all(
+                upper["y"] + upper["height"] < lower["y"]
+                for upper, lower in pairwise(boxes)
+            )
+            and abs(_bottom(metrics.last) - _bottom(row)) <= 1
+        )
+
+    wait_until(app, _metrics_fill_own_lines)
+
+
+def test_stretch_elements_stay_in_wrapped_content_height_row(app: Page):
+    """Stretch elements match their own line, so they don't overflow the row."""
+    _expect_metrics_fill_own_lines(app, get_element_by_key(app, "wrapped-content-row"))
+
+
+def test_stretch_elements_share_wrapped_stretch_height_row(app: Page):
+    """Wrapped lines share a stretch-height row, so its fixed-height parent fits."""
+    card = get_element_by_key(app, "fixed-card-wrapped-stretch-row")
+    _expect_metrics_fill_own_lines(app, get_element_by_key(card, "wrapped-stretch-row"))
+    wait_until(app, lambda: _content_fits(card))
+
+
+def test_stretch_chart_without_height_is_hidden(app: Page):
+    """A chart squeezed to 0px doesn't keep painting over its siblings."""
+    card = get_element_by_key(app, "fixed-card-squeezed-chart")
+    chart = card.get_by_test_id("stVegaLiteChart")
+    drawing = chart.locator("canvas, svg").first
+    expect(drawing).to_be_visible()
+
+    app.set_viewport_size({"width": 375, "height": 800})
+    wait_until(app, lambda: _height(chart) == 0)
+    expect(drawing).to_be_hidden()
+
+    app.set_viewport_size({"width": 1280, "height": 800})
+    expect(drawing).to_be_visible()

@@ -50,6 +50,7 @@ const ContextConsumer: FC = () => {
       <div data-testid="hasDefiniteHeight">
         {String(context?.hasDefiniteHeight)}
       </div>
+      <div data-testid="hasFixedHeight">{String(context?.hasFixedHeight)}</div>
       <div data-testid="hasStretchHeightFallback">
         {String(hasStretchHeightFallback(context))}
       </div>
@@ -445,6 +446,34 @@ describe("FlexContextProvider", () => {
 
     it("keeps the fallback height without a provider", () => {
       expect(hasStretchHeightFallback(null)).toBe(true)
+    })
+  })
+
+  describe("hasFixedHeight", () => {
+    it("is true for a container with its own fixed height", () => {
+      render(
+        <NestedProvider direction={Direction.HORIZONTAL} hasFixedHeight={true}>
+          <ContextConsumer />
+        </NestedProvider>
+      )
+
+      expect(screen.getByTestId("hasFixedHeight").textContent).toBe("true")
+    })
+
+    it("is not inherited by a stretch-height container", () => {
+      render(
+        <NestedProvider direction={Direction.VERTICAL} hasFixedHeight={true}>
+          <NestedProvider
+            direction={Direction.HORIZONTAL}
+            hasStretchHeight={true}
+          >
+            <ContextConsumer />
+          </NestedProvider>
+        </NestedProvider>
+      )
+
+      expect(screen.getByTestId("hasFixedHeight").textContent).toBe("false")
+      expect(screen.getByTestId("hasDefiniteHeight").textContent).toBe("true")
     })
   })
 

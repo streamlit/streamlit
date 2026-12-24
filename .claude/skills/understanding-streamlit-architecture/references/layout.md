@@ -80,7 +80,7 @@ When the height on an element is set to "stretch", the element should expand to 
 - Exception: stretch-height containers and forms fill the parent but grow to fit taller content instead of letting it spill past their border. Tabs keep the cap and scroll inside the active panel. A stretch element with a specified width inside that container is size-contained, so it scrolls instead of growing the container to its content.
 - Stretch Vega, Plotly, and ECharts charts, maps (`st.map`, `st.pydeck_chart`), dataframes, and skeletons fall back to their default height when `FlexContext.hasDefiniteHeight` is false (see `hasStretchHeightFallback()` in `FlexContext.tsx`).
   - No definite height: top level, content-height containers, and content-height rows.
-  - Definite height: a pixel-height grid cell, container, card, or tab panel, or a stretch container or tab panel that fills one. Charts there shrink to their siblings, so a title plus a stretch chart does not make a fixed-height card scroll.
+  - Definite height: a pixel-height grid cell, container, card, or tab panel, or a stretch container or tab panel that fills one. Charts there shrink to their siblings, so a title plus a stretch chart does not make a fixed-height card scroll. If siblings leave a Vega or ECharts chart 0px, it hides its drawing and toolbar until it has room again (`isCollapsed`).
   - Print stacks the children of a definite-height horizontal container and releases its height, so a chart that drops its fallback there needs a print height. Vega and Plotly switch to `contain: inline-size` in print, so they keep their rendered height. A stretch ECharts chart directly in that container keeps its default height as a print-only min-height instead. Maps and skeletons have no print height, so in that container a map prints at its 6.25rem minimum and a skeleton at 0.
 
 Examples:
@@ -104,7 +104,7 @@ with st.container(key="vertical_parent_container", height=400):
   st.code("print('Additional content below')", height="stretch")
 ```
 
-- When the element is in a horizontal container, it should stretch to the height of its row (the tallest sibling).
+- When the element is in a horizontal container, it should stretch to the height of its row (the tallest sibling). If the row wraps and has no pixel height, only siblings on the same line count.
 
 Examples:
 
@@ -343,9 +343,11 @@ The `useLayoutStyles` hook (in `useLayoutStyles.ts`) converts proto config to CS
 | `widthConfig.useContent`   | `width: "fit-content"`                                                      | Element shrinks to natural content size               |
 | `widthConfig.pixelWidth`   | `width: "${pixels}px"`                                                      | Fixed width in pixels                                 |
 | `heightConfig.useStretch`  | `height: "100%"`                                                            | Vertical layouts: fills the parent height             |
-| `heightConfig.useStretch`  | `alignSelf: "stretch"` + `height: "auto"` + `minHeight`/`maxHeight: "100%"` | Horizontal layouts: stretches to the row height       |
+| `heightConfig.useStretch`  | `alignSelf: "stretch"` + `height: "auto"` + `maxHeight: "100%"`             | Horizontal layouts: stretches to its line in the row  |
 | `heightConfig.useContent`  | `height: "auto"`                                                            | Element uses natural content height                   |
 | `heightConfig.pixelHeight` | `height: "${pixels}px"` + `overflow: "auto"`                                | Fixed height with scroll if needed                    |
+
+In horizontal layouts, stretch height also sets `minHeight: "100%"` when the row has `wrap=False` or its own pixel or rem height (`FlexContext.hasFixedHeight`). Percentages resolve against the whole row, so in other wrapping rows they would make each line as tall as all lines together.
 
 **Stretch-height blocks:** Containers and forms grow to fit content that is taller than the parent. `BlockNodeRenderer` overrides stretch styles for blocks that render through `StyledLayoutWrapper`:
 

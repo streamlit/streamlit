@@ -369,10 +369,17 @@ export const useLayoutStyles = ({
           // stretch along the cross axis to match the tallest sibling instead.
           height = "auto"
           alignSelf = "stretch"
-          // Percentage min/max heights resolve only when the row has a
-          // definite height (pixel or stretched), where they keep the element
-          // exactly as tall as the row.
-          minHeight = "100%"
+          // Percentages resolve against the whole row, not the element's line.
+          // In a wrapping row, a 100% min height would make every line as tall
+          // as all lines together. A fixed-height row scrolls instead of
+          // overflowing, so its elements can fill it.
+          if (
+            flexContext?.wrap === false ||
+            flexContext?.hasFixedHeight === true
+          ) {
+            minHeight = "100%"
+          }
+          // Keep tall content, such as code, from growing past the row.
           maxHeight = "100%"
         } else {
           height = "100%"

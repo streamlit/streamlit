@@ -419,3 +419,24 @@ with st.container(height=300, border=True, key="fixed-card-title-and-map"):
 with st.container(height=100, border=True, key="fixed-card-title-and-skeleton"):
     st.markdown("Loading")
     st.skeleton(height="stretch")
+
+# Only one 160px metric fits per line, so each metric wraps onto its own line. In the
+# fixed-height card, the wrapped lines share the height of the stretch row.
+content_row_column, stretch_row_column, _ = st.columns(3)
+with content_row_column.container(horizontal=True, key="wrapped-content-row"):
+    for index in range(3):
+        st.metric(f"Metric {index}", index, border=True, width=160, height="stretch")
+with stretch_row_column.container(height=600, key="fixed-card-wrapped-stretch-row"):
+    with st.container(horizontal=True, height="stretch", key="wrapped-stretch-row"):
+        for index in range(3):
+            st.metric(
+                f"Metric {index}", index, border=True, width=160, height="stretch"
+            )
+
+# One line on a wide screen. On a narrow screen, the chart wraps onto its own line,
+# and the metric lines below use up the height.
+with st.container(height=200, key="fixed-card-squeezed-chart"):
+    with st.container(horizontal=True, height="stretch"):
+        st.line_chart(df, x="x", y="y", width=180, height="stretch")
+        for index in range(3):
+            st.metric(f"Metric {index}", index, border=True, width=140)

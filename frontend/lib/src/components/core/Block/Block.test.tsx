@@ -521,7 +521,8 @@ describe("FlexBoxContainer layout props", () => {
       screen.getByTestId("stHorizontalBlock")
     ).getByTestId("stLayoutWrapper")
     expect(layoutWrapper).toHaveStyle("align-self: stretch;")
-    expect(layoutWrapper).toHaveStyle("min-height: 100%;")
+    // The row wraps, so the container only fills its own line.
+    expect(layoutWrapper).not.toHaveStyle("min-height: 100%;")
     // No max height, so taller content can grow it past a fixed-height row.
     expect(layoutWrapper).not.toHaveStyle("max-height: 100%;")
     expect(layoutWrapper).not.toHaveStyle("height: 100%;")
