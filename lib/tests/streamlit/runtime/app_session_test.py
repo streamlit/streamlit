@@ -128,6 +128,16 @@ def _create_test_session(
         )
 
 
+def _finalize_leftover_sessions() -> None:
+    """Run pending AppSession finalizers before installing shared mocks.
+
+    ``AppSession.__del__`` calls ``shutdown()``, so collecting unreachable
+    sessions from earlier tests first prevents their finalizers from hitting
+    mocks in the current test.
+    """
+    gc.collect()
+
+
 class AppSessionTest(unittest.TestCase):
     def setUp(self) -> None:
         super().setUp()
@@ -155,11 +165,15 @@ class AppSessionTest(unittest.TestCase):
 
         assert session.id == "some_custom_session_id"
 
-    @patch(
-        "streamlit.runtime.app_session.secrets_singleton.file_change_listener.disconnect"
-    )
-    def test_shutdown(self, patched_disconnect):
+    def test_shutdown(self):
         """Test that AppSession.shutdown behaves sanely."""
+        session = _create_test_session()
+
+        mock_file_mgr = MagicMock(spec=UploadedFileManager)
+        session._uploaded_file_mgr = mock_file_mgr
+
+        _finalize_leftover_sessions()
+
         with (
             patch.object(
                 caching, "clear_session_data_cache"
@@ -167,12 +181,10 @@ class AppSessionTest(unittest.TestCase):
             patch.object(
                 caching, "clear_session_resource_cache"
             ) as mock_clear_session_resource,
+            patch(
+                "streamlit.runtime.app_session.secrets_singleton.file_change_listener.disconnect"
+            ) as patched_disconnect,
         ):
-            session = _create_test_session()
-
-            mock_file_mgr = MagicMock(spec=UploadedFileManager)
-            session._uploaded_file_mgr = mock_file_mgr
-
             session.shutdown()
             assert session._state == AppSessionState.SHUTDOWN_REQUESTED
             mock_file_mgr.remove_session_files.assert_called_once_with(session.id)
@@ -187,6 +199,7 @@ class AppSessionTest(unittest.TestCase):
             mock_file_mgr.remove_session_files.assert_called_once_with(session.id)
             mock_clear_session_data.assert_called_once_with(session.id)
             mock_clear_session_resource.assert_called_once_with(session.id)
+            patched_disconnect.assert_called_once_with(session._on_secrets_file_changed)
 
     def test_shutdown_with_running_scriptrunner(self):
         """If we have a running ScriptRunner, shutting down should stop it."""
@@ -735,16 +748,18 @@ class AppSessionTest(unittest.TestCase):
         patched_on_config_parsed,
     ):
         session = _create_test_session()
-
-        session._local_sources_watcher.register_file_change_callback.assert_called_once_with(
-            session._on_source_file_changed
-        )
-        patched_on_config_parsed.assert_called_once_with(
-            session._on_source_file_changed, force_connect=True
-        )
-        patched_secrets_connect.assert_called_once_with(
-            session._on_secrets_file_changed
-        )
+        try:
+            session._local_sources_watcher.register_file_change_callback.assert_called_once_with(
+                session._on_source_file_changed
+            )
+            patched_on_config_parsed.assert_called_once_with(
+                session._on_source_file_changed, force_connect=True
+            )
+            patched_secrets_connect.assert_called_once_with(
+                session._on_secrets_file_changed
+            )
+        finally:
+            session.shutdown()
 
     @patch.object(
         PagesManager,
@@ -783,11 +798,11 @@ class AppSessionTest(unittest.TestCase):
         patched_on_config_parsed.assert_not_called()
         patched_secrets_connect.assert_not_called()
 
-    @patch(
-        "streamlit.runtime.app_session.secrets_singleton.file_change_listener.disconnect"
-    )
-    def test_disconnect_file_watchers(self, patched_secrets_disconnect):
+    def test_disconnect_file_watchers(self):
         session = _create_test_session()
+        self.addCleanup(session.shutdown)
+
+        _finalize_leftover_sessions()
 
         with (
             patch.object(
@@ -799,6 +814,9 @@ class AppSessionTest(unittest.TestCase):
             patch.object(
                 session, "_stop_pages_listener"
             ) as patched_stop_pages_listener,
+            patch(
+                "streamlit.runtime.app_session.secrets_singleton.file_change_listener.disconnect"
+            ) as patched_secrets_disconnect,
         ):
             session.disconnect_file_watchers()
 
@@ -998,6 +1016,8 @@ class AppSessionTest(unittest.TestCase):
         """Tests clear_session_caches."""
 
         test_session = _create_test_session()
+
+        _finalize_leftover_sessions()
 
         with patch.object(app_session, "caching") as mock_caching:
             test_session.clear_session_caches()
@@ -1930,14 +1950,20 @@ class AppSessionScriptEventTest(unittest.IsolatedAsyncioTestCase):
                 )
                 for _ in range(2)
             ]
-            for session in sessions:
-                finish_script_run(session)
-            reconnected = sessions[1]
-            reconnected.disconnect_file_watchers()
-            reconnected.register_file_watchers()
-            finish_script_run(reconnected)
-            for session in sessions:
-                session.disconnect_file_watchers()
+            try:
+                for session in sessions:
+                    finish_script_run(session)
+                reconnected = sessions[1]
+                reconnected.disconnect_file_watchers()
+                reconnected.register_file_watchers()
+                finish_script_run(reconnected)
+            finally:
+                for session in sessions:
+                    # Clear the mock ScriptRunner so shutdown() closes
+                    # _script_event_loop immediately instead of waiting for a
+                    # SHUTDOWN runner event.
+                    session._scriptrunner = None
+                    session.shutdown()
 
         watchers = [
             c.args[1].__self__
@@ -3558,13 +3584,16 @@ def test_set_run_on_save_decides_whether_a_file_change_reruns(enabled: bool) -> 
     ):
         session = _create_test_session()
 
-    with patch.object(session, "_enqueue_forward_msg") as enqueue_mock:
-        session.set_run_on_save(enabled)
-    enqueue_mock.assert_not_called()
+    try:
+        with patch.object(session, "_enqueue_forward_msg") as enqueue_mock:
+            session.set_run_on_save(enabled)
+        enqueue_mock.assert_not_called()
 
-    with patch.object(session, "request_rerun") as request_rerun:
-        session._on_source_file_changed()
-    assert request_rerun.called is enabled
+        with patch.object(session, "request_rerun") as request_rerun:
+            session._on_source_file_changed()
+        assert request_rerun.called is enabled
+    finally:
+        session.shutdown()
 
 
 @pytest.mark.parametrize(
