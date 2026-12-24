@@ -35,6 +35,7 @@ from e2e_playwright.shared.app_utils import (
     get_element_by_key,
     get_multiselect,
     open_popover,
+    paste_into,
 )
 
 MULTISELECT_COUNT = 39
@@ -1226,3 +1227,42 @@ def test_multiselect_on_change_ignore(app: Page):
         get_multiselect(app, "Ignore change multiselect").locator('span[title="beta"]')
     ).to_be_visible()
     expect_prefixed_markdown(app, "Ignore multiselect value:", "['beta']")
+
+
+def test_multiselect_paste_list(app: Page, browser_name: str):
+    """Test that pasting a list selects all matching options at once."""
+
+    def paste(label: str, text: str) -> Locator:
+        input_elem = _get_multiselect_input(app, label)
+        # Scrolling closes the dropdown and clears the input, so finish
+        # scrolling before the click.
+        input_elem.scroll_into_view_if_needed()
+        expect(input_elem).to_be_in_viewport()
+        input_elem.click()
+        if browser_name == "chromium":
+            app.evaluate("text => navigator.clipboard.writeText(text)", text)
+            app.keyboard.press("ControlOrMeta+V")
+        else:
+            # Playwright can only grant clipboard permissions in Chromium.
+            paste_into(input_elem, text)
+        wait_for_app_run(app)
+        return input_elem
+
+    # Spreadsheet column, with a value that matches no option.
+    input_elem = paste("multiselect 22 (filter_mode='contains')", "grape\nfoo\napple\n")
+    expect_text(app, "value 22: ['grape', 'apple']")
+    expect(input_elem).to_have_value("foo")
+    input_elem.press("Escape")
+    expect(input_elem).to_have_value("")
+    _close_dropdown(app)
+
+    # Comma-separated list that exceeds max_selections=2.
+    input_elem = paste("select_all with max_selections", "blue, red, green")
+    expect_text(app, "select_all with max_selections: ['blue', 'red']")
+    expect(input_elem).to_have_value("green")
+    input_elem.press("Escape")
+    _close_dropdown(app)
+
+    # New options are created from lines and keep their commas.
+    paste("select_all custom chips", "two\nSmith, John")
+    expect_text(app, "select_all custom chips: ['two', 'Smith, John']")

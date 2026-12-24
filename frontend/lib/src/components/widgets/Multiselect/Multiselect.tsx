@@ -79,6 +79,7 @@ import {
 } from "~lib/util/utils"
 import type { WidgetStateManager } from "~lib/WidgetStateManager"
 
+import { parsePastedValues } from "./parsePastedValues"
 import {
   StyledClearButton,
   StyledEmptyState,
@@ -264,8 +265,15 @@ const Multiselect: FC<Props> = props => {
   const inputValueRef = useRef("")
   inputValueRef.current = inputValue
 
-  // Clear stale filter when value changes externally (rerun, session state, etc.)
-  useExecuteWhenChanged(() => setInputValue(""), [value])
+  // Pasted values that could not be added, shown to the user as filter text.
+  const [pasteRemainder, setPasteRemainder] = useState("")
+
+  // Reset the filter when the value changes (selection, rerun, session state,
+  // etc.). After a paste, the values that were not added become the filter.
+  useExecuteWhenChanged(() => {
+    setInputValue(pasteRemainder)
+    setPasteRemainder("")
+  }, [value])
 
   const isOpenRef = useRef(false)
   const openDropdownRef = useRef<
@@ -537,6 +545,44 @@ const Multiselect: FC<Props> = props => {
       openDropdownRef.current?.()
     }
   }, [])
+
+  const handlePaste = useCallback(
+    (e: React.ClipboardEvent<HTMLInputElement>): void => {
+      // Read the clipboard instead of the input text: a single-line input
+      // drops the newlines that separate the values.
+      const pasted = parsePastedValues({
+        text: e.clipboardData.getData("text/plain"),
+        options: element.options,
+        selectedValues: value,
+        acceptNewOptions: element.acceptNewOptions ?? false,
+        maxSelections: element.maxSelections,
+      })
+      if (!pasted) return
+
+      e.preventDefault()
+      const { valuesToAdd, remainingValues } = pasted
+      const remainder = remainingValues.join(", ")
+      if (valuesToAdd.length > 0) {
+        setPasteRemainder(remainder)
+        setValueWithSource({
+          value: [...value, ...valuesToAdd],
+          fromUser: true,
+        })
+      } else {
+        setInputValue(remainder)
+      }
+      if (remainder !== "" && !isOpenRef.current) {
+        openDropdownRef.current?.()
+      }
+    },
+    [
+      element.acceptNewOptions,
+      element.maxSelections,
+      element.options,
+      setValueWithSource,
+      value,
+    ]
+  )
 
   const handleOpenChange = useCallback((open: boolean): void => {
     isOpenRef.current = open
@@ -956,7 +1002,7 @@ const Multiselect: FC<Props> = props => {
                 $hasValues={value.length > 0}
                 onPointerDown={handleInputPointerDown}
                 onKeyDownCapture={handleInputKeyDownCapture}
-                onPaste={isFilterNone ? preventInputEvent : undefined}
+                onPaste={isFilterNone ? preventInputEvent : handlePaste}
                 onCompositionStart={
                   isFilterNone ? preventInputEvent : undefined
                 }
