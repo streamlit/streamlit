@@ -304,7 +304,7 @@ def _check_with_widget(
     metadata: WidgetMetadata[Any],
     encoded: WidgetState,
     sent: _Sent,
-    echoes_snapshot: bool = True,
+    echoes_snapshot: bool = False,
 ) -> bool:
     """Refuse an encoded state that the widget's own checks refuse.
 
@@ -335,16 +335,19 @@ def _check_with_widget(
     except KeyError:
         stored = None
     else:
-        try:
-            # The serializer calls the author's `format_func`. Copy the value
-            # first so a formatter that edits its argument cannot change the
-            # stored value of a request that is then refused.
-            stored_state = pack_widget_state_value(
-                encoded.id, metadata.value_type, metadata.serializer(deepcopy(stored))
-            )
-        except Exception:
-            # With no stored wire form, the value counts as changed.
-            stored_state = None
+        if echoes_snapshot:
+            try:
+                # The serializer calls the author's `format_func`. Copy the value
+                # first so a formatter that edits its argument cannot change the
+                # stored value of a request that is then refused.
+                stored_state = pack_widget_state_value(
+                    encoded.id,
+                    metadata.value_type,
+                    metadata.serializer(deepcopy(stored)),
+                )
+            except Exception:
+                # With no stored wire form, the value counts as changed.
+                stored_state = None
     result = widget_checks.check_client_value(
         encoded,
         metadata=metadata,
@@ -352,7 +355,7 @@ def _check_with_widget(
         compare_wire=True,
         # Text typed into an open selector can format to an option's label, so
         # only the value the snapshot reported can be unchanged on the wire.
-        stored_state=stored_state if echoes_snapshot else None,
+        stored_state=stored_state,
     )
     if result.violation is not None:
         raise _VIOLATION_ERRORS[result.violation.kind](result.violation, sent)

@@ -1171,7 +1171,7 @@ class SessionState:
                 state, metadata=metadata, previous=self._old_state.get(widget_id)
             )
             violation = result.violation
-            # A shared label is accepted here; only the agent API refuses it.
+            # Accept shared labels from browsers; only the agent API refuses them.
             if widget_checks.browser_refuses(violation):
                 widget_state.drop(widget_id)
                 refused.add(widget_id)
@@ -1871,11 +1871,9 @@ class SessionState:
         widget_id = metadata.id
         ctx = get_script_run_ctx()
 
-        # Capture the stored wire value *before* swapping in this run's
-        # serializer, so it reflects the value as it was actually stored (using
-        # the serializer it was stored with). For string and string-array widgets
-        # we expose this so callers can reconcile a stored value against freshly
-        # computed state without re-deriving it from the deserialized value.
+        # Read the client's incoming labels before replacing the widget
+        # metadata; if no wire value was retained, serialize with the previous
+        # metadata.
         incoming_serialized_value: str | None = None
         incoming_serialized_values: list[str] | None = None
         if metadata.value_type == "string_value":

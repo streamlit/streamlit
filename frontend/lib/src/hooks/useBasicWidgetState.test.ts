@@ -818,6 +818,19 @@ describe("useBasicWidgetState - form staged state on setValue", () => {
   let widgetMgr: WidgetStateManager
   let sendRerunBackMsg: Mock
 
+  const updateStringState = (
+    el: MockProto,
+    wm: WidgetStateManager,
+    vws: ValueWithSource<MockValue>,
+    fragmentId: string | undefined
+  ): void => {
+    wm.setStringValue(el.id, vws.value as string, {
+      formId: el.formId,
+      fragmentId,
+      fromUser: vws.fromUser,
+    })
+  }
+
   beforeEach(() => {
     vi.clearAllMocks()
     sendRerunBackMsg = vi.fn()
@@ -830,18 +843,6 @@ describe("useBasicWidgetState - form staged state on setValue", () => {
   it("clears staged form state when setValue is applied so submit matches displayed value", () => {
     const formId = "form-1"
     const elementId = "select-1"
-    const updateStringState = (
-      el: MockProto,
-      wm: WidgetStateManager,
-      vws: ValueWithSource<MockValue>,
-      fragmentId: string | undefined
-    ): void => {
-      wm.setStringValue(el.id, vws.value as string, {
-        formId: el.formId,
-        fragmentId,
-        fromUser: vws.fromUser,
-      })
-    }
 
     const initial: MockProto = {
       formId,
@@ -900,18 +901,6 @@ describe("useBasicWidgetState - form staged state on setValue", () => {
   it("keeps staged form state when shouldApplyIncomingValue rejects setValue", () => {
     const formId = "form-2"
     const elementId = "select-2"
-    const updateStringState = (
-      el: MockProto,
-      wm: WidgetStateManager,
-      vws: ValueWithSource<MockValue>,
-      fragmentId: string | undefined
-    ): void => {
-      wm.setStringValue(el.id, vws.value as string, {
-        formId: el.formId,
-        fragmentId,
-        fromUser: vws.fromUser,
-      })
-    }
 
     const initial: MockProto = {
       formId,

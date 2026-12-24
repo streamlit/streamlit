@@ -500,10 +500,9 @@ def resolve_single_option_label_resync(
 ) -> tuple[str | None, bool]:
     """Return the held value's current label and whether the client's label differs.
 
-    Returns ``(None, False)`` when no incoming client label is available. A held
-    ``None`` can be an authored ``None`` option rather than an empty widget;
-    ``serializer(None)`` returns ``None``, so the option's label is looked up in
-    ``formatted_options``.
+    Returns ``(None, False)`` when no incoming client label is available. Look
+    up the option's label in ``formatted_options`` when ``current_value`` is an
+    authored ``None``, since ``serializer(None)`` returns ``None``.
 
     Callers should skip this helper when the widget accepts new options, was
     reset to default, or changed via ``st.session_state``, where ``None`` means

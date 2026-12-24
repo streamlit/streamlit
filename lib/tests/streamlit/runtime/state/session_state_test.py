@@ -75,6 +75,7 @@ from streamlit.runtime.state.common import (
     BindOption,
     PersistStateOption,
     WidgetMetadata,
+    WidgetUrlRepairer,
     WidgetValidator,
 )
 from streamlit.runtime.state.session_state import (
@@ -133,7 +134,7 @@ def _create_test_widget_metadata(
     clearable: bool = False,
     max_array_length: int | None = None,
     validator: WidgetValidator | None = None,
-    url_repairer=None,
+    url_repairer: WidgetUrlRepairer | None = None,
 ) -> WidgetMetadata:
     """Helper to create widget metadata for query param binding tests."""
     return WidgetMetadata(

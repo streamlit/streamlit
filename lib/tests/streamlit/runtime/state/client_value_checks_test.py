@@ -774,6 +774,46 @@ def test_a_shared_label_at_a_range_end_is_accepted(refusal_logs: list[str]) -> N
     assert at.select_slider[0].proto.set_value is False
 
 
+def _swapped_unique_range_labels_app() -> None:
+    import streamlit as st
+
+    swapped = st.toggle("Swap", key="swap")
+    labels = (
+        {"a": "C", "b": "B", "c": "A", "d": "D"}
+        if swapped
+        else {"a": "A", "b": "B", "c": "C", "d": "D"}
+    )
+    st.select_slider(
+        "Range",
+        ["a", "b", "c", "d"],
+        value=("a", "c"),
+        format_func=labels.__getitem__,
+        key="rng",
+    )
+
+
+def test_swapped_unique_range_labels_resync_on_format_func_change(
+    refusal_logs: list[str],
+) -> None:
+    """Swapping two unique endpoint labels via format_func still resyncs the browser."""
+    at = AppTest.from_function(_swapped_unique_range_labels_app).run()
+
+    with patch_config_options({"global.e2eTest": True}):
+        at._run(
+            widget_state=forged_many(
+                WidgetState(id=_widget_id(at, "swap"), bool_value=True),
+                WidgetState(
+                    id=_widget_id(at, "rng"), string_array_value=_labels("A", "C")
+                ),
+            )
+        )
+
+    assert refusal_logs == []
+    assert at.select_slider[0].value == ("a", "c")
+    assert at.select_slider[0].proto.set_value is True
+    assert list(at.select_slider[0].proto.raw_value) == ["C", "A"]
+
+
 def test_a_new_session_keeps_a_shared_label() -> None:
     """A browser map with shared labels, resent to a new session, keeps them."""
     first = AppTest.from_function(_shared_label_app).run()

@@ -1214,3 +1214,51 @@ def test_check_with_widget_falls_back_to_none_when_no_stored_value() -> None:
     assert "'my_input'" in raised.value.message
     assert observed_previous == [None, None]
     serializer.assert_not_called()
+
+
+def test_check_with_widget_skips_serializer_unless_echoes_snapshot() -> None:
+    """``_check_with_widget`` defaults to ``echoes_snapshot=False`` and skips serialization."""
+    session_state = SessionState()
+    observed_previous: list[Any] = []
+    serializer = MagicMock(side_effect=lambda v: v)
+
+    def validator(
+        _ui_value: Any, *, previous: Any = None, value: Any = None
+    ) -> Violation | None:
+        observed_previous.append(previous)
+        return None
+
+    metadata: WidgetMetadata[str] = WidgetMetadata(
+        id="w-stored",
+        deserializer=lambda v: "" if v is None else v,
+        serializer=serializer,
+        value_type="string_value",
+        validator=validator,
+    )
+    session_state._old_state["w-stored"] = "same"
+    sent = widget_writes._Sent(key="my_input", value="same", as_numbers=False)
+
+    # Default (echoes_snapshot=False): skips serializing stored value and runs
+    # validator with previous="same" instead of taking the wire-equality bypass.
+    changed = widget_writes._check_with_widget(
+        session_state,
+        metadata,
+        WidgetState(id="w-stored", string_value="same"),
+        sent,
+    )
+    assert changed is True
+    assert observed_previous == ["same"]
+    serializer.assert_not_called()
+
+    # echoes_snapshot=True: serializes stored value and treats an equal wire
+    # value as unchanged without calling the validator.
+    changed = widget_writes._check_with_widget(
+        session_state,
+        metadata,
+        WidgetState(id="w-stored", string_value="same"),
+        sent,
+        echoes_snapshot=True,
+    )
+    assert changed is False
+    assert observed_previous == ["same"]
+    serializer.assert_called_once_with("same")

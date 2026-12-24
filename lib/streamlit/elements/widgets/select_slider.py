@@ -169,12 +169,11 @@ class SelectSliderSerde(Generic[T]):
             # A range slider always serializes a sequence element-wise, as does
             # any sequence containing an _UnknownLabel from deserialize().
             if not self._is_range and not any(isinstance(x, _UnknownLabel) for x in v):
-                # Check if v is itself a single tuple/list option. Use format_func
-                # lookup so deep-copied or reconstructed custom objects without
-                # __eq__ still match, while requiring the matched option to have
-                # the same sequence type so a fallback format_func cannot collapse
-                # a tuple range written via session_state into a scalar or list
-                # option's label.
+                # An option can itself be a tuple or list, such as ("Med", 2).
+                # Match it by label so deep-copied objects without __eq__ still
+                # match, and require the same sequence type so a tuple range
+                # from session_state never matches an option that only formats
+                # alike.
                 try:
                     formatted = self.format_func(v)
                     idx = self.formatted_option_to_index.get(formatted)
@@ -719,15 +718,19 @@ class SelectSliderMixin:
         serialized_value: list[str] | None = None
         # A format_func change, such as a language switch, leaves the browser
         # showing the held value's old labels, which the server would refuse on
-        # the next run. Ignore order-only swaps from deserialize() sorting
-        # shared-label ranges (e.g. ["jan", "mar"] -> ["mar", "jan"]), since
-        # resending swapped labels collapses the browser's first-match lookup.
+        # the next run. Ignore order-only swaps caused by deserialize() sorting
+        # a range with a shared label (e.g. ["jan", "mar"] -> ["mar", "jan"]),
+        # since resending swapped labels collapses the browser's first-match
+        # lookup, while still resyncing when format_func swaps unique labels.
         labels_changed = False
         if widget_state.incoming_serialized_values is not None:
             serialized_value = serde.serialize(current_value)
-            labels_changed = sorted(widget_state.incoming_serialized_values) != sorted(
-                serialized_value
-            )
+            incoming_values = widget_state.incoming_serialized_values
+            if incoming_values != serialized_value:
+                is_shared_label_swap = sorted(incoming_values) == sorted(
+                    serialized_value
+                ) and any(serde._label_counts[label] > 1 for label in serialized_value)
+                labels_changed = not is_shared_label_swap
 
         if value_needs_reset or widget_state.value_changed or labels_changed:
             if serialized_value is None:
