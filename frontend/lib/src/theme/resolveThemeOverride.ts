@@ -97,7 +97,7 @@ export interface ThemeOverrideSurfaceFlags {
   applyTextColor: boolean
 }
 
-/** The page's themes, which an explicit `base` and a light and dark flip use. */
+/** Active and available page themes for an explicit `base` and for light/dark flips. */
 export interface PageThemes {
   activeTheme: ThemeConfig
   availableThemes: ThemeConfig[]
@@ -227,9 +227,9 @@ const mergedPreset = (isLight: boolean): ThemeConfig =>
   isLight ? getMergedLightTheme() : getMergedDarkTheme()
 
 /**
- * A mode's preset with the single custom theme's shape settings. Its colors
- * are left out, because a color chosen for one mode can be unreadable in the
- * other. The preset's own colors, including `secondary`, are kept.
+ * Returns the mode's preset with the single theme's shape settings. Drops the
+ * custom theme's colors (unreadable across modes) and keeps the preset's,
+ * including `secondary`.
  */
 function presetWithShapeOf(theme: ThemeConfig, isLight: boolean): ThemeConfig {
   const preset = mergedPreset(isLight)
@@ -269,23 +269,25 @@ function resolvePageTheme(
   const servesMode = ({ emotion }: ThemeConfig): boolean =>
     hasLightBackgroundColor(emotion) === isLight &&
     getContrast(emotion.colors.bodyText, emotion.colors.bgColor) >= 3
-  const inMode = (theme: ThemeConfig | undefined): ThemeConfig | undefined =>
+  const pickVariantForMode = (
+    theme: ThemeConfig | undefined
+  ): ThemeConfig | undefined =>
     theme &&
     [inSidebar ? createSidebarTheme(theme) : undefined, theme].find(
       candidate => candidate !== undefined && servesMode(candidate)
     )
   const single = named(CUSTOM_THEME_NAME)
   const configured =
-    inMode(
+    pickVariantForMode(
       named(isLight ? CUSTOM_THEME_LIGHT_NAME : CUSTOM_THEME_DARK_NAME)
-    ) ?? inMode(single)
+    ) ?? pickVariantForMode(single)
   if (configured) {
     return configured
   }
   const fallback = single
     ? presetWithShapeOf(single, isLight)
     : mergedPreset(isLight)
-  return inMode(fallback) ?? fallback
+  return pickVariantForMode(fallback) ?? fallback
 }
 
 /**

@@ -756,7 +756,7 @@ describe("resolveThemeOverride", () => {
     )
 
     it.each(DERIVED_COLORS)(
-      "derives %s from the new surface unless the base customized it",
+      "derives %s from the new surface unless the parent customized it",
       key => {
         const customized = withColors(lightTheme.emotion, { [key]: "#123456" })
 

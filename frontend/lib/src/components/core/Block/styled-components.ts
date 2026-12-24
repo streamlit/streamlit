@@ -469,9 +469,9 @@ export interface StyledFlexContainerBlockProps {
    * (from `overflow`) instead of the `overflow` shorthand.
    */
   overflowX?: React.CSSProperties["overflowX"]
-  /** Paint `theme.colors.bgColor`, for a scoped theme that sets a background. */
+  /** Paint bgColor and color-scheme when the scope sets a background or `base`. */
   $applyBackgroundColor?: boolean
-  /** Paint `theme.colors.bodyText`, for a scoped theme that sets a text color. */
+  /** Paint bodyText when the scope sets text, a background, or `base`. */
   $applyTextColor?: boolean
   minHeight?: React.CSSProperties["minHeight"]
   /**

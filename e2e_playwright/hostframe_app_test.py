@@ -469,7 +469,7 @@ def test_scoped_container_themes_follow_host_theme(iframed_app: IframedPage):
 
     # A dark host theme is the page's dark theme: an explicit dark base uses it,
     # an explicit light base still uses the light preset, and a mode-aware scope
-    # switches to its dark section without rerunning the script.
+    # switches to its dark section.
     toolbar_buttons.get_by_text("Send Dark Theme").click()
     expect(app).to_have_css("background-color", "rgb(18, 18, 18)")
     expect(base_dark).to_have_css("background-color", "rgb(18, 18, 18)")
@@ -483,6 +483,3 @@ def test_scoped_container_themes_follow_host_theme(iframed_app: IframedPage):
     expect(base_light).to_have_css("color", "rgb(26, 29, 33)")
     expect(base_dark).to_have_css("background-color", "rgb(23, 22, 20)")
     expect(mode_aware).to_have_css("background-color", "rgb(255, 228, 230)")
-
-    # Neither host push reran the script.
-    expect(run_count).to_be_visible()

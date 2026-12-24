@@ -432,22 +432,20 @@ Where a scope applies:
 | `@st.dialog` content, `st.toast`, `st.balloons`, `st.snow` | No. They render at the root. |
 | `st.columns`, `st.tabs`, `st.expander`, `st.popover`, `st.card`, `st.grid`, `st.form`, `st.chat_message` | They have no `theme` parameter. Wrap them in a themed container. Decision 7. |
 
-### Relationship to `st.card` and container `background`
+### Relationship to `st.card` and container backgrounds
 
-`st.card(background=True)` swaps the background and secondary background of the theme it
-sits in, and its children swap too. Inside a themed container, that swap uses the scoped
-colors. This gives per-card colors without a `theme` parameter on `st.card`:
+`st.card(elevated=True)` paints the surrounding theme's background color. Inside a themed
+container, that paint uses the scoped colors. This gives per-card colors without a `theme`
+parameter on `st.card`:
 
 ```python
-with st.container(theme={"secondary_background_color": "#DCFCE7"}):
-    with st.card("Healthy", background=True):
+with st.container(theme={"background_color": "#DCFCE7"}, border=True):
+    with st.card("Healthy", border=False):
         st.metric("Availability", "99.99%")
 ```
 
-A container that sets `background_color` paints that color itself. A future
-`st.container(background=...)` ([#14683](https://github.com/streamlit/streamlit/pull/14683))
-and `st.card(background=...)` keep the meaning they have today: swap the surrounding theme's
-colors. A scoped theme changes which colors are swapped, not what `background` means.
+A container that sets `background_color` paints that color itself. A scoped theme changes
+which colors an elevated card paints, not what `elevated` means.
 
 For per-card colors in `st.grid`, wrap each card in its own themed container with
 `height="stretch"`. The wrapper is the grid cell, and without that setting it takes its
