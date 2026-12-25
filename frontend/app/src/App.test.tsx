@@ -142,6 +142,7 @@ vi.mock("@streamlit/connection", async () => {
       props,
       connect: vi.fn(),
       isConnected: vi.fn(),
+      isReadOnly: vi.fn(() => false),
       disconnect: vi.fn(),
       sendMessage: vi.fn(),
       incrementMessageCacheRunCount: vi.fn(),
@@ -6422,6 +6423,42 @@ describe("App", () => {
       expect(setInterval).toHaveBeenCalledWith(expect.any(Function), 1000)
     })
 
+    it("arms a fragment auto-rerun timer when the connection is not read-only", () => {
+      vi.mocked(isEmbed).mockReturnValue(false)
+      renderApp(getProps())
+      const connectionManager = getMockConnectionManager()
+      vi.mocked(connectionManager.isReadOnly).mockReturnValue(false)
+
+      act(() => {
+        sendForwardMessage("autoRerun", {
+          interval: 1.0,
+          fragmentId: "myFragmentId",
+        })
+        vi.advanceTimersByTime(1000)
+      })
+
+      expect(setInterval).toHaveBeenCalledWith(expect.any(Function), 1000)
+      expect(connectionManager.sendMessage).toHaveBeenCalledTimes(1)
+    })
+
+    it("arms no fragment auto-rerun timer when the connection is read-only", () => {
+      vi.mocked(isEmbed).mockReturnValue(false)
+      renderApp(getProps())
+      const connectionManager = getMockConnectionManager()
+      vi.mocked(connectionManager.isReadOnly).mockReturnValue(true)
+
+      act(() => {
+        sendForwardMessage("autoRerun", {
+          interval: 1.0,
+          fragmentId: "myFragmentId",
+        })
+        vi.advanceTimersByTime(5000)
+      })
+
+      expect(setInterval).not.toHaveBeenCalledWith(expect.any(Function), 1000)
+      expect(connectionManager.sendMessage).not.toHaveBeenCalled()
+    })
+
     it("clears intervals on handleNewSession message", () => {
       renderApp(getProps())
       sendForwardMessage("autoRerun", {
@@ -6757,6 +6794,35 @@ describe("App", () => {
       })
       expect(reruns[0]).not.toHaveProperty("fragmentId")
     })
+
+    it.each([
+      { isReadOnly: false, expectedReruns: 1 },
+      { isReadOnly: true, expectedReruns: 0 },
+    ])(
+      "sends $expectedReruns page auto-rerun(s) when isReadOnly is $isReadOnly",
+      ({ isReadOnly, expectedReruns }) => {
+        renderApp(getProps())
+        const connectionManager = getMockConnectionManager(true)
+        vi.mocked(connectionManager.isReadOnly).mockReturnValue(isReadOnly)
+        const setIntervalSpy = vi.spyOn(global, "setInterval")
+
+        sendNewSession(NEW_SESSION_JSON)
+        sendForwardMessage("pageConfigChanged", { runEvery: 2 })
+        sendScriptFinished(
+          ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY
+        )
+        act(() => {
+          vi.advanceTimersByTime(2000)
+        })
+
+        expect(getPageAutoRerunCalls(connectionManager)).toHaveLength(
+          expectedReruns
+        )
+        expect(
+          setIntervalSpy.mock.calls.filter(([, delay]) => delay === 2000)
+        ).toHaveLength(expectedReruns)
+      }
+    )
 
     it("handles additive, overriding, and disabling pageConfigChanged calls in one run", () => {
       renderApp(getProps())
@@ -9409,6 +9475,47 @@ describe("App", () => {
       expect(screen.getByLabelText("test input")).not.toHaveAttribute(
         "disabled"
       )
+    })
+
+    it("disables widgets when the connection is read-only", async () => {
+      renderApp(getProps())
+      const connectionManager = getMockConnectionManager(true)
+      // @ts-expect-error - isReadOnly is not typed as a vitest mock
+      connectionManager.isReadOnly.mockImplementation(() => true)
+      act(() =>
+        getMockConnectionManagerProp("connectionStateChanged")(
+          ConnectionState.CONNECTED
+        )
+      )
+      sendNewSession(NEW_SESSION_JSON)
+      sendForwardMessage("sessionStatusChanged", {
+        runOnSave: false,
+        scriptIsRunning: true,
+      })
+      act(() => {
+        sendForwardMessage(
+          "delta",
+          {
+            type: "newElement",
+            newElement: {
+              type: "textInput",
+              textInput: {
+                label: "test input",
+                type: TextInput.Type.DEFAULT,
+                id: "test_input",
+                disabled: false,
+              },
+            },
+          },
+          { deltaPath: [0, 0] }
+        )
+      })
+
+      await waitFor(() => {
+        expect(screen.getByLabelText("test input")).toBeInTheDocument()
+      })
+
+      expect(screen.getByLabelText("test input")).toHaveAttribute("disabled")
     })
 
     it("sends SCRIPT_RUN_STATE_CHANGED signal to the host when scriptRunState changing", () => {

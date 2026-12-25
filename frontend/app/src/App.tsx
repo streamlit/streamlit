@@ -1570,6 +1570,11 @@ export class App extends PureComponent<Props, State> {
   }
 
   handleAutoRerun = (autoRerun: AutoRerun): void => {
+    // A read-only connection drops every rerun the timer would request.
+    if (this.connectionManager?.isReadOnly() === true) {
+      return
+    }
+
     const { fragmentId } = autoRerun
 
     // Auto-reruns are always scoped to a fragment, so we expect a non-empty
@@ -2742,6 +2747,11 @@ export class App extends PureComponent<Props, State> {
   private armPageAutoRerun(intervalSeconds: number): void {
     this.clearPageAutoRerun()
 
+    // A read-only connection drops every rerun the timer would request.
+    if (this.connectionManager?.isReadOnly() === true) {
+      return
+    }
+
     const delayMs = Math.min(intervalSeconds * 1000, MAX_TIMER_DELAY_MS)
     // Use setInterval even though a sent tick immediately clears the timer via
     // sendRerunBackMsg: repeating lets skipped ticks (disconnected, open user
@@ -3632,7 +3642,11 @@ export class App extends PureComponent<Props, State> {
               addScriptFinishedHandler={this.addScriptFinishedHandler}
               removeScriptFinishedHandler={this.removeScriptFinishedHandler}
               widgetsDisabled={
-                inputsDisabled || connectionState !== ConnectionState.CONNECTED
+                inputsDisabled ||
+                connectionState !== ConnectionState.CONNECTED ||
+                // The user cannot change the app through a read-only
+                // connection, such as an MCP Apps view's.
+                this.connectionManager?.isReadOnly() === true
               }
               showToolbar={showToolbar}
               disableFullscreenMode={libConfig.disableFullscreenMode}
