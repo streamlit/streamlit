@@ -51,6 +51,7 @@ import { hasLightBackgroundColor } from "~lib/theme/getColors"
 import { assertNever } from "~lib/util/assertNever"
 
 import { MapBoxCss } from "./MapBoxCss"
+import { resolveMapStyle } from "./mapStyleOverride"
 import {
   StyledDeckGlChart,
   StyledMapContainer,
@@ -302,9 +303,12 @@ export const DeckGlJsonChart: FC<DeckGLProps> = props => {
                   mapStyle={
                     // eslint-disable-next-line @typescript-eslint/strict-boolean-expressions -- null or empty styles from pydeck JSON pass through unchanged
                     deck.mapStyle &&
-                    (typeof deck.mapStyle === "string"
-                      ? deck.mapStyle
-                      : deck.mapStyle[0])
+                    resolveMapStyle(
+                      typeof deck.mapStyle === "string"
+                        ? deck.mapStyle
+                        : deck.mapStyle[0],
+                      deck.cartoKey
+                    )
                   }
                   mapboxApiAccessToken={mapboxToken}
                 />

@@ -16,13 +16,14 @@
 
 import { loadBlobImagesAsDataUrls } from "@streamlit/app/src/agent/view/blobImages"
 import { loadMediaThroughHost } from "@streamlit/app/src/agent/view/media"
+import { rasterBasemap } from "@streamlit/app/src/agent/view/rasterBasemap"
 import { reportSize } from "@streamlit/app/src/agent/view/reportSize"
 import { showNoticeWhenSessionEnds } from "@streamlit/app/src/agent/view/sessionEnded"
 import {
   connectToMcpViewHost,
   registerMcpViewHost,
 } from "@streamlit/connection"
-import { overrideEmbedSearch } from "@streamlit/lib"
+import { overrideEmbedSearch, overrideMapStyle } from "@streamlit/lib"
 
 /**
  * Prepares the app to run as the view of an MCP Apps host, which embeds it in
@@ -43,6 +44,8 @@ export function startMcpView(): void {
   // history API would throw.
   window.history.pushState = () => {}
   window.history.replaceState = () => {}
+
+  overrideMapStyle(rasterBasemap)
 
   reportSize(host)
   showNoticeWhenSessionEnds(host)
