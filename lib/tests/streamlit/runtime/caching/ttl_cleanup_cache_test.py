@@ -219,3 +219,32 @@ class TestTTLCleanupCache:
         assert evictions == [("max_entries", 1)]
         assert released_items == [10]
         assert 0 not in test_cache
+
+    def test_write_reap_stops_at_the_first_raising_release(self) -> None:
+        """A write that reaps expired entries raises and skips later releases."""
+        now = 0
+
+        def timer() -> float:
+            return now
+
+        released_items: list[int] = []
+
+        def on_release(item: int) -> None:
+            released_items.append(item)
+            if item == 10:
+                raise RuntimeError("cleanup failed")
+
+        test_cache = TTLCleanupCache(
+            maxsize=10, ttl=5, timer=timer, on_release=on_release
+        )
+        test_cache[0] = 10
+        test_cache[1] = 11
+        now = 10
+
+        with pytest.raises(RuntimeError, match="cleanup failed"):
+            test_cache[2] = 12
+
+        assert released_items == [10]
+        assert test_cache.expiration(0) is None
+        assert test_cache.expiration(1) is None
+        assert test_cache.expiration(2) is None

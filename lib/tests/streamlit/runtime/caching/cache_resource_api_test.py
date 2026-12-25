@@ -292,6 +292,75 @@ If you think this is actually a Streamlit bug, please
         st.cache_resource.clear()
         assert seen == [i + 1 for i in range(10)]
 
+    def test_clear_releases_every_expired_value_when_on_release_raises(self) -> None:
+        """A raising on_release for one expired entry still releases the others."""
+        released: list[int] = []
+
+        def release(value: int) -> None:
+            released.append(value)
+            if value == 1:
+                raise RuntimeError("release failed")
+
+        with (
+            patch("streamlit.runtime.caching.cache_utils.TTLCACHE_TIMER") as timer,
+            self.assertLogs(
+                "streamlit.runtime.caching.cache_resource_api", level="WARNING"
+            ) as logs,
+        ):
+            timer.return_value = 0
+
+            @st.cache_resource(ttl=10, on_release=release)
+            def load(value: int) -> int:
+                return value
+
+            load(1)
+            load(2)
+            # Written later, so it is still live when the first two expire.
+            timer.return_value = 5
+            load(3)
+            timer.return_value = 11
+            load.clear()
+
+        assert released == [1, 2, 3]
+        assert any("release failed" in message for message in logs.output)
+
+    def test_global_clear_releases_later_caches_when_expired_on_release_raises(
+        self,
+    ) -> None:
+        """st.cache_resource.clear() releases every cache when an expired hook raises."""
+        released: list[str] = []
+
+        def release_first(value: str) -> None:
+            released.append(value)
+            raise RuntimeError("first release failed")
+
+        def release_second(value: str) -> None:
+            released.append(value)
+
+        with (
+            patch("streamlit.runtime.caching.cache_utils.TTLCACHE_TIMER") as timer,
+            self.assertLogs(
+                "streamlit.runtime.caching.cache_resource_api", level="WARNING"
+            ) as logs,
+        ):
+            timer.return_value = 0
+
+            @st.cache_resource(ttl=10, on_release=release_first)
+            def first() -> str:
+                return "first"
+
+            @st.cache_resource(ttl=10, on_release=release_second)
+            def second() -> str:
+                return "second"
+
+            first()
+            second()
+            timer.return_value = 11
+            st.cache_resource.clear()
+
+        assert released == ["first", "second"]
+        assert any("first release failed" in message for message in logs.output)
+
 
 class CacheResourceValidateTest(unittest.TestCase):
     def setUp(self) -> None:

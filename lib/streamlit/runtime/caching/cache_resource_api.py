@@ -1015,24 +1015,26 @@ class ResourceCache(Cache[R]):
     def _clear(self, key: str | None = None) -> None:
         with self._mem_cache_lock:
             if key is None:
-                # Clear the whole cache.
-                # TTLCleanupCache will stop a clear() execution when an exception is
-                # thrown by an on_release. To ensure that our clear() actually flushes
-                # the cache and calls all cleanup functions, we clear each item
-                # individually. We also collect exceptions for logging.
+                # Clear one entry at a time and collect on_release errors so one
+                # failure cannot skip the remaining entries. popitem() reaps every
+                # expired entry before it pops a live one, so release expired
+                # entries first; a raising hook in that reap would skip the rest.
                 errors: list[Exception] = []
                 try:
-                    while len(self._mem_cache) > 0:
+                    while True:
+                        self._mem_cache.release_expired(errors.append)
+                        if self._mem_cache.currsize == 0:
+                            break
                         try:
-                            # TTLCleanupCache only reliably calls on_release for popitem -
-                            # so just use that.
                             self._mem_cache.popitem()
+                        except KeyError:
+                            break
                         except Exception as e:
                             errors.append(e)
                 finally:
-                    # len() reaps expired entries and may raise from on_release
-                    # before the loop body runs. Invalidate the removal log
-                    # anyway, so a later miss is new.
+                    # Reaping expired entries records them as automatic removals.
+                    # Drop those records so a later miss is new even when a
+                    # release hook raised.
                     self._removal_log.clear()
 
                 # Log all errors encountered at warning. This could potentially result in a
