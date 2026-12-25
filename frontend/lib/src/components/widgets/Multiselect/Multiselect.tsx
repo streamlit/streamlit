@@ -34,6 +34,7 @@ import {
   ComboBoxStateContext,
   I18nProvider,
   type Key,
+  ListBoxItem,
   ListLayout,
   Virtualizer,
 } from "react-aria-components"
@@ -80,12 +81,17 @@ import {
 import type { WidgetStateManager } from "~lib/WidgetStateManager"
 
 import {
+  getOptionWindow,
+  MultiselectOptionList,
+  OPTION_WINDOW_VIEWPORT,
+  WINDOWED_OPTION_THRESHOLD,
+} from "./MultiselectOptionList"
+import {
   StyledClearButton,
   StyledEmptyState,
   StyledFilterInput,
   StyledItemHighlight,
   StyledListBox,
-  StyledListBoxItem,
   StyledOpenButton,
   StyledPopover,
   StyledTag,
@@ -215,6 +221,12 @@ const TagRemoveIcon: FC = () => (
  */
 const PASS_THROUGH_FILTER = (): boolean => true
 
+/** Stable empty list so a closed menu does not rebuild option objects. */
+const CLOSED_OPTION_LABELS: string[] = []
+
+/** Stable empty collection. React Aria builds a node for every item. */
+const CLOSED_MENU_OPTIONS: MultiselectOption[] = []
+
 const preventInputEvent = (e: React.SyntheticEvent): void => {
   e.preventDefault()
 }
@@ -258,6 +270,13 @@ const Multiselect: FC<Props> = props => {
 
   // Local filter state — filterActive is derived from inputValue to avoid sync issues
   const [inputValue, setInputValue] = useState("")
+  const [listViewportRow, setListViewportRow] = useState(0)
+  const pendingFocusIndexRef = useRef<number | null>(null)
+  const setFilterText = useCallback((text: string): void => {
+    setInputValue(text)
+    setListViewportRow(0)
+    pendingFocusIndexRef.current = null
+  }, [])
   const filterActive = inputValue !== ""
   const filterActiveRef = useRef(false)
   filterActiveRef.current = filterActive
@@ -265,9 +284,10 @@ const Multiselect: FC<Props> = props => {
   inputValueRef.current = inputValue
 
   // Clear stale filter when value changes externally (rerun, session state, etc.)
-  useExecuteWhenChanged(() => setInputValue(""), [value])
+  useExecuteWhenChanged(() => setFilterText(""), [value])
 
   const isOpenRef = useRef(false)
+  const [isOpen, setIsOpen] = useState(false)
   const openDropdownRef = useRef<
     ((focusStrategy?: "first" | "last" | null) => void) | null
   >(null)
@@ -299,7 +319,9 @@ const Multiselect: FC<Props> = props => {
   })
 
   const { displayOptions, resolvedFilterMode } = useMultiselectFiltering({
-    options: element.options,
+    // Closed menus pass no labels. Mapping every option here, and again inside
+    // React Aria's collection, is what freezes a page of large multiselects.
+    options: isOpen ? element.options : CLOSED_OPTION_LABELS,
     selectedValues: value,
     inputValue,
     filterActive,
@@ -311,25 +333,59 @@ const Multiselect: FC<Props> = props => {
 
   const displayOptionsRef = useRef(displayOptions)
   displayOptionsRef.current = displayOptions
-  // A filter can unmount the hovered row without onHoverEnd. Clear that
-  // hover so it does not become the Enter target again when the query is
-  // cleared.
+  const isWindowed =
+    isOpen && displayOptions.length > WINDOWED_OPTION_THRESHOLD
+  const isWindowedRef = useRef(false)
+  isWindowedRef.current = isWindowed
+  const optionWindow = useMemo(
+    () =>
+      isWindowed ? getOptionWindow(displayOptions, listViewportRow) : null,
+    [displayOptions, isWindowed, listViewportRow]
+  )
+  // The hidden collection render and the visible menu must receive this same
+  // slice. Passing every option makes React Aria build a node per option.
+  const menuOptions = isOpen
+    ? (optionWindow?.items ?? displayOptions)
+    : CLOSED_MENU_OPTIONS
+  // A filter or a scroll window can unmount the hovered row without
+  // onHoverEnd. Clear that hover so it does not become the Enter target
+  // again when the row is mounted later.
   if (
     notNullOrUndefined(hoveredKey) &&
-    !displayOptions.some(o => o.id === hoveredKey)
+    !menuOptions.some(option => option.id === hoveredKey)
   ) {
     setHoveredKey(null)
   }
-  // Hovered row if still listed; otherwise first visible row.
+
+  // Hovered row if it is mounted; otherwise the focused row, then the first
+  // row of the mounted slice. A scrolled window does not mount the full list,
+  // so the Enter target has to be a row that is actually in the collection.
   const enterTargetKey = useMemo((): string | null => {
     if (
       notNullOrUndefined(hoveredKey) &&
-      displayOptions.some(o => o.id === hoveredKey)
+      menuOptions.some(option => option.id === hoveredKey)
     ) {
       return String(hoveredKey)
     }
-    return displayOptions[0]?.id ?? null
-  }, [hoveredKey, displayOptions])
+    const focusedId = notNullOrUndefined(focusedKeyRef.current)
+      ? String(focusedKeyRef.current)
+      : null
+    if (
+      notNullOrUndefined(focusedId) &&
+      menuOptions.some(option => option.id === focusedId)
+    ) {
+      return focusedId
+    }
+    const visible = displayOptions.at(listViewportRow)
+    if (
+      isWindowed &&
+      notNullOrUndefined(visible) &&
+      menuOptions.some(option => option.id === visible.id)
+    ) {
+      return visible.id
+    }
+    return menuOptions[0]?.id ?? null
+  }, [displayOptions, hoveredKey, isWindowed, listViewportRow, menuOptions])
 
   const valueRef = useRef(value)
   valueRef.current = value
@@ -466,7 +522,7 @@ const Multiselect: FC<Props> = props => {
         }
 
         setValueWithSource({ value: newValue, fromUser: true })
-        setInputValue("")
+        setFilterText("")
         return
       }
 
@@ -479,12 +535,12 @@ const Multiselect: FC<Props> = props => {
           return
         }
         if (value.includes(inputValueRef.current)) {
-          setInputValue("")
+          setFilterText("")
           return
         }
         const newValue = [...value, inputValueRef.current]
         setValueWithSource({ value: newValue, fromUser: true })
-        setInputValue("")
+        setFilterText("")
         return
       }
 
@@ -519,45 +575,57 @@ const Multiselect: FC<Props> = props => {
       if (!arrayComparator(finalValue, value)) {
         setValueWithSource({ value: finalValue, fromUser: true })
       }
-      setInputValue("")
+      setFilterText("")
     },
-    [element.maxSelections, setValueWithSource, value]
+    [element.maxSelections, setFilterText, setValueWithSource, value]
   )
 
-  const handleInputChange = useCallback((text: string): void => {
-    // RAC can echo the previous filter text via onInputChange when the menu
-    // closes. Unlike the single-select Selectbox (which displays a committed
-    // label when closed), the multiselect input should be empty when closed.
-    // Ignore echoes entirely so they don't overwrite the clear from
-    // handleOpenChange or trigger a reopen.
-    if (text === inputValueRef.current) return
+  const handleInputChange = useCallback(
+    (text: string): void => {
+      // RAC can echo the previous filter text via onInputChange when the menu
+      // closes. Unlike the single-select Selectbox (which displays a committed
+      // label when closed), the multiselect input should be empty when closed.
+      // Ignore echoes entirely so they don't overwrite the clear from
+      // handleOpenChange or trigger a reopen.
+      if (text === inputValueRef.current) return
 
-    setInputValue(text)
-    if (text !== "" && !isOpenRef.current) {
-      openDropdownRef.current?.()
-    }
-  }, [])
+      setFilterText(text)
+      if (text !== "" && !isOpenRef.current) {
+        openDropdownRef.current?.()
+      }
+    },
+    [setFilterText]
+  )
 
-  const handleOpenChange = useCallback((open: boolean): void => {
-    isOpenRef.current = open
-    if (!open) {
-      setInputValue("")
-      setHoveredKey(null)
-      // Drop a hover-end skip that never met a sync effect (e.g. hovered the
-      // first row) so reopen still restores aria-activedescendant.
-      skipEnterTargetFocusSyncRef.current = false
-    }
-  }, [])
+  const handleOpenChange = useCallback(
+    (open: boolean): void => {
+      isOpenRef.current = open
+      setIsOpen(open)
+      if (!open) {
+        setFilterText("")
+        setHoveredKey(null)
+        // Drop a hover-end skip that never met a sync effect (e.g. hovered the
+        // first row) so reopen still restores aria-activedescendant.
+        skipEnterTargetFocusSyncRef.current = false
+      }
+    },
+    [setFilterText]
+  )
 
   /** Render a single option. Cast required: styled(ListBox) erases the generic item type. */
   const renderOption = useCallback((item: unknown): ReactElement => {
     const option = item as MultiselectOption
+    const optionKind =
+      option.isCreatable === true
+        ? "creatable"
+        : option.isBulkAction === true
+          ? "bulk"
+          : ""
     return (
-      <StyledListBoxItem
+      <ListBoxItem
         id={option.id}
         textValue={option.label}
-        $isCreatable={option.isCreatable}
-        $isBulkAction={option.isBulkAction}
+        data-multiselect-option={optionKind}
         onHoverStart={() => {
           skipEnterTargetFocusSyncRef.current = false
           setHoveredKey(option.id)
@@ -581,7 +649,7 @@ const Multiselect: FC<Props> = props => {
         <StyledItemHighlight data-item-hl="">
           {option.label}
         </StyledItemHighlight>
-      </StyledListBoxItem>
+      </ListBoxItem>
     )
   }, [])
 
@@ -768,13 +836,54 @@ const Multiselect: FC<Props> = props => {
         closeDropdownRef.current?.()
       }
 
+      // Long lists only mount a window of rows, so Home/End/Page move that
+      // window. React Aria would otherwise stop at the last mounted row.
+      if (
+        isWindowedRef.current &&
+        isOpenRef.current &&
+        !e.altKey &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        (e.key === "Home" ||
+          e.key === "End" ||
+          e.key === "PageDown" ||
+          e.key === "PageUp")
+      ) {
+        const list = displayOptionsRef.current
+        const last = list.length - 1
+        if (last >= 0) {
+          e.preventDefault()
+          e.stopPropagation()
+          const currentId = focusedKeyRef.current
+          const currentIndex = notNullOrUndefined(currentId)
+            ? Math.max(
+                0,
+                list.findIndex(option => option.id === String(currentId))
+              )
+            : 0
+          const next =
+            e.key === "Home"
+              ? 0
+              : e.key === "End"
+                ? last
+                : e.key === "PageDown"
+                  ? Math.min(last, currentIndex + OPTION_WINDOW_VIEWPORT)
+                  : Math.max(0, currentIndex - OPTION_WINDOW_VIEWPORT)
+          pendingFocusIndexRef.current = next
+          setListViewportRow(
+            Math.max(0, Math.min(next, last - OPTION_WINDOW_VIEWPORT + 1))
+          )
+        }
+        return
+      }
+
       if (e.key === "Escape") {
         if (filterActiveRef.current) {
           // Layered: first Escape clears filter (keeps dropdown open),
           // RAC handles the next Escape to close the dropdown.
           e.preventDefault()
           e.stopPropagation()
-          setInputValue("")
+          setFilterText("")
           return
         }
       }
@@ -829,16 +938,27 @@ const Multiselect: FC<Props> = props => {
         setValueWithSource({ value: newValue, fromUser: true })
       }
     },
-    [disabled, handleChange, isFilterNone, setValueWithSource, value]
+    [
+      disabled,
+      handleChange,
+      isFilterNone,
+      setFilterText,
+      setValueWithSource,
+      value,
+    ]
   )
 
-  // Map selected values to option IDs for the ComboBox selection prop
-  const optionIndexMap = useMemo(
-    () => new Map(element.options.map((opt, idx) => [opt, idx])),
-    [element.options]
-  )
+  // Map selected values to option IDs for the ComboBox selection prop.
+  // Skip the scan while nothing is selected: a closed menu with an empty
+  // value should not walk every option on mount.
+  const hasSelection = value.length > 0
+  const optionIndexMap = useMemo(() => {
+    if (!hasSelection) return null
+    return new Map(element.options.map((opt, idx) => [opt, idx]))
+  }, [element.options, hasSelection])
   const selectedKeys = useMemo((): Set<Key> => {
     const keys = new Set<Key>()
+    if (!optionIndexMap) return keys
     for (const v of value) {
       const idx = optionIndexMap.get(v)
       if (idx !== undefined) {
@@ -996,20 +1116,39 @@ const Multiselect: FC<Props> = props => {
               } as React.CSSProperties
             }
           >
-            <Virtualizer
-              layout={ListLayout}
-              layoutOptions={virtualizerLayoutOptions}
-            >
-              <StyledListBox
-                aria-label={element.label || "Multiselect options"}
-                items={displayOptions}
-                renderEmptyState={() => (
-                  <StyledEmptyState>{noResultsMsg}</StyledEmptyState>
-                )}
+            {isWindowed && optionWindow ? (
+              <MultiselectOptionList
+                options={displayOptions}
+                items={optionWindow.items}
+                start={optionWindow.start}
+                viewportRow={listViewportRow}
+                rowSize={virtualizerLayoutOptions.rowSize}
+                ariaLabel={element.label || "Multiselect options"}
+                emptyState={noResultsMsg}
+                renderOption={renderOption}
+                onViewportRow={setListViewportRow}
+                pendingFocusIndexRef={pendingFocusIndexRef}
+              />
+            ) : (
+              <Virtualizer
+                layout={ListLayout}
+                layoutOptions={virtualizerLayoutOptions}
               >
-                {renderOption}
-              </StyledListBox>
-            </Virtualizer>
+                <StyledListBox
+                  // Remount when the menu opens. Updating one list box from
+                  // an empty collection to every option hits a quadratic
+                  // DOM insertion path.
+                  key={isOpen ? "open" : "closed"}
+                  aria-label={element.label || "Multiselect options"}
+                  items={menuOptions}
+                  renderEmptyState={() => (
+                    <StyledEmptyState>{noResultsMsg}</StyledEmptyState>
+                  )}
+                >
+                  {renderOption}
+                </StyledListBox>
+              </Virtualizer>
+            )}
           </StyledPopover>
         </ComboBox>
       </I18nProvider>
