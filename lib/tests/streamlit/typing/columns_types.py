@@ -364,3 +364,21 @@ if TYPE_CHECKING:
         ),
         DeltaGenerator,
     )
+
+    # st.container accepts a theme mapping, including per-mode sections.
+    assert_type(container(theme=None), DeltaGenerator)
+    assert_type(
+        container(theme={"base": "dark", "primary_color": "#ff4b4b"}), DeltaGenerator
+    )
+    assert_type(
+        container(
+            theme={
+                "background_color": "#ffffff",
+                "dark": {"background_color": "#000000"},
+            }
+        ),
+        DeltaGenerator,
+    )
+
+    # A string is not a bool.
+    container(theme={"show_widget_border": "yes"})  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]

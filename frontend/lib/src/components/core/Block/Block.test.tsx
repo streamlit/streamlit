@@ -26,6 +26,7 @@ import {
   Element,
   ForwardMsgMetadata,
   streamlit,
+  type ThemeOverride,
 } from "@streamlit/protobuf"
 
 import {
@@ -49,6 +50,7 @@ import {
 } from "~lib/render-tree/test-utils"
 import { ScriptRunState } from "~lib/ScriptRunState"
 import { mockEllipsizedLabels, renderWithContexts } from "~lib/test_util"
+import { darkTheme, lightTheme } from "~lib/theme/themeConfigs"
 import { WidgetStateManager } from "~lib/WidgetStateManager"
 
 import { BlockNodeRenderer, FlexBoxContainer, VerticalBlock } from "./Block"
@@ -3529,5 +3531,86 @@ describe("element retention", () => {
 
     expect(screen.getByText("replacement")).toBeVisible()
     expect(screen.queryByRole("textbox", { name: "Name" })).toBeNull()
+  })
+})
+
+describe("themed st.container", () => {
+  const scopedThemeContext = {
+    activeTheme: lightTheme,
+    availableThemes: [lightTheme, darkTheme],
+  }
+  const widgetMgr = new WidgetStateManager({
+    sendRerunBackMsg: vi.fn(),
+    formsDataChanged: vi.fn(),
+  })
+
+  const makeText = (body: string): ElementNode =>
+    new ElementNode(
+      { type: "text", text: { body } } as unknown as Element,
+      ForwardMsgMetadata.create(),
+      "",
+      "hash"
+    )
+
+  const makeContainer = (theme?: ThemeOverride.$Properties): BlockNode =>
+    new BlockNode(
+      "hash",
+      [makeText("inside")],
+      new BlockProto({
+        allowEmpty: true,
+        flexContainer: {},
+        ...(theme === undefined ? {} : { theme }),
+      })
+    )
+
+  const renderContainer = (node: BlockNode): ReactElement => (
+    <BlockNodeRenderer
+      node={node}
+      scriptRunId=""
+      scriptRunState={ScriptRunState.NOT_RUNNING}
+      widgetsDisabled={false}
+      widgetMgr={widgetMgr}
+      // @ts-expect-error - uploadClient is required
+      uploadClient={undefined}
+    />
+  )
+
+  it.each([
+    [
+      "the background and text of a scope that sets them",
+      { backgroundColor: "#101010", textColor: "#eeeeee" },
+      { backgroundColor: "rgb(16, 16, 16)", color: "rgb(238, 238, 238)" },
+    ],
+    [
+      "nothing for a primary-only scope",
+      { primaryColor: "#ff0000" },
+      { backgroundColor: "rgba(0, 0, 0, 0)" },
+    ],
+  ])("paints %s", (_, values, expected) => {
+    renderWithContexts(renderContainer(makeContainer({ values })), {
+      themeContext: scopedThemeContext,
+    })
+
+    expect(
+      getComputedStyle(screen.getByTestId("stVerticalBlock"))
+    ).toMatchObject(expected)
+  })
+
+  it("keeps its contents mounted when a theme is added and removed", () => {
+    const { rerenderWithContexts } = renderWithContexts(
+      renderContainer(makeContainer({})),
+      { themeContext: scopedThemeContext }
+    )
+    const text = screen.getByText("inside")
+
+    rerenderWithContexts(
+      renderContainer(
+        makeContainer({ values: { backgroundColor: "#101010" } })
+      )
+    )
+    expect(screen.getByText("inside")).toBe(text)
+
+    rerenderWithContexts(renderContainer(makeContainer({})))
+    expect(screen.getByText("inside")).toBe(text)
   })
 })
