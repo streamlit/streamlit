@@ -263,3 +263,9 @@ def test_is_theme_api_color_rejects(color: Any) -> None:
 def test_is_theme_api_color_rejects_overlong_rgb_channel() -> None:
     """An over-long rgb channel is rejected without raising ValueError."""
     assert not is_theme_api_color(f"rgb({'9' * 5000}, 0, 0)")
+
+
+def test_is_theme_api_color_accepts_computed_alpha_and_large_hue() -> None:
+    """Computed alphas and large hues stay valid; only rgb int length is capped."""
+    assert is_theme_api_color(f"rgba(0, 0, 0, {1 / 3})")
+    assert is_theme_api_color("hsl(10000, 50%, 50%)")
