@@ -334,3 +334,105 @@ def test_clear_session_refs_fragment_removes_emptied_session_entry() -> None:
     mgr.remove_orphaned_sources()
     with pytest.raises(DataframeSourceError):
         mgr.load_chunk(reg.session_id, reg.source_id, 0, 5, None)
+
+
+@pytest.mark.parametrize("fragment_ids", [None, ["a"]])
+def test_held_refs_survive_pruning_and_restore(
+    fragment_ids: list[str] | None,
+) -> None:
+    """Held refs survive another session's pruning while a run's callbacks
+    run. Restored, they stay, and a newer source at a coordinate wins.
+    """
+    mgr = DataframeSourceManager()
+    kept = _register(mgr, coordinates="kept", fragment_id="a")
+    replaced = _register(mgr, coordinates="replaced", fragment_id="a")
+
+    mgr.hold_session_refs("s1", holder="run", fragment_ids=fragment_ids)
+    newer = _register(mgr, coordinates="replaced", fragment_id="a")
+    # Another session's run finishes while this run's callbacks run.
+    mgr.remove_orphaned_sources()
+    mgr.load_chunk(replaced.session_id, replaced.source_id, 0, 5, None)
+
+    mgr.release_held_refs(holder="run", restore=True, session_id="s1")
+    mgr.remove_orphaned_sources()
+
+    mgr.load_chunk(kept.session_id, kept.source_id, 0, 5, None)
+    mgr.load_chunk(newer.session_id, newer.source_id, 0, 5, None)
+    with pytest.raises(DataframeSourceError):
+        mgr.load_chunk(replaced.session_id, replaced.source_id, 0, 5, None)
+
+
+@pytest.mark.parametrize("end_of_hold", ["release", "shutdown"])
+def test_held_refs_stop_protecting_sources(end_of_hold: str) -> None:
+    """Releasing held refs without restoring them, or ending the session,
+    lets pruning delete their sources.
+    """
+    mgr = DataframeSourceManager()
+    reg = _register(mgr, coordinates="kept")
+
+    mgr.hold_session_refs("s1", holder="run")
+    if end_of_hold == "release":
+        mgr.release_held_refs(holder="run", restore=False, session_id="s1")
+    else:
+        mgr.clear_all_for_session("s1")
+    mgr.remove_orphaned_sources()
+
+    assert mgr.get_source_count() == 0
+    assert mgr._held_sources_by_session == {}
+    with pytest.raises(DataframeSourceError):
+        mgr.load_chunk(reg.session_id, reg.source_id, 0, 5, None)
+
+
+@pytest.mark.parametrize(
+    "restore_order",
+    [("fragment_run", "main_run"), ("main_run", "fragment_run")],
+)
+def test_two_holders_restore_keeps_newer_source_regardless_of_order(
+    restore_order: tuple[str, str],
+) -> None:
+    """When an interrupted fragment run holds an older source and a newer run
+    holds a newer source at the same coordinates, restoring both holders in
+    either order keeps the newer source loadable after orphan pruning.
+    """
+    mgr = DataframeSourceManager()
+    source_a = _register(mgr, coordinates="frag-df", fragment_id="frag")
+
+    # Runner 1 (fragment) holds A, registers newer B, and is still running.
+    mgr.hold_session_refs("s1", holder="fragment_run", fragment_ids=["frag"])
+    source_b = _register(mgr, coordinates="frag-df", fragment_id="frag")
+
+    # Runner 2 (main-page stopping callback) starts under fastReruns and holds B.
+    mgr.hold_session_refs("s1", holder="main_run")
+
+    for holder in restore_order:
+        mgr.release_held_refs(holder=holder, restore=True, session_id="s1")
+
+    mgr.remove_orphaned_sources()
+
+    mgr.load_chunk(source_b.session_id, source_b.source_id, 0, 5, None)
+    with pytest.raises(DataframeSourceError):
+        mgr.load_chunk(source_a.session_id, source_a.source_id, 0, 5, None)
+
+
+def test_hold_session_refs_same_holder_keeps_newer_source() -> None:
+    """A holder re-holding refs after an older runner restored an older source
+    keeps its newer held source at the same coordinates.
+    """
+    mgr = DataframeSourceManager()
+    source_a = _register(mgr, coordinates="frag-df", fragment_id="frag")
+
+    mgr.hold_session_refs("s1", holder="fragment_run", fragment_ids=["frag"])
+    source_b = _register(mgr, coordinates="frag-df", fragment_id="frag")
+
+    # Main runner holds B, then interrupted fragment restores older A, then
+    # main runner's callback triggers st.rerun() and holds again.
+    mgr.hold_session_refs("s1", holder="main_run")
+    mgr.release_held_refs(holder="fragment_run", restore=True, session_id="s1")
+    mgr.hold_session_refs("s1", holder="main_run")
+    mgr.release_held_refs(holder="main_run", restore=True, session_id="s1")
+
+    mgr.remove_orphaned_sources()
+
+    mgr.load_chunk(source_b.session_id, source_b.source_id, 0, 5, None)
+    with pytest.raises(DataframeSourceError):
+        mgr.load_chunk(source_a.session_id, source_a.source_id, 0, 5, None)

@@ -505,6 +505,21 @@ function sendScriptFinished(
   sendForwardMessage("scriptFinished", status, run ? { run } : null)
 }
 
+/**
+ * Sends the finish of a run that stopped in its widget callbacks, with the
+ * fragments whose bodies ran in them.
+ */
+function sendFinishedInCallbacks(
+  run: RunIdentity.$Properties,
+  fragmentIdsRunInCallbacks: string[] = []
+): void {
+  sendForwardMessage(
+    "scriptFinished",
+    ForwardMsg.ScriptFinishedStatus.FINISHED_IN_CALLBACKS,
+    { run, delivery: { fragmentIdsRunInCallbacks } }
+  )
+}
+
 async function openCacheModal(): Promise<void> {
   const user = userEvent.setup({ advanceTimers: advanceUserEventTimers })
   await user.keyboard("c")
@@ -5301,6 +5316,245 @@ describe("App", () => {
       ).not.toHaveBeenCalled()
     })
 
+    it("keeps the page and skips cache aging when a run stops in its callbacks", async () => {
+      renderApp(getProps())
+      const sendText = (body: string, deltaPath: number[]): void =>
+        sendForwardMessage(
+          "delta",
+          {
+            type: "newElement",
+            newElement: { type: "text", text: { body, help: "" } },
+          },
+          { deltaPath, activeScriptHash: "page_script_hash" }
+        )
+
+      sendNewSession(NEW_SESSION_JSON, { scriptRunId: "run_a" })
+      sendForwardMessage("navigation", NAVIGATION_JSON)
+      sendText("from the last full run", [0, 0])
+      sendScriptFinished(
+        ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY,
+        { scriptRunId: "run_a" }
+      )
+      const connectionManager = getMockConnectionManager()
+      vi.mocked(connectionManager.incrementMessageCacheRunCount).mockClear()
+
+      // A widget callback writes an element, then calls st.stop().
+      sendNewSession(NEW_SESSION_JSON, { scriptRunId: "run_b" })
+      sendText("written by a callback", [0, 1])
+      sendScriptFinished(
+        ForwardMsg.ScriptFinishedStatus.FINISHED_IN_CALLBACKS,
+        { scriptRunId: "run_b" }
+      )
+
+      await waitFor(() => {
+        expect(screen.getByText("written by a callback")).toBeVisible()
+      })
+      expect(screen.getByText("from the last full run")).toBeVisible()
+      expect(
+        connectionManager.incrementMessageCacheRunCount
+      ).not.toHaveBeenCalled()
+    })
+
+    it("drops a fragment's old content when stopping callbacks redraw it", async () => {
+      renderApp(getProps())
+      const sendFragmentText = (body: string, deltaPath: number[]): void =>
+        sendForwardMessage(
+          "delta",
+          {
+            type: "newElement",
+            newElement: { type: "text", text: { body, help: "" } },
+            fragmentId: "dialog_content",
+          },
+          { deltaPath, activeScriptHash: "page_script_hash" }
+        )
+      // A stopping callback opens a dialog: its content is a fragment.
+      const openDialog = (scriptRunId: string, ...rows: string[]): void => {
+        sendNewSession(NEW_SESSION_JSON, { scriptRunId })
+        sendForwardMessage(
+          "delta",
+          {
+            type: "addBlock",
+            addBlock: { vertical: {}, allowEmpty: true },
+            fragmentId: "dialog_content",
+          },
+          { deltaPath: [0, 1], activeScriptHash: "page_script_hash" }
+        )
+        rows.forEach((row, index) => sendFragmentText(row, [0, 1, index]))
+        sendFinishedInCallbacks({ scriptRunId }, ["dialog_content"])
+      }
+
+      sendNewSession(NEW_SESSION_JSON, { scriptRunId: "run_a" })
+      sendForwardMessage("navigation", NAVIGATION_JSON)
+      sendForwardMessage(
+        "delta",
+        {
+          type: "newElement",
+          newElement: { type: "text", text: { body: "page", help: "" } },
+        },
+        { deltaPath: [0, 0], activeScriptHash: "page_script_hash" }
+      )
+      sendScriptFinished(
+        ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY,
+        { scriptRunId: "run_a" }
+      )
+      openDialog("run_b", "row 1", "delete row 1")
+      await waitFor(() => {
+        expect(screen.getByText("delete row 1")).toBeVisible()
+      })
+      const connectionManager = getMockConnectionManager()
+      vi.mocked(connectionManager.incrementMessageCacheRunCount).mockClear()
+
+      openDialog("run_c", "row 2")
+
+      await waitFor(() => {
+        expect(screen.queryByText("delete row 1")).not.toBeInTheDocument()
+      })
+      expect(screen.getByText("row 2")).toBeVisible()
+      expect(screen.getByText("page")).toBeVisible()
+      // Only the redrawn fragment's cached messages age.
+      expect(
+        connectionManager.incrementMessageCacheRunCount
+      ).toHaveBeenCalledWith(0, ["dialog_content"], 0)
+    })
+
+    it("keeps a fragment's content when a stopping callback only updates a placeholder in it", async () => {
+      renderApp(getProps())
+      const sendFragmentText = (body: string, deltaPath: number[]): void =>
+        sendForwardMessage(
+          "delta",
+          {
+            type: "newElement",
+            newElement: { type: "text", text: { body, help: "" } },
+            fragmentId: "frag",
+          },
+          { deltaPath, activeScriptHash: "page_script_hash" }
+        )
+
+      sendNewSession(NEW_SESSION_JSON, { scriptRunId: "run_a" })
+      sendForwardMessage("navigation", NAVIGATION_JSON)
+      sendForwardMessage(
+        "delta",
+        {
+          type: "addBlock",
+          addBlock: { vertical: {}, allowEmpty: true },
+          fragmentId: "frag",
+        },
+        { deltaPath: [0, 0], activeScriptHash: "page_script_hash" }
+      )
+      sendFragmentText("placeholder", [0, 0, 0])
+      sendFragmentText("rest of the fragment", [0, 0, 1])
+      sendScriptFinished(
+        ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY,
+        { scriptRunId: "run_a" }
+      )
+
+      // The fragment's widget callback writes into a captured placeholder,
+      // then calls st.stop().
+      sendNewSession(NEW_SESSION_JSON, {
+        scriptRunId: "run_b",
+        fragmentIds: ["frag"],
+      })
+      sendFragmentText("updated placeholder", [0, 0, 0])
+      sendScriptFinished(
+        ForwardMsg.ScriptFinishedStatus.FINISHED_IN_CALLBACKS,
+        { scriptRunId: "run_b", fragmentIds: ["frag"] }
+      )
+
+      await waitFor(() => {
+        expect(screen.getByText("updated placeholder")).toBeVisible()
+      })
+      expect(screen.getByText("rest of the fragment")).toBeVisible()
+    })
+
+    describe("when a fragment's stopping callback writes containers", () => {
+      const sendFragmentDelta = (
+        delta: Delta.$Properties,
+        deltaPath: number[],
+        fragmentId = "frag"
+      ): void =>
+        sendForwardMessage(
+          "delta",
+          { ...delta, fragmentId },
+          { deltaPath, activeScriptHash: "page_script_hash" }
+        )
+      const textDelta = (body: string): Delta.$Properties => ({
+        type: "newElement",
+        newElement: { type: "text", text: { body, help: "" } },
+      })
+      const blockDelta: Delta.$Properties = {
+        type: "addBlock",
+        addBlock: { vertical: {}, allowEmpty: true },
+      }
+
+      /** Draws a fragment with a placeholder, then starts its widget's run. */
+      const renderFragmentAndStartCallbackRun = (): void => {
+        sendNewSession(NEW_SESSION_JSON, { scriptRunId: "run_a" })
+        sendForwardMessage("navigation", NAVIGATION_JSON)
+        sendFragmentDelta(blockDelta, [0, 0])
+        sendFragmentDelta(textDelta("placeholder"), [0, 0, 0])
+        sendFragmentDelta(textDelta("rest of the fragment"), [0, 0, 1])
+        sendScriptFinished(
+          ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY,
+          { scriptRunId: "run_a" }
+        )
+        vi.mocked(
+          getMockConnectionManager().incrementMessageCacheRunCount
+        ).mockClear()
+        // The callback runs stamped with the fragment's ID.
+        sendNewSession(NEW_SESSION_JSON, {
+          scriptRunId: "run_b",
+          fragmentIds: ["frag"],
+        })
+      }
+
+      it("keeps the fragment's other elements when the callback fills a placeholder with a container", async () => {
+        renderApp(getProps())
+        renderFragmentAndStartCallbackRun()
+
+        sendFragmentDelta(blockDelta, [0, 0, 0])
+        sendFragmentDelta(textDelta("in the new container"), [0, 0, 0, 0])
+        sendFinishedInCallbacks({
+          scriptRunId: "run_b",
+          fragmentIds: ["frag"],
+        })
+
+        await waitFor(() => {
+          expect(screen.getByText("in the new container")).toBeVisible()
+        })
+        expect(screen.getByText("rest of the fragment")).toBeVisible()
+        // No fragment ran in the callback, so no cached messages age.
+        expect(
+          getMockConnectionManager().incrementMessageCacheRunCount
+        ).not.toHaveBeenCalled()
+      })
+
+      it("keeps the fragment's other elements when the callback updates a placeholder and opens a dialog", async () => {
+        renderApp(getProps())
+        renderFragmentAndStartCallbackRun()
+
+        sendFragmentDelta(textDelta("updated placeholder"), [0, 0, 0])
+        // The dialog's own block carries the triggering fragment's ID, and its
+        // content is the dialog's fragment, which ran in the callback.
+        sendFragmentDelta(blockDelta, [0, 1])
+        sendFragmentDelta(blockDelta, [0, 1, 0], "dialog")
+        sendFragmentDelta(textDelta("dialog body"), [0, 1, 0, 0], "dialog")
+        sendFinishedInCallbacks(
+          { scriptRunId: "run_b", fragmentIds: ["frag"], rerunRequestId: 7 },
+          ["dialog"]
+        )
+
+        await waitFor(() => {
+          expect(screen.getByText("dialog body")).toBeVisible()
+        })
+        expect(screen.getByText("updated placeholder")).toBeVisible()
+        expect(screen.getByText("rest of the fragment")).toBeVisible()
+        // Only the dialog's cached messages age, not the fragment's.
+        expect(
+          getMockConnectionManager().incrementMessageCacheRunCount
+        ).toHaveBeenCalledExactlyOnceWith(0, ["dialog"], 7)
+      })
+    })
+
     it("skips cleanup, cache aging, and widget completion for a finish without run identity", async () => {
       let appInstance: App | null = null
       render(
@@ -6515,6 +6769,194 @@ describe("App", () => {
       ).toBe(1)
     })
 
+    it.each([
+      ["FINISHED_IN_CALLBACKS", 1],
+      ["FINISHED_SUCCESSFULLY", 0],
+    ] as const)(
+      "restores fragment timers only when a full run stops in its callbacks (%s)",
+      (statusName, expectedTicks) => {
+        vi.mocked(isEmbed).mockReturnValue(false)
+        renderApp(getProps())
+
+        const connectionManager = getMockConnectionManager()
+        act(() => {
+          getMockConnectionManagerProp("connectionStateChanged")(
+            ConnectionState.CONNECTED
+          )
+        })
+        sendNewSession(NEW_SESSION_JSON, { scriptRunId: "run_a" })
+        sendForwardMessage("autoRerun", {
+          interval: 1.0,
+          fragmentId: "myFragmentId",
+        })
+        sendScriptFinished(
+          ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY,
+          { scriptRunId: "run_a" }
+        )
+
+        // The next full run's NewSession clears the timer. A run that completes
+        // re-registers the fragments it renders, but one that stops in its
+        // callbacks renders none.
+        sendNewSession(NEW_SESSION_JSON, { scriptRunId: "run_b" })
+        sendScriptFinished(ForwardMsg.ScriptFinishedStatus[statusName], {
+          scriptRunId: "run_b",
+        })
+
+        const callsBefore = vi.mocked(connectionManager.sendMessage).mock.calls
+          .length
+        act(() => {
+          vi.advanceTimersByTime(1000)
+        })
+        const fragmentTicks = vi
+          .mocked(connectionManager.sendMessage)
+          .mock.calls.slice(callsBefore)
+          .filter(
+            call => call[0].toJSON().rerunScript?.fragmentId === "myFragmentId"
+          )
+        expect(fragmentTicks).toHaveLength(expectedTicks)
+      }
+    )
+
+    it("keeps a fragment timer that the stopping callbacks registered again", () => {
+      vi.mocked(isEmbed).mockReturnValue(false)
+      renderApp(getProps())
+
+      const connectionManager = getMockConnectionManager()
+      act(() => {
+        getMockConnectionManagerProp("connectionStateChanged")(
+          ConnectionState.CONNECTED
+        )
+      })
+      sendNewSession(NEW_SESSION_JSON, { scriptRunId: "run_a" })
+      sendForwardMessage("autoRerun", {
+        interval: 1.0,
+        fragmentId: "myFragmentId",
+      })
+      sendScriptFinished(
+        ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY,
+        { scriptRunId: "run_a" }
+      )
+
+      // A callback draws the fragment again with a slower `run_every`, then
+      // calls st.stop().
+      sendNewSession(NEW_SESSION_JSON, { scriptRunId: "run_b" })
+      sendForwardMessage("autoRerun", {
+        interval: 2.0,
+        fragmentId: "myFragmentId",
+      })
+      sendScriptFinished(
+        ForwardMsg.ScriptFinishedStatus.FINISHED_IN_CALLBACKS,
+        { scriptRunId: "run_b" }
+      )
+
+      const callsBefore = vi.mocked(connectionManager.sendMessage).mock.calls
+        .length
+      const countTicks = (): number =>
+        vi
+          .mocked(connectionManager.sendMessage)
+          .mock.calls.slice(callsBefore)
+          .filter(
+            call => call[0].toJSON().rerunScript?.fragmentId === "myFragmentId"
+          ).length
+      act(() => {
+        vi.advanceTimersByTime(1000)
+      })
+      expect(countTicks()).toBe(0)
+      act(() => {
+        vi.advanceTimersByTime(1000)
+      })
+      expect(countTicks()).toBe(1)
+    })
+
+    it("drops the timer of a fragment that the stopping callbacks drew without run_every", () => {
+      vi.mocked(isEmbed).mockReturnValue(false)
+      renderApp(getProps())
+
+      const connectionManager = getMockConnectionManager()
+      act(() => {
+        getMockConnectionManagerProp("connectionStateChanged")(
+          ConnectionState.CONNECTED
+        )
+      })
+      sendNewSession(NEW_SESSION_JSON, { scriptRunId: "run_a" })
+      sendForwardMessage("autoRerun", {
+        interval: 1.0,
+        fragmentId: "redrawnFragmentId",
+      })
+      sendForwardMessage("autoRerun", {
+        interval: 1.0,
+        fragmentId: "otherFragmentId",
+      })
+      sendScriptFinished(
+        ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY,
+        { scriptRunId: "run_a" }
+      )
+
+      // A callback draws one fragment again with `run_every=None`, then calls
+      // st.stop().
+      sendNewSession(NEW_SESSION_JSON, { scriptRunId: "run_b" })
+      sendFinishedInCallbacks({ scriptRunId: "run_b" }, ["redrawnFragmentId"])
+
+      const callsBefore = vi.mocked(connectionManager.sendMessage).mock.calls
+        .length
+      act(() => {
+        vi.advanceTimersByTime(1000)
+      })
+      const tickedFragmentIds = vi
+        .mocked(connectionManager.sendMessage)
+        .mock.calls.slice(callsBefore)
+        .map(call => call[0].toJSON().rerunScript?.fragmentId)
+        .filter(fragmentId => fragmentId !== undefined)
+      expect(tickedFragmentIds).toEqual(["otherFragmentId"])
+    })
+
+    it("restores fragment timers saved before an interrupted full run", () => {
+      vi.mocked(isEmbed).mockReturnValue(false)
+      renderApp(getProps())
+
+      const connectionManager = getMockConnectionManager()
+      act(() => {
+        getMockConnectionManagerProp("connectionStateChanged")(
+          ConnectionState.CONNECTED
+        )
+      })
+      sendNewSession(NEW_SESSION_JSON, { scriptRunId: "run_a" })
+      sendForwardMessage("autoRerun", {
+        interval: 1.0,
+        fragmentId: "myFragmentId",
+      })
+      sendScriptFinished(
+        ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY,
+        { scriptRunId: "run_a" }
+      )
+
+      // A newer interaction replaces run_b during its callbacks, and the run
+      // that replaces it stops in its own callbacks.
+      sendNewSession(NEW_SESSION_JSON, { scriptRunId: "run_b" })
+      sendScriptFinished(
+        ForwardMsg.ScriptFinishedStatus.FINISHED_EARLY_FOR_RERUN,
+        { scriptRunId: "run_b" }
+      )
+      sendNewSession(NEW_SESSION_JSON, { scriptRunId: "run_c" })
+      sendScriptFinished(
+        ForwardMsg.ScriptFinishedStatus.FINISHED_IN_CALLBACKS,
+        { scriptRunId: "run_c" }
+      )
+
+      const callsBefore = vi.mocked(connectionManager.sendMessage).mock.calls
+        .length
+      act(() => {
+        vi.advanceTimersByTime(1000)
+      })
+      const fragmentTicks = vi
+        .mocked(connectionManager.sendMessage)
+        .mock.calls.slice(callsBefore)
+        .filter(
+          call => call[0].toJSON().rerunScript?.fragmentId === "myFragmentId"
+        )
+      expect(fragmentTicks).toHaveLength(1)
+    })
+
     it("ignores an auto-rerun message without a fragment id", () => {
       vi.mocked(isEmbed).mockReturnValue(false)
       renderApp(getProps())
@@ -7664,6 +8106,58 @@ describe("App", () => {
       })
       expect(
         getPageAutoRerunCalls(connectionManager, callsAfterRedirect)
+      ).toHaveLength(1)
+    })
+
+    it("restores the suspended page timer when a top-level interaction stops in its callbacks", async () => {
+      renderApp(getProps())
+      const connectionManager = getMockConnectionManager(true)
+
+      act(() => {
+        getMockConnectionManagerProp("connectionStateChanged")(
+          ConnectionState.CONNECTED
+        )
+      })
+      sendNewSession(NEW_SESSION_JSON, { scriptRunId: "full_1" })
+      sendForwardMessage("navigation", NAVIGATION_JSON)
+      sendForwardMessage("pageConfigChanged", { runEvery: 2 })
+      sendForwardMessage(
+        "delta",
+        {
+          type: "newElement",
+          newElement: {
+            type: "button",
+            button: { id: "btn_stop", label: "Stop here", default: false },
+          },
+        },
+        { deltaPath: [0, 0], activeScriptHash: "page_script_hash" }
+      )
+      sendScriptFinished(
+        ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY,
+        { scriptRunId: "full_1" }
+      )
+      await act(async () => {
+        await vi.dynamicImportSettled()
+      })
+
+      // Click top-level button -> sends full rerun, suspending the 2s timer.
+      const user = userEvent.setup({ advanceTimers: advanceUserEventTimers })
+      await user.click(screen.getByRole("button", { name: "Stop here" }))
+
+      // The button's callback calls st.stop(), so the run ends in its
+      // callbacks without running the script or calling set_page_config.
+      sendNewSession(NEW_SESSION_JSON, { scriptRunId: "full_stopped" })
+      sendScriptFinished(
+        ForwardMsg.ScriptFinishedStatus.FINISHED_IN_CALLBACKS,
+        { scriptRunId: "full_stopped" }
+      )
+
+      const callsAfterStop = getSendMessageCount(connectionManager)
+      act(() => {
+        vi.advanceTimersByTime(2000)
+      })
+      expect(
+        getPageAutoRerunCalls(connectionManager, callsAfterStop)
       ).toHaveLength(1)
     })
 

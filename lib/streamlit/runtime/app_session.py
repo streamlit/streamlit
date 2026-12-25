@@ -275,6 +275,13 @@ class AppSession:
         self._run_on_save = config.get_option("server.runOnSave")
 
         self._scriptrunner: ScriptRunner | None = None
+        # Whether the latest run that started is a full-app run. request_rerun
+        # reads it to tell whether replacing the runner cuts a page short.
+        self._running_full_run = False
+        # Whether a full run was cut short before it drew the whole page, and
+        # no full run has completed since. A callback's st.stop() then still
+        # runs the script, so the page isn't left partly drawn.
+        self._page_is_incomplete = False
         # Set while the session is settled: no run chain is going, and every
         # message the last one produced has been sent to the client. The agent
         # API answers a request only then, because nothing in the message
@@ -739,6 +746,10 @@ class AppSession:
                 # we don't send rerun requests to our existing ScriptRunner. Instead, we
                 # tell it to shut down. We'll then spin up a new ScriptRunner, below, to
                 # handle the rerun immediately.
+                if self._state == AppSessionState.APP_IS_RUNNING and (
+                    self._running_full_run
+                ):
+                    self._page_is_incomplete = True
                 self._scriptrunner.request_stop()
                 self._scriptrunner = None
             else:
@@ -820,6 +831,7 @@ class AppSession:
             local_sources_watcher=self._local_sources_watcher,
             event_loop=self._script_event_loop,
             script_entrypoint=self._script_data.script_entrypoint,
+            page_is_incomplete=self._page_is_incomplete,
         )
         self._scriptrunner.on_event.connect(self._on_scriptrunner_event)
         try:
@@ -989,6 +1001,7 @@ class AppSession:
         fragment_ids_this_run: list[str] | None = None,
         pages: dict[PageHash, PageInfo] | None = None,
         run_descriptor: RunDescriptor | None = None,
+        fragment_ids_run_in_callbacks: frozenset[str] | None = None,
     ) -> None:
         """Called when our ScriptRunner emits an event.
 
@@ -1007,6 +1020,7 @@ class AppSession:
                 fragment_ids_this_run,
                 pages,
                 run_descriptor,
+                fragment_ids_run_in_callbacks,
             )
         )
 
@@ -1035,6 +1049,7 @@ class AppSession:
         fragment_ids_this_run: list[str] | None = None,
         pages: dict[PageHash, PageInfo] | None = None,
         run_descriptor: RunDescriptor | None = None,
+        fragment_ids_run_in_callbacks: frozenset[str] | None = None,
     ) -> None:
         """Handle a ScriptRunner event.
 
@@ -1093,6 +1108,11 @@ class AppSession:
             tell which run it ended. Neither the frontend nor the agent client
             reads run identity from script_finished, so they handle it like
             any other finish.
+
+        fragment_ids_run_in_callbacks : frozenset[str] | None
+            The fragments whose bodies ran in the run's widget callbacks, such
+            as a dialog that a callback opened. Set only for the
+            SCRIPT_STOPPED_IN_CALLBACKS event.
         """
 
         if (
@@ -1134,6 +1154,7 @@ class AppSession:
                 self._client_state.page_script_hash = page_script_hash
 
             self._clear_queue(fragment_ids_this_run)
+            self._running_full_run = not fragment_ids_this_run
 
             msg = self._create_new_session_message(
                 page_script_hash, run_descriptor, pages
@@ -1151,6 +1172,8 @@ class AppSession:
 
             if event == ScriptRunnerEvent.SCRIPT_STOPPED_WITH_SUCCESS:
                 status = ForwardMsg.FINISHED_SUCCESSFULLY
+                # A full run ended, so the frontend clears what it didn't draw.
+                self._page_is_incomplete = False
             elif event == ScriptRunnerEvent.FRAGMENT_STOPPED_WITH_SUCCESS:
                 status = ForwardMsg.FINISHED_FRAGMENT_RUN_SUCCESSFULLY
             else:
@@ -1191,6 +1214,22 @@ class AppSession:
                     ForwardMsg.FINISHED_EARLY_FOR_RERUN, run_descriptor
                 )
             )
+            if self._local_sources_watcher:
+                self._local_sources_watcher.update_watched_modules()
+
+        elif event == ScriptRunnerEvent.SCRIPT_STOPPED_IN_CALLBACKS:
+            if self._state != AppSessionState.SHUTDOWN_REQUESTED:
+                self._state = AppSessionState.APP_NOT_RUNNING
+            finished_msg = self._create_script_finished_message(
+                ForwardMsg.FINISHED_IN_CALLBACKS, run_descriptor
+            )
+            if fragment_ids_run_in_callbacks:
+                # The clients clean up only these fragments, so the content of
+                # a reopened dialog doesn't keep elements from its last open.
+                finished_msg.metadata.delivery.fragment_ids_run_in_callbacks.extend(
+                    sorted(fragment_ids_run_in_callbacks)
+                )
+            self._enqueue_forward_msg(finished_msg)
             if self._local_sources_watcher:
                 self._local_sources_watcher.update_watched_modules()
 

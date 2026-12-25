@@ -20,6 +20,7 @@ import inspect
 import sys
 import threading
 import types
+import uuid
 from contextlib import contextmanager, nullcontext
 from enum import Enum
 from timeit import default_timer as timer
@@ -129,6 +130,11 @@ class ScriptRunnerEvent(Enum):
     # by the user.
     FRAGMENT_STOPPED_WITH_SUCCESS = "FRAGMENT_STOPPED_WITH_SUCCESS"
 
+    # The run stopped while its widget callbacks ran, before the script or its
+    # fragments started, usually because a callback called st.stop(). Nothing
+    # reran, so the elements from earlier runs stay.
+    SCRIPT_STOPPED_IN_CALLBACKS = "SCRIPT_STOPPED_IN_CALLBACKS"
+
     # Terminal event: The ScriptRunner will process no more requests. Script
     # execution has unwound or setup failed, the runner's event loop is detached,
     # and its script thread is about to exit.
@@ -228,6 +234,7 @@ class ScriptRunner:
         on_script_error: OnScriptErrorHandler | None = None,
         local_sources_watcher: LocalSourcesWatcher | None = None,
         script_entrypoint: Callable[[], None] | None = None,
+        page_is_incomplete: bool = False,
     ) -> None:
         """Initialize the ScriptRunner.
 
@@ -287,6 +294,11 @@ class ScriptRunner:
         script_entrypoint
             Zero-argument callable invoked on each full rerun. If ``None``,
             the runner executes the script file.
+
+        page_is_incomplete
+            Whether the page is partly drawn because a full run was cut short,
+            for example when this runner replaces one that was still running.
+            A callback's ``st.stop()`` then still runs the script.
         """
         self._session_id = session_id
         self._main_script_path = main_script_path
@@ -302,6 +314,10 @@ class ScriptRunner:
         self._pages_manager = pages_manager
         self._local_sources_watcher = local_sources_watcher
         self._script_entrypoint = script_entrypoint
+        self._page_is_incomplete = page_is_incomplete
+        # Identifies this runner's hold on the session's media and dataframe
+        # refs. A runner that this one replaced can still be finishing its run.
+        self._ref_holder = uuid.uuid4().hex
         self._requests = ScriptRequests()
         self._requests.request_rerun(initial_rerun_data)
 
@@ -316,6 +332,8 @@ class ScriptRunner:
         # - SCRIPT_STOPPED_WITH_COMPILE_ERROR: exception, run_descriptor
         # - SCRIPT_STOPPED_WITH_SUCCESS: run_descriptor
         # - FRAGMENT_STOPPED_WITH_SUCCESS: run_descriptor
+        # - SCRIPT_STOPPED_IN_CALLBACKS: run_descriptor,
+        #   fragment_ids_run_in_callbacks
         # - SCRIPT_STOPPED_FOR_RERUN: run_descriptor
         # - SHUTDOWN: client_state (None if no run set up the script context)
         # Each run creates one RunDescriptor and sends the same one on its start
@@ -675,34 +693,57 @@ class ScriptRunner:
 
             if self._local_sources_watcher is not None:
                 self._local_sources_watcher.on_script_run()
-                # Exit before clearing media references or applying widget
+                # Exit before moving media references aside or applying widget
                 # states if this runner was stopped while on_script_run()
                 # waited for another thread's import (for example, after
                 # runner.fastReruns replaced it). Its replacement may already
                 # have set them.
                 if self._requests.is_stop_requested():
+                    # A callback rerun can have left refs held for this run.
+                    # The page still shows those elements, and AppSession
+                    # ignores a replaced runner's SHUTDOWN, so put them back
+                    # instead of keeping them held until the session ends.
+                    instance = runtime.get_instance()
+                    instance.media_file_mgr.release_held_refs(
+                        holder=self._ref_holder, restore=True
+                    )
+                    instance.dataframe_source_mgr.release_held_refs(
+                        holder=self._ref_holder, restore=True
+                    )
                     return
 
             _LOGGER.debug("Running script")
             start_time: float = timer()
             prep_time: float = 0  # This will be overwritten once preparations are done.
 
+            media_file_mgr = runtime.get_instance().media_file_mgr
+            dataframe_source_mgr = runtime.get_instance().dataframe_source_mgr
+            # The run registers what it displays from scratch. The managers
+            # hold the refs it moves aside until the run finishes, because the
+            # page keeps showing those elements while its callbacks run.
             if not rerun_data.fragment_id_queue:
-                # Don't clear session refs for media files if we're running a fragment.
-                # Otherwise, we're likely to remove files that still have corresponding
-                # download buttons/links to them present in the app, which will result
-                # in a 404 should the user click on them.
-                runtime.get_instance().media_file_mgr.clear_session_refs()
+                # Only a full run moves media refs aside, because it redraws
+                # every element. A fragment run leaves them in place so files
+                # outside the fragment remain referenced and don't 404 after
+                # orphan cleanup.
+                media_file_mgr.hold_session_refs(holder=self._ref_holder)
                 # Same reasoning for lazy dataframe sources: on a fragment rerun
                 # we keep references so sources outside the fragment stay valid.
-                runtime.get_instance().dataframe_source_mgr.clear_session_refs()
+                dataframe_source_mgr.hold_session_refs(holder=self._ref_holder)
             else:
-                # Fragment reruns redraw only the queued fragments. Drop refs
-                # owned by those fragments before they run so removed lazy
-                # dataframes are pruned, while sources in untouched fragments
-                # and the app body remain available.
-                runtime.get_instance().dataframe_source_mgr.clear_session_refs(
-                    fragment_ids=rerun_data.fragment_id_queue
+                # A full run that this fragment rerun replaced before its
+                # script started left the page as it was.
+                media_file_mgr.release_held_refs(holder=self._ref_holder, restore=True)
+                dataframe_source_mgr.release_held_refs(
+                    holder=self._ref_holder, restore=True
+                )
+                # Fragment reruns redraw only the queued fragments. Move the
+                # refs owned by those fragments, so removed lazy dataframes
+                # are pruned, while sources in untouched fragments and the app
+                # body remain available.
+                dataframe_source_mgr.hold_session_refs(
+                    holder=self._ref_holder,
+                    fragment_ids=rerun_data.fragment_id_queue,
                 )
 
             self._pages_manager.set_script_intent(
@@ -839,6 +880,11 @@ class ScriptRunner:
                 self._session_state[SCRIPT_RUN_WITHOUT_ERRORS_KEY] = False
                 with self._join_wake_lock:
                     self._join_wake_coordinator = None
+                # The page keeps the elements the earlier runs drew.
+                media_file_mgr.release_held_refs(holder=self._ref_holder, restore=True)
+                dataframe_source_mgr.release_held_refs(
+                    holder=self._ref_holder, restore=True
+                )
                 self.on_event.send(
                     self,
                     event=ScriptRunnerEvent.SCRIPT_STOPPED_WITH_COMPILE_ERROR,
@@ -896,12 +942,26 @@ class ScriptRunner:
                         or rerun_data.replay_trigger_states is not None
                         or rerun_data.replay_trigger_values is not None
                     ):
-                        self._session_state.on_script_will_rerun(
-                            rerun_data.widget_states,
-                            replay_trigger_states=rerun_data.replay_trigger_states,
-                            replay_trigger_values=rerun_data.replay_trigger_values,
-                            is_history_navigation=rerun_data.is_history_navigation,
-                        )
+                        try:
+                            self._session_state.on_script_will_rerun(
+                                rerun_data.widget_states,
+                                replay_trigger_states=rerun_data.replay_trigger_states,
+                                replay_trigger_values=rerun_data.replay_trigger_values,
+                                is_history_navigation=rerun_data.is_history_navigation,
+                            )
+                        except StopException:
+                            # st.stop() in a callback skips the rerun, so the
+                            # page stays as it is. A page that a cut-short full
+                            # run left partly drawn gets the rerun anyway,
+                            # unless only a fragment would rerun, which can't
+                            # finish drawing it. Note that on_script_will_rerun
+                            # exited early, so later callbacks and post-callback
+                            # Session State bookkeeping did not run.
+                            if (
+                                not self._page_is_incomplete
+                                or rerun_data.fragment_id_queue
+                            ):
+                                raise
                         # Check for pending rerun/stop requests while
                         # has_script_started is still False so on_script_finished
                         # preserves this run's widget values.  On the normal path a
@@ -1061,10 +1121,38 @@ class ScriptRunner:
             if rerun_exception_data:
                 # A rerun request stops full scripts and fragments with the same event.
                 finished_event = ScriptRunnerEvent.SCRIPT_STOPPED_FOR_RERUN
+            elif premature_stop and run_without_errors and not ctx.has_script_started:
+                # A StopException ended the run before its body started:
+                # st.stop() in a widget callback, or a stop request (the Stop
+                # button, a session shutdown) that arrived during the callbacks.
+                finished_event = ScriptRunnerEvent.SCRIPT_STOPPED_IN_CALLBACKS
             elif rerun_data.fragment_id_queue:
                 finished_event = ScriptRunnerEvent.FRAGMENT_STOPPED_WITH_SUCCESS
             else:
                 finished_event = ScriptRunnerEvent.SCRIPT_STOPPED_WITH_SUCCESS
+
+            # Release the held refs before _on_script_finished collects orphans.
+            # A rerun that replaced this run before its script started keeps
+            # them held for the run that replaces it.
+            if ctx.has_script_started or rerun_exception_data is None:
+                # Restore held refs whenever the page still displays elements
+                # that depend on them: after a stop in callbacks, or after a
+                # stop or rerun cuts a fragment run short before it finishes
+                # redrawing (e.g., a lazy dataframe). The next run that redraws
+                # those elements releases the old refs for good.
+                restore = (
+                    finished_event == ScriptRunnerEvent.SCRIPT_STOPPED_IN_CALLBACKS
+                    or (
+                        bool(rerun_data.fragment_id_queue)
+                        and (premature_stop or rerun_exception_data is not None)
+                    )
+                )
+                media_file_mgr.release_held_refs(
+                    holder=self._ref_holder, restore=restore
+                )
+                dataframe_source_mgr.release_held_refs(
+                    holder=self._ref_holder, restore=restore
+                )
 
             if ctx.gather_usage_stats:
                 try:
@@ -1101,6 +1189,14 @@ class ScriptRunner:
             # # script without meaning to.
             _log_if_error(_clean_problem_modules)
 
+            # A full run whose script started decides whether the page is
+            # complete: it is, unless a rerun interrupted it. Fragment runs and
+            # runs that stopped in their callbacks drew no full page, so they
+            # leave the flag as it was. It lives on the runner, so a later
+            # _run_script call on this runner sees it too.
+            if not rerun_data.fragment_id_queue and ctx.has_script_started:
+                self._page_is_incomplete = rerun_exception_data is not None
+
             if rerun_exception_data is not None:
                 rerun_data = rerun_exception_data
             else:
@@ -1134,15 +1230,20 @@ class ScriptRunner:
 
         # Signal that the script has finished. (We use SCRIPT_STOPPED_WITH_SUCCESS
         # even if we were stopped with an exception.)
-        self.on_event.send(self, event=event, run_descriptor=run_descriptor)
+        self._send_finished_event(ctx, event, run_descriptor)
 
         # Skip orphan cleanup when:
-        # - The body never ran: this run already cleared session refs and
-        #   registered nothing, so collecting now would delete files the app
-        #   still displays. The next run that renders re-registers them.
+        # - The body never ran, unless the run stopped in its callbacks: such a
+        #   run registered nothing, and the next run that renders collects. A
+        #   run that stopped in its callbacks restored the refs the page still
+        #   uses, so collecting now frees what its callbacks replaced, such as
+        #   a reopened dialog's previous image.
         # - No Runtime singleton exists: get_instance() would raise on the
         #   script thread. There is nothing registered to collect without a Runtime.
-        if ctx.has_script_started and runtime.exists():
+        if (
+            ctx.has_script_started
+            or event == ScriptRunnerEvent.SCRIPT_STOPPED_IN_CALLBACKS
+        ) and runtime.exists():
             # Remove orphaned files now that the script has run and files in use
             # are marked as active.
             runtime.get_instance().media_file_mgr.remove_orphaned_files()
@@ -1156,6 +1257,27 @@ class ScriptRunner:
         # script runs is low cost, since we aren't doing much work anyway.
         if config.get_option("runner.postScriptGC"):
             gc.collect(2)
+
+    def _send_finished_event(
+        self,
+        ctx: ScriptRunContext,
+        event: ScriptRunnerEvent,
+        run_descriptor: RunDescriptor,
+    ) -> None:
+        """Send the event that ends a run, with the data its listeners need."""
+        if event == ScriptRunnerEvent.SCRIPT_STOPPED_IN_CALLBACKS:
+            # Only fragments whose bodies ran in the callbacks, such as a
+            # dialog they opened, replace their earlier content. A callback
+            # of a fragment's widget stamps its other writes with that
+            # fragment's ID too, but those redraw no fragment.
+            self.on_event.send(
+                self,
+                event=event,
+                run_descriptor=run_descriptor,
+                fragment_ids_run_in_callbacks=ctx.shared.new_fragment_ids.snapshot(),
+            )
+        else:
+            self.on_event.send(self, event=event, run_descriptor=run_descriptor)
 
     def _new_module(self, name: str) -> types.ModuleType:
         """Create a new module with the given name."""

@@ -55,6 +55,11 @@ message ForwardMsg {
 
     // A fragment of the script ran successfully.
     FINISHED_FRAGMENT_RUN_SUCCESSFULLY = 3;
+
+    // The run stopped in its widget callbacks, for example because one called
+    // st.stop(), so neither the script nor a fragment reran. Elements from
+    // earlier runs stay.
+    FINISHED_IN_CALLBACKS = 4;
   }
 
   oneof type {
@@ -209,8 +214,8 @@ message ForwardMsgMetadata {
   //   finished.
   RunIdentity run = 6;
 
-  // Which of the finished run's fragments had their output dropped before
-  // delivery. Set only on script_finished.
+  // Which fragments' output the finished run dropped before delivery, or drew
+  // in its widget callbacks. Set only on script_finished.
   RunDelivery delivery = 7;
 
   reserved 3;
@@ -232,13 +237,20 @@ message RunIdentity {
   uint32 rerun_request_id = 3;
 }
 
-// Which of the finished run's fragments had their output dropped before
-// delivery. Set only on script_finished.
+// Which fragments' output the finished run dropped before delivery, or drew
+// in its widget callbacks. Set only on script_finished.
 message RunDelivery {
   // Fragments in run.fragment_ids whose deltas the server dropped before
   // sending this finish, because those fragments rerun next. Empty means the
   // server delivered every fragment's output.
   repeated string dropped_fragment_ids = 1;
+
+  // Fragments whose bodies ran in the run's widget callbacks, such as a
+  // dialog that a callback opened. Set only with FINISHED_IN_CALLBACKS. These
+  // fragments replace their earlier content, as after a fragment run, while
+  // the rest of the page stays. Other elements the callbacks wrote, even
+  // inside a fragment, redraw no fragment.
+  repeated string fragment_ids_run_in_callbacks = 2;
 }
 
 // This is a list of ForwardMessages used to have a single protobuf message

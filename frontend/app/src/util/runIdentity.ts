@@ -60,6 +60,12 @@ export interface FinishedRun extends RunIdentity {
    * empty list would mean a full-app run.
    */
   cleanupFragmentIds?: string[]
+  /**
+   * Fragments whose bodies ran in the run's widget callbacks, such as a
+   * dialog a callback opened. Set only for a run that stopped in its
+   * callbacks; empty otherwise.
+   */
+  fragmentIdsRunInCallbacks: string[]
 }
 
 /**
@@ -86,5 +92,7 @@ export function getFinishedRun(
     cleanupFragmentIds: isEveryFragmentDropped
       ? undefined
       : cleanupFragmentIds,
+    fragmentIdsRunInCallbacks:
+      metadata?.delivery?.fragmentIdsRunInCallbacks ?? [],
   }
 }

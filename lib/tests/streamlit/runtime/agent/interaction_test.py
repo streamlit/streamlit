@@ -72,9 +72,17 @@ def _empty(path: list[int]) -> ForwardMsg:
     return msg
 
 
-def _finished(status: ForwardMsg.ScriptFinishedStatus.ValueType) -> ForwardMsg:
+def _finished(
+    status: ForwardMsg.ScriptFinishedStatus.ValueType,
+    *,
+    fragment_ids_run_in_callbacks: list[str] | None = None,
+) -> ForwardMsg:
     msg = ForwardMsg()
     msg.script_finished = status
+    if fragment_ids_run_in_callbacks:
+        msg.metadata.delivery.fragment_ids_run_in_callbacks.extend(
+            fragment_ids_run_in_callbacks
+        )
     return msg
 
 
@@ -201,6 +209,115 @@ def test_client_keeps_the_app_when_a_callback_reruns_a_fragment() -> None:
     )
 
     assert _bodies(client) == ["app", "fragment v2"]
+
+
+@pytest.mark.parametrize("fragment_ids", [[], ["frag"]])
+def test_client_keeps_the_page_when_a_run_stops_in_its_callbacks(
+    fragment_ids: list[str],
+) -> None:
+    """A run that a callback's `st.stop()` ends reruns nothing, so the earlier
+    deltas stay next to what the callback wrote, as in the browser.
+    """
+    client = interaction.AgentSessionClient()
+    _write_all(
+        client,
+        _new_session("r1"),
+        _markdown([0, 0], "app"),
+        _markdown([0, 1], "fragment", fragment_id="frag"),
+        _finished(ForwardMsg.FINISHED_SUCCESSFULLY),
+        _new_session("r2", fragment_ids=fragment_ids),
+        _markdown([2, 0], "written by the callback"),
+        _finished(ForwardMsg.FINISHED_IN_CALLBACKS),
+    )
+
+    assert _bodies(client) == ["app", "fragment", "written by the callback"]
+
+
+def test_client_replaces_fragments_that_a_stopping_callback_redrew() -> None:
+    """A dialog a stopping callback reopens drops its previous open's content,
+    as in the browser, while the rest of the page stays.
+    """
+    client = interaction.AgentSessionClient()
+
+    def open_dialog(run_id: str, *rows: str) -> list[ForwardMsg]:
+        return [
+            _new_session(run_id),
+            _block([2, 0]),
+            _block([2, 0, 0], fragment_id="dialog"),
+            *(
+                _markdown([2, 0, 0, index], row, fragment_id="dialog")
+                for index, row in enumerate(rows)
+            ),
+            _finished(
+                ForwardMsg.FINISHED_IN_CALLBACKS,
+                fragment_ids_run_in_callbacks=["dialog"],
+            ),
+        ]
+
+    _write_all(
+        client,
+        _new_session("r1"),
+        _markdown([0, 0], "app"),
+        _finished(ForwardMsg.FINISHED_SUCCESSFULLY),
+        *open_dialog("r2", "row 1", "delete row 1"),
+        *open_dialog("r3", "row 2"),
+    )
+
+    # The buffer itself drops the previous open's deltas, so repeated opens
+    # don't grow it with their content.
+    assert _bodies(client) == ["app", "row 2"]
+
+
+def test_client_keeps_a_container_that_a_fragment_callback_wrote_again() -> None:
+    """A container that a fragment widget's stopping callback writes again
+    keeps its other children, as in the browser. The callback's writes carry
+    the fragment's ID, but only fragments that ran in it replace content.
+    """
+    client = interaction.AgentSessionClient()
+    _write_all(
+        client,
+        _new_session("r1"),
+        _block([0, 0], fragment_id="frag"),
+        _block([0, 0, 0], fragment_id="frag"),
+        _markdown([0, 0, 0, 0], "first", fragment_id="frag"),
+        _markdown([0, 0, 0, 1], "second", fragment_id="frag"),
+        _finished(ForwardMsg.FINISHED_SUCCESSFULLY),
+        _new_session("r2", fragment_ids=["frag"]),
+        _block([0, 0, 0], fragment_id="frag"),
+        _markdown([0, 0, 0, 0], "new first", fragment_id="frag"),
+        _finished(ForwardMsg.FINISHED_IN_CALLBACKS),
+    )
+
+    assert _bodies(client) == ["second", "new first"]
+
+
+def test_client_replaces_elements_that_a_stopping_callback_rewrote() -> None:
+    """An element a stopping callback writes, such as a placeholder's new
+    value, replaces the earlier write at its position instead of piling up
+    with every click.
+    """
+    client = interaction.AgentSessionClient()
+    _write_all(
+        client,
+        _new_session("r1"),
+        _markdown([0, 0], "app"),
+        _block([0, 1]),
+        _markdown([0, 1, 0], "inside the replaced container"),
+        _markdown([0, 2], "value 0"),
+        _finished(ForwardMsg.FINISHED_SUCCESSFULLY),
+    )
+    for run, body in enumerate(["value 1", "value 2", "value 3"], start=2):
+        _write_all(
+            client,
+            _new_session(f"r{run}"),
+            _markdown([0, 1], "element over the container"),
+            _markdown([0, 2], body),
+            _finished(ForwardMsg.FINISHED_IN_CALLBACKS),
+        )
+
+    # The container the element replaced is gone too, with its content.
+    assert _bodies(client) == ["app", "element over the container", "value 3"]
+    assert len([msg for msg in client.messages if msg.HasField("delta")]) == 3
 
 
 def _nested_fragment_run(*inner_rows: str) -> list[ForwardMsg]:
@@ -379,6 +496,7 @@ def test_client_records_query_string_updates_until_the_next_interaction() -> Non
         (ForwardMsg.FINISHED_SUCCESSFULLY, True),
         (ForwardMsg.FINISHED_FRAGMENT_RUN_SUCCESSFULLY, True),
         (ForwardMsg.FINISHED_WITH_COMPILE_ERROR, True),
+        (ForwardMsg.FINISHED_IN_CALLBACKS, True),
         (ForwardMsg.FINISHED_EARLY_FOR_RERUN, False),
     ],
 )

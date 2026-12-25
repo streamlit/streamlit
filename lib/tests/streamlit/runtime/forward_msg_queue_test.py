@@ -495,6 +495,69 @@ class ForwardMsgQueueTest(unittest.TestCase):
         assert not retained_finish.metadata.HasField("delivery")
         assert own_delta in fmq._queue
 
+    @parameterized.expand(
+        [
+            # An unrelated fragment run starts, so the callbacks' dialog output
+            # survives and its cleanup must still run.
+            ("unrelated_fragment", "frag-timer", False),
+            # The fragment whose widget ran the callback reruns. It drops only
+            # the callback's write stamped with its ID, which no cleanup of
+            # this finish covers.
+            ("triggering_fragment", "frag-trigger", False),
+            # The dialog itself reruns, so its callback output is dropped and
+            # its own run cleans it up.
+            ("dialog_fragment", "frag-dialog", True),
+        ]
+    )
+    def test_fragment_clear_keeps_finish_in_callbacks_unless_their_fragments_dropped(
+        self, _name: str, next_fragment_id: str, expect_downgrade: bool
+    ) -> None:
+        """A run that stopped in its callbacks keeps its status and the
+        fragments to clean up unless this clear dropped output of those
+        fragments.
+        """
+        fmq = ForwardMsgQueue()
+
+        dialog_delta = self._fragment_delta(
+            "frag-dialog", make_delta_path(RootContainer.EVENT, (0,), 0)
+        )
+        trigger_write_delta = self._fragment_delta(
+            "frag-trigger", make_delta_path(RootContainer.MAIN, (), 0)
+        )
+        finished_msg = ForwardMsg()
+        finished_msg.script_finished = (
+            ForwardMsg.ScriptFinishedStatus.FINISHED_IN_CALLBACKS
+        )
+        finished_msg.metadata.run.script_run_id = "run-callback"
+        finished_msg.metadata.delivery.fragment_ids_run_in_callbacks.append(
+            "frag-dialog"
+        )
+
+        for msg in (NEW_SESSION_MSG, dialog_delta, trigger_write_delta, finished_msg):
+            fmq.enqueue(msg)
+
+        fmq.clear(retain_lifecycle_msgs=True, fragment_ids_this_run=[next_fragment_id])
+
+        retained_finish = fmq._queue[-1]
+        assert retained_finish.metadata.run.script_run_id == "run-callback"
+        assert (trigger_write_delta in fmq._queue) == (
+            next_fragment_id != "frag-trigger"
+        )
+        if expect_downgrade:
+            assert retained_finish.script_finished == (
+                ForwardMsg.ScriptFinishedStatus.FINISHED_EARLY_FOR_RERUN
+            )
+            assert not retained_finish.metadata.HasField("delivery")
+            assert dialog_delta not in fmq._queue
+        else:
+            assert retained_finish.script_finished == (
+                ForwardMsg.ScriptFinishedStatus.FINISHED_IN_CALLBACKS
+            )
+            assert list(
+                retained_finish.metadata.delivery.fragment_ids_run_in_callbacks
+            ) == ["frag-dialog"]
+            assert dialog_delta in fmq._queue
+
     def _enqueue_coalesced_fragment_run(self, fmq: ForwardMsgQueue) -> None:
         """Enqueue a finished run of fragments B and A."""
         fmq.enqueue(

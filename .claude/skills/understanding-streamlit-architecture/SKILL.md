@@ -84,7 +84,7 @@ Streamlit's execution model differs from traditional web frameworks:
 - **Callbacks first**: `on_change`/`on_click` handlers run *before* the main script body
 - **Fragments typically isolate reruns**: Widget interactions inside `@st.fragment` usually rerun only that fragment
 - **Keyed fragment reruns**: `st.rerun("<key>")` from a widget callback reruns only the named `@st.fragment(key=...)` fragment(s)
-- **Control flow exceptions**: `st.stop()`, `st.rerun()`, `st.switch_page()` raise exceptions to halt/redirect execution
+- **Control flow exceptions**: `st.stop()`, `st.rerun()`, `st.switch_page()` raise exceptions to halt/redirect execution. `st.stop()` in a callback skips the script body, and the page keeps its existing elements, unless a cut-short full run left the page partly drawn
 
 **Session isolation**:
 - Each browser tab = separate `AppSession` with its own `SessionState`

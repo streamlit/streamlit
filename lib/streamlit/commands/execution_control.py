@@ -44,6 +44,7 @@ from streamlit.runtime.scriptrunner import (
     RerunData,
     RerunException,
     ScriptRunContext,
+    StopException,
     get_script_run_ctx,
 )
 from streamlit.runtime.scriptrunner_utils.script_run_context import (
@@ -96,8 +97,28 @@ def stop() -> NoReturn:  # type: ignore[misc] # ty: ignore[invalid-implicit-retu
     Streamlit will not run any statements after `st.stop()`.
     We recommend rendering a message to explain why the script has stopped.
 
-    Example
-    -------
+    When called in a widget callback, ``st.stop()`` also skips the
+    interaction's remaining callbacks and the rerun that would follow, so the
+    app keeps showing its current elements. This lets a callback update
+    Session State, open a dialog, or show a toast without rerunning the app.
+    The rest of the app reflects the new Session State values the next time it
+    reruns. Keep the following in mind:
+
+    - Other elements that the callback displays start at the top of their
+      container, such as the main area or the sidebar, and replace the
+      elements there, including a whole container at that position.
+    - Don't change a widget's value through its key in such a callback. The
+      widget keeps showing its old value and sends it back on the next rerun,
+      which can also call the widget's ``on_change`` callback.
+    - If the callback interrupts a run of the whole app, Streamlit reruns the
+      app anyway so that the page isn't left half drawn.
+    - To show only a message after the callback, such as an exit screen, set
+      a Session State flag in the callback instead of calling ``st.stop()``
+      there. Then show the message and call ``st.stop()`` in the script when
+      the flag is set.
+
+    Examples
+    --------
     >>> import streamlit as st
     >>>
     >>> name = st.text_input("Name")
@@ -106,10 +127,30 @@ def stop() -> NoReturn:  # type: ignore[misc] # ty: ignore[invalid-implicit-retu
     >>>   st.stop()
     >>> st.success("Thank you for inputting a name.")
 
+    Call ``st.stop()`` at the end of a callback to open a dialog without
+    rerunning the app:
+
+    >>> import streamlit as st
+    >>>
+    >>> @st.dialog("Details")
+    >>> def details(item):
+    >>>     st.write(f"Details for {item}")
+    >>>
+    >>> def show_details(item):
+    >>>     details(item)
+    >>>     st.stop()
+    >>>
+    >>> for item in ["Apples", "Pears"]:
+    >>>     st.button(item, on_click=show_details, args=(item,))
+
     """
     ctx = get_script_run_ctx()
 
     if ctx and ctx.script_requests:
+        if ThreadState.get().run_location == RunLocation.CALLBACK:
+            # Halt the callback without a stop request, so the script runner
+            # can still run the script when the page is only partly drawn.
+            raise StopException()
         ctx.script_requests.request_stop()
         _force_yield_point()
 

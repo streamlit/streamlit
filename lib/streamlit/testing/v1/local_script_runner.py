@@ -119,6 +119,11 @@ class LocalScriptRunner(ScriptRunner):
         # Accumulates all ScriptRunnerEvents emitted by us.
         self.events: list[ScriptRunnerEvent] = []
         self.event_data: list[Any] = []
+        # Saved at each run's start: the queue before the start-of-run clear,
+        # and the ids of the messages that clear kept. If the run stops in its
+        # callbacks, they restore the deltas the clear dropped.
+        self._msgs_before_run: list[ForwardMsg] = []
+        self._msg_ids_kept_at_start: set[int] = set()
 
         def record_event(
             sender: ScriptRunner | None, event: ScriptRunnerEvent, **kwargs: Any
@@ -132,6 +137,9 @@ class LocalScriptRunner(ScriptRunner):
             self.event_data.append(kwargs)
 
             if event == ScriptRunnerEvent.SCRIPT_STARTED:
+                # Keep what the clear below drops, in case this run's callbacks
+                # stop it before anything reruns.
+                self._msgs_before_run = list(self.forward_msg_queue._queue)
                 # Drop stale deltas from the previous run so the element tree
                 # does not accumulate elements across (internal) reruns. This
                 # mirrors AppSession._clear_queue: fragment_ids_this_run is
@@ -157,6 +165,44 @@ class LocalScriptRunner(ScriptRunner):
                             )
                         )
                     ]
+                self._msg_ids_kept_at_start = {
+                    id(msg) for msg in self.forward_msg_queue._queue
+                }
+
+            if event == ScriptRunnerEvent.SCRIPT_STOPPED_IN_CALLBACKS:
+                # Nothing reran, so the browser keeps its elements. Restore the
+                # deltas dropped at the start and apply what the callbacks
+                # wrote, such as a dialog, on top of them.
+                written_by_callbacks = [
+                    msg
+                    for msg in self.forward_msg_queue._queue
+                    if id(msg) not in self._msg_ids_kept_at_start
+                ]
+                # An element the callbacks wrote, such as a placeholder's new
+                # value, replaces what was at its position, and a fragment
+                # whose body ran in them, such as a dialog's content, replaces
+                # its old content, as in the browser. A placeholder updated on
+                # each click then keeps only its latest value.
+                fragment_ids_run = kwargs.get(
+                    "fragment_ids_run_in_callbacks", frozenset()
+                )
+                replaced = {
+                    tuple(msg.metadata.delta_path)
+                    for msg in written_by_callbacks
+                    if msg.delta.WhichOneof("type") == "new_element"
+                    or (
+                        msg.delta.fragment_id in fragment_ids_run
+                        and msg.delta.WhichOneof("type") == "add_block"
+                    )
+                }
+                self.forward_msg_queue._queue = [
+                    *(
+                        msg
+                        for msg in self._msgs_before_run
+                        if not _is_under(tuple(msg.metadata.delta_path), replaced)
+                    ),
+                    *written_by_callbacks,
+                ]
 
             # Send ENQUEUE_FORWARD_MSGs to our queue
             if event == ScriptRunnerEvent.ENQUEUE_FORWARD_MSG:
@@ -252,6 +298,14 @@ class LocalScriptRunner(ScriptRunner):
         ]
         return bool(started) and started[-1].get("fragment_ids_this_run") is not None
 
+    def stopped_in_callbacks(self) -> bool:
+        """Return True if the final run stopped in its widget callbacks, so
+        neither the main script nor a fragment ran.
+        """
+        # No run can follow this event: a stopping callback queues no rerun,
+        # and AppTest sends no concurrent requests.
+        return ScriptRunnerEvent.SCRIPT_STOPPED_IN_CALLBACKS in self.events
+
     def script_stopped(self) -> bool:
         return any(e == ScriptRunnerEvent.SHUTDOWN for e in self.events)
 
@@ -276,13 +330,17 @@ class LocalScriptRunner(ScriptRunner):
 
         # Signal that the script has finished. (We use SCRIPT_STOPPED_WITH_SUCCESS
         # even if we were stopped with an exception.)
-        self.on_event.send(self, event=event, run_descriptor=run_descriptor)
+        self._send_finished_event(ctx, event, run_descriptor)
 
         # Skip orphan cleanup when:
-        # - The body never ran (nothing was re-registered, so everything
-        #   would look orphaned)
+        # - The body never ran, unless the run stopped in its callbacks, which
+        #   restored the refs the page still uses (see
+        #   ScriptRunner._on_script_finished)
         # - No Runtime exists (get_instance() would raise)
-        if ctx.has_script_started and runtime.exists():
+        if (
+            ctx.has_script_started
+            or event == ScriptRunnerEvent.SCRIPT_STOPPED_IN_CALLBACKS
+        ) and runtime.exists():
             runtime.get_instance().media_file_mgr.remove_orphaned_files()
 
     def _new_module(self, name: str) -> types.ModuleType:
@@ -313,3 +371,8 @@ def require_widgets_deltas(runner: LocalScriptRunner, timeout: float = 3) -> Non
     runner.join()
 
     raise RuntimeError(err_string)
+
+
+def _is_under(path: tuple[int, ...], containers: set[tuple[int, ...]]) -> bool:
+    """Whether ``path`` is one of ``containers`` or lies inside one."""
+    return any(path[:depth] in containers for depth in range(1, len(path) + 1))

@@ -444,6 +444,14 @@ export class App extends PureComponent<Props, State> {
   > = new Map()
 
   /**
+   * Fragment `run_every` intervals (seconds, keyed by fragment id) saved when
+   * a full-app `NewSession` clears them, including across interrupted runs.
+   * Restored if the run stops in its widget callbacks, since no fragment
+   * reruns to re-register them.
+   */
+  private autoRerunIntervalsBeforeFullRun: Map<string, number> | null = null
+
+  /**
    * Active page-level `st.set_page_config(run_every=...)` auto-rerun timer and
    * its interval in seconds.
    *
@@ -1581,8 +1589,14 @@ export class App extends PureComponent<Props, State> {
       return
     }
 
-    const { interval } = autoRerun
+    this.armFragmentAutoRerun(fragmentId, autoRerun.interval)
+  }
 
+  /**
+   * Start the auto-rerun timer of a `run_every` fragment, unless one with the
+   * same interval is already running.
+   */
+  private armFragmentAutoRerun(fragmentId: string, interval: number): void {
     // A `run_every` fragment re-registers its auto-rerun every time an ancestor
     // re-renders it (a fragment-only rerun doesn't reset timers). If a timer for
     // this fragment is already running with the same interval, leave it alone:
@@ -1813,9 +1827,23 @@ export class App extends PureComponent<Props, State> {
       // the run finishes so disconnects before sessionStatusChanged recover
       // and keyed-fragment callback redirects can restore the timer.
       const suspendedInterval = this.suspendedPageAutoRerunSeconds
+      // Save the fragment timer intervals until this run finishes, in case it
+      // stops in its widget callbacks. Keep the copy that an interrupted full
+      // run saved, because its NewSession already cleared those timers.
+      const intervalsBeforeFullRun =
+        this.autoRerunIntervalsBeforeFullRun ??
+        (this.autoRerunIntervals.size > 0
+          ? new Map(
+              Array.from(
+                this.autoRerunIntervals,
+                ([fragmentId, { interval }]) => [fragmentId, interval] as const
+              )
+            )
+          : null)
       // This is a normal rerun, remove all the auto reruns intervals
       this.cleanupAutoReruns()
       this.suspendedPageAutoRerunSeconds = suspendedInterval
+      this.autoRerunIntervalsBeforeFullRun = intervalsBeforeFullRun
       this.pageAutoRerunRunId = scriptRunId
 
       const config = newSessionProto.config as Config
@@ -2375,6 +2403,33 @@ export class App extends PureComponent<Props, State> {
       this.hasPendingFragmentFollowup = false
     }
 
+    // Restore or drop the fragment timers saved at the last full-app
+    // NewSession:
+    // - FINISHED_IN_CALLBACKS restores timers for fragments the callbacks did
+    //   not redraw or re-register, because the scheduled run body did not run.
+    // - FINISHED_EARLY_FOR_RERUN keeps them for the run that replaces it.
+    // - Any other finish drops them.
+    if (
+      finishedRun &&
+      status !== ForwardMsg.ScriptFinishedStatus.FINISHED_EARLY_FOR_RERUN
+    ) {
+      const intervalsBeforeFullRun = this.autoRerunIntervalsBeforeFullRun
+      this.autoRerunIntervalsBeforeFullRun = null
+      if (status === ForwardMsg.ScriptFinishedStatus.FINISHED_IN_CALLBACKS) {
+        intervalsBeforeFullRun?.forEach((interval, fragmentId) => {
+          // A timer a callback registered again keeps its new interval. A
+          // fragment whose body ran in the callbacks without registering one
+          // now has no run_every.
+          if (
+            !this.autoRerunIntervals.has(fragmentId) &&
+            !finishedRun.fragmentIdsRunInCallbacks.includes(fragmentId)
+          ) {
+            this.armFragmentAutoRerun(fragmentId, interval)
+          }
+        })
+      }
+    }
+
     if (
       status === ForwardMsg.ScriptFinishedStatus.FINISHED_WITH_COMPILE_ERROR &&
       (finishedRun === undefined ||
@@ -2388,7 +2443,8 @@ export class App extends PureComponent<Props, State> {
       status === ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY ||
       status === ForwardMsg.ScriptFinishedStatus.FINISHED_EARLY_FOR_RERUN ||
       status ===
-        ForwardMsg.ScriptFinishedStatus.FINISHED_FRAGMENT_RUN_SUCCESSFULLY
+        ForwardMsg.ScriptFinishedStatus.FINISHED_FRAGMENT_RUN_SUCCESSFULLY ||
+      status === ForwardMsg.ScriptFinishedStatus.FINISHED_IN_CALLBACKS
     ) {
       // Notify subscribers on the next microtask so this finish handler can
       // return before widgets react to the completion of this run. Isolate
@@ -2418,7 +2474,8 @@ export class App extends PureComponent<Props, State> {
         // a moment and then are readded by a new session. After the new session finished,
         // leftover elements will be cleared after finished successfully.
         // We also don't do this if our script had a compilation error and didn't
-        // finish successfully.
+        // finish successfully, or if the run stopped in its widget callbacks,
+        // because nothing reran to replace the existing elements.
         // Skip a full-app cleanup once a later run has started (an error run
         // sent while this run was still executing, whose finish has already
         // cleaned up): it would drop that run's nodes. Fragment cleanup is
@@ -2445,6 +2502,13 @@ export class App extends PureComponent<Props, State> {
         )
       }
 
+      if (
+        finishedRun &&
+        status === ForwardMsg.ScriptFinishedStatus.FINISHED_IN_CALLBACKS
+      ) {
+        this.cleanUpFragmentsRunInCallbacks(finishedRun)
+      }
+
       // Tell the ConnectionManager to increment the message cache run
       // count. This expires old ForwardMsgs and removes those that no pending
       // rerun request can use. We expect the sessionInfo to be populated here,
@@ -2455,6 +2519,9 @@ export class App extends PureComponent<Props, State> {
         cleanupFragmentIds &&
         this.connectionManager !== null &&
         status !== ForwardMsg.ScriptFinishedStatus.FINISHED_EARLY_FOR_RERUN &&
+        // A run that stopped in its callbacks ages only the fragments that
+        // ran in them; see cleanUpFragmentsRunInCallbacks.
+        status !== ForwardMsg.ScriptFinishedStatus.FINISHED_IN_CALLBACKS &&
         this.sessionInfo.isSet
       ) {
         this.connectionManager.incrementMessageCacheRunCount(
@@ -2513,6 +2580,44 @@ export class App extends PureComponent<Props, State> {
       ...blockIds,
     ])
     this.widgetMgr.removeInactive(activeIds)
+  }
+
+  /**
+   * Clean up after a run that stopped in its widget callbacks. Nothing
+   * reran, so the page keeps its elements, but fragments may have run in the
+   * callbacks, such as the content of a dialog they opened. The server lists
+   * them on the finish. As after a fragment run, those fragments drop the
+   * elements they didn't draw again, so a reopened dialog doesn't keep
+   * controls from its previous open, and their cached messages age.
+   *
+   * A callback of a fragment's widget stamps everything it writes with that
+   * fragment's ID, such as a placeholder's new container. Those writes redraw
+   * no fragment, so they must not clean up the fragment's other elements.
+   *
+   * Keep in sync with `AgentSessionClient` in
+   * `lib/streamlit/runtime/agent/interaction.py` and `LocalScriptRunner` in
+   * `lib/streamlit/testing/v1/local_script_runner.py`.
+   */
+  private cleanUpFragmentsRunInCallbacks(finishedRun: FinishedRun): void {
+    const { scriptRunId, fragmentIdsRunInCallbacks: fragmentIds } = finishedRun
+    if (fragmentIds.length === 0) {
+      return
+    }
+    this.setState(
+      ({ elements }) => ({
+        elements: elements.clearStaleNodes(scriptRunId, fragmentIds),
+      }),
+      () => {
+        this.removeInactiveWidgetState()
+      }
+    )
+    if (this.connectionManager !== null && this.sessionInfo.isSet) {
+      this.connectionManager.incrementMessageCacheRunCount(
+        this.sessionInfo.current.maxCachedMessageAge,
+        fragmentIds,
+        finishedRun.rerunRequestId
+      )
+    }
   }
 
   /**
@@ -2640,6 +2745,7 @@ export class App extends PureComponent<Props, State> {
       clearInterval(timer)
     })
     this.autoRerunIntervals.clear()
+    this.autoRerunIntervalsBeforeFullRun = null
     this.resetPageAutoRerunState()
   }
 
@@ -2674,8 +2780,9 @@ export class App extends PureComponent<Props, State> {
    * Apply the last `run_every` value recorded via `PageConfig` once the
    * current run completes (an early fragment rerun leaves it pending for its
    * continuation). A full run omitting `run_every` clears the timer; a
-   * fragment run preserves it, restores a suspended timer on redirect, and
-   * keeps the countdown when reapplying the same interval.
+   * fragment run, or a run that stopped in its widget callbacks, preserves
+   * it, restores a suspended timer on redirect, and keeps the countdown when
+   * reapplying the same interval.
    */
   private applyPendingPageAutoRerun(
     status: ForwardMsg.ScriptFinishedStatus,
@@ -2687,10 +2794,11 @@ export class App extends PureComponent<Props, State> {
 
     const isFullRun =
       status === ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY
-    const isFragmentRun =
+    const skippedMainScript =
       status ===
-      ForwardMsg.ScriptFinishedStatus.FINISHED_FRAGMENT_RUN_SUCCESSFULLY
-    if (!isFullRun && !isFragmentRun) {
+        ForwardMsg.ScriptFinishedStatus.FINISHED_FRAGMENT_RUN_SUCCESSFULLY ||
+      status === ForwardMsg.ScriptFinishedStatus.FINISHED_IN_CALLBACKS
+    if (!isFullRun && !skippedMainScript) {
       return
     }
 
@@ -2714,8 +2822,9 @@ export class App extends PureComponent<Props, State> {
       // No call in this run passed `run_every`. A full run's `NewSession` has
       // already cleared the timer; clearing again covers a finish without run
       // identity. If a full rerun was redirected into a keyed fragment rerun
-      // (e.g. a widget callback calling `st.rerun("charts")`), restore the
-      // timer that was suspended when the interaction started.
+      // (e.g. a widget callback calling `st.rerun("charts")`) or stopped in
+      // its callbacks, restore the timer that was suspended when the
+      // interaction started.
       if (isFullRun) {
         this.clearPageAutoRerun()
       } else if (suspendedInterval !== null) {
@@ -2727,7 +2836,7 @@ export class App extends PureComponent<Props, State> {
     if (nextInterval > 0) {
       // Preserve the active countdown when a fragment-only run reapplies the
       // same interval, so frequent fragment runs cannot starve the page timer.
-      if (isFragmentRun && this.pageAutoRerun?.interval === nextInterval) {
+      if (skippedMainScript && this.pageAutoRerun?.interval === nextInterval) {
         return
       }
       this.armPageAutoRerun(nextInterval)

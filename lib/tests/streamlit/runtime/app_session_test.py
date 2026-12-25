@@ -347,6 +347,35 @@ class AppSessionTest(unittest.TestCase):
         # And a new ScriptRunner should be created.
         mock_create_scriptrunner.assert_called_once()
 
+    @parameterized.expand(
+        [
+            ("running_full_run", AppSessionState.APP_IS_RUNNING, True, True),
+            ("running_fragment_run", AppSessionState.APP_IS_RUNNING, False, False),
+            ("finished_full_run", AppSessionState.APP_NOT_RUNNING, True, False),
+        ]
+    )
+    @patch_config_options({"runner.fastReruns": True})
+    def test_fast_rerun_tracks_cut_short_full_runs(
+        self,
+        _name: str,
+        state: AppSessionState,
+        running_full_run: bool,
+        expected_incomplete: bool,
+    ) -> None:
+        """Replacing a runner mid full run hands the next runner an incomplete page."""
+        session = _create_test_session()
+        session._scriptrunner = MagicMock(spec=ScriptRunner)
+        session._state = state
+        session._running_full_run = running_full_run
+
+        with patch("streamlit.runtime.app_session.ScriptRunner") as mock_scriptrunner:
+            session.request_rerun(None)
+
+        assert (
+            mock_scriptrunner.call_args.kwargs["page_is_incomplete"]
+            is expected_incomplete
+        )
+
     @patch_config_options({"runner.fastReruns": True})
     @patch("streamlit.runtime.app_session.AppSession._create_scriptrunner")
     def test_rerun_fragment_requests_existing_scriptrunner(
@@ -443,6 +472,7 @@ class AppSessionTest(unittest.TestCase):
             local_sources_watcher=session._local_sources_watcher,
             event_loop=session._script_event_loop,
             script_entrypoint=None,
+            page_is_incomplete=False,
         )
 
         assert session._scriptrunner is not None
@@ -1638,6 +1668,33 @@ class AppSessionScriptEventTest(unittest.IsolatedAsyncioTestCase):
 
     @parameterized.expand(
         [
+            ("full_run_done", ScriptRunnerEvent.SCRIPT_STOPPED_WITH_SUCCESS, False),
+            (
+                "stopped_in_callbacks",
+                ScriptRunnerEvent.SCRIPT_STOPPED_IN_CALLBACKS,
+                True,
+            ),
+        ]
+    )
+    async def test_completed_full_run_clears_incomplete_page(
+        self, _name: str, event: ScriptRunnerEvent, expected_incomplete: bool
+    ) -> None:
+        """Only a full run that ends clears the cut-short flag."""
+        session = _create_test_session(asyncio.get_running_loop())
+        mock_scriptrunner = MagicMock(spec=ScriptRunner)
+        session._scriptrunner = mock_scriptrunner
+        session._page_is_incomplete = True
+
+        session._handle_scriptrunner_event_on_event_loop(
+            sender=mock_scriptrunner,
+            event=event,
+            run_descriptor=RunDescriptor.create(None),
+        )
+
+        assert session._page_is_incomplete is expected_incomplete
+
+    @parameterized.expand(
+        [
             (
                 "success",
                 ScriptRunnerEvent.SCRIPT_STOPPED_WITH_SUCCESS,
@@ -1661,6 +1718,18 @@ class AppSessionScriptEventTest(unittest.IsolatedAsyncioTestCase):
                 ScriptRunnerEvent.SCRIPT_STOPPED_FOR_RERUN,
                 ForwardMsg.FINISHED_EARLY_FOR_RERUN,
                 (),
+            ),
+            (
+                "stopped_in_callbacks",
+                ScriptRunnerEvent.SCRIPT_STOPPED_IN_CALLBACKS,
+                ForwardMsg.FINISHED_IN_CALLBACKS,
+                (),
+            ),
+            (
+                "fragment_stopped_in_callbacks",
+                ScriptRunnerEvent.SCRIPT_STOPPED_IN_CALLBACKS,
+                ForwardMsg.FINISHED_IN_CALLBACKS,
+                ("frag",),
             ),
         ]
     )
@@ -1693,6 +1762,44 @@ class AppSessionScriptEventTest(unittest.IsolatedAsyncioTestCase):
         assert len(finished_msgs) == 1
         assert finished_msgs[0].script_finished == expected_status
         assert RunDescriptor.from_metadata(finished_msgs[0].metadata) == run_descriptor
+
+    @parameterized.expand(
+        [
+            ("dialog_opened", frozenset({"dialog", "chart"}), ["chart", "dialog"]),
+            ("nothing_ran", frozenset(), []),
+        ]
+    )
+    async def test_stop_in_callbacks_lists_fragments_run_in_them(
+        self,
+        _name: str,
+        fragment_ids_run: frozenset[str],
+        expected_ids: list[str],
+    ) -> None:
+        """FINISHED_IN_CALLBACKS lists the fragments that ran in the callbacks,
+        in a stable order, so clients clean up only those. A finish with none
+        carries no delivery.
+        """
+        session = _create_test_session(asyncio.get_running_loop())
+        mock_scriptrunner = MagicMock(spec=ScriptRunner)
+        session._scriptrunner = mock_scriptrunner
+
+        session._on_scriptrunner_event(
+            sender=mock_scriptrunner,
+            event=ScriptRunnerEvent.SCRIPT_STOPPED_IN_CALLBACKS,
+            run_descriptor=RunDescriptor.create(("frag",)),
+            fragment_ids_run_in_callbacks=fragment_ids_run,
+        )
+        await asyncio.sleep(0)
+
+        (finished,) = [
+            m
+            for m in session._browser_queue._queue
+            if m.WhichOneof("type") == "script_finished"
+        ]
+        assert finished.script_finished == ForwardMsg.FINISHED_IN_CALLBACKS
+        delivery = finished.metadata.delivery
+        assert list(delivery.fragment_ids_run_in_callbacks) == expected_ids
+        assert finished.metadata.HasField("delivery") is bool(expected_ids)
 
     async def test_script_finished_without_run_descriptor_has_no_run_identity(self):
         """A finish event without a descriptor yields script_finished without run."""

@@ -25,6 +25,7 @@ from unittest import TestCase, mock
 from unittest.mock import MagicMock, call, mock_open
 
 import pytest
+from parameterized import parameterized
 
 from streamlit.runtime.media_file_manager import (
     MediaFileManager,
@@ -241,6 +242,99 @@ class MediaFileManagerTest(TestCase):
 
         # There should only be 0 session with registered files.
         assert len(self.media_file_manager._files_by_session_and_coord) == 0
+
+    @mock.patch(
+        "streamlit.runtime.media_file_manager._get_session_id",
+        MagicMock(return_value="mock_session_id"),
+    )
+    def test_held_refs_survive_cleanup_and_restore(self) -> None:
+        """Held refs survive another session's orphan cleanup while a run's
+        callbacks run. Restored, they stay, and a file added at the same
+        coordinates since the hold keeps its ref.
+        """
+        first, second, third = list(ALL_FIXTURES.values())[:3]
+        self.media_file_manager.add(first["content"], first["mimetype"], "kept")
+        self.media_file_manager.add(second["content"], second["mimetype"], "replaced")
+        deferred_id = self.media_file_manager.add_deferred(
+            lambda: b"data", "text/plain", "download"
+        )
+        refs_before = dict(
+            self.media_file_manager._files_by_session_and_coord["mock_session_id"]
+        )
+
+        self.media_file_manager.hold_session_refs(holder="run")
+        self.media_file_manager.add(third["content"], third["mimetype"], "replaced")
+        # Another session's run finishes while this run's callbacks run.
+        self.media_file_manager.remove_orphaned_files()
+        assert set(self.media_file_manager._file_metadata) == {
+            refs_before["kept"],
+            refs_before["replaced"],
+            self.media_file_manager._files_by_session_and_coord["mock_session_id"][
+                "replaced"
+            ],
+        }
+        assert deferred_id in self.media_file_manager._deferred_callables
+
+        self.media_file_manager.release_held_refs(holder="run", restore=True)
+        self.media_file_manager.remove_orphaned_files()
+
+        refs = self.media_file_manager._files_by_session_and_coord["mock_session_id"]
+        assert refs["kept"] == refs_before["kept"]
+        assert refs["download"] == deferred_id
+        assert refs["replaced"] != refs_before["replaced"]
+        # The replaced file lost its only ref, so cleanup deleted it.
+        assert set(self.media_file_manager._file_metadata) == {
+            refs["kept"],
+            refs["replaced"],
+        }
+        assert deferred_id in self.media_file_manager._deferred_callables
+
+    @parameterized.expand(["release", "shutdown"])
+    @mock.patch(
+        "streamlit.runtime.media_file_manager._get_session_id",
+        MagicMock(return_value="mock_session_id"),
+    )
+    def test_held_refs_stop_protecting_files(self, end_of_hold: str) -> None:
+        """Releasing held refs without restoring them, or ending the session,
+        lets cleanup delete their files and deferred downloads.
+        """
+        sample = next(iter(ALL_FIXTURES.values()))
+        self.media_file_manager.add(sample["content"], sample["mimetype"], "image")
+        deferred_id = self.media_file_manager.add_deferred(
+            lambda: b"data", "text/plain", "download"
+        )
+
+        self.media_file_manager.hold_session_refs(holder="run")
+        if end_of_hold == "release":
+            self.media_file_manager.release_held_refs(holder="run", restore=False)
+        else:
+            self.media_file_manager.clear_session_refs()
+        self.media_file_manager.remove_orphaned_files()
+
+        assert self.media_file_manager._file_metadata == {}
+        assert deferred_id not in self.media_file_manager._deferred_callables
+        assert self.media_file_manager._held_files_by_session == {}
+
+    @mock.patch(
+        "streamlit.runtime.media_file_manager._get_session_id",
+        MagicMock(return_value="mock_session_id"),
+    )
+    def test_release_held_refs_leaves_other_holders(self) -> None:
+        """A replaced runner that releases its hold leaves the hold of the
+        runner that replaced it, so that runner can still restore the refs.
+        """
+        sample = next(iter(ALL_FIXTURES.values()))
+        self.media_file_manager.add(sample["content"], sample["mimetype"], "image")
+        file_ids = set(self.media_file_manager._file_metadata)
+
+        self.media_file_manager.hold_session_refs(holder="new runner")
+        self.media_file_manager.release_held_refs(holder="old runner", restore=False)
+        self.media_file_manager.remove_orphaned_files()
+        assert set(self.media_file_manager._file_metadata) == file_ids
+
+        self.media_file_manager.release_held_refs(holder="new runner", restore=True)
+        refs = self.media_file_manager._files_by_session_and_coord["mock_session_id"]
+        assert set(refs.values()) == file_ids
 
     @mock.patch(
         "streamlit.runtime.media_file_manager._get_session_id",
