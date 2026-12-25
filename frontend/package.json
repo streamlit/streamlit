@@ -82,7 +82,7 @@
     "eslint-plugin-testing-library": "^7.16.3",
     "globals": "^17.15.0",
     "jiti": "^2.7.0",
-    "knip": "^6.56.2",
+    "knip": "^6.57.0",
     "oxfmt": "^0.83.0",
     "oxlint": "^1.98.0",
     "react": "^18.2.0",
