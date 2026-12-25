@@ -23,6 +23,7 @@ import SaturationComponent from "react-color/es/components/common/Saturation"
 import { isNullOrEmptyString } from "@streamlit/utils"
 
 import { FLOATING_OVERLAY_PORTAL_ID } from "~lib/components/core/Portal/constants"
+import type { InputSizeTokens } from "~lib/components/shared/InputSize/inputSize"
 import { Placement } from "~lib/components/shared/Tooltip/Tooltip"
 import { WidgetLabel } from "~lib/components/widgets/BaseWidget/WidgetLabel"
 import { WidgetLabelHelpIconInline } from "~lib/components/widgets/BaseWidget/WidgetLabelHelpIconInline"
@@ -77,6 +78,8 @@ export interface BaseColorPickerProps {
   labelVisibility?: LabelVisibilityOptions
   onChange: (value: string) => void
   help?: string
+  /** Size of the swatch. Omitted renders the default (large) swatch. */
+  size?: InputSizeTokens
 }
 
 const BaseColorPicker = (props: BaseColorPickerProps): React.ReactElement => {
@@ -88,6 +91,7 @@ const BaseColorPicker = (props: BaseColorPickerProps): React.ReactElement => {
     labelVisibility,
     onChange,
     help,
+    size,
   } = props
   const [value, setValue] = useState(propValue)
   const [isOpen, setIsOpen] = useState(false)
@@ -224,6 +228,8 @@ const BaseColorPicker = (props: BaseColorPickerProps): React.ReactElement => {
     [setReference]
   )
 
+  // Keep the 225px panel and default saturation aspect; hex/RGB input heights
+  // follow `size` in StyledChromePicker.
   const customChromePickerStyles = {
     default: {
       picker: {
@@ -253,6 +259,7 @@ const BaseColorPicker = (props: BaseColorPickerProps): React.ReactElement => {
       className="stColorPicker"
       data-testid="stColorPicker"
       disabled={disabled}
+      $size={size}
     >
       <WidgetLabel
         label={label}
@@ -275,11 +282,13 @@ const BaseColorPicker = (props: BaseColorPickerProps): React.ReactElement => {
         aria-label={`${label} color picker`}
         aria-expanded={isOpen}
         aria-haspopup="dialog"
+        $size={size}
       >
         <StyledColorBlock
           data-testid="stColorPickerBlock"
           backgroundColor={value}
           disabled={disabled}
+          $size={size}
         />
         {showValue && (
           <StyledColorValue>{value.toUpperCase()}</StyledColorValue>
@@ -298,7 +307,10 @@ const BaseColorPicker = (props: BaseColorPickerProps): React.ReactElement => {
               role="dialog"
               aria-label={`${label} color picker`}
             >
-              <StyledChromePicker data-testid="stColorPickerPopover">
+              <StyledChromePicker
+                data-testid="stColorPickerPopover"
+                $size={size}
+              >
                 <ChromePicker
                   color={value}
                   onChange={onColorChange}

@@ -26,10 +26,12 @@ import streamlit as st
 from streamlit.elements.widgets.pagination import PaginationSerde
 from streamlit.errors import (
     StreamlitAPIException,
+    StreamlitDuplicateElementId,
     StreamlitInvalidParameterTypeError,
     StreamlitValueError,
     StreamlitValueOutOfRangeError,
 )
+from streamlit.proto.ButtonLikeSize_pb2 import ButtonLikeSize as ButtonLikeSizeProto
 from streamlit.runtime.state.session_state import get_script_run_ctx
 from tests.delta_generator_test_case import DeltaGeneratorTestCase
 from tests.streamlit.elements.layout_test_utils import WidthConfigFields
@@ -118,6 +120,32 @@ class TestPaginationCommand(DeltaGeneratorTestCase):
 
         delta = self.get_delta_from_queue().new_element.pagination
         assert delta.disabled is False
+
+    @parameterized.expand(
+        [
+            (None, "BUTTON_LIKE_SIZE_UNSPECIFIED"),
+            ("small", "BUTTON_LIKE_SIZE_SMALL"),
+            ("medium", "BUTTON_LIKE_SIZE_MEDIUM"),
+            ("large", "BUTTON_LIKE_SIZE_LARGE"),
+        ]
+    )
+    def test_size(self, size: str | None, expected: str):
+        """Test that size maps to the proto enum and None stays unspecified."""
+        st.pagination(10, size=size)  # ty: ignore[invalid-argument-type]
+
+        delta = self.get_delta_from_queue().new_element.pagination
+        assert delta.size == getattr(ButtonLikeSizeProto, expected)
+
+    def test_invalid_size_raises(self):
+        """Test that an unsupported size raises before the element is created."""
+        with pytest.raises(StreamlitValueError):
+            st.pagination(10, size="huge")  # type: ignore[arg-type]
+
+    def test_size_is_not_part_of_the_widget_id(self):
+        """Test that unkeyed widgets that differ only in size share an ID."""
+        st.pagination(10, size="small")
+        with pytest.raises(StreamlitDuplicateElementId):
+            st.pagination(10, size="large")
 
 
 class TestPaginationValidation(DeltaGeneratorTestCase):

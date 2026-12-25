@@ -42,6 +42,7 @@ import {
 
 import { FLOATING_OVERLAY_PORTAL_ID } from "~lib/components/core/Portal/constants"
 import Icon from "~lib/components/shared/Icon/Icon"
+import type { InputSizeTokens } from "~lib/components/shared/InputSize/inputSize"
 import StreamlitMarkdown from "~lib/components/shared/StreamlitMarkdown/StreamlitMarkdown"
 import Tooltip, { Placement } from "~lib/components/shared/Tooltip/Tooltip"
 import {
@@ -123,6 +124,7 @@ interface SingleDateInputProps {
   onEdit: (isoValues: string[]) => void
   label: string
   error: string | null
+  size: InputSizeTokens
   /** App-wide locale (`LibConfigContext`), used only to localize the
    * calendar popover's month/weekday text — the typed field is always
    * pinned to `en-US` (see `I18nProvider locale="en-US"` below). */
@@ -222,6 +224,7 @@ function SingleDateInput({
   formResetKey,
   isDateUnavailable,
   customQuickSelectPresets,
+  size,
 }: SingleDateInputProps): ReactElement {
   const theme = useEmotionTheme()
   const id = useId()
@@ -848,6 +851,7 @@ function SingleDateInput({
         ref={setTriggerRef}
         aria-keyshortcuts="Alt+ArrowDown"
         data-testid="stDateInputField"
+        $size={size}
         data-disabled={disabled || undefined}
         data-has-error={error !== null ? "" : undefined}
         aria-required={required ? true : undefined}
@@ -882,14 +886,21 @@ function SingleDateInput({
                 shouldForceLeadingZeros
                 isDisabled={disabled}
               >
-                <ReorderedSegments format={format} required={required} />
+                <ReorderedSegments
+                  format={format}
+                  required={required}
+                  size={size}
+                />
               </DateField>
             </StyledDateField>
           </I18nProvider>
         </StyledDateFieldsScroller>
         <StyledTrailingIcons>
           {error !== null && (
-            <StyledErrorIconContainer data-testid="stDateInputError">
+            <StyledErrorIconContainer
+              data-testid="stDateInputError"
+              $size={size}
+            >
               <Tooltip
                 content={
                   <StreamlitMarkdown source={error} allowHTML={false} />
@@ -897,7 +908,7 @@ function SingleDateInput({
                 placement={Placement.TOP_RIGHT}
                 error
               >
-                <Icon content={ErrorOutline} size="base" />
+                <Icon content={ErrorOutline} size={size.iconSize} />
               </Tooltip>
             </StyledErrorIconContainer>
           )}
@@ -908,10 +919,11 @@ function SingleDateInput({
               onClick={handleClear}
               aria-label="Clear date"
               data-testid="stDateInputClearButton"
+              $size={size}
               tabIndex={-1}
               onMouseDown={e => e.preventDefault()}
             >
-              <Icon content={Cancel} size="base" />
+              <Icon content={Cancel} size={size.iconSize} />
             </StyledClearButton>
           )}
           <StyledCalendarButton
@@ -923,10 +935,11 @@ function SingleDateInput({
             aria-expanded={isCalendarActive}
             aria-controls={isCalendarActive ? popoverId : undefined}
             data-testid="stDateInputCalendarButton"
+            $size={size}
             disabled={disabled}
             onMouseDown={e => e.preventDefault()}
           >
-            <Icon content={CalendarToday} size="base" />
+            <Icon content={CalendarToday} size={size.iconSize} />
           </StyledCalendarButton>
         </StyledTrailingIcons>
         {error !== null && (
@@ -938,6 +951,7 @@ function SingleDateInput({
       {isOpen && (
         <FloatingPortal id={FLOATING_OVERLAY_PORTAL_ID}>
           <StyledCalendarPopover
+            $size={size}
             id={popoverId}
             ref={setFloatingRef}
             style={floatingStyles}
@@ -961,6 +975,7 @@ function SingleDateInput({
                 fixed en-US). safeLocale guards against malformed tags. */}
             <I18nProvider locale={safeLocale}>
               <StyledCalendarRoot
+                $size={size}
                 aria-label="Choose date"
                 value={displayValue}
                 onChange={handleCalendarChange}
@@ -974,14 +989,18 @@ function SingleDateInput({
                 <StyledCalendarGrid weekdayStyle="narrow">
                   <CalendarGridHeader>
                     {day => (
-                      <StyledCalendarHeaderCell>
+                      <StyledCalendarHeaderCell $size={size}>
                         {day}
                       </StyledCalendarHeaderCell>
                     )}
                   </CalendarGridHeader>
                   <CalendarGridBody>
                     {date => (
-                      <StyledCalendarCell date={date} $isRangeMode={false} />
+                      <StyledCalendarCell
+                        date={date}
+                        $isRangeMode={false}
+                        $size={size}
+                      />
                     )}
                   </CalendarGridBody>
                 </StyledCalendarGrid>

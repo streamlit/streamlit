@@ -33,6 +33,7 @@ import { useResizeObserver } from "~lib/hooks/useResizeObserver"
 import { convertRemToPx } from "~lib/theme/utils"
 import type { WidgetStateManager } from "~lib/WidgetStateManager"
 
+import { getPaginationSizeTokens } from "./paginationSize"
 import {
   StyledArrowButton,
   StyledEllipsis,
@@ -252,21 +253,22 @@ function Pagination(props: Readonly<Props>): ReactElement {
   const maxVisiblePages = element.maxVisiblePages ?? numPages
 
   const theme = useEmotionTheme()
+  const size = useMemo(
+    () => getPaginationSizeTokens(element.size, theme),
+    [element.size, theme]
+  )
 
   // Derive pixel constants from theme for accurate responsive sizing under custom rem/zoom
-  // Button width: theme.spacing.threeXL (32px) + theme.spacing.twoXS (4px gap) = 36px effective
-  // Arrow width: 2 * theme.spacing.threeXL (32px) + theme.spacing.twoXS (4px gap) = 68px
+  // Button width: the button height (32px at the default size) + theme.spacing.twoXS (4px gap)
+  // Arrow width: 2 * the button height + theme.spacing.twoXS (4px gap)
   const buttonWidthPx = useMemo(
-    () =>
-      convertRemToPx(theme.spacing.threeXL) +
-      convertRemToPx(theme.spacing.twoXS),
-    [theme.spacing.threeXL, theme.spacing.twoXS]
+    () => convertRemToPx(size.height) + convertRemToPx(theme.spacing.twoXS),
+    [size.height, theme.spacing.twoXS]
   )
   const arrowsWidthPx = useMemo(
     () =>
-      2 * convertRemToPx(theme.spacing.threeXL) +
-      convertRemToPx(theme.spacing.twoXS),
-    [theme.spacing.threeXL, theme.spacing.twoXS]
+      2 * convertRemToPx(size.height) + convertRemToPx(theme.spacing.twoXS),
+    [size.height, theme.spacing.twoXS]
   )
 
   // Query param binding for URL synchronization
@@ -373,13 +375,17 @@ function Pagination(props: Readonly<Props>): ReactElement {
       <StyledPaginationButtonGroup role="navigation" aria-label="Pagination">
         {/* Previous button */}
         <StyledArrowButton
+          $size={size}
           type="button"
           onClick={handlePrevClick}
           disabled={isPrevDisabled}
           aria-label="Previous page"
           data-testid="stPaginationPrev"
         >
-          <DynamicIcon iconValue=":material/chevron_left:" size="lg" />
+          <DynamicIcon
+            iconValue=":material/chevron_left:"
+            size={size.iconSize}
+          />
         </StyledArrowButton>
 
         {/* Page buttons */}
@@ -387,6 +393,7 @@ function Pagination(props: Readonly<Props>): ReactElement {
           if (item.type === "ellipsis") {
             return (
               <StyledEllipsis
+                $size={size}
                 key={`ellipsis-${item.position}`}
                 aria-hidden="true"
                 data-testid="stPaginationEllipsis"
@@ -399,6 +406,7 @@ function Pagination(props: Readonly<Props>): ReactElement {
           const isSelected = item.page === currentPage
           return (
             <StyledPaginationButton
+              $size={size}
               key={item.page}
               type="button"
               isSelected={isSelected}
@@ -417,13 +425,17 @@ function Pagination(props: Readonly<Props>): ReactElement {
 
         {/* Next button */}
         <StyledArrowButton
+          $size={size}
           type="button"
           onClick={handleNextClick}
           disabled={isNextDisabled}
           aria-label="Next page"
           data-testid="stPaginationNext"
         >
-          <DynamicIcon iconValue=":material/chevron_right:" size="lg" />
+          <DynamicIcon
+            iconValue=":material/chevron_right:"
+            size={size.iconSize}
+          />
         </StyledArrowButton>
       </StyledPaginationButtonGroup>
     </StyledPaginationContainer>

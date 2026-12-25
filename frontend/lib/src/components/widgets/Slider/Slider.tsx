@@ -30,6 +30,7 @@ import { Slider as SliderProto } from "@streamlit/protobuf"
 import { isNullOrEmptyString } from "@streamlit/utils"
 
 import { withCalculatedWidth } from "~lib/components/core/Layout/withCalculatedWidth"
+import { useInputSize } from "~lib/components/shared/InputSize/inputSize"
 import StreamlitMarkdown from "~lib/components/shared/StreamlitMarkdown/StreamlitMarkdown"
 import { WidgetLabel } from "~lib/components/widgets/BaseWidget/WidgetLabel"
 import { WidgetLabelHelpIcon } from "~lib/components/widgets/BaseWidget/WidgetLabelHelpIcon"
@@ -181,6 +182,7 @@ function Slider({
   // updates when the user is done interacting with the slider. If we tied
   // the UI to `value` then the UI would only update when the user is done
   // interacting. So this keeps the UI smooth.
+  const inputSize = useInputSize(element.size)
   const [uiValue, setUiValue] = useState(value)
   const [isHovered, setIsHovered] = useState(false)
   const [isDragging, setIsDragging] = useState(false)
@@ -321,7 +323,7 @@ function Slider({
         isDisabled={disabled}
         aria-label={element.label}
       >
-        <StyledSliderTrack>
+        <StyledSliderTrack $size={inputSize}>
           {({ state }) => {
             const isRange = state.values.length > 1
             const fillStart = isRange ? state.getThumbPercent(0) * 100 : 0
@@ -353,6 +355,7 @@ function Slider({
                     <StyledThumbValue
                       data-testid="stSliderThumbValue"
                       disabled={disabled}
+                      $size={inputSize}
                       ref={el => {
                         thumbValuesRef.current[index] = el
                       }}

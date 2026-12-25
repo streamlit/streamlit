@@ -58,6 +58,10 @@ import { ScriptRunContext } from "~lib/components/core/ScriptRunContext"
 import { DynamicIcon } from "~lib/components/shared/Icon/DynamicIcon"
 import Icon from "~lib/components/shared/Icon/Icon"
 import InputInstructions from "~lib/components/shared/InputInstructions/InputInstructions"
+import {
+  InputSizeContext,
+  useInputSize,
+} from "~lib/components/shared/InputSize/inputSize"
 import Tooltip, { Placement } from "~lib/components/shared/Tooltip/Tooltip"
 import UploadedFileChips from "~lib/components/shared/UploadedFile/UploadedFileChips"
 import type {
@@ -158,6 +162,7 @@ function ChatInput({
   heightConfig,
 }: Props): React.ReactElement {
   const theme = useEmotionTheme()
+  const inputSize = useInputSize(element.size)
 
   const { placeholder, maxChars } = element
 
@@ -1019,6 +1024,7 @@ function ChatInput({
   const renderActionButton = (): React.ReactElement =>
     showStopButton ? (
       <StyledSendIconButton
+        $size={inputSize}
         onClick={handleStopClick}
         disabled={disabled}
         data-testid="stChatInputStopButton"
@@ -1029,6 +1035,7 @@ function ChatInput({
       </StyledSendIconButton>
     ) : (
       <StyledSendIconButton
+        $size={inputSize}
         onClick={handleSubmit}
         disabled={!dirty || disabled || isDisabledDuringRun || audioUploading}
         data-testid="stChatInputSubmitButton"
@@ -1059,7 +1066,7 @@ function ChatInput({
     if (heightConfig.pixelHeight && heightConfig.pixelHeight > 0) {
       const borderWidth = Number.parseInt(theme.sizes.borderWidth, 10) || 1
       const containerPadding =
-        convertRemToPx(theme.spacing.md) * 2 + borderWidth * 2
+        inputSize.bulky.paddingBlockPx * 2 + borderWidth * 2
       const adjustedHeight = Math.max(
         0,
         heightConfig.pixelHeight - containerPadding
@@ -1067,7 +1074,7 @@ function ChatInput({
       return `${adjustedHeight}px`
     }
     return undefined
-  }, [heightConfig, theme.sizes.borderWidth, theme.spacing.md])
+  }, [heightConfig, theme.sizes.borderWidth, inputSize.bulky.paddingBlockPx])
   const isStretchHeight = heightConfig?.useStretch ?? false
   // Height is explicitly configured via props (stretch or pixel), not from dynamic expansion
   const hasConfiguredHeight =
@@ -1084,265 +1091,281 @@ function ChatInput({
       ref={elementRef}
       isStretchHeight={isStretchHeight}
     >
-      <StyledChatInput isStretchHeight={isStretchHeight}>
-        {/* Dropzone overlay - shown when dragging files over */}
-        {showDropzone && (
-          <ChatFileUploadDropzone
-            getRootProps={getRootProps}
-            getInputProps={getInputProps}
-            acceptFile={acceptFile}
-          />
-        )}
-
-        {/* Files area - shown above input row when files are uploaded */}
-        {acceptFile !== AcceptFileValue.None && files.length > 0 && (
-          <StyledFilesArea>
-            <UploadedFileChips
-              items={[...files]}
-              onDelete={deleteFile}
-              onRetry={handleRetry}
+      <InputSizeContext.Provider value={inputSize}>
+        <StyledChatInput isStretchHeight={isStretchHeight} $size={inputSize}>
+          {/* Dropzone overlay - shown when dragging files over */}
+          {showDropzone && (
+            <ChatFileUploadDropzone
+              getRootProps={getRootProps}
+              getInputProps={getInputProps}
+              acceptFile={acceptFile}
             />
-          </StyledFilesArea>
-        )}
+          )}
 
-        {/* Main row - contains textarea and button clusters
+          {/* Files area - shown above input row when files are uploaded */}
+          {acceptFile !== AcceptFileValue.None && files.length > 0 && (
+            <StyledFilesArea>
+              <UploadedFileChips
+                items={[...files]}
+                onDelete={deleteFile}
+                onRetry={handleRetry}
+              />
+            </StyledFilesArea>
+          )}
+
+          {/* Main row - contains textarea and button clusters
             When expanded (hasExpandedHeight): column layout with textarea above toolbar row
             When not expanded: row layout (inline or stacked via flex-wrap)
             When recording: waveform replaces textarea inline with cancel/approve buttons */}
-        <StyledInputRow
-          isStacked={isStacked}
-          hasExpandedHeight={hasExpandedHeight && !isRecording}
-        >
-          {/* Textarea - rendered first in expanded mode (column layout) */}
-          {!isRecording && (
-            <StyledTextareaWrapper
-              isStacked={isStacked}
-              hasExpandedHeight={hasExpandedHeight}
-            >
-              <StyledChatInputTextArea
-                data-testid="stChatInputTextArea"
-                ref={chatInputRef}
-                value={value}
-                placeholder={placeholder}
-                onChange={handleChange}
-                onKeyDown={handleKeyDown}
-                onPaste={handlePaste}
-                aria-label={placeholder}
-                disabled={disabled || isDisabledDuringRun}
-                rows={1}
-                aria-describedby={
-                  showInstructions ? "stChatInputInstructions" : undefined
-                }
-                $minHeight={
-                  textareaMinHeight ?? theme.sizes.chatInputTextareaMinHeight
-                }
-                $height={
-                  hasConfiguredHeight
-                    ? "100%"
-                    : autoExpand.isExtended
-                      ? autoExpand.height
-                      : "auto"
-                }
-                $maxHeight={
-                  hasConfiguredHeight ? "none" : autoExpand.maxHeight
-                }
-              />
-            </StyledTextareaWrapper>
-          )}
+          <StyledInputRow
+            isStacked={isStacked}
+            hasExpandedHeight={hasExpandedHeight && !isRecording}
+          >
+            {/* Textarea - rendered first in expanded mode (column layout) */}
+            {!isRecording && (
+              <StyledTextareaWrapper
+                isStacked={isStacked}
+                hasExpandedHeight={hasExpandedHeight}
+              >
+                <StyledChatInputTextArea
+                  $size={inputSize}
+                  data-testid="stChatInputTextArea"
+                  ref={chatInputRef}
+                  value={value}
+                  placeholder={placeholder}
+                  onChange={handleChange}
+                  onKeyDown={handleKeyDown}
+                  onPaste={handlePaste}
+                  aria-label={placeholder}
+                  disabled={disabled || isDisabledDuringRun}
+                  rows={1}
+                  aria-describedby={
+                    showInstructions ? "stChatInputInstructions" : undefined
+                  }
+                  $minHeight={
+                    textareaMinHeight ?? theme.sizes.chatInputTextareaMinHeight
+                  }
+                  $height={
+                    hasConfiguredHeight
+                      ? "100%"
+                      : autoExpand.isExtended
+                        ? autoExpand.height
+                        : "auto"
+                  }
+                  $maxHeight={
+                    hasConfiguredHeight ? "none" : autoExpand.maxHeight
+                  }
+                />
+              </StyledTextareaWrapper>
+            )}
 
-          {/* Keep this node mounted in every layout. WaveSurfer binds to it
+            {/* Keep this node mounted in every layout. WaveSurfer binds to it
               once, and a remount leaves later recordings drawing into a
               detached node. It is hidden while idle. While recording, the
               left cluster's `order: -1` places the waveform between the
               button clusters. */}
-          <StyledWaveformContainer isRecording={isRecording}>
-            <StyledChatAudioWave
-              ref={waveformContainerRef}
-              data-testid="stChatInputWaveform"
-            />
-          </StyledWaveformContainer>
+            <StyledWaveformContainer isRecording={isRecording}>
+              <StyledChatAudioWave
+                $size={inputSize}
+                ref={waveformContainerRef}
+                data-testid="stChatInputWaveform"
+              />
+            </StyledWaveformContainer>
 
-          {/* Toolbar/buttons section - wrapped in StyledToolbarRow when expanded */}
-          {hasExpandedHeight && !isRecording ? (
-            <StyledToolbarRow>
-              <StyledLeftCluster hasExpandedHeight>
-                {acceptFile !== AcceptFileValue.None && (
-                  <ChatFileUploadButton
-                    key={dropzoneResetCounter}
-                    onDrop={dropHandler}
-                    multiple={
-                      acceptFile === AcceptFileValue.Multiple ||
-                      acceptFile === AcceptFileValue.Directory
-                    }
-                    accept={getAccept(element.fileType)}
-                    maxSize={maxFileSize}
-                    acceptFile={acceptFile}
-                    disabled={disabled || isDisabledDuringRun}
-                    fileTypes={element.fileType}
-                  />
-                )}
-              </StyledLeftCluster>
-
-              <StyledRightCluster>
-                {showInstructions && (
-                  <StyledInputInstructions
-                    onClick={focusInput}
-                    id="stChatInputInstructions"
-                  >
-                    <InputInstructions
-                      dirty={dirty}
-                      value={value}
-                      maxLength={maxChars}
-                      type="chat"
-                      inForm={false}
-                      className="stChatInputInstructions"
-                    />
-                  </StyledInputInstructions>
-                )}
-                {acceptAudio &&
-                  (recordingError !== null ? (
-                    <Tooltip
-                      content={recordingError}
-                      placement={Placement.TOP}
-                      error
-                    >
-                      <StyledSendIconButton
-                        onClick={handleMicClickVoid}
-                        disabled={
-                          disabled || isDisabledDuringRun || audioUploading
-                        }
-                        hasError
-                        data-testid="stChatInputMicButton"
-                        aria-label="Start recording"
-                      >
-                        <Icon
-                          content={ErrorOutline}
-                          size="xl"
-                          color="inherit"
-                        />
-                      </StyledSendIconButton>
-                    </Tooltip>
-                  ) : (
-                    <StyledSendIconButton
-                      onClick={handleMicClickVoid}
-                      disabled={
-                        disabled || isDisabledDuringRun || audioUploading
+            {/* Toolbar/buttons section - wrapped in StyledToolbarRow when expanded */}
+            {hasExpandedHeight && !isRecording ? (
+              <StyledToolbarRow>
+                <StyledLeftCluster hasExpandedHeight>
+                  {acceptFile !== AcceptFileValue.None && (
+                    <ChatFileUploadButton
+                      key={dropzoneResetCounter}
+                      onDrop={dropHandler}
+                      multiple={
+                        acceptFile === AcceptFileValue.Multiple ||
+                        acceptFile === AcceptFileValue.Directory
                       }
-                      data-testid="stChatInputMicButton"
-                      aria-label="Start recording"
-                    >
-                      <Icon content={MicNone} size="xl" color="inherit" />
-                    </StyledSendIconButton>
-                  ))}
-                {renderActionButton()}
-              </StyledRightCluster>
-            </StyledToolbarRow>
-          ) : (
-            <>
-              <StyledLeftCluster hasExpandedHeight={false}>
-                {acceptFile !== AcceptFileValue.None && !isRecording && (
-                  <ChatFileUploadButton
-                    key={dropzoneResetCounter}
-                    onDrop={dropHandler}
-                    multiple={
-                      acceptFile === AcceptFileValue.Multiple ||
-                      acceptFile === AcceptFileValue.Directory
-                    }
-                    accept={getAccept(element.fileType)}
-                    maxSize={maxFileSize}
-                    acceptFile={acceptFile}
-                    disabled={disabled || isDisabledDuringRun}
-                    fileTypes={element.fileType}
-                  />
-                )}
-              </StyledLeftCluster>
-
-              <StyledRightCluster>
-                {isRecording ? (
-                  <>
-                    <StyledSendIconButton
-                      onClick={handleRecordingCancel}
+                      accept={getAccept(element.fileType)}
+                      maxSize={maxFileSize}
+                      acceptFile={acceptFile}
                       disabled={disabled || isDisabledDuringRun}
-                      data-testid="stChatInputCancelButton"
-                      aria-label="Cancel recording"
+                      fileTypes={element.fileType}
+                    />
+                  )}
+                </StyledLeftCluster>
+
+                <StyledRightCluster>
+                  {showInstructions && (
+                    <StyledInputInstructions
+                      onClick={focusInput}
+                      id="stChatInputInstructions"
                     >
-                      <Icon content={Close} size="lg" color="inherit" />
-                    </StyledSendIconButton>
-                    <StyledSendIconButton
-                      onClick={handleRecordingApproveVoid}
-                      disabled={
-                        disabled || isDisabledDuringRun || audioUploading
-                      }
-                      data-testid="stChatInputApproveButton"
-                      aria-label="Submit recording"
-                    >
-                      {audioUploading ? (
-                        <DynamicIcon size="lg" iconValue="spinner" />
-                      ) : (
-                        <Icon content={Check} size="lg" color="inherit" />
-                      )}
-                    </StyledSendIconButton>
-                  </>
-                ) : (
-                  <>
-                    {showInstructions && (
-                      <StyledInputInstructions
-                        onClick={focusInput}
-                        id="stChatInputInstructions"
+                      <InputInstructions
+                        dirty={dirty}
+                        value={value}
+                        maxLength={maxChars}
+                        type="chat"
+                        inForm={false}
+                        className="stChatInputInstructions"
+                      />
+                    </StyledInputInstructions>
+                  )}
+                  {acceptAudio &&
+                    (recordingError !== null ? (
+                      <Tooltip
+                        content={recordingError}
+                        placement={Placement.TOP}
+                        error
                       >
-                        <InputInstructions
-                          dirty={dirty}
-                          value={value}
-                          maxLength={maxChars}
-                          type="chat"
-                          inForm={false}
-                          className="stChatInputInstructions"
-                        />
-                      </StyledInputInstructions>
-                    )}
-                    {acceptAudio &&
-                      (recordingError !== null ? (
-                        <Tooltip
-                          content={recordingError}
-                          placement={Placement.TOP}
-                          error
-                        >
-                          <StyledSendIconButton
-                            onClick={handleMicClickVoid}
-                            disabled={
-                              disabled || isDisabledDuringRun || audioUploading
-                            }
-                            hasError
-                            data-testid="stChatInputMicButton"
-                            aria-label="Start recording"
-                          >
-                            <Icon
-                              content={ErrorOutline}
-                              size="xl"
-                              color="inherit"
-                            />
-                          </StyledSendIconButton>
-                        </Tooltip>
-                      ) : (
                         <StyledSendIconButton
+                          $size={inputSize}
                           onClick={handleMicClickVoid}
                           disabled={
                             disabled || isDisabledDuringRun || audioUploading
                           }
+                          hasError
                           data-testid="stChatInputMicButton"
                           aria-label="Start recording"
                         >
-                          <Icon content={MicNone} size="xl" color="inherit" />
+                          <Icon
+                            content={ErrorOutline}
+                            size="xl"
+                            color="inherit"
+                          />
                         </StyledSendIconButton>
-                      ))}
-                    {renderActionButton()}
-                  </>
-                )}
-              </StyledRightCluster>
-            </>
-          )}
-        </StyledInputRow>
-      </StyledChatInput>
+                      </Tooltip>
+                    ) : (
+                      <StyledSendIconButton
+                        $size={inputSize}
+                        onClick={handleMicClickVoid}
+                        disabled={
+                          disabled || isDisabledDuringRun || audioUploading
+                        }
+                        data-testid="stChatInputMicButton"
+                        aria-label="Start recording"
+                      >
+                        <Icon content={MicNone} size="xl" color="inherit" />
+                      </StyledSendIconButton>
+                    ))}
+                  {renderActionButton()}
+                </StyledRightCluster>
+              </StyledToolbarRow>
+            ) : (
+              <>
+                <StyledLeftCluster hasExpandedHeight={false}>
+                  {acceptFile !== AcceptFileValue.None && !isRecording && (
+                    <ChatFileUploadButton
+                      key={dropzoneResetCounter}
+                      onDrop={dropHandler}
+                      multiple={
+                        acceptFile === AcceptFileValue.Multiple ||
+                        acceptFile === AcceptFileValue.Directory
+                      }
+                      accept={getAccept(element.fileType)}
+                      maxSize={maxFileSize}
+                      acceptFile={acceptFile}
+                      disabled={disabled || isDisabledDuringRun}
+                      fileTypes={element.fileType}
+                    />
+                  )}
+                </StyledLeftCluster>
+
+                <StyledRightCluster>
+                  {isRecording ? (
+                    <>
+                      <StyledSendIconButton
+                        $size={inputSize}
+                        onClick={handleRecordingCancel}
+                        disabled={disabled || isDisabledDuringRun}
+                        data-testid="stChatInputCancelButton"
+                        aria-label="Cancel recording"
+                      >
+                        <Icon content={Close} size="lg" color="inherit" />
+                      </StyledSendIconButton>
+                      <StyledSendIconButton
+                        $size={inputSize}
+                        onClick={handleRecordingApproveVoid}
+                        disabled={
+                          disabled || isDisabledDuringRun || audioUploading
+                        }
+                        data-testid="stChatInputApproveButton"
+                        aria-label="Submit recording"
+                      >
+                        {audioUploading ? (
+                          <DynamicIcon size="lg" iconValue="spinner" />
+                        ) : (
+                          <Icon content={Check} size="lg" color="inherit" />
+                        )}
+                      </StyledSendIconButton>
+                    </>
+                  ) : (
+                    <>
+                      {showInstructions && (
+                        <StyledInputInstructions
+                          onClick={focusInput}
+                          id="stChatInputInstructions"
+                        >
+                          <InputInstructions
+                            dirty={dirty}
+                            value={value}
+                            maxLength={maxChars}
+                            type="chat"
+                            inForm={false}
+                            className="stChatInputInstructions"
+                          />
+                        </StyledInputInstructions>
+                      )}
+                      {acceptAudio &&
+                        (recordingError !== null ? (
+                          <Tooltip
+                            content={recordingError}
+                            placement={Placement.TOP}
+                            error
+                          >
+                            <StyledSendIconButton
+                              $size={inputSize}
+                              onClick={handleMicClickVoid}
+                              disabled={
+                                disabled ||
+                                isDisabledDuringRun ||
+                                audioUploading
+                              }
+                              hasError
+                              data-testid="stChatInputMicButton"
+                              aria-label="Start recording"
+                            >
+                              <Icon
+                                content={ErrorOutline}
+                                size="xl"
+                                color="inherit"
+                              />
+                            </StyledSendIconButton>
+                          </Tooltip>
+                        ) : (
+                          <StyledSendIconButton
+                            $size={inputSize}
+                            onClick={handleMicClickVoid}
+                            disabled={
+                              disabled || isDisabledDuringRun || audioUploading
+                            }
+                            data-testid="stChatInputMicButton"
+                            aria-label="Start recording"
+                          >
+                            <Icon
+                              content={MicNone}
+                              size="xl"
+                              color="inherit"
+                            />
+                          </StyledSendIconButton>
+                        ))}
+                      {renderActionButton()}
+                    </>
+                  )}
+                </StyledRightCluster>
+              </>
+            )}
+          </StyledInputRow>
+        </StyledChatInput>
+      </InputSizeContext.Provider>
     </StyledChatInputContainer>
   )
 }

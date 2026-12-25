@@ -29,7 +29,11 @@ from typing import (
 from streamlit.dataframe_util import OptionSequence, convert_anything_to_list
 from streamlit.elements.lib import agent_spec
 from streamlit.elements.lib.form_utils import current_form_id
-from streamlit.elements.lib.layout_utils import create_layout_config
+from streamlit.elements.lib.layout_utils import (
+    ButtonLikeSize,
+    create_layout_config,
+    get_button_like_size_proto,
+)
 from streamlit.elements.lib.options_selector_utils import (
     create_mappings,
     index_,
@@ -252,6 +256,7 @@ class SelectSliderMixin:
         disabled: bool = False,
         label_visibility: LabelVisibility = "visible",
         width: WidthWithoutContent = "stretch",
+        size: ButtonLikeSize | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
     ) -> tuple[T, T]: ...
@@ -272,6 +277,7 @@ class SelectSliderMixin:
         disabled: bool = False,
         label_visibility: LabelVisibility = "visible",
         width: WidthWithoutContent = "stretch",
+        size: ButtonLikeSize | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
     ) -> T: ...
@@ -292,6 +298,7 @@ class SelectSliderMixin:
         disabled: bool = False,
         label_visibility: LabelVisibility = "visible",
         width: WidthWithoutContent = "stretch",
+        size: ButtonLikeSize | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
     ) -> T | tuple[T, T]:
@@ -427,6 +434,17 @@ class SelectSliderMixin:
               the parent container, the width of the widget matches the width
               of the parent container.
 
+        size : "small", "medium", "large", or None
+            The size preset of the slider. This sets the height of the
+            slider's interactive area, which is the row that holds the track
+            and the thumb. The label, the thumb, the track, and the value
+            labels don't change. This can be one of the following:
+
+            - ``None`` (default): The slider renders at ``"large"``.
+            - ``"small"``: A 1.5rem (24px) tall slider for dense layouts.
+            - ``"medium"``: A 2rem (32px) tall slider.
+            - ``"large"``: A 2.5rem (40px) tall slider.
+
         bind : "query-params" or None
             Binding mode for syncing the widget's value with a URL query
             parameter. If this is ``None`` (default), the widget's value
@@ -531,6 +549,7 @@ class SelectSliderMixin:
             label_visibility=label_visibility,
             ctx=ctx,
             width=width,
+            size=size,
             bind=bind,
             persist_state=persist_state,
         )
@@ -550,10 +569,12 @@ class SelectSliderMixin:
         label_visibility: LabelVisibility = "visible",
         ctx: ScriptRunContext | None = None,
         width: WidthWithoutContent = "stretch",
+        size: ButtonLikeSize | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
     ) -> T | tuple[T, T]:
         key = to_key(key)
+        size_proto = get_button_like_size_proto(size)
 
         on_change_callback = validate_on_change_mode(
             on_change,
@@ -619,6 +640,7 @@ class SelectSliderMixin:
         )
 
         slider_proto = SliderProto()
+        slider_proto.size = size_proto
         slider_proto.id = element_id
         slider_proto.type = SliderProto.Type.SELECT_SLIDER
         slider_proto.label = label

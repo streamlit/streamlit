@@ -51,6 +51,7 @@ import {
   isMaterialIcon,
 } from "~lib/components/shared/Icon/DynamicIcon"
 import Icon from "~lib/components/shared/Icon/Icon"
+import { useInputSize } from "~lib/components/shared/InputSize/inputSize"
 import Tooltip, { Placement } from "~lib/components/shared/Tooltip/Tooltip"
 import { WidgetLabel } from "~lib/components/widgets/BaseWidget/WidgetLabel"
 import { WidgetLabelHelpIcon } from "~lib/components/widgets/BaseWidget/WidgetLabelHelpIcon"
@@ -108,6 +109,8 @@ export interface Props {
   error?: string | null
   /** Emoji, `:material/name:`, or `"spinner"` shown at the start of the input. */
   icon?: string
+  /** Public `size` preset. Unset renders as `"large"`. */
+  size?: streamlit.ButtonLikeSize | null
 }
 
 type ComboOption = {
@@ -251,8 +254,10 @@ const Selectbox: FC<Props> = ({
   required = false,
   error,
   icon,
+  size,
 }) => {
   const theme = useEmotionTheme()
+  const inputSize = useInputSize(size)
   const isInSidebar = useContext(IsSidebarContext)
   const id = useId()
   const errorId = `${id}-error`
@@ -416,9 +421,9 @@ const Selectbox: FC<Props> = ({
 
   const virtualizerLayoutOptions = useMemo(
     () => ({
-      rowSize: convertRemToPx(theme.sizes.dropdownItemHeight),
+      rowSize: inputSize.dropdownItemHeightPx,
     }),
-    [theme.sizes.dropdownItemHeight]
+    [inputSize.dropdownItemHeightPx]
   )
 
   // Controlled ComboBox `value` (selected option id) so RAC always knows the
@@ -703,6 +708,7 @@ const Selectbox: FC<Props> = ({
     <StyledListBox
       aria-label={label ?? "Selectbox options"}
       items={displayOptions}
+      $size={inputSize}
       renderEmptyState={() => <StyledEmptyState>No results</StyledEmptyState>}
     >
       {renderOption}
@@ -755,18 +761,22 @@ const Selectbox: FC<Props> = ({
             stateRef={comboBoxStateRef}
             enterTargetKey={enterTargetId}
           />
-          <StyledGroup ref={setReference}>
+          <StyledGroup ref={setReference} $size={inputSize}>
             {hasIcon && (
-              <StyledStartEnhancer $isMaterialIcon={isMaterialIcon(icon)}>
+              <StyledStartEnhancer
+                $isMaterialIcon={isMaterialIcon(icon)}
+                $size={inputSize}
+              >
                 <DynamicIcon
                   data-testid="stSelectboxIcon"
                   iconValue={icon}
-                  size="base"
+                  size={inputSize.iconSize}
                 />
               </StyledStartEnhancer>
             )}
             <StyledInput
               $hasIcon={hasIcon}
+              $size={inputSize}
               placeholder={resolvedPlaceholder}
               readOnly={inputReadOnly}
               // inputMode="none" suppresses the mobile software keyboard while
@@ -786,7 +796,7 @@ const Selectbox: FC<Props> = ({
             {hasError && (
               <StyledErrorIcon data-testid="stSelectboxErrorIcon">
                 <Tooltip content={error} placement={Placement.TOP_RIGHT} error>
-                  <Icon content={ErrorOutline} size="base" />
+                  <Icon content={ErrorOutline} size={inputSize.iconSize} />
                 </Tooltip>
               </StyledErrorIcon>
             )}
@@ -796,13 +806,17 @@ const Selectbox: FC<Props> = ({
                 slot={null}
                 isDisabled={selectDisabled}
                 onPress={handleClearValue}
+                $size={inputSize}
               >
-                <Cancel size={theme.iconSizes.base} aria-hidden="true" />
+                <Cancel
+                  size={theme.iconSizes[inputSize.iconSize]}
+                  aria-hidden="true"
+                />
               </StyledClearButton>
             )}
-            <StyledOpenButton aria-label="Open">
+            <StyledOpenButton aria-label="Open" $size={inputSize}>
               <KeyboardArrowDown
-                size={theme.iconSizes.lg}
+                size={theme.iconSizes[inputSize.chevronSize]}
                 aria-hidden="true"
               />
             </StyledOpenButton>

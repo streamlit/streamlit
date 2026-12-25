@@ -21,6 +21,10 @@ import {
   getBorderColor,
   getSecondaryIconButtonColorStyles,
 } from "~lib/components/shared/Base/styled-components"
+import {
+  getMinHitAreaStyles,
+  type InputSizeTokens,
+} from "~lib/components/shared/InputSize/inputSize"
 
 export const StyledTextInput = styled.div`
   position: relative;
@@ -45,13 +49,14 @@ interface StyledInputRootProps {
   $isFocused: boolean
   $hasIcon: boolean
   $hasError: boolean
+  $size: InputSizeTokens
 }
 
 export const StyledInputRoot = styled.div<StyledInputRootProps>(
-  ({ theme, $isFocused, $hasIcon, $hasError }) => ({
+  ({ theme, $isFocused, $hasIcon, $hasError, $size }) => ({
     display: "flex",
     alignItems: "center",
-    height: theme.sizes.minElementHeight,
+    height: $size.height,
     borderWidth: theme.sizes.borderWidth,
     borderStyle: "solid",
     borderColor: $hasError
@@ -61,7 +66,7 @@ export const StyledInputRoot = styled.div<StyledInputRootProps>(
     backgroundColor: $hasError
       ? theme.colors.redBackgroundColor
       : theme.colors.secondaryBg,
-    paddingLeft: $hasIcon ? theme.spacing.sm : 0,
+    paddingLeft: $hasIcon ? $size.iconInset : 0,
     overflow: "hidden",
     transitionDuration: "200ms",
     transitionProperty: "border",
@@ -76,7 +81,9 @@ export const StyledInputRoot = styled.div<StyledInputRootProps>(
   })
 )
 
-export const StyledInputElement = styled(RAInput)(({ theme }) => ({
+export const StyledInputElement = styled(RAInput, {
+  shouldForwardProp: (prop: string) => !prop.startsWith("$"),
+})<{ $size: InputSizeTokens }>(({ theme, $size }) => ({
   flex: 1,
   minWidth: 0,
   border: "none",
@@ -86,10 +93,10 @@ export const StyledInputElement = styled(RAInput)(({ theme }) => ({
   fontFamily: theme.genericFonts.bodyFont,
   fontSize: theme.fontSizes.sm,
   fontWeight: theme.fontWeights.normal,
-  lineHeight: theme.lineHeights.inputWidget,
-  paddingTop: theme.spacing.sm,
-  paddingBottom: theme.spacing.sm,
-  paddingLeft: theme.spacing.md,
+  lineHeight: $size.lineHeight,
+  paddingTop: $size.paddingBlock,
+  paddingBottom: $size.paddingBlock,
+  paddingLeft: $size.paddingInlineStart,
   paddingRight: theme.spacing.sm,
   "::placeholder": { color: theme.colors.fadedText70 },
   // `type="search"` inputs otherwise render a browser-native clear (×) control
@@ -110,15 +117,16 @@ export const StyledInputElement = styled(RAInput)(({ theme }) => ({
 
 interface StyledStartEnhancerProps {
   $isMaterialIcon: boolean
+  $size: InputSizeTokens
 }
 
 export const StyledStartEnhancer = styled.div<StyledStartEnhancerProps>(
-  ({ theme, $isMaterialIcon }) => ({
+  ({ theme, $isMaterialIcon, $size }) => ({
     display: "flex",
     alignItems: "center",
     paddingLeft: 0,
     paddingRight: 0,
-    minWidth: theme.iconSizes.base,
+    minWidth: theme.iconSizes[$size.iconSize],
     color: $isMaterialIcon ? theme.colors.fadedText60 : "inherit",
     flexShrink: 0,
   })
@@ -130,35 +138,41 @@ export const StyledEndEnhancers = styled.div({
   flexShrink: 0,
 })
 
-export const StyledErrorEnhancer = styled.div(({ theme }) => ({
-  display: "flex",
-  alignItems: "center",
-  color: theme.colors.redTextColor,
-  paddingLeft: theme.spacing.xs,
-  paddingRight: theme.spacing.sm,
-}))
+export const StyledErrorEnhancer = styled.div<{ $size: InputSizeTokens }>(
+  ({ theme, $size }) => ({
+    display: "flex",
+    alignItems: "center",
+    color: theme.colors.redTextColor,
+    paddingLeft: theme.spacing.xs,
+    paddingRight: $size.trailingPaddingInline,
+  })
+)
 
 /**
  * Clear (×) button shown for `type="search"` inputs that hold a value. Mirrors
  * the clear-button styling used by other input widgets (e.g. st.number_input).
  */
-export const StyledClearButton = styled.button(({ theme }) => ({
-  display: "flex",
-  alignItems: "center",
-  background: "none",
-  border: "none",
-  cursor: "pointer",
-  // Match the password toggle's horizontal padding so trailing controls sit a
-  // consistent distance from the input's right edge.
-  padding: `0 ${theme.spacing.sm}`,
-  flexShrink: 0,
-  ...getSecondaryIconButtonColorStyles(theme),
-}))
+export const StyledClearButton = styled.button<{ $size: InputSizeTokens }>(
+  ({ theme, $size }) => ({
+    display: "flex",
+    alignItems: "center",
+    background: "none",
+    border: "none",
+    cursor: "pointer",
+    // Match the password toggle's horizontal padding so trailing controls sit
+    // a consistent distance from the input's right edge.
+    padding: `0 ${$size.trailingPaddingInline}`,
+    flexShrink: 0,
+    ...getSecondaryIconButtonColorStyles(theme),
+    ...getMinHitAreaStyles(theme, $size),
+  })
+)
 
 interface StyledInputInstructionsContainerProps {
   $hasErrorIcon: boolean
   $hasClearButton: boolean
   $hasPasswordToggle: boolean
+  $size: InputSizeTokens
 }
 
 /**
@@ -170,22 +184,18 @@ interface StyledInputInstructionsContainerProps {
  */
 export const StyledInputInstructionsContainer =
   styled.div<StyledInputInstructionsContainerProps>(
-    ({ theme, $hasErrorIcon, $hasClearButton, $hasPasswordToggle }) => {
+    ({ theme, $hasErrorIcon, $hasClearButton, $hasPasswordToggle, $size }) => {
+      const icon = theme.iconSizes[$size.iconSize]
+      const pad = $size.trailingPaddingInline
       const enhancerWidths: string[] = []
       if ($hasErrorIcon) {
-        enhancerWidths.push(
-          `${theme.spacing.xs} + ${theme.iconSizes.base} + ${theme.spacing.sm}`
-        )
+        enhancerWidths.push(`${theme.spacing.xs} + ${icon} + ${pad}`)
       }
       if ($hasClearButton) {
-        enhancerWidths.push(
-          `${theme.spacing.sm} + ${theme.iconSizes.base} + ${theme.spacing.sm}`
-        )
+        enhancerWidths.push(`${pad} + ${icon} + ${pad}`)
       }
       if ($hasPasswordToggle) {
-        enhancerWidths.push(
-          `${theme.spacing.sm} + ${theme.iconSizes.base} + ${theme.spacing.sm}`
-        )
+        enhancerWidths.push(`${pad} + ${icon} + ${pad}`)
       }
 
       return {
@@ -199,25 +209,28 @@ export const StyledInputInstructionsContainer =
     }
   )
 
-export const StyledPasswordToggle = styled.button(({ theme }) => ({
-  display: "flex",
-  alignItems: "center",
-  background: "none",
-  border: "none",
-  cursor: "pointer",
-  padding: `0 ${theme.spacing.sm}`,
-  color: theme.colors.bodyText,
-  flexShrink: 0,
-  "&:hover:not(:disabled)": { opacity: 0.7 },
-  "&:disabled": {
-    cursor: "not-allowed",
-    color: theme.colors.fadedText40,
-  },
-  // Inset shadow stays inside the button's own bounds and is not clipped by
-  // the parent StyledInputRoot's overflow:hidden.
-  "&:focus-visible": {
-    outline: "none",
-    borderRadius: theme.radii.default,
-    boxShadow: `inset ${theme.shadows.focusRing}`,
-  },
-}))
+export const StyledPasswordToggle = styled.button<{ $size: InputSizeTokens }>(
+  ({ theme, $size }) => ({
+    display: "flex",
+    alignItems: "center",
+    background: "none",
+    border: "none",
+    cursor: "pointer",
+    padding: `0 ${$size.trailingPaddingInline}`,
+    color: theme.colors.bodyText,
+    flexShrink: 0,
+    ...getMinHitAreaStyles(theme, $size),
+    "&:hover:not(:disabled)": { opacity: 0.7 },
+    "&:disabled": {
+      cursor: "not-allowed",
+      color: theme.colors.fadedText40,
+    },
+    // Inset shadow stays inside the button's own bounds and is not clipped by
+    // the parent StyledInputRoot's overflow:hidden.
+    "&:focus-visible": {
+      outline: "none",
+      borderRadius: theme.radii.default,
+      boxShadow: `inset ${theme.shadows.focusRing}`,
+    },
+  })
+)

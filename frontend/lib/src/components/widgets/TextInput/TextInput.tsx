@@ -44,6 +44,7 @@ import {
 } from "~lib/components/shared/Icon/DynamicIcon"
 import Icon from "~lib/components/shared/Icon/Icon"
 import InputInstructions from "~lib/components/shared/InputInstructions/InputInstructions"
+import { useInputSize } from "~lib/components/shared/InputSize/inputSize"
 import Tooltip, { Placement } from "~lib/components/shared/Tooltip/Tooltip"
 import {
   isRequiredEmptyText,
@@ -306,6 +307,7 @@ function TextInput({
   useUpdateUiValue(value, uiValue, setUiValue, dirty)
 
   const theme = useEmotionTheme()
+  const inputSize = useInputSize(element.size)
   const id = useId()
   const errorId = `${id}-error`
 
@@ -773,19 +775,24 @@ function TextInput({
           $isFocused={focused}
           $hasIcon={!!icon}
           $hasError={Boolean(displayedError)}
+          $size={inputSize}
         >
           {icon && (
-            <StyledStartEnhancer $isMaterialIcon={isMaterialIcon(icon)}>
+            <StyledStartEnhancer
+              $isMaterialIcon={isMaterialIcon(icon)}
+              $size={inputSize}
+            >
               <DynamicIcon
                 data-testid="stTextInputIcon"
                 iconValue={icon}
-                size="base"
+                size={inputSize.iconSize}
               />
             </StyledStartEnhancer>
           )}
           <StyledInputElement
             id={id}
             data-testid="stTextInputField"
+            $size={inputSize}
             aria-label={element.label}
             aria-required={element.required ? true : undefined}
             aria-invalid={displayedError !== null ? true : undefined}
@@ -811,13 +818,16 @@ function TextInput({
           />
           <StyledEndEnhancers>
             {displayedError !== null && (
-              <StyledErrorEnhancer data-testid="stTextInputErrorIcon">
+              <StyledErrorEnhancer
+                data-testid="stTextInputErrorIcon"
+                $size={inputSize}
+              >
                 <Tooltip
                   content={displayedError}
                   placement={Placement.TOP_RIGHT}
                   error
                 >
-                  <Icon content={ErrorOutline} size="base" />
+                  <Icon content={ErrorOutline} size={inputSize.iconSize} />
                 </Tooltip>
               </StyledErrorEnhancer>
             )}
@@ -825,6 +835,7 @@ function TextInput({
               <StyledClearButton
                 type="button"
                 data-testid="stTextInputClearButton"
+                $size={inputSize}
                 aria-label="Clear entry"
                 tabIndex={-1}
                 // Prevent mousedown from moving focus off the input before the
@@ -833,7 +844,10 @@ function TextInput({
                 onMouseDown={preventFocusLoss}
                 onClick={handleClear}
               >
-                <Cancel size={theme.iconSizes.base} aria-hidden="true" />
+                <Cancel
+                  size={theme.iconSizes[inputSize.iconSize]}
+                  aria-hidden="true"
+                />
               </StyledClearButton>
             )}
             {isPassword && (
@@ -844,6 +858,7 @@ function TextInput({
                 aria-label={showPassword ? "Hide password" : "Show password"}
                 aria-pressed={showPassword}
                 disabled={disabled}
+                $size={inputSize}
               >
                 <DynamicIcon
                   iconValue={
@@ -851,7 +866,7 @@ function TextInput({
                       ? ":material/visibility_off:"
                       : ":material/visibility:"
                   }
-                  size="base"
+                  size={inputSize.iconSize}
                 />
               </StyledPasswordToggle>
             )}
@@ -871,6 +886,7 @@ function TextInput({
           $hasErrorIcon={Boolean(displayedError)}
           $hasClearButton={showClearButton}
           $hasPasswordToggle={isPassword}
+          $size={inputSize}
         >
           <InputInstructions
             dirty={dirty}

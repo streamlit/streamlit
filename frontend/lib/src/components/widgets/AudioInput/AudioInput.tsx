@@ -31,6 +31,7 @@ import { isNullOrEmptyString } from "@streamlit/utils"
 
 import { RecordingCancelledError } from "~lib/components/audio/core/RecordingCancelledError"
 import { useWaveformController } from "~lib/components/audio/core/useWaveformController"
+import { useInputSize } from "~lib/components/shared/InputSize/inputSize"
 import Toolbar, { ToolbarAction } from "~lib/components/shared/Toolbar/Toolbar"
 import { Placement } from "~lib/components/shared/Tooltip/Tooltip"
 import { WidgetLabel } from "~lib/components/widgets/BaseWidget/WidgetLabel"
@@ -249,10 +250,13 @@ const AudioInput: React.FC<Props> = ({
     typeof useWaveformController
   > | null>(null)
 
+  const inputSize = useInputSize(element.size)
+
   const controller = useWaveformController({
     containerRef,
     sampleRate: element.sampleRate ?? undefined,
     waveformPadding: convertRemToPx(theme.spacing.twoXS), // Pixels of vertical padding to prevent waveform from touching edges
+    waveformContainerHeightPx: inputSize.bulky.minHeightPx,
     events: {
       onPermissionDenied: () => {
         setHasNoMicPermissions(true)
@@ -585,7 +589,7 @@ const AudioInput: React.FC<Props> = ({
           />
         )}
       </WidgetLabel>
-      <StyledWaveformContainerDiv disabled={disabled}>
+      <StyledWaveformContainerDiv disabled={disabled} $size={inputSize}>
         <Toolbar
           isFullScreen={false}
           disableFullscreenMode={true}
@@ -622,12 +626,13 @@ const AudioInput: React.FC<Props> = ({
         />
         <StyledWaveformInnerDiv>
           {isError && <AudioInputErrorState />}
-          {showPlaceholder && <Placeholder />}
+          {showPlaceholder && <Placeholder size={inputSize} />}
           {hasNoMicPermissions && <NoMicPermissions />}
           <StyledWaveSurferDiv
             data-testid="stAudioInputWaveSurfer"
             ref={containerRef}
             show={!showNoMicPermissionsOrPlaceholderOrError}
+            $size={inputSize}
           />
         </StyledWaveformInnerDiv>
         <StyledWaveformTimeCode

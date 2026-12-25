@@ -38,8 +38,10 @@ from streamlit.dataframe_util import (
 from streamlit.elements.lib import agent_spec
 from streamlit.elements.lib.form_utils import current_form_id
 from streamlit.elements.lib.layout_utils import (
+    ButtonLikeSize,
     WidthWithoutContent,
     create_layout_config,
+    get_button_like_size_proto,
 )
 from streamlit.elements.lib.policies import (
     check_widget_policies,
@@ -1387,6 +1389,7 @@ class TimeWidgetsMixin:
         step: int | timedelta = timedelta(minutes=DEFAULT_STEP_MINUTES),
         format: Literal["12h", "24h", "localized"] = "24h",
         width: WidthWithoutContent = "stretch",
+        size: ButtonLikeSize | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
     ) -> time:
@@ -1409,6 +1412,7 @@ class TimeWidgetsMixin:
         step: int | timedelta = timedelta(minutes=DEFAULT_STEP_MINUTES),
         format: Literal["12h", "24h", "localized"] = "24h",
         width: WidthWithoutContent = "stretch",
+        size: ButtonLikeSize | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
     ) -> time | None:
@@ -1431,6 +1435,7 @@ class TimeWidgetsMixin:
         step: int | timedelta = timedelta(minutes=DEFAULT_STEP_MINUTES),
         format: Literal["12h", "24h", "localized"] = "24h",
         width: WidthWithoutContent = "stretch",
+        size: ButtonLikeSize | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
     ) -> time | None:
@@ -1613,6 +1618,20 @@ class TimeWidgetsMixin:
               the parent container, the width of the widget matches the width
               of the parent container.
 
+        size : "small", "medium", "large", or None
+            The size preset of the input control. This sets the control's
+            height, padding, and icon sizes, and the height of any dropdown
+            menu items. The label and font size don't change. This can be one
+            of the following:
+
+            - ``None`` (default): The control renders at ``"large"``.
+            - ``"small"``: A 1.5rem (24px) tall control for dense layouts.
+            - ``"medium"``: A 2rem (32px) tall control.
+            - ``"large"``: A 2.5rem (40px) tall control.
+
+            Each size matches the height of a button with the same ``size``,
+            so inputs and buttons line up in a horizontal container.
+
         bind : "query-params" or None
             Binding mode for syncing the widget's value with a URL query
             parameter. If this is ``None`` (default), the widget's value
@@ -1706,6 +1725,7 @@ class TimeWidgetsMixin:
             step=step,
             format=format,
             width=width,
+            size=size,
             bind=bind,
             persist_state=persist_state,
             ctx=ctx,
@@ -1727,11 +1747,13 @@ class TimeWidgetsMixin:
         step: int | timedelta = timedelta(minutes=DEFAULT_STEP_MINUTES),
         format: Literal["12h", "24h", "localized"] = "24h",
         width: WidthWithoutContent = "stretch",
+        size: ButtonLikeSize | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
         ctx: ScriptRunContext | None = None,
     ) -> time | None:
         key = to_key(key)
+        size_proto = get_button_like_size_proto(size)
         on_change_callback = validate_on_change_mode(
             on_change,
             supported_modes=("rerun", "ignore"),
@@ -1787,6 +1809,7 @@ class TimeWidgetsMixin:
             parsed_time = None
 
         time_input_proto = TimeInputProto()
+        time_input_proto.size = size_proto
         time_input_proto.id = element_id
         time_input_proto.label = label
         if isinstance(step, bool) or not isinstance(step, (int, timedelta)):
@@ -1900,6 +1923,7 @@ class TimeWidgetsMixin:
         required: bool = False,
         label_visibility: LabelVisibility = "visible",
         width: WidthWithoutContent = "stretch",
+        size: ButtonLikeSize | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
     ) -> datetime | None: ...
@@ -1923,6 +1947,7 @@ class TimeWidgetsMixin:
         required: bool = False,
         label_visibility: LabelVisibility = "visible",
         width: WidthWithoutContent = "stretch",
+        size: ButtonLikeSize | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
     ) -> datetime: ...
@@ -1946,6 +1971,7 @@ class TimeWidgetsMixin:
         required: bool = False,
         label_visibility: LabelVisibility = "visible",
         width: WidthWithoutContent = "stretch",
+        size: ButtonLikeSize | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
     ) -> datetime | None:
@@ -2138,6 +2164,19 @@ class TimeWidgetsMixin:
               width. If the specified width is greater than the width of the
               parent container, the widget matches the container width.
 
+        size : "small", "medium", "large", or None
+            The size preset of the input control. This sets the control's
+            height, padding, and icon sizes. The label and font size don't
+            change. This can be one of the following:
+
+            - ``None`` (default): The control renders at ``"large"``.
+            - ``"small"``: A 1.5rem (24px) tall control for dense layouts.
+            - ``"medium"``: A 2rem (32px) tall control.
+            - ``"large"``: A 2.5rem (40px) tall control.
+
+            Each size matches the height of a button with the same ``size``,
+            so inputs and buttons line up in a horizontal container.
+
         bind : "query-params" or None
             Binding mode for syncing the widget's value with a URL query
             parameter. If this is ``None`` (default), the widget's value
@@ -2237,6 +2276,7 @@ class TimeWidgetsMixin:
             required=required,
             label_visibility=label_visibility,
             width=width,
+            size=size,
             bind=bind,
             persist_state=persist_state,
             ctx=ctx,
@@ -2260,11 +2300,13 @@ class TimeWidgetsMixin:
         required: bool = False,
         label_visibility: LabelVisibility = "visible",
         width: WidthWithoutContent = "stretch",
+        size: ButtonLikeSize | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
         ctx: ScriptRunContext | None = None,
     ) -> datetime | None:
         key = to_key(key)
+        size_proto = get_button_like_size_proto(size)
         on_change_callback = validate_on_change_mode(
             on_change,
             supported_modes=("rerun", "ignore"),
@@ -2355,6 +2397,7 @@ class TimeWidgetsMixin:
             default_value_for_proto = None
 
         date_time_input_proto = DateTimeInputProto()
+        date_time_input_proto.size = size_proto
         date_time_input_proto.id = element_id
         date_time_input_proto.label = label
         if default_value_for_proto is not None:
@@ -2482,6 +2525,7 @@ class TimeWidgetsMixin:
         required: bool = False,
         label_visibility: LabelVisibility = "visible",
         width: WidthWithoutContent = "stretch",
+        size: ButtonLikeSize | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
         quick_select_options: Mapping[str, DatePresetValue]
@@ -2509,6 +2553,7 @@ class TimeWidgetsMixin:
         required: bool = False,
         label_visibility: LabelVisibility = "visible",
         width: WidthWithoutContent = "stretch",
+        size: ButtonLikeSize | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
         quick_select_options: Mapping[str, DatePresetValue]
@@ -2538,6 +2583,7 @@ class TimeWidgetsMixin:
         required: bool = False,
         label_visibility: LabelVisibility = "visible",
         width: WidthWithoutContent = "stretch",
+        size: ButtonLikeSize | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
         quick_select_options: Mapping[str, DateRangePresetValue]
@@ -2565,6 +2611,7 @@ class TimeWidgetsMixin:
         required: bool = False,
         label_visibility: LabelVisibility = "visible",
         width: WidthWithoutContent = "stretch",
+        size: ButtonLikeSize | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
         quick_select_options: Mapping[str, QuickSelectPresetValue]
@@ -2791,6 +2838,20 @@ class TimeWidgetsMixin:
               the parent container, the width of the widget matches the width
               of the parent container.
 
+        size : "small", "medium", "large", or None
+            The size preset of the input control. This sets the control's
+            height, padding, and icon sizes, and the height of any dropdown
+            menu items. The label and font size don't change. This can be one
+            of the following:
+
+            - ``None`` (default): The control renders at ``"large"``.
+            - ``"small"``: A 1.5rem (24px) tall control for dense layouts.
+            - ``"medium"``: A 2rem (32px) tall control.
+            - ``"large"``: A 2.5rem (40px) tall control.
+
+            Each size matches the height of a button with the same ``size``,
+            so inputs and buttons line up in a horizontal container.
+
         bind : "query-params" or None
             Binding mode for syncing the widget's value with a URL query
             parameter. If this is ``None`` (default), the widget's value
@@ -2999,6 +3060,7 @@ class TimeWidgetsMixin:
             required=required,
             label_visibility=label_visibility,
             width=width,
+            size=size,
             bind=bind,
             persist_state=persist_state,
             quick_select_options=quick_select_options,
@@ -3024,6 +3086,7 @@ class TimeWidgetsMixin:
         required: bool = False,
         label_visibility: LabelVisibility = "visible",
         width: WidthWithoutContent = "stretch",
+        size: ButtonLikeSize | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
         quick_select_options: Mapping[str, QuickSelectPresetValue]
@@ -3032,6 +3095,7 @@ class TimeWidgetsMixin:
         ctx: ScriptRunContext | None = None,
     ) -> DateWidgetReturn:
         key = to_key(key)
+        size_proto = get_button_like_size_proto(size)
         on_change_callback = validate_on_change_mode(
             on_change,
             supported_modes=("rerun", "ignore"),
@@ -3235,6 +3299,7 @@ class TimeWidgetsMixin:
         del value, min_value, max_value, enabled_dates, disabled_dates
 
         date_input_proto = DateInputProto()
+        date_input_proto.size = size_proto
         date_input_proto.id = element_id
         date_input_proto.is_range = parsed_values.is_range
         date_input_proto.disabled = disabled

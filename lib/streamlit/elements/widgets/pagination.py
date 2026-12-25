@@ -19,7 +19,12 @@ from typing import TYPE_CHECKING, cast
 
 from streamlit.elements.lib import agent_spec
 from streamlit.elements.lib.form_utils import current_form_id
-from streamlit.elements.lib.layout_utils import Width, create_layout_config
+from streamlit.elements.lib.layout_utils import (
+    ButtonLikeSize,
+    Width,
+    create_layout_config,
+    get_button_like_size_proto,
+)
 from streamlit.elements.lib.policies import check_widget_policies
 from streamlit.elements.lib.utils import (
     Key,
@@ -80,6 +85,7 @@ class PaginationMixin:
         default: int = 1,
         max_visible_pages: int | None = 7,
         width: Width = "content",
+        size: ButtonLikeSize | None = None,
         key: Key | None = None,
         on_change: WidgetCallback | OnChangeMode | None = "rerun",
         args: WidgetArgs | None = None,
@@ -125,6 +131,18 @@ class PaginationMixin:
               width. If the specified width is greater than the width of the parent
               container, the width of the widget matches the width of the parent
               container.
+
+        size : "small", "medium", "large", or None
+            The size preset of the page buttons. This sets the height of the
+            buttons and the padding inside them. The font size doesn't change.
+            This can be one of the following:
+
+            - ``None`` (default): The buttons render at ``"medium"``.
+            - ``"small"``: 1.5rem (24px) tall buttons for dense layouts.
+            - ``"medium"``: 2rem (32px) tall buttons.
+            - ``"large"``: 2.5rem (40px) tall buttons.
+
+            These heights match buttons with the same ``size``.
 
         key : str, int, or None
             An optional string or integer to use as the unique key for
@@ -259,6 +277,7 @@ class PaginationMixin:
             default=default,
             max_visible_pages=max_visible_pages,
             width=width,
+            size=size,
             key=key,
             on_change=on_change,
             args=args,
@@ -276,6 +295,7 @@ class PaginationMixin:
         default: int,
         max_visible_pages: int | None,
         width: Width,
+        size: ButtonLikeSize | None,
         key: Key | None,
         on_change: WidgetCallback | OnChangeMode | None,
         args: WidgetArgs | None,
@@ -287,6 +307,7 @@ class PaginationMixin:
     ) -> int:
 
         key = to_key(key)
+        size_proto = get_button_like_size_proto(size)
         on_change_callback = validate_on_change_mode(
             on_change,
             supported_modes=("rerun", "ignore"),
@@ -345,6 +366,7 @@ class PaginationMixin:
         proto.default = default
         if max_visible_pages is not None:
             proto.max_visible_pages = max_visible_pages
+        proto.size = size_proto
         proto.disabled = disabled
         proto.form_id = current_form_id(self.dg)
 

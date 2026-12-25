@@ -43,6 +43,7 @@ import {
 
 import { FLOATING_OVERLAY_PORTAL_ID } from "~lib/components/core/Portal/constants"
 import Icon from "~lib/components/shared/Icon/Icon"
+import type { InputSizeTokens } from "~lib/components/shared/InputSize/inputSize"
 import StreamlitMarkdown from "~lib/components/shared/StreamlitMarkdown/StreamlitMarkdown"
 import Tooltip, { Placement } from "~lib/components/shared/Tooltip/Tooltip"
 import {
@@ -134,6 +135,7 @@ interface SingleDateTimeInputProps {
   onEdit: (iso: string | null) => void
   label: string
   error: string | null
+  size: InputSizeTokens
   /** App-wide locale (`LibConfigContext`), used only to localize the
    * calendar popover's month/weekday text — the typed field is always
    * pinned to `en-US` (see `I18nProvider locale="en-US"` below). */
@@ -174,6 +176,7 @@ function SingleDateTimeInput({
   onClose,
   formSubmit,
   resetKey,
+  size,
 }: SingleDateTimeInputProps): ReactElement {
   const theme = useEmotionTheme()
   const id = useId()
@@ -1020,6 +1023,7 @@ function SingleDateTimeInput({
         ref={setTriggerRef}
         aria-keyshortcuts="Alt+ArrowDown"
         data-testid="stDateTimeInputField"
+        $size={size}
         data-disabled={disabled || undefined}
         data-has-error={error !== null ? "" : undefined}
         aria-required={required ? true : undefined}
@@ -1033,7 +1037,7 @@ function SingleDateTimeInput({
       >
         <StyledDateFieldsScroller data-testid="stDateTimeInputFieldsScroller">
           <I18nProvider locale="en-US">
-            <StyledDateField>
+            <StyledDateField $size={size}>
               <DateField<CalendarDateTime>
                 // Remount on reset. React Aria keeps its own display state for
                 // segments the user has typed but not completed, and with `value`
@@ -1063,6 +1067,7 @@ function SingleDateTimeInput({
                   format={format}
                   includeTime
                   required={required}
+                  size={size}
                 />
               </DateField>
             </StyledDateField>
@@ -1070,7 +1075,10 @@ function SingleDateTimeInput({
         </StyledDateFieldsScroller>
         <StyledTrailingIcons>
           {error !== null && (
-            <StyledErrorIconContainer data-testid="stDateTimeInputError">
+            <StyledErrorIconContainer
+              data-testid="stDateTimeInputError"
+              $size={size}
+            >
               <Tooltip
                 content={
                   <StreamlitMarkdown source={error} allowHTML={false} />
@@ -1078,7 +1086,7 @@ function SingleDateTimeInput({
                 placement={Placement.TOP_RIGHT}
                 error
               >
-                <Icon content={ErrorOutline} size="base" />
+                <Icon content={ErrorOutline} size={size.iconSize} />
               </Tooltip>
             </StyledErrorIconContainer>
           )}
@@ -1089,10 +1097,11 @@ function SingleDateTimeInput({
               onClick={handleClear}
               aria-label="Clear date and time"
               data-testid="stDateTimeInputClearButton"
+              $size={size}
               tabIndex={-1}
               onMouseDown={e => e.preventDefault()}
             >
-              <Icon content={Cancel} size="base" />
+              <Icon content={Cancel} size={size.iconSize} />
             </StyledClearButton>
           )}
           <StyledCalendarButton
@@ -1104,10 +1113,11 @@ function SingleDateTimeInput({
             aria-expanded={isCalendarActive}
             aria-controls={isCalendarActive ? popoverId : undefined}
             data-testid="stDateTimeInputCalendarButton"
+            $size={size}
             disabled={disabled}
             onMouseDown={e => e.preventDefault()}
           >
-            <Icon content={CalendarToday} size="base" />
+            <Icon content={CalendarToday} size={size.iconSize} />
           </StyledCalendarButton>
         </StyledTrailingIcons>
         {error !== null && (
@@ -1119,6 +1129,7 @@ function SingleDateTimeInput({
       {isOpen && (
         <FloatingPortal id={FLOATING_OVERLAY_PORTAL_ID}>
           <StyledCalendarPopover
+            $size={size}
             id={popoverId}
             ref={setFloatingRef}
             style={floatingStyles}
@@ -1137,6 +1148,7 @@ function SingleDateTimeInput({
             )}
             <I18nProvider locale={safeLocale}>
               <StyledCalendarRoot
+                $size={size}
                 aria-label="Choose date and time"
                 value={calendarDisplayValue}
                 onChange={handleCalendarChange}
@@ -1149,19 +1161,24 @@ function SingleDateTimeInput({
                 <StyledCalendarGrid weekdayStyle="narrow">
                   <CalendarGridHeader>
                     {day => (
-                      <StyledCalendarHeaderCell>
+                      <StyledCalendarHeaderCell $size={size}>
                         {day}
                       </StyledCalendarHeaderCell>
                     )}
                   </CalendarGridHeader>
                   <CalendarGridBody>
                     {date => (
-                      <StyledCalendarCell date={date} $isRangeMode={false} />
+                      <StyledCalendarCell
+                        date={date}
+                        $isRangeMode={false}
+                        $size={size}
+                      />
                     )}
                   </CalendarGridBody>
                 </StyledCalendarGrid>
               </StyledCalendarRoot>
               <StyledPopoverTimeRow
+                $size={size}
                 data-testid="stDateTimeInputPopoverTime"
                 onKeyDownCapture={handlePopoverTimeKeyDown}
                 onFocus={handlePopoverTimeFocus}
@@ -1186,7 +1203,7 @@ function SingleDateTimeInput({
                     shouldForceLeadingZeros
                     isDisabled={disabled}
                   >
-                    <StyledPopoverTimeFieldInput>
+                    <StyledPopoverTimeFieldInput $size={size}>
                       {segment => (
                         <StyledPopoverTimeSegment segment={segment} />
                       )}

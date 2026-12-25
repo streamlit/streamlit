@@ -15,6 +15,8 @@
  */
 import styled from "@emotion/styled"
 
+import type { InputSizeTokens } from "~lib/components/shared/InputSize/inputSize"
+
 import type { FileStatus } from "./UploadFileInfo"
 
 export const StyledFileChips = styled.div(({ theme }) => ({
@@ -37,10 +39,11 @@ export const StyledFileChipListItem = styled.div({
 interface StyledFileChipProps {
   isError?: boolean
   isClickable?: boolean
+  $size: InputSizeTokens
 }
 
 export const StyledFileChip = styled.div<StyledFileChipProps>(
-  ({ theme, isError = false, isClickable = false }) => ({
+  ({ theme, isError = false, isClickable = false, $size }) => ({
     display: "inline-flex",
     alignItems: "center",
     width: "fit-content",
@@ -49,47 +52,54 @@ export const StyledFileChip = styled.div<StyledFileChipProps>(
     backgroundColor: isError
       ? theme.colors.redBackgroundColor
       : theme.colors.bgColor,
-    padding: theme.spacing.twoXS,
+    padding: $size.fileChip.padding,
     borderRadius: theme.radii.default,
     gap: theme.spacing.sm,
     cursor: isClickable ? "pointer" : "default",
   })
 )
 
-export const StyledFileChipInfo = styled.div(({ theme }) => ({
-  display: "flex",
-  flexDirection: "column",
-  flex: 1,
-  minWidth: theme.sizes.fileChipNameMinWidth,
-}))
+export const StyledFileChipInfo = styled.div<{ $size: InputSizeTokens }>(
+  ({ theme, $size }) => ({
+    display: "flex",
+    flexDirection: $size.fileChip.inline ? "row" : "column",
+    alignItems: $size.fileChip.inline ? "baseline" : undefined,
+    gap: $size.fileChip.inline ? theme.spacing.sm : undefined,
+    flex: 1,
+    minWidth: theme.sizes.fileChipNameMinWidth,
+  })
+)
 
 interface StyledFileChipIconContainerProps {
   fileStatus: FileStatus["type"]
+  $size: InputSizeTokens
 }
 
 export const StyledFileChipIconContainer =
-  styled.div<StyledFileChipIconContainerProps>(({ theme, fileStatus }) => ({
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: theme.radii.md2,
-    width: theme.sizes.uploadedFileIconSize,
-    height: theme.sizes.uploadedFileIconSize,
-    flexShrink: 0,
-    overflow: "hidden",
-    ...(fileStatus === "uploaded" && {
-      backgroundColor: theme.colors.bodyText,
-      color: theme.colors.bgColor,
-    }),
-    ...(fileStatus === "uploading" && {
-      backgroundColor: theme.colors.fadedText10,
-      color: theme.colors.fadedText60,
-    }),
-    ...(fileStatus === "error" && {
-      backgroundColor: theme.colors.redBackgroundColor,
-      color: theme.colors.redTextColor,
-    }),
-  }))
+  styled.div<StyledFileChipIconContainerProps>(
+    ({ theme, fileStatus, $size }) => ({
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "center",
+      borderRadius: theme.radii.md2,
+      width: $size.fileChip.iconBoxSize,
+      height: $size.fileChip.iconBoxSize,
+      flexShrink: 0,
+      overflow: "hidden",
+      ...(fileStatus === "uploaded" && {
+        backgroundColor: theme.colors.bodyText,
+        color: theme.colors.bgColor,
+      }),
+      ...(fileStatus === "uploading" && {
+        backgroundColor: theme.colors.fadedText10,
+        color: theme.colors.fadedText60,
+      }),
+      ...(fileStatus === "error" && {
+        backgroundColor: theme.colors.redBackgroundColor,
+        color: theme.colors.redTextColor,
+      }),
+    })
+  )
 
 export const StyledFileChipImagePreview = styled.img({
   width: "100%",
@@ -117,47 +127,51 @@ export const StyledFileChipName = styled.div<StyledFileChipNameProps>(
 export const StyledFileChipSize = styled.div(({ theme }) => ({
   color: theme.colors.fadedText70,
   fontSize: theme.fontSizes.twoSm,
+  whiteSpace: "nowrap",
 }))
 
 interface StyledFileChipDeleteButtonProps {
   isError?: boolean
+  $size: InputSizeTokens
 }
 
 export const StyledFileChipDeleteButton =
-  styled.small<StyledFileChipDeleteButtonProps>(({ theme, isError }) => ({
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    alignSelf: "flex-start",
-    lineHeight: 0,
-    flexShrink: 0,
-    "& button": {
+  styled.small<StyledFileChipDeleteButtonProps>(
+    ({ theme, isError, $size }) => ({
       display: "flex",
       alignItems: "center",
       justifyContent: "center",
-      width: "fit-content",
-      height: "fit-content",
-      minHeight: "unset",
-      minWidth: "unset",
-      maxHeight: "unset",
-      maxWidth: "unset",
-      borderRadius: "50%",
-      backgroundColor: "transparent",
-      color:
-        isError === true
-          ? theme.colors.redTextColor
-          : theme.colors.fadedText60,
-      padding: 0,
-      overflow: "hidden",
-      boxSizing: "border-box",
+      alignSelf: $size.fileChip.inline ? "center" : "flex-start",
       lineHeight: 0,
-      "&:hover": {
+      flexShrink: 0,
+      "& button": {
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        width: "fit-content",
+        height: "fit-content",
+        minHeight: "unset",
+        minWidth: "unset",
+        maxHeight: "unset",
+        maxWidth: "unset",
+        borderRadius: "50%",
         backgroundColor: "transparent",
         color:
-          isError === true ? theme.colors.redColor : theme.colors.bodyText,
+          isError === true
+            ? theme.colors.redTextColor
+            : theme.colors.fadedText60,
+        padding: 0,
+        overflow: "hidden",
+        boxSizing: "border-box",
+        lineHeight: 0,
+        "&:hover": {
+          backgroundColor: "transparent",
+          color:
+            isError === true ? theme.colors.redColor : theme.colors.bodyText,
+        },
       },
-    },
-  }))
+    })
+  )
 
 /* eslint-disable streamlit-custom/no-hardcoded-theme-values */
 // Visually hidden but accessible to screen readers

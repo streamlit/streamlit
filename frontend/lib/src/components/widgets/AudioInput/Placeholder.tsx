@@ -16,14 +16,16 @@
 
 import { memo, type ReactElement } from "react"
 
+import type { InputSizeTokens } from "~lib/components/shared/InputSize/inputSize"
+
 import {
   StyledPlaceholderContainerDiv,
   StyledPlaceholderDotsDiv,
 } from "./styled-components"
 
-const Placeholder = (): ReactElement => {
+const Placeholder = ({ size }: { size?: InputSizeTokens }): ReactElement => {
   return (
-    <StyledPlaceholderContainerDiv>
+    <StyledPlaceholderContainerDiv $size={size}>
       <StyledPlaceholderDotsDiv />
     </StyledPlaceholderContainerDiv>
   )

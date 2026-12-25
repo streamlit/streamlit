@@ -18,53 +18,56 @@ import styled from "@emotion/styled"
 
 import { getSecondaryIconButtonColorStyles } from "~lib/components/shared/Base/styled-components"
 import { StyledBorderlessIconButton } from "~lib/components/shared/BaseButton/styled-components"
+import type { InputSizeTokens } from "~lib/components/shared/InputSize/inputSize"
 
 export const StyledAudioInputContainerDiv = styled.div()
 
-export const StyledWaveformContainerDiv = styled.div<{ disabled?: boolean }>(
-  ({ theme, disabled = false }) => ({
-    height: theme.sizes.largestElementHeight,
-    width: "100%",
-    background: theme.colors.secondaryBg,
-    borderRadius: theme.radii.default,
-    display: "flex",
-    alignItems: "center",
-    position: "relative",
-    paddingLeft: theme.spacing.xs,
-    paddingRight: theme.spacing.sm,
-    border:
-      theme.colors.widgetBorderColor !== undefined
-        ? `${theme.sizes.borderWidth} solid ${theme.colors.widgetBorderColor}`
-        : undefined,
-    cursor: disabled ? "not-allowed" : "auto",
-    overflow: "hidden",
-  })
-)
+export const StyledWaveformContainerDiv = styled.div<{
+  disabled?: boolean
+  $size: InputSizeTokens
+}>(({ theme, disabled = false, $size }) => ({
+  height: $size.bulky.minHeight,
+  width: "100%",
+  background: theme.colors.secondaryBg,
+  borderRadius: theme.radii.default,
+  display: "flex",
+  alignItems: "center",
+  position: "relative",
+  paddingLeft: theme.spacing.xs,
+  paddingRight: theme.spacing.sm,
+  border:
+    theme.colors.widgetBorderColor !== undefined
+      ? `${theme.sizes.borderWidth} solid ${theme.colors.widgetBorderColor}`
+      : undefined,
+  cursor: disabled ? "not-allowed" : "auto",
+  overflow: "hidden",
+}))
 
 export const StyledWaveformInnerDiv = styled.div({
   flex: 1,
 })
 
-export const StyledWaveSurferDiv = styled.div<{ show: boolean }>(
-  ({ show, theme }) => ({
-    display: show ? "block" : "none",
-    // CRITICAL: scrollingWaveform creates TWO WaveSurfer instances (recording + playback)
-    // as sibling divs. Stack them with relative positioning so they overlap.
-    position: "relative",
-    height: theme.sizes.largestElementHeight,
-    // Each WaveSurfer child div should be absolutely positioned to stack
-    "& > div": {
-      position: "absolute",
-      top: 0,
-      left: 0,
-      width: "100%",
-      height: "100%",
-      // Use flexbox to center the shadow DOM content vertically
-      display: "flex",
-      alignItems: "center",
-    },
-  })
-)
+export const StyledWaveSurferDiv = styled.div<{
+  show: boolean
+  $size: InputSizeTokens
+}>(({ show, $size }) => ({
+  display: show ? "block" : "none",
+  // CRITICAL: scrollingWaveform creates TWO WaveSurfer instances (recording + playback)
+  // as sibling divs. Stack them with relative positioning so they overlap.
+  position: "relative",
+  height: $size.bulky.minHeight,
+  // Each WaveSurfer child div should be absolutely positioned to stack
+  "& > div": {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    width: "100%",
+    height: "100%",
+    // Use flexbox to center the shadow DOM content vertically
+    display: "flex",
+    alignItems: "center",
+  },
+}))
 
 export const StyledWaveformTimeCode = styled.span<{
   isPlayingOrRecording: boolean
@@ -97,9 +100,11 @@ export const StyledNoMicInputLearnMoreLink = styled.a(({ theme }) => ({
 }))
 
 // Placeholder
-export const StyledPlaceholderContainerDiv = styled.div(({ theme }) => ({
+export const StyledPlaceholderContainerDiv = styled.div<{
+  $size?: InputSizeTokens
+}>(({ theme, $size }) => ({
   flex: 1,
-  height: theme.sizes.largestElementHeight,
+  height: $size?.bulky.minHeight ?? theme.sizes.largestElementHeight,
   display: "flex",
   justifyContent: "center",
   alignItems: "center",

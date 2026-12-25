@@ -47,6 +47,7 @@ import { isNullOrEmptyString, notNullOrUndefined } from "@streamlit/utils"
 import IsSidebarContext from "~lib/components/core/IsSidebarContext"
 import { useResolvedWrap } from "~lib/components/shared/BaseButton/useResolvedWrap"
 import { useSyncComboBoxEnterTargetFocus } from "~lib/components/shared/Dropdown/useSyncComboBoxEnterTargetFocus"
+import { useInputSize } from "~lib/components/shared/InputSize/inputSize"
 import { WidgetLabel } from "~lib/components/widgets/BaseWidget/WidgetLabel"
 import { WidgetLabelHelpIcon } from "~lib/components/widgets/BaseWidget/WidgetLabelHelpIcon"
 import {
@@ -223,6 +224,7 @@ const Multiselect: FC<Props> = props => {
   const { element, widgetMgr, fragmentId } = props
 
   const theme = useEmotionTheme()
+  const inputSize = useInputSize(element.size)
   const isInSidebar = useContext(IsSidebarContext)
   const scrollbarGutterSize = useScrollbarGutterSize()
   const tagsContainerRef = useRef<HTMLDivElement>(null)
@@ -365,23 +367,17 @@ const Multiselect: FC<Props> = props => {
   // row height so it stays aligned regardless of the selection count.
   const maxHeight = useMemo(() => {
     if (!wrap) {
-      return theme.sizes.minElementHeight
+      return inputSize.height
     }
-    const rowHeight = `calc(${theme.sizes.elementHighlightHeight} + ${theme.sizes.tagMarginInsideBorder})`
-    return `calc(4.5 * ${rowHeight} + ${theme.sizes.tagMarginInsideBorder} + 2 * ${theme.sizes.borderWidth})`
-  }, [
-    wrap,
-    theme.sizes.minElementHeight,
-    theme.sizes.elementHighlightHeight,
-    theme.sizes.tagMarginInsideBorder,
-    theme.sizes.borderWidth,
-  ])
+    const rowHeight = `calc(${inputSize.tagHeight} + ${inputSize.tagInset})`
+    return `calc(4.5 * ${rowHeight} + ${inputSize.tagInset} + 2 * ${theme.sizes.borderWidth})`
+  }, [wrap, inputSize, theme.sizes.borderWidth])
 
   const virtualizerLayoutOptions = useMemo(
     () => ({
-      rowSize: convertRemToPx(theme.sizes.dropdownItemHeight),
+      rowSize: inputSize.dropdownItemHeightPx,
     }),
-    [theme.sizes.dropdownItemHeight]
+    [inputSize.dropdownItemHeightPx]
   )
 
   // maxSelections === 0 means "no limit"
@@ -550,40 +546,44 @@ const Multiselect: FC<Props> = props => {
   }, [])
 
   /** Render a single option. Cast required: styled(ListBox) erases the generic item type. */
-  const renderOption = useCallback((item: unknown): ReactElement => {
-    const option = item as MultiselectOption
-    return (
-      <StyledListBoxItem
-        id={option.id}
-        textValue={option.label}
-        $isCreatable={option.isCreatable}
-        $isBulkAction={option.isBulkAction}
-        onHoverStart={() => {
-          skipEnterTargetFocusSyncRef.current = false
-          setHoveredKey(option.id)
-        }}
-        onHoverEnd={() => {
-          // Keep arrow focus when the pointer leaves a row. Skip the Enter-
-          // target sync only when clearing hover changes that target (not the
-          // first row). Leaving the first row does not change the target, so
-          // the effect would not run and a sticky skip would swallow the next
-          // sync.
-          const firstId = displayOptionsRef.current.at(0)?.id
-          if (
-            hoveredKeyRef.current === option.id &&
-            String(option.id) !== String(firstId ?? "")
-          ) {
-            skipEnterTargetFocusSyncRef.current = true
-          }
-          setHoveredKey(prev => (prev === option.id ? null : prev))
-        }}
-      >
-        <StyledItemHighlight data-item-hl="">
-          {option.label}
-        </StyledItemHighlight>
-      </StyledListBoxItem>
-    )
-  }, [])
+  const renderOption = useCallback(
+    (item: unknown): ReactElement => {
+      const option = item as MultiselectOption
+      return (
+        <StyledListBoxItem
+          id={option.id}
+          textValue={option.label}
+          $isCreatable={option.isCreatable}
+          $isBulkAction={option.isBulkAction}
+          $size={inputSize}
+          onHoverStart={() => {
+            skipEnterTargetFocusSyncRef.current = false
+            setHoveredKey(option.id)
+          }}
+          onHoverEnd={() => {
+            // Keep arrow focus when the pointer leaves a row. Skip the Enter-
+            // target sync only when clearing hover changes that target (not the
+            // first row). Leaving the first row does not change the target, so
+            // the effect would not run and a sticky skip would swallow the next
+            // sync.
+            const firstId = displayOptionsRef.current.at(0)?.id
+            if (
+              hoveredKeyRef.current === option.id &&
+              String(option.id) !== String(firstId ?? "")
+            ) {
+              skipEnterTargetFocusSyncRef.current = true
+            }
+            setHoveredKey(prev => (prev === option.id ? null : prev))
+          }}
+        >
+          <StyledItemHighlight data-item-hl="" $size={inputSize}>
+            {option.label}
+          </StyledItemHighlight>
+        </StyledListBoxItem>
+      )
+    },
+    [inputSize]
+  )
 
   const handleTagGroupRemove = useCallback(
     (keys: Set<Key>): void => {
@@ -903,6 +903,7 @@ const Multiselect: FC<Props> = props => {
           <StyledTrigger
             ref={setReference}
             $maxHeight={maxHeight}
+            $size={inputSize}
             onClick={handleContainerClick}
           >
             <StyledTagsContainer
@@ -910,6 +911,7 @@ const Multiselect: FC<Props> = props => {
               onScroll={handleTagsScroll}
               data-testid="stMultiSelectTagsContainer"
               $wrap={wrap}
+              $size={inputSize}
               data-can-scroll-start={canScrollLeft ? "" : undefined}
               data-can-scroll-end={canScrollRight ? "" : undefined}
             >
@@ -922,6 +924,7 @@ const Multiselect: FC<Props> = props => {
                       aria-label={v}
                       $disabled={disabled}
                       $wrap={wrap}
+                      $size={inputSize}
                       data-tag=""
                       data-tag-index={idx}
                       onKeyDown={disabled ? undefined : handleTagKeyDown}
@@ -954,6 +957,7 @@ const Multiselect: FC<Props> = props => {
                 inputMode={isFilterNone ? "none" : undefined}
                 $typingDisabled={isFilterNone}
                 $hasValues={value.length > 0}
+                $size={inputSize}
                 onPointerDown={handleInputPointerDown}
                 onKeyDownCapture={handleInputKeyDownCapture}
                 onPaste={isFilterNone ? preventInputEvent : undefined}
@@ -967,17 +971,22 @@ const Multiselect: FC<Props> = props => {
                 aria-label="Clear all"
                 slot={null}
                 onPress={handleClearAll}
+                $size={inputSize}
               >
-                <Cancel size={theme.iconSizes.base} aria-hidden="true" />
+                <Cancel
+                  size={theme.iconSizes[inputSize.iconSize]}
+                  aria-hidden="true"
+                />
               </StyledClearButton>
             )}
             <StyledOpenButton
               aria-label="Open"
               excludeFromTabOrder
               onPress={() => openDropdownRef.current?.()}
+              $size={inputSize}
             >
               <KeyboardArrowDown
-                size={theme.iconSizes.lg}
+                size={theme.iconSizes[inputSize.chevronSize]}
                 aria-hidden="true"
               />
             </StyledOpenButton>
