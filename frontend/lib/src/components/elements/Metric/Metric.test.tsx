@@ -413,11 +413,17 @@ describe("Metric element", () => {
     it.each([
       ["outlined", { showBorder: true }],
       ["elevated", { elevated: true }],
-    ])("scrolls the content of an %s metric", (_, props) => {
-      render(<Metric {...getProps(props)} />)
+    ])(
+      "sets overflow-x: hidden and overflow-y: auto on %s metrics",
+      (_, props) => {
+        render(<Metric {...getProps(props)} />)
 
-      expect(screen.getByTestId("stMetric")).toHaveStyle({ overflow: "auto" })
-    })
+        expect(screen.getByTestId("stMetric")).toHaveStyle({
+          overflowX: "hidden",
+          overflowY: "auto",
+        })
+      }
+    )
 
     it("draws the card shadow and theme background in a light theme", () => {
       render(<Metric {...getProps({ elevated: true })} />)

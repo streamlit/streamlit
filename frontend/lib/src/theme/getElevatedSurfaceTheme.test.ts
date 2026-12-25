@@ -48,4 +48,52 @@ describe("getElevatedSurfaceTheme", () => {
 
     expect(inner.colors.bgColor).toBe(lighten(outer.colors.bgColor, 0.05))
   })
+
+  it("keeps a darker code background on an elevated dark surface", () => {
+    const sidebarCode = "#1A1917"
+    const sidebar = {
+      ...darkTheme.emotion,
+      colors: {
+        ...darkTheme.emotion.colors,
+        bgColor: "#21201D",
+        codeBackgroundColor: sidebarCode,
+      },
+    }
+    const surfaceTheme = getElevatedSurfaceTheme(sidebar, true)
+
+    // Already darker than the sidebar, and comments keep better contrast on it
+    // than on the surrounding background.
+    expect(surfaceTheme.colors.codeBackgroundColor).toBe(sidebarCode)
+  })
+
+  it("keeps a light code background when the surrounding one would hide the code text", () => {
+    const surroundings = {
+      ...darkTheme.emotion,
+      colors: {
+        ...darkTheme.emotion.colors,
+        codeBackgroundColor: "#F4F4F4",
+        codeTextColor: "#171614",
+      },
+    }
+    const surfaceTheme = getElevatedSurfaceTheme(surroundings, true)
+
+    expect(surfaceTheme.colors.codeBackgroundColor).toBe("#F4F4F4")
+  })
+
+  it("uses the surrounding background for code when it is darker and keeps 4.5:1", () => {
+    const surroundings = {
+      ...darkTheme.emotion,
+      colors: {
+        ...darkTheme.emotion.colors,
+        // Lighter than the page background, with enough contrast for the
+        // surrounding bgColor to take over.
+        codeBackgroundColor: lighten(darkTheme.emotion.colors.bgColor, 0.1),
+      },
+    }
+    const surfaceTheme = getElevatedSurfaceTheme(surroundings, true)
+
+    expect(surfaceTheme.colors.codeBackgroundColor).toBe(
+      surroundings.colors.bgColor
+    )
+  })
 })

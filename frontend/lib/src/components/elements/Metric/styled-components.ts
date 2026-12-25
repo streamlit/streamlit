@@ -54,7 +54,14 @@ export const StyledMetricContainer = styled.div<StyledMetricContainerProps>(
         showBorder ? theme.colors.borderColor : "transparent"
       }`,
       borderRadius: theme.radii.default,
-      overflow: "auto",
+      // Clip children (e.g. sparklines) to the rounded corners, and scroll
+      // content taller than an integer `height`. Vertical-only scrolling
+      // avoids a brief horizontal scrollbar when the tile narrows while the
+      // sparkline's ResizeObserver catches up. Elevated metrics also keep
+      // their ElementContainer at `overflow: visible` so the shadow isn't
+      // clipped.
+      overflowX: "hidden",
+      overflowY: "auto",
     }),
     // Paints the raised surface: in dark themes, Metric provides a theme with a
     // lightened bgColor.

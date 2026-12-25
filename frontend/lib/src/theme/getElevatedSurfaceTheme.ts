@@ -29,10 +29,9 @@ const ELEVATED_DARK_LIGHTEN_AMOUNT = 0.05
  * A nested elevated surface lightens again. Other surfaces keep their contrast:
  * - `secondaryBg` (input fills and other secondary surfaces) takes the
  *   surrounding background, so the focus border keeps 3:1 against inputs.
- * - Code blocks take the darker of their own and the surrounding background,
- *   so they stay visible and syntax comments keep 4.5:1. A code background
- *   that is lighter than its surroundings stays if the surrounding background
- *   would leave the code text below 4.5:1.
+ * - Code blocks take the darker of their own and the surrounding background
+ *   so they stay distinct, keeping their current fill if switching would leave
+ *   `codeTextColor` below 4.5:1 contrast.
  * - The dataframe header background is unchanged.
  */
 function createElevatedDarkTheme(theme: EmotionTheme): EmotionTheme {

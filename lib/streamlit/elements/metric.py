@@ -241,9 +241,9 @@ class MetricMixin:
             that color and adapts the sparkline's colors to match. An elevated
             metric has no border unless you set ``border=True``.
 
-            A container that scrolls, such as ``st.container(height=...)``,
-            clips the shadow, so use ``border=True`` instead of ``elevated``
-            there.
+            A scrolling container, such as ``st.container(height=...)``, can
+            clip the shadow. Use ``border=True, elevated=False`` for an
+            outline instead.
 
         height : "content", "stretch", or int
             The height of the metric element. This can be one of the following:

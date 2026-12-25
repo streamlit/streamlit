@@ -190,8 +190,8 @@ def test_elevated(app: Page):
     # The transparent border keeps an elevated metric the size of a bordered one.
     assert abs(styles["Shadow only"]["height"] - styles["Outline only"]["height"]) < 1
 
-    # An integer height doesn't clip the shadow, so its container isn't a
-    # scroll container.
+    # Keep the element container non-scrolling so an integer height doesn't
+    # clip the shadow.
     fixed_height_metric = get_metric(app, "Shadow fixed height")
     expect(fixed_height_metric).to_have_css(
         "box-shadow", styles["Shadow only"]["shadow"]
@@ -202,7 +202,8 @@ def test_elevated(app: Page):
 
     # Content taller than the height scrolls inside the surface.
     short_metric = get_metric(app, "Shadow short height")
-    expect(short_metric).to_have_css("overflow", "auto")
+    expect(short_metric).to_have_css("overflow-x", "hidden")
+    expect(short_metric).to_have_css("overflow-y", "auto")
     assert short_metric.evaluate("el => el.scrollHeight > el.clientHeight")
 
 
