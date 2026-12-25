@@ -399,6 +399,10 @@ class MultiSelectMixin:
         r"""Display a multiselect widget.
         The multiselect widget starts as empty.
 
+        Users can select several options at once by pasting a list of labels
+        separated by newlines, tabs, or commas. Labels must match exactly,
+        including case. Values that can't be added stay in the input.
+
         Parameters
         ----------
         label : str
@@ -541,14 +545,19 @@ class MultiSelectMixin:
             can't be added if a case-insensitive match is already selected. The
             ``max_selections`` argument is still enforced.
 
+            Users can add several new items at once by pasting a list
+            separated by newlines or tabs. A comma can be part of a new item,
+            so a comma-separated list is only split if every entry is an
+            existing label or already selected.
+
         filter_mode : "fuzzy", "contains", "prefix", or None
             The matching mode used to filter options while the user types.
             If this is ``"fuzzy"`` (default), options are matched by in-order
             subsequence and sorted by match score. If this is ``"contains"``,
             options are matched by case-insensitive substring. If this is
             ``"prefix"``, options are matched by case-insensitive prefix. If
-            this is ``None``, typing is disabled and the options are not
-            filtered.
+            this is ``None``, typing and pasting are disabled and the options
+            are not filtered.
 
             ``filter_mode=None`` is incompatible with
             ``accept_new_options=True``.
