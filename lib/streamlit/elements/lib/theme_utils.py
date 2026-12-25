@@ -49,7 +49,9 @@ _RADIUS_SIZE_RE: Final[re.Pattern[str]] = re.compile(
 # Python can fully validate this form, and the frontend parses it the same way.
 # `is_theme_api_color` checks numeric ranges. Digits are ASCII only, and a
 # decimal point needs digits after it, as in CSS.
-_UNSIGNED_DECIMAL: Final = r"(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)"
+# Cap digit length so `int`/`float` never hit Python's conversion limit and raise
+# a bare ValueError instead of StreamlitValueError. RGB channels are 0-255.
+_UNSIGNED_DECIMAL: Final = r"(?:[0-9]{1,4}(?:\.[0-9]{1,10})?|\.[0-9]{1,10})"
 # CSS whitespace only. Python's `\s` also matches characters such as a
 # non-breaking space, which browsers reject.
 _CSS_WS: Final = r"[ \t\r\n\f]*"
@@ -57,8 +59,8 @@ _THEME_API_HEX_RE: Final[re.Pattern[str]] = re.compile(
     r"#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})", re.IGNORECASE
 )
 _THEME_API_RGB_RE: Final[re.Pattern[str]] = re.compile(
-    rf"rgba?\({_CSS_WS}([0-9]+){_CSS_WS},{_CSS_WS}([0-9]+){_CSS_WS},"
-    rf"{_CSS_WS}([0-9]+){_CSS_WS}(?:,{_CSS_WS}({_UNSIGNED_DECIMAL}){_CSS_WS})?\)",
+    rf"rgba?\({_CSS_WS}([0-9]{{1,3}}){_CSS_WS},{_CSS_WS}([0-9]{{1,3}}){_CSS_WS},"
+    rf"{_CSS_WS}([0-9]{{1,3}}){_CSS_WS}(?:,{_CSS_WS}({_UNSIGNED_DECIMAL}){_CSS_WS})?\)",
     re.IGNORECASE,
 )
 _THEME_API_HSL_RE: Final[re.Pattern[str]] = re.compile(

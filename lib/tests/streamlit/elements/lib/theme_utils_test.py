@@ -117,7 +117,13 @@ _EXCLUDED_KEYS = [
         *(({key: "x"}, "Unknown key") for key in _EXCLUDED_KEYS),
         *(
             ({"primary_color": color}, "primary_color")
-            for color in ["green", "#GGG", "rgb(256, 0, 0)"]
+            for color in [
+                "green",
+                "#GGG",
+                "rgb(256, 0, 0)",
+                # Over-long channels must not raise a bare ValueError from int().
+                f"rgb({'9' * 5000}, 0, 0)",
+            ]
         ),
         ({"dark": {"text_color": "white"}}, "text_color"),
         *(
@@ -252,3 +258,8 @@ def test_is_theme_api_color_accepts(color: str) -> None:
 def test_is_theme_api_color_rejects(color: Any) -> None:
     """Rejects keywords, other color functions, out-of-range values, and non-strings."""
     assert not is_theme_api_color(color)
+
+
+def test_is_theme_api_color_rejects_overlong_rgb_channel() -> None:
+    """An over-long rgb channel is rejected without raising ValueError."""
+    assert not is_theme_api_color(f"rgb({'9' * 5000}, 0, 0)")
