@@ -31,11 +31,13 @@ covers:
   - Each encoded state then passes the check a browser value passes
     (``widget_checks.check_client_value``): the widget's wire field, its
     deserializer, ``disabled``, and its own validator. The validator decides
-    whether a value is one of its options.
+    whether a value is one of its options, within its bounds, in a layout
+    its frontend sends, and a range of the right length in order.
   - Only a value whose wire form equals the stored one skips the validator,
-    so a value the widget would convert onto the stored one still reaches it.
-    The unset form, which ``null`` sends unless it clears a widget, reads as
-    the default without a conversion, so it is compared after deserializing.
+    so a value the widget would convert, such as ``2.5`` for an integer input
+    holding ``2``, is refused rather than corrected. The unset form, which
+    ``null`` sends unless it clears a widget, reads as the default without a
+    conversion, so it is compared after deserializing.
   - Unlike a browser session, a request is also refused for a label several
     options share, unless it is unchanged.
   - A value that is unchanged is left out of the ``WidgetStates``, so
@@ -52,13 +54,11 @@ last snapshot's ``ElementState``, because the snapshot is the document the
 client wrote against. The widget registry supplies the codec (each widget's
 wire type, serializer, and deserializer) and the widget's own checks, which
 decide which values it accepts. A refusal names the constraint, such as the
-options.
+options or the bounds.
 
-Other constraints a widget owns are left to the widget, which resets,
-truncates, or trims the value for browsers and agents alike: bounds, fractions
-sent to an `st.number_input` or `st.slider` that holds whole numbers, and a
-text or chat input's `max_chars`. #16203 tracks the constraints still enforced
-only in the browser.
+A text or chat input's `max_chars` is left to the widget, which cuts the
+text for browsers and agents alike. #16203 tracks the constraints still
+enforced only in the browser.
 """
 
 from __future__ import annotations
@@ -282,6 +282,66 @@ def _duplicate_items(violation: Violation, sent: _Sent) -> AgentRequestError:
     )
 
 
+def _bound_text(bound: Any) -> str:
+    """A bound as a request would send it: ISO text for a date or time.
+
+    A time of day is written to the minute unless it has seconds, as
+    `st.datetime_input` takes `YYYY-MM-DDTHH:MM`.
+    """
+    if isinstance(bound, (dt.datetime, dt.time)) and not (
+        bound.second or bound.microsecond
+    ):
+        return bound.isoformat(timespec="minutes")
+    if isinstance(bound, (dt.date, dt.time)):
+        return bound.isoformat()
+    return str(bound)
+
+
+def _out_of_range(violation: Violation, sent: _Sent) -> AgentRequestError:
+    low = violation.detail.get("min_value")
+    high = violation.detail.get("max_value")
+    if low is not None and high is not None:
+        accepted = f"from {_bound_text(low)} to {_bound_text(high)}"
+    elif low is not None:
+        accepted = f"of at least {_bound_text(low)}"
+    else:
+        accepted = f"of at most {_bound_text(high)}"
+    return AgentRequestError(
+        "invalid_value", f"{sent.key!r} takes values {accepted}, inclusive."
+    )
+
+
+def _unavailable(violation: Violation, sent: _Sent) -> AgentRequestError:
+    return AgentRequestError(
+        "invalid_value",
+        f"{sent.key!r} does not offer that date: its "
+        f"`{violation.detail.get('parameter')}` in `props` says which dates it "
+        "takes. A range checks only its two ends.",
+    )
+
+
+def _bad_shape(violation: Violation, sent: _Sent) -> AgentRequestError:
+    if violation.detail.get("order"):
+        return AgentRequestError(
+            "invalid_value",
+            f"{sent.key!r} takes the lower end of its range first.",
+        )
+    counts = list(violation.detail.get("item_counts", ()))
+    if len(counts) > 1 and counts[0] == 0:
+        accepted = f"at most {counts[-1]}"
+    else:
+        accepted = " or ".join(str(count) for count in counts)
+    noun = "item" if counts[-1:] == [1] else "items"
+    return AgentRequestError("invalid_value", f"{sent.key!r} takes {accepted} {noun}.")
+
+
+def _malformed(violation: Violation, sent: _Sent) -> AgentRequestError:
+    expected = violation.detail.get("expected")
+    if expected is None:  # pragma: no cover - every helper names the layout
+        return _not_accepted(sent.key)
+    return AgentRequestError("invalid_value", f"{sent.key!r} takes {expected}.")
+
+
 # How each violation the shared check reports is refused. Only the option
 # messages quote what was sent: options are not secrets, and the client holds
 # the value. The others name the constraint, never the sent value, which may be
@@ -296,6 +356,10 @@ _VIOLATION_ERRORS: Final[
     "too_many_items": _too_many_items,
     "duplicate_items": _duplicate_items,
     "ambiguous_option": _ambiguous_option,
+    "out_of_range": _out_of_range,
+    "unavailable": _unavailable,
+    "bad_shape": _bad_shape,
+    "malformed": _malformed,
 }
 
 
@@ -312,9 +376,10 @@ def _check_with_widget(
     stored value, so a write the widget would drop is refused before anything
     runs. The comparison is on the wire: a value counts as unchanged only if it
     equals the stored value serialized, so a value the deserializer would
-    convert onto the stored one still reaches the widget's validator. Unlike
-    a browser session, the agent API also refuses a label several options
-    share.
+    convert onto the stored one still reaches the widget's validator. The
+    validator then checks the author's constraints as written, without the
+    allowance a browser needs for its rounding. Unlike a browser session, the
+    agent API also refuses a label several options share.
 
     Parameters
     ----------
@@ -777,19 +842,11 @@ def _check_json_type(key: str, state: ElementState, value: Any) -> Any:
             )
         value = value[0]
 
-    if isinstance(value, list):
-        if any(item is None for item in value):
-            raise AgentRequestError(
-                "invalid_value",
-                f"{key!r} cannot hold null inside its list. Leave the item out "
-                "instead.",
-            )
-        if state.max_items is not None and len(value) > state.max_items:
-            raise AgentRequestError(
-                "invalid_value",
-                f"{key!r} takes at most {state.max_items} items, as its "
-                "`value_schema` (`maxItems`) says.",
-            )
+    if isinstance(value, list) and any(item is None for item in value):
+        raise AgentRequestError(
+            "invalid_value",
+            f"{key!r} cannot hold null inside its list. Leave the item out instead.",
+        )
 
     if schema_type in {"integer", "number", "string"} and isinstance(value, bool):
         what = "text" if schema_type == "string" else "a number"
@@ -896,12 +953,11 @@ def _iso_text_to_wire(
 
     `st.datetime_input` reads `YYYY-MM-DDTHH:MM` or `YYYY-MM-DDTHH:MM:SS`
     (keeping the seconds only when ``step`` is sub-minute) and
-    `st.time_input` reads `HH:MM` or `HH:MM:SS`. Each replaces anything else
-    with its default without an error.
-    So a value with a fraction or a space would change nothing while the
-    request succeeded. The widget's own serializer writes the layout it reads.
-    These widgets hold no offset, so a value with one is refused rather than
-    converted to some time zone.
+    `st.time_input` reads `HH:MM` or `HH:MM:SS`. Each widget's validator
+    refuses any other layout, such as a value with a fraction or a space, so
+    a request in another ISO 8601 form is rewritten here with the widget's own
+    serializer. These widgets hold no offset, so a value with one is refused
+    rather than converted to some time zone.
     """
     kind = _ISO_TEXT_INPUTS.get(command)
     if kind is None or not isinstance(value, str):

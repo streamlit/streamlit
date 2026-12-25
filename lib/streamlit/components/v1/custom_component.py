@@ -55,9 +55,7 @@ _COMPONENT_VALUE_FIELDS: Final[frozenset[ValueFieldName]] = frozenset(
 
 def _check_component_value(
     ui_value: Any,
-    *,
-    previous: Any = None,  # noqa: ARG001
-    value: Any = None,  # noqa: ARG001
+    **_kwargs: Any,
 ) -> widget_checks.Violation | None:
     """Refuse a changed Arrow table that does not read as a dataframe.
 
