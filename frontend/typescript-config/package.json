@@ -15,7 +15,7 @@
     "@testing-library/dom": "^10.4.2",
     "@testing-library/jest-dom": "^8.0.0",
     "typescript": "^6.0.3",
-    "typescript-v7": "npm:typescript@7.0.2"
+    "typescript-v7": "npm:typescript@7.1.2"
   },
   "browserslist": [
     ">0.2%",

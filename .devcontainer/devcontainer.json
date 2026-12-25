@@ -35,6 +35,7 @@
       "extensions": [
         "dbaeumer.vscode-eslint",
         "oxc.oxc-vscode",
+        "TypeScriptTeam.native-preview",
         "ms-python.mypy-type-checker",
         "ms-python.python",
         "ms-python.debugpy",
@@ -145,8 +146,8 @@
             "args": ["-c", "make frontend-dev"]
           }
         },
-        "typescript.tsdk": "frontend/node_modules/typescript/lib",
-        "typescript.enablePromptUseWorkspaceTsdk": true,
+        "js/ts.experimental.useTsgo": true,
+        "js/ts.tsdk.path": "./frontend/node_modules/typescript-v7",
         "git.branchProtection": ["develop"]
       }
     }
