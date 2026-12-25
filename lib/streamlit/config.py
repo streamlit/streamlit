@@ -26,6 +26,7 @@ import threading
 from collections import OrderedDict
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Final, Literal
+from urllib.parse import urlsplit
 
 from streamlit import byte_util, config_util, development, env_util, file_util, util
 from streamlit.config_option import ConfigOption
@@ -1469,6 +1470,50 @@ _create_option(
     """,
     default_val=100,
     type_=int,
+)
+
+_create_option(
+    "server.enableAgentMcpApps",
+    description="""
+        Let the MCP endpoint at `/_stcore/agent/mcp` show the app to the user
+        inside chat applications that support MCP Apps.
+
+        When this is on, the endpoint also lists the `show_view` tool, which
+        the model calls to show the app as it is in an agent session, and
+        serves the view that tool renders. The view is read-only and shows the
+        app as it was when the model showed it. Everything the view exchanges
+        with the app travels as MCP tool calls, so it needs no address or
+        credentials beyond the MCP connection. It requires
+        `server.enableAgentApi`.
+
+        Note: This is an experimental feature, part of the experimental agent
+        API. See `server.enableAgentApi`. It and its options are subject to
+        change.
+    """,
+    default_val=False,
+    type_=bool,
+)
+
+_create_option(
+    "server.agentViewAssetsUrl",
+    description="""
+        The URL of the folder that the view of `server.enableAgentMcpApps` loads
+        the app's frontend from. Leave it empty to load it from the folder of
+        this Streamlit release on the CDN that hosts the static files.
+
+        The view runs in a sandbox of the chat application, which allows it to
+        load files from this URL's origin only. The folder must serve the
+        frontend's main files under fixed names, `static/js/index.js` and
+        `static/css/index.css`, and allow cross-origin requests. Set it to
+        use a frontend that is not on the CDN, such as a development build.
+
+        The URL must be an absolute `https` URL, or an `http` URL whose host is
+        `localhost`, `127.0.0.1` or `[::1]`, and must have no credentials,
+        query string or fragment. A chat application served over `https`
+        blocks files from any other `http` origin.
+    """,
+    default_val="",
+    type_=str,
 )
 
 _create_option(
@@ -3658,6 +3703,47 @@ WebSocket connection.
             "'server.xsrfCookieSameSite=\"none\"'. Browsers never send a Lax "
             "or Strict cookie in a cross-site context, so a partitioned cookie "
             "would have no effect."
+        )
+
+    # The view declares this URL's origin to the chat host, which lets it load
+    # from nowhere else, so a relative URL would leave the view blank.
+    agent_view_assets_url = get_option("server.agentViewAssetsUrl")
+    if agent_view_assets_url:
+        assets_parts = urlsplit(str(agent_view_assets_url))
+        # A chat host served over https blocks scripts and stylesheets from a
+        # plain http origin as mixed content, so http is only usable for a
+        # loopback host.
+        is_loopback = assets_parts.hostname in {"localhost", "127.0.0.1", "::1"}
+        if not assets_parts.hostname or not (
+            assets_parts.scheme == "https"
+            or (assets_parts.scheme == "http" and is_loopback)
+        ):
+            raise RuntimeError(
+                "Invalid value for config option server.agentViewAssetsUrl: "
+                f'"{agent_view_assets_url}". It must be an absolute https URL, '
+                "or an http URL whose host is localhost, 127.0.0.1 or [::1]."
+            )
+        # The view appends file names to the URL, which a query string or a
+        # fragment would break, and the view's document carries the URL, so
+        # credentials in it would reach every host that reads the document.
+        if (
+            "@" in assets_parts.netloc
+            or "?" in str(agent_view_assets_url)
+            or "#" in str(agent_view_assets_url)
+        ):
+            raise RuntimeError(
+                "Invalid value for config option server.agentViewAssetsUrl. It "
+                "must not contain credentials (user:password@), a query string "
+                "or a fragment."
+            )
+
+    if get_option("server.enableAgentMcpApps") and not get_option(
+        "server.enableAgentApi"
+    ):
+        logger.warning(
+            "The config option 'server.enableAgentMcpApps' has no effect "
+            "because 'server.enableAgentApi' is off. Enable "
+            "'server.enableAgentApi' to serve the MCP Apps view."
         )
 
     # Warn about combinations where SameSite="none" silently has no effect or

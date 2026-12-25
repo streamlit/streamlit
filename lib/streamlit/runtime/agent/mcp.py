@@ -69,7 +69,16 @@ METHOD_NOT_FOUND: Final = -32601
 INVALID_PARAMS: Final = -32602
 INTERNAL_ERROR: Final = -32603
 
-_METHODS: Final = frozenset({"initialize", "ping", "tools/list", "tools/call"})
+_METHODS: Final = frozenset(
+    {
+        "initialize",
+        "ping",
+        "tools/list",
+        "tools/call",
+        "resources/list",
+        "resources/read",
+    }
+)
 
 # The probe that clients of the draft `2026-07-28` revision send first.
 # `request_refusal` answers it with HTTP 400 and -32600, an answer those
@@ -185,17 +194,6 @@ class GetDataArguments(NamedTuple):
     limit: Any
 
 
-class _ReadRefusedError(Exception):
-    """A refused ``get_data`` read, with the error code its result carries."""
-
-    def __init__(
-        self, code: errors.AgentErrorCode | errors.McpErrorCode, message: str
-    ) -> None:
-        super().__init__(message)
-        self.code: errors.AgentErrorCode | errors.McpErrorCode = code
-        self.message = message
-
-
 def classify(message: Any) -> Message:
     """Read what kind of JSON-RPC message a parsed body is.
 
@@ -271,7 +269,11 @@ def request_refusal(
 
 
 def answer(
-    message: Message, *, instructions: str, tools: list[dict[str, Any]]
+    message: Message,
+    *,
+    instructions: str,
+    tools: list[dict[str, Any]],
+    resources: bool = False,
 ) -> dict[str, Any]:
     """The response to ``initialize``, ``ping``, or ``tools/list``, none of
     which runs anything.
@@ -294,7 +296,11 @@ def answer(
         message.id,
         {
             "protocolVersion": negotiate(params.get("protocolVersion")),
-            "capabilities": {"tools": {"listChanged": False}},
+            "capabilities": {
+                "tools": {"listChanged": False},
+                # Only for the MCP Apps view, which `resources/read` serves.
+                **({"resources": {}} if resources else {}),
+            },
             # No title: Streamlit has no reliable source for an app's title.
             "serverInfo": {
                 "name": _SERVER_NAME,
@@ -305,7 +311,9 @@ def answer(
     )
 
 
-def tool_call(message: Message) -> ToolCall | None:
+def tool_call(
+    message: Message, *, extra_names: tuple[str, ...] = ()
+) -> ToolCall | None:
     """The tool a ``tools/call`` request names and its arguments, or None
     when its ``params`` name no tool of this server or give arguments that
     are not an object.
@@ -313,7 +321,8 @@ def tool_call(message: Message) -> ToolCall | None:
     A call without ``arguments``, or with ``null`` for them, has ``{}``.
     """
     params = message.params
-    if not isinstance(params, dict) or params.get("name") not in TOOL_NAMES:
+    names = (*TOOL_NAMES, *extra_names)
+    if not isinstance(params, dict) or params.get("name") not in names:
         return None
     arguments = params.get("arguments")
     if arguments is None:
@@ -464,7 +473,7 @@ def render_get_data(
     page_of: tuple[pa.Table, int] | None = None
     try:
         result, page_of = _read(media, arguments)
-    except (AgentRequestError, _ReadRefusedError) as exc:
+    except (AgentRequestError, errors.ReadRefusedError) as exc:
         result = tool_error(exc.code, exc.message)
     except Exception:
         _LOGGER.exception("The MCP endpoint's get_data tool failed to read a file.")
@@ -516,15 +525,15 @@ def _read(
     if not media.can_read_files:
         # The catalog's meaning is the whole message: nothing in the call
         # changes what the model should do.
-        raise _ReadRefusedError(
+        raise errors.ReadRefusedError(
             "read_unsupported", errors.MCP_ERROR_CATALOG["read_unsupported"]
         )
     file_id = media_file_id(arguments.url)
     if file_id is None:
-        raise _ReadRefusedError("unknown_file", _NOT_A_MEDIA_FILE_MESSAGE)
+        raise errors.ReadRefusedError("unknown_file", _NOT_A_MEDIA_FILE_MESSAGE)
     stored = media.read_file(file_id)
     if stored is None:
-        raise _ReadRefusedError("unknown_file", _FILE_GONE_MESSAGE)
+        raise errors.ReadRefusedError("unknown_file", _FILE_GONE_MESSAGE)
 
     # The type the file was stored with, compared as the content-type check
     # compares it: without regard to case, and without parameters.
@@ -616,7 +625,7 @@ def _encoded_rows(table: pa.Table, *, start: int, end: int) -> Iterator[str]:
 
     Raises
     ------
-    _ReadRefusedError
+    errors.ReadRefusedError
         ``internal_error`` for rows that cannot be converted, such as a
         timestamp in a time zone neither Python nor Arrow knows.
     """
@@ -631,7 +640,7 @@ def _encoded_rows(table: pa.Table, *, start: int, end: int) -> Iterator[str]:
             # same table is: every read of this table fails the same way, so
             # a traceback per call would only flood the log.
             _LOGGER.debug("Could not convert a table's rows.", exc_info=True)
-            raise _ReadRefusedError(
+            raise errors.ReadRefusedError(
                 "internal_error", _UNCONVERTIBLE_ROWS_MESSAGE
             ) from exc
         for row in chunk:
@@ -675,5 +684,5 @@ def _base64(content: bytes) -> str:
     # Base64's length is `4 * ceil(len / 3)`, computed with integers.
     encoded_size = 4 * -(-len(content) // 3)
     if encoded_size > MAX_RESULT_BYTES:
-        raise _ReadRefusedError("result_too_large", _FILE_TOO_LARGE_MESSAGE)
+        raise errors.ReadRefusedError("result_too_large", _FILE_TOO_LARGE_MESSAGE)
     return base64.b64encode(content).decode("ascii")
