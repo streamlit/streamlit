@@ -124,8 +124,10 @@ message MetricsEvent {
   // query string and fragment, which are not sent otherwise). Tracks how
   // close apps get to browsers' maximum URL length.
   int64 page_url_length = 68;
+  // Same as PageProfile.fragment_rerun.
+  FragmentRerun fragment_rerun = 69;
 
-  // Next ID: 69
+  // Next ID: 70
 }
 
 // ForwardMsgs the browser received for one script run, from its NewSession
