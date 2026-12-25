@@ -36,7 +36,7 @@ with st.card("Monthly trends", icon=":material/trending_up:", caption="Last 12 m
 - Cards stacked in a column shorter than its neighbor stretch by default and split the extra height between them. Pass `height="content"` to keep them at their content height, for example a column of filter cards next to a chart.
 - Keep labels to about 30 characters. The label is one line and ends in an ellipsis when it doesn't fit. Put longer text in `caption` or `help`.
 - Pass `elevated=True` for a card with a drop shadow instead of an outline, and `border=False` for a card nested in another card or in `st.grid(border=True)`.
-- Use `st.container(border=True)` for an untitled group and `st.metric(..., border=True)` for a single number.
+- Use `st.container(border=True)` for an untitled group and `st.metric(..., border=True)` for a single number. Next to elevated cards, use `st.metric(..., elevated=True)` so the KPI tiles match.
 - A card label names the card; it isn't a page heading. Keep `st.subheader` for section headings above a group of cards.
 
 ## Card headers and menus

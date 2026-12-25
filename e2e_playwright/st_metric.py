@@ -223,3 +223,22 @@ st.metric(
     4,
     chart_data=[1, 2, float("nan"), float("inf"), 3, 4],
 )
+
+# Elevated metrics share the surface of elevated cards.
+with st.container(horizontal=True, key="metric_elevated_row"):
+    st.metric("Shadow only", "$4.2M", "+8%", elevated=True)
+    st.metric("Shadow and outline", "12.4k", "+3%", border=True, elevated=True)
+    st.metric("Outline only", "1.9%", "-0.4%", border=True)
+    st.metric(
+        "Shadow with chart",
+        "87",
+        "+5",
+        elevated=True,
+        chart_data=[3, 5, 4, 6, 8, 7, 9],
+        chart_type="area",
+    )
+
+# An integer height must not clip the shadow.
+st.metric("Shadow fixed height", "5", "+1", elevated=True, height=160, width=240)
+# Content taller than an integer height scrolls inside the surface.
+st.metric("Shadow short height", "6", "+1", elevated=True, height=80, width=240)

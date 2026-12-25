@@ -20,7 +20,10 @@ from typing import TYPE_CHECKING, Any, Final, Literal, TypeAlias, cast
 
 from streamlit.dataframe_util import OptionSequence, convert_anything_to_list
 from streamlit.elements.lib import agent_spec
-from streamlit.elements.lib.layout_utils import create_layout_config
+from streamlit.elements.lib.layout_utils import (
+    create_layout_config,
+    validate_bool_arg,
+)
 from streamlit.elements.lib.policies import maybe_raise_label_warnings
 from streamlit.elements.lib.utils import (
     LabelVisibility,
@@ -113,6 +116,7 @@ class MetricMixin:
         icon: str | None = None,
         label_visibility: LabelVisibility = "visible",
         border: bool = False,
+        elevated: bool = False,
         width: Width = "stretch",
         height: Height = "content",
         chart_data: OptionSequence[Any] | None = None,
@@ -228,6 +232,18 @@ class MetricMixin:
             Whether to show a border around the metric container. If this is
             ``False`` (default), no border is shown. If this is ``True``, a
             border is shown.
+
+        elevated : bool
+            Whether to raise the metric with a drop shadow, like an elevated
+            ``st.card``. If this is ``False`` (default), the metric has no
+            shadow. If this is ``True``, the metric also paints the
+            surrounding theme's background color. In dark themes, it lightens
+            that color and adapts the sparkline's colors to match. An elevated
+            metric has no border unless you set ``border=True``.
+
+            A scrolling container, such as ``st.container(height=...)``, can
+            clip the shadow. Use ``border=True, elevated=False`` for an
+            outline instead.
 
         height : "content", "stretch", or int
             The height of the metric element. This can be one of the following:
@@ -390,6 +406,18 @@ class MetricMixin:
                     https://doc-metric-example4.streamlit.app/
                     height: 350px
 
+                To match elevated cards on a dashboard, raise your metrics with
+                a drop shadow instead.
+
+                >>> import streamlit as st
+                >>>
+                >>> with st.container(horizontal=True):
+                ...     st.metric("ARR", "$4.2M", "+8%", elevated=True)
+                ...     st.metric("Active users", "12.4k", "+3%", elevated=True)
+                ...     st.metric(
+                ...         "Churn", "1.9%", "-0.4%", delta_color="inverse", elevated=True
+                ...     )
+
                 **Example 5: Show sparklines**
 
                 To show trends over time, add sparklines.
@@ -433,12 +461,14 @@ class MetricMixin:
 
         """
         label = maybe_raise_label_warnings(label, label_visibility)
+        validate_bool_arg("elevated", elevated)
 
         metric_proto = MetricProto()
         metric_proto.body = _parse_value(value)
         metric_proto.label = label
         metric_proto.delta = _parse_delta(delta)
         metric_proto.show_border = border
+        metric_proto.elevated = elevated
         if help is not None:
             metric_proto.help = to_help_str(help)
         metric_proto.icon = validate_icon_or_emoji(icon)
