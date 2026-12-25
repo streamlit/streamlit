@@ -17,7 +17,9 @@
 from __future__ import annotations
 
 import dataclasses
+import datetime as dt
 import logging
+import math
 from collections import Counter
 from pathlib import Path
 from types import MappingProxyType
@@ -120,7 +122,9 @@ def test_the_registered_field_and_the_cleared_form_are_accepted(
     value_type: ValueFieldName, state: WidgetStateProto, expected: Any
 ) -> None:
     """A value in the registered field, or with no field set, is read."""
-    result = check_client_value(state, metadata=_metadata(value_type), previous="old")
+    result = check_client_value(
+        state, metadata=_metadata(value_type), previous="old", is_rendered=True
+    )
 
     assert result.violation is None
     assert result.value == expected
@@ -148,6 +152,7 @@ def test_a_field_the_widget_does_not_read_is_wrong_type(
         state,
         metadata=_metadata(value_type, deserializer=deserializer),
         previous=None,
+        is_rendered=True,
     )
 
     assert result.violation is not None
@@ -172,7 +177,9 @@ def test_a_numeric_field_the_widget_does_not_list_is_wrong_type(
     A slider's serializer writes doubles, so an int array kept for it could not
     be serialized for the next rerun.
     """
-    result = check_client_value(state, metadata=_metadata(value_type), previous=None)
+    result = check_client_value(
+        state, metadata=_metadata(value_type), previous=None, is_rendered=True
+    )
 
     received = state.WhichOneof("value")
     assert result.violation == Violation(
@@ -197,7 +204,9 @@ def test_accepted_value_fields_overrides_the_registered_field(
         accepted_value_fields=frozenset({"json_value", "bytes_value", "arrow_value"}),
     )
 
-    result = check_client_value(state, metadata=metadata, previous=None)
+    result = check_client_value(
+        state, metadata=metadata, previous=None, is_rendered=True
+    )
 
     assert result.violation is None
 
@@ -208,6 +217,7 @@ def test_json_that_does_not_parse_is_unreadable() -> None:
         _state(json_value="{not json"),
         metadata=_metadata("json_value"),
         previous=None,
+        is_rendered=True,
     )
 
     assert result.violation == Violation("unreadable")
@@ -233,6 +243,7 @@ def test_a_deserializer_that_raises_makes_the_value_unreadable(
         _state(string_value="a"),
         metadata=_metadata(deserializer=deserializer),
         previous=None,
+        is_rendered=True,
     )
 
     assert result.violation == Violation("unreadable")
@@ -246,6 +257,7 @@ def test_an_unchanged_value_passes_without_the_validator() -> None:
         _state(string_value="same"),
         metadata=_metadata(validator=validator),
         previous="same",
+        is_rendered=True,
     )
 
     assert result == (None, "same", False)
@@ -267,23 +279,33 @@ def test_a_comparison_that_raises_counts_as_a_change() -> None:
             deserializer=lambda _value: _Incomparable(), validator=validator
         ),
         previous="a",
+        is_rendered=True,
     )
 
     assert result.changed is True
     validator.assert_called_once()
 
 
-def test_the_validator_receives_the_wire_value_previous_and_deserialized() -> None:
-    """The validator is called with the unpacked value and the keywords."""
+@pytest.mark.parametrize("compare_wire", [False, True])
+def test_the_validator_receives_the_wire_value_previous_and_deserialized(
+    compare_wire: bool,
+) -> None:
+    """The validator is called with the unpacked value and the keywords.
+
+    A wire comparison, which the agent API uses, also asks for the author's
+    constraints as written.
+    """
     validator = MagicMock(return_value=None)
 
     result = check_client_value(
         _state(string_value="3"),
         metadata=_metadata(deserializer=int, validator=validator),
         previous=2,
+        is_rendered=True,
+        compare_wire=compare_wire,
     )
 
-    validator.assert_called_once_with("3", previous=2, value=3)
+    validator.assert_called_once_with("3", previous=2, value=3, exact=compare_wire)
     assert result == (None, 3, True)
 
 
@@ -295,6 +317,7 @@ def test_a_validator_violation_refuses_the_value() -> None:
         _state(string_value="a"),
         metadata=_metadata(validator=lambda _ui, **_kwargs: violation),
         previous=None,
+        is_rendered=True,
     )
 
     assert result == (violation, "a", False)
@@ -308,6 +331,7 @@ def test_the_first_violation_wins() -> None:
         _state(bool_value=True),
         metadata=_metadata(validator=validator),
         previous=None,
+        is_rendered=True,
     )
 
     assert result.violation is not None
@@ -318,22 +342,24 @@ def test_the_first_violation_wins() -> None:
 @pytest.mark.parametrize(
     ("state", "previous", "expected_kind"),
     [
-        # A browser resends every value, also for a disabled widget.
+        # A browser resends every value, also for a widget no longer shown.
         (_state(string_value="same"), "same", None),
-        # Refused before the widget's own rules.
-        (_state(string_value="new"), "old", "disabled"),
+        # Refused before `disabled` and the widget's own rules.
+        (_state(string_value="new"), "old", "not_rendered"),
         # A wire field the widget never reads is reported first.
         (_state(bool_value=True), "old", "wrong_type"),
     ],
 )
-def test_a_disabled_widget_takes_no_change(
+def test_a_widget_that_is_not_rendered_takes_no_change(
     state: WidgetStateProto, previous: str, expected_kind: ViolationKind | None
 ) -> None:
-    """A disabled widget refuses a change before its validator runs."""
+    """A widget the latest run did not render refuses a change before `disabled`."""
     validator = MagicMock(return_value=None)
     metadata = dataclasses.replace(_metadata(validator=validator), disabled=True)
 
-    result = check_client_value(state, metadata=metadata, previous=previous)
+    result = check_client_value(
+        state, metadata=metadata, previous=previous, is_rendered=False
+    )
 
     kind = None if result.violation is None else result.violation.kind
     assert kind == expected_kind
@@ -353,6 +379,7 @@ def test_a_validator_that_raises_is_logged_without_the_value(
         _state(string_value="secret-password"),
         metadata=_metadata(validator=validator),
         previous=None,
+        is_rendered=True,
     )
 
     assert result.violation == Violation("unreadable")
@@ -407,6 +434,7 @@ def test_wire_comparison(
         previous="same",
         compare_wire=True,
         stored_state=stored,
+        is_rendered=True,
     )
 
     assert result.violation is None
@@ -432,6 +460,7 @@ def test_the_unset_form_is_compared_after_deserializing() -> None:
             previous=previous,
             compare_wire=True,
             stored_state=_state(string_value=previous),
+            is_rendered=True,
         )
 
     check("")
@@ -458,7 +487,7 @@ def test_a_refusal_is_logged_once_per_widget_at_warning(
     assert warned == {_ID, "$$ID-other-None"}
 
 
-@pytest.mark.parametrize("kind", ["disabled"])
+@pytest.mark.parametrize("kind", ["not_rendered", "disabled"])
 def test_a_race_kind_is_logged_at_debug_and_not_deduplicated(
     records: list[logging.LogRecord], kind: ViolationKind
 ) -> None:
@@ -480,6 +509,7 @@ def test_a_refusal_log_names_the_detail_but_not_the_value(
         _state(int_value=12345),
         metadata=_metadata("double_value"),
         previous=None,
+        is_rendered=True,
     )
     assert result.violation is not None
 
@@ -534,12 +564,20 @@ def test_e2e_tests_log_every_refusal_at_warning(
         ("not_an_option", logging.DEBUG),
         ("too_many_items", logging.DEBUG),
         ("duplicate_items", logging.WARNING),
+        ("out_of_range", logging.DEBUG),
+        # max_chars is part of a keyed widget's identity, so no rerun lowers it
+        # under the user.
+        ("too_long", logging.WARNING),
+        # A key keeps the ID while `required` turns on.
+        ("empty_required", logging.DEBUG),
+        ("bad_shape", logging.WARNING),
+        ("malformed", logging.WARNING),
     ],
 )
-def test_option_kinds_log_at_their_level(
+def test_option_and_bound_kinds_log_at_their_level(
     records: list[logging.LogRecord], kind: ViolationKind, level: int
 ) -> None:
-    """A sync race can change the options, but a browser never repeats one."""
+    """A sync race can change options or bounds, but not a shape or max_chars."""
     log_violation(_ID, Violation(kind), warned=set())
 
     assert [r.levelno for r in records] == [level]
@@ -667,11 +705,163 @@ def test_an_ambiguous_label_is_accepted_and_counts_as_a_change() -> None:
             validator=lambda ui, **_kwargs: widget_checks.one_of(_COUNTS, ui)
         ),
         previous="a",
+        is_rendered=True,
     )
 
     assert result == (Violation("ambiguous_option"), "X", True)
     assert not widget_checks.browser_refuses(result.violation)
     assert widget_checks.browser_refuses(Violation("not_an_option"))
+
+
+def _out_of_range(min_value: Any, max_value: Any) -> Violation:
+    return Violation("out_of_range", {"min_value": min_value, "max_value": max_value})
+
+
+@pytest.mark.parametrize(
+    ("value", "min_value", "max_value", "expected"),
+    [
+        (5, 0, 10, None),
+        # Both bounds are inclusive.
+        (0, 0, 10, None),
+        (10.0, 0, 10, None),
+        (-1, 0, 10, _out_of_range(0, 10)),
+        (10.5, 0, 10, _out_of_range(0, 10)),
+        (math.nan, 0, 10, _out_of_range(0, 10)),
+        (-(10**9), None, 10, None),
+        (-(10**9), 0, None, _out_of_range(0, None)),
+        (10**9, None, 10, _out_of_range(None, 10)),
+        (dt.date(2026, 1, 1), dt.date(2026, 1, 1), dt.date(2026, 12, 31), None),
+        (
+            dt.date(2025, 12, 31),
+            dt.date(2026, 1, 1),
+            dt.date(2026, 12, 31),
+            _out_of_range(dt.date(2026, 1, 1), dt.date(2026, 12, 31)),
+        ),
+    ],
+)
+def test_within(
+    value: Any, min_value: Any, max_value: Any, expected: Violation | None
+) -> None:
+    """A value is within inclusive bounds; the violation names both bounds."""
+    assert widget_checks.within(value, min_value, max_value) == expected
+
+
+@pytest.mark.parametrize(
+    ("value", "finite", "whole"),
+    [
+        (2, True, True),
+        (2.0, True, True),
+        (-0.0, True, True),
+        (2**53, True, True),
+        (2.5, True, False),
+        (math.nan, False, False),
+        (math.inf, False, False),
+        (-math.inf, False, False),
+    ],
+)
+def test_finite_and_whole_number(value: float, finite: bool, whole: bool) -> None:
+    """NaN and infinity are malformed, and so is a fraction for a whole number."""
+    assert widget_checks.finite(value) == (
+        None if finite else Violation("malformed", {"expected": "a finite number"})
+    )
+    assert widget_checks.whole_number(value) == (
+        None if whole else Violation("malformed", {"expected": "a whole number"})
+    )
+
+
+def test_item_count_names_the_allowed_counts() -> None:
+    """A wrong item count reports the counts the widget takes, in order."""
+    assert widget_checks.item_count(_labels("a", "b"), allowed={2}) is None
+    assert widget_checks.item_count(_labels(), allowed={0, 1, 2}) is None
+    assert widget_checks.item_count(_labels("a", "b", "c"), allowed={2, 0, 1}) == (
+        Violation("bad_shape", {"item_counts": (0, 1, 2)})
+    )
+
+
+@pytest.mark.parametrize(
+    ("values", "is_ordered"),
+    [
+        ((), True),
+        ((1.0,), True),
+        ((20.0, 80.0), True),
+        # An empty range has equal ends.
+        ((5.0, 5.0), True),
+        ((80.0, 20.0), False),
+        ((math.nan, 1.0), False),
+    ],
+)
+def test_ordered(values: tuple[float, ...], is_ordered: bool) -> None:
+    """A range lists its lower end first; a protobuf array works as a list does."""
+    array = _state(double_array_value=list(values)).double_array_value.data
+    result = widget_checks.ordered(array)
+    assert result == (None if is_ordered else Violation("bad_shape", {"order": True}))
+
+
+@pytest.mark.parametrize(
+    ("value", "empty"),
+    [
+        (None, True),
+        ("", True),
+        # A widget that treats whitespace as empty trims it first.
+        (" ", False),
+        (" a ", False),
+        ([], True),
+        ((), True),
+        (["2026-01-01"], False),
+        (0, False),
+        (0.0, False),
+        (dt.date(2026, 1, 1), False),
+    ],
+)
+def test_is_empty(value: Any, empty: bool) -> None:
+    """None, empty text, and no items are empty; anything else is not."""
+    assert widget_checks.is_empty(value) is empty
+
+
+def test_is_empty_reads_a_protobuf_array() -> None:
+    """A wire array is empty without items, as a list is."""
+    empty = _state(string_array_value=[]).string_array_value.data
+    filled = _state(string_array_value=["a"]).string_array_value.data
+
+    assert widget_checks.is_empty(empty) is True
+    assert widget_checks.is_empty(filled) is False
+
+
+@pytest.mark.parametrize(
+    ("value", "required", "expected"),
+    [
+        ("", True, Violation("empty_required")),
+        (None, True, Violation("empty_required")),
+        ([], True, Violation("empty_required")),
+        ("a", True, None),
+        # An optional widget can be emptied.
+        ("", False, None),
+        (None, False, None),
+    ],
+)
+def test_filled(value: Any, required: bool, expected: Violation | None) -> None:
+    """Only a required widget refuses an empty value."""
+    assert widget_checks.filled(value, required=required) == expected
+
+
+def test_an_empty_required_value_is_refused_only_when_changed() -> None:
+    """An unchanged empty value passes before the validator runs."""
+    metadata = _metadata(
+        validator=lambda ui_value, **_kwargs: widget_checks.filled(
+            ui_value, required=True
+        )
+    )
+
+    unchanged = check_client_value(
+        _state(string_value=""), metadata=metadata, previous="", is_rendered=True
+    )
+    emptied = check_client_value(
+        _state(string_value=""), metadata=metadata, previous="Ada", is_rendered=True
+    )
+
+    assert unchanged.violation is None
+    assert emptied.violation == Violation("empty_required")
+    assert emptied.changed is False
 
 
 def test_every_violation_kind_has_a_log_explanation() -> None:

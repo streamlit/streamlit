@@ -185,11 +185,15 @@ class WidgetValidator(Protocol):
         *,
         previous: Any = None,
         value: Any = None,
+        exact: bool = False,
     ) -> Violation | None:
         """Return a violation for one changed client value, or None.
 
         ``ui_value`` is the unpacked wire value, ``value`` is that value after
         the widget's deserializer, and ``previous`` is the stored value.
+        ``exact`` holds the value to the author's constraints as written,
+        without the allowance a browser needs, such as the bound a float
+        slider rounds to. The agent API sets it.
         """
 
 
@@ -291,9 +295,9 @@ class WidgetMetadata(Generic[T]):
     # beyond the accepted fields and the deserializer.
     validator: WidgetValidator | None = field(default=None, repr=False)
 
-    # How a bound widget repairs a URL value its validator refuses, such as a
-    # select slider's unknown label replaced by its default's. None repairs
-    # nothing, so URL seeding clears such a parameter.
+    # How a bound widget repairs a URL value its validator refuses, such as
+    # text cut to `max_chars`. None repairs nothing, so URL seeding clears such
+    # a parameter.
     url_repairer: WidgetUrlRepairer | None = field(default=None, repr=False)
 
     # The wire fields a client may send. None means only `value_type`. Only a

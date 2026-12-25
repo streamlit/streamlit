@@ -27,17 +27,25 @@ The checks run in this order, and the first violation wins:
 1. The wire field is one the widget accepts (``wrong_type``).
 2. The widget's deserializer can read the value (``unreadable``).
 3. An unchanged value passes.
-4. The widget is not disabled (``disabled``).
-5. The widget's own validator, ``WidgetMetadata.validator``.
+4. The latest run that covered the widget rendered it (``not_rendered``).
+5. The widget is not disabled (``disabled``).
+6. The widget's own validator, ``WidgetMetadata.validator``.
 
 Validators share small helpers, such as ``one_of`` and ``items_of`` for a
-widget with a closed set of options.
+widget with a closed set of options, ``within`` for bounds, ``item_count`` and
+``ordered`` for ranges, and ``filled`` for ``required``. A rule only one widget
+family needs, such as the date layouts the browser sends, lives with that
+widget, and the UTF-16 count for ``max_chars`` is in
+``streamlit.elements.lib.browser_text``.
 """
 
 from __future__ import annotations
 
+import math
 import traceback
 from collections import Counter
+from collections.abc import Sized
+from itertools import pairwise
 from types import MappingProxyType
 from typing import (
     TYPE_CHECKING,
@@ -55,7 +63,7 @@ from streamlit.logger import get_logger
 from streamlit.runtime.state.common import ValueFieldName, unpack_widget_state_value
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping, Sequence
+    from collections.abc import Collection, Iterable, Mapping, Sequence
 
     from streamlit.proto.WidgetStates_pb2 import WidgetState as WidgetStateProto
     from streamlit.runtime.state.common import WidgetMetadata
@@ -67,6 +75,9 @@ ViolationKind: TypeAlias = Literal[
     "wrong_type",
     # Unpacking, deserializing, or validating the value failed or raised.
     "unreadable",
+    # The latest run that covered the widget did not render it, such as a
+    # button behind a condition that is now false, or on another page.
+    "not_rendered",
     # The widget was disabled at its latest registration.
     "disabled",
     # The value is not one of the widget's options.
@@ -80,6 +91,22 @@ ViolationKind: TypeAlias = Literal[
     # option it means. A browser sends a shared label as shown, and the widget
     # resolves it, so only the agent API refuses it.
     "ambiguous_option",
+    # The value is outside the widget's bounds, such as a number above
+    # `max_value` or a date before `min_value`.
+    "out_of_range",
+    # The value is a date that the widget's `enabled_dates` or `disabled_dates`
+    # leave unavailable.
+    "unavailable",
+    # The value has the wrong number of items, such as one end of a range, or
+    # the ends of a range are reversed.
+    "bad_shape",
+    # The value is not in a form the widget's frontend sends, such as a
+    # fraction for a whole number or a date that is not YYYY-MM-DD.
+    "malformed",
+    # The text is longer than the widget's `max_chars`.
+    "too_long",
+    # The value empties a `required` widget.
+    "empty_required",
 ]
 
 
@@ -112,11 +139,21 @@ _DEFAULT_FIELDS: Final[Mapping[ValueFieldName, frozenset[ValueFieldName]]] = {
 }
 
 # Kinds a correct browser can cause in a sync race, such as a rerun that
-# disables a widget or changes its options just before the user's change
-# arrives. Log these at debug level, because a forged value of these kinds
-# looks the same as a race.
+# disables a widget, or changes its options, just before the user's change
+# arrives. They are logged at debug level. A forged value of these kinds cannot
+# be told apart from a race, so it is logged at debug level too. `too_long` is
+# not one of them: `max_chars` is part of a keyed widget's identity, so a rerun
+# that changes it gives the widget a new ID.
 _RACE_KINDS: Final[frozenset[ViolationKind]] = frozenset(
-    {"disabled", "not_an_option", "too_many_items"}
+    {
+        "not_rendered",
+        "disabled",
+        "not_an_option",
+        "too_many_items",
+        "out_of_range",
+        "unavailable",
+        "empty_required",
+    }
 )
 
 # A single label needs no position, so `one_of`'s reports share one Violation.
@@ -126,7 +163,22 @@ _AMBIGUOUS: Final = Violation("ambiguous_option")
 # options of a widget with thousands of them.
 _MAX_LOGGED_ITEMS: Final = 5
 
+
+def malformed(expected: str) -> Violation:
+    """A ``malformed`` report whose ``expected`` names what the widget takes.
+
+    It never names what was sent, which may be a secret.
+    """
+    return Violation("malformed", MappingProxyType({"expected": expected}))
+
+
+# Reports that carry no fact about the widget share one Violation each.
+_NOT_FINITE: Final = malformed("a finite number")
+_NOT_WHOLE: Final = malformed("a whole number")
+_UNORDERED: Final = Violation("bad_shape", MappingProxyType({"order": True}))
+_EMPTY_REQUIRED: Final = Violation("empty_required")
 _UNREADABLE: Final = Violation("unreadable")
+_NOT_RENDERED: Final = Violation("not_rendered")
 _DISABLED: Final = Violation("disabled")
 
 # The fixed text that starts every refusal log line. The e2e parity gate looks
@@ -151,6 +203,10 @@ _EXPLANATIONS: Final[Mapping[ViolationKind, str]] = {
         "logged just before this, the message was forged or came from a "
         "different frontend version."
     ),
+    "not_rendered": (
+        "The latest run that covered the widget did not render it. A rerun can "
+        "hide a widget just before a user's change arrives."
+    ),
     "disabled": (
         "The widget was disabled at its latest registration. A change from an "
         "older view can arrive after the widget becomes disabled."
@@ -168,6 +224,27 @@ _EXPLANATIONS: Final[Mapping[ViolationKind, str]] = {
     ),
     "ambiguous_option": (
         "Several options show its label, so it does not say which option it means."
+    ),
+    "out_of_range": (
+        "It is outside the widget's bounds. A rerun can change the bounds just "
+        "before a user's change arrives."
+    ),
+    "unavailable": (
+        "It is a date the widget's enabled_dates or disabled_dates leave "
+        "unavailable. A rerun can change them just before a user's change arrives."
+    ),
+    "bad_shape": (
+        "It has the wrong number of items, or the ends of its range are "
+        f"reversed. {_NEVER_SENT}"
+    ),
+    "malformed": f"It is not in a form the widget's frontend sends. {_NEVER_SENT}",
+    "too_long": (
+        "It is longer than the widget's max_chars. The Streamlit frontend stops "
+        "input at that length."
+    ),
+    "empty_required": (
+        "It empties a required widget. A rerun can make a widget required just "
+        "before a user's change arrives."
     ),
 }
 
@@ -322,11 +399,112 @@ def repeats(labels: Iterable[str]) -> Counter[str] | None:
     return counts if len(counts) < counts.total() else None
 
 
+def within(value: Any, min_value: Any, max_value: Any) -> Violation | None:
+    """Check a value against a widget's bounds, which are inclusive.
+
+    Parameters
+    ----------
+    value : Any
+        The value the client sent, such as a number or a date.
+    min_value, max_value : Any
+        The widget's bounds, or ``None`` for no bound.
+
+    Returns
+    -------
+    Violation or None
+        ``out_of_range`` with the ``min_value`` and ``max_value``, or ``None``.
+        A value that compares with nothing, such as NaN, is out of range.
+    """
+    if (min_value is None or min_value <= value) and (
+        max_value is None or value <= max_value
+    ):
+        return None
+    return Violation(
+        "out_of_range",
+        MappingProxyType({"min_value": min_value, "max_value": max_value}),
+    )
+
+
+def finite(value: float) -> Violation | None:
+    """Refuse NaN and infinity as ``malformed``."""
+    return None if math.isfinite(value) else _NOT_FINITE
+
+
+def whole_number(value: float) -> Violation | None:
+    """Refuse a number with a fraction, NaN, or infinity as ``malformed``.
+
+    Every client, the browser included, sends an integer ``st.number_input``
+    a ``double_value``, and an integer slider gets doubles.
+    """
+    if isinstance(value, int) or float(value).is_integer():
+        return None
+    return _NOT_WHOLE
+
+
+def item_count(values: Sized, *, allowed: Collection[int]) -> Violation | None:
+    """Check how many items a value has.
+
+    Returns
+    -------
+    Violation or None
+        ``bad_shape`` with the allowed ``item_counts`` in order, or ``None``.
+    """
+    if len(values) in allowed:
+        return None
+    return Violation(
+        "bad_shape", MappingProxyType({"item_counts": tuple(sorted(allowed))})
+    )
+
+
+def ordered(values: Sequence[Any]) -> Violation | None:
+    """Check that a range lists its lower end first.
+
+    Equal ends are ordered, as in an empty range.
+
+    Returns
+    -------
+    Violation or None
+        ``bad_shape`` with ``order`` set, or ``None``.
+    """
+    if all(low <= high for low, high in pairwise(values)):
+        return None
+    return _UNORDERED
+
+
+def is_empty(value: Any) -> bool:
+    """Whether a value is empty as a ``required`` widget counts it.
+
+    ``None``, ``""``, and an empty list, tuple, or protobuf array are empty. A
+    widget whose browser also treats text of only whitespace as empty, such as
+    ``st.text_input``, trims it before the check.
+    """
+    if value is None:
+        return True
+    if isinstance(value, Sized):
+        return len(value) == 0
+    return False
+
+
+def filled(value: Any, *, required: bool) -> Violation | None:
+    """Refuse an empty value for a required widget.
+
+    A validator sees only changed values, so this refuses a change to empty.
+    An untouched required widget keeps its empty default, as in the browser.
+
+    Returns
+    -------
+    Violation or None
+        ``empty_required``, or ``None``.
+    """
+    return _EMPTY_REQUIRED if required and is_empty(value) else None
+
+
 def check_client_value(
     state: WidgetStateProto,
     *,
     metadata: WidgetMetadata[Any],
     previous: Any,
+    is_rendered: bool,
     compare_wire: bool = False,
     stored_state: WidgetStateProto | None = None,
 ) -> CheckResult:
@@ -343,15 +521,21 @@ def check_client_value(
         The widget's latest registration.
     previous : Any
         The widget's stored value, deserialized.
+    is_rendered : bool
+        Whether the latest run that covered the widget registered it. A widget
+        registering in the current run is rendered.
     compare_wire : bool
-        How an unchanged value is recognized.
+        How an unchanged value is recognized, and how strictly the validator
+        checks a changed one.
 
         - ``False``, for a browser session: "unchanged" means the deserialized
           value equals ``previous``.
         - ``True``, for the agent API: "unchanged" means the wire form equals
           ``stored_state``. This is stricter: a value the deserializer converts
           onto the stored one, such as ``2.5`` for an integer input holding
-          ``2``, still reaches the validator.
+          ``2``, still reaches the validator. The validator gets
+          ``exact=True``, so it checks the author's constraints as written,
+          without the allowance a browser needs for its rounding.
 
         A ``state`` with no value field reads as the default without a
         conversion, so it is compared deserialized either way.
@@ -397,18 +581,28 @@ def check_client_value(
     elif _unchanged(value, previous):
         return CheckResult(None, value)
 
+    # A widget the latest run did not render accepts no change, such as a
+    # trigger for a button behind a condition that is now false. Its metadata
+    # outlives it, so the metadata alone cannot tell.
+    if not is_rendered:
+        return CheckResult(_NOT_RENDERED, value)
+
     # A disabled widget accepts no client input. `metadata` is the widget's
     # latest registration, so a widget whose own callback disables it still
     # keeps the interaction that ran the callback.
     if metadata.disabled:
         return CheckResult(_DISABLED, value)
 
-    # The widget's own rules.
+    # The widget's own rules. The agent API, which compares on the wire, gets
+    # no allowance for the browser's rounding either, so nothing it sends is
+    # corrected silently.
     violation: Violation | None = None
     validator = metadata.validator
     if validator is not None:
         try:
-            violation = validator(ui_value, previous=previous, value=value)
+            violation = validator(
+                ui_value, previous=previous, value=value, exact=compare_wire
+            )
         except Exception as exc:
             # Omit the exception message because it may quote the client value.
             frame = traceback.extract_tb(exc.__traceback__)[-1]

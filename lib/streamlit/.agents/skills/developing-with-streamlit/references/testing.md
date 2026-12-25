@@ -157,6 +157,8 @@ Pills and segmented-control `.options` keep a leading icon (`":material/map: Map
 
 Do not `set_value`, `click`, or otherwise update a disabled widget — that raises `AppTestError` (from `streamlit.testing.v1`), matching a browser user who cannot interact with it.
 
+AppTest sends values through the server's constraint check, as a browser does. A value outside the bounds, past `max_chars`, or one that empties a `required` widget is dropped: the widget keeps its previous value and no callback runs.
+
 If every widget changed since the last run is inside the same `@st.fragment` or `st.dialog`, `.run()` reruns only that fragment, as the browser does. Elements outside it keep what the previous run rendered. `.run()` reruns the whole app when:
 
 - widgets changed in more than one fragment,

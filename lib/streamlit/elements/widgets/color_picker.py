@@ -16,7 +16,8 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, cast
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Any, Final, cast
 
 from streamlit.elements.lib import agent_spec
 from streamlit.elements.lib.form_utils import current_form_id
@@ -48,19 +49,28 @@ from streamlit.runtime.state import (
     WidgetKwargs,
     register_widget,
     validate_on_change_mode,
+    widget_checks,
 )
 from streamlit.string_util import to_help_str
 
 if TYPE_CHECKING:
     from streamlit.delta_generator import DeltaGenerator
+    from streamlit.runtime.state.widget_checks import Violation
 
 # Compiled regex for validating hex colors (#RGB or #RRGGBB format)
 _HEX_COLOR_RE = re.compile(r"^#(?:[0-9a-fA-F]{3}){1,2}$")
 
+# The colors the picker sends, matched in full: `$` in `_HEX_COLOR_RE` also
+# matches before a trailing newline, which the picker never sends.
+_PICKER_COLOR: Final = re.compile(r"#(?:[0-9a-fA-F]{3}){1,2}")
+_NOT_PICKER_COLOR: Final = widget_checks.Violation(
+    "malformed", MappingProxyType({"expected": "a hex color as #rgb or #rrggbb"})
+)
+
 
 def _normalize_hex_color(color: str) -> str:
-    """Normalize a hex color to include the # prefix."""
-    if not color.startswith("#"):
+    """Add the # prefix a hex color may leave out. An empty string is kept."""
+    if color and not color.startswith("#"):
         return f"#{color}"
     return color
 
@@ -69,18 +79,33 @@ def _normalize_hex_color(color: str) -> str:
 class ColorPickerSerde:
     value: str
 
+    def validate(self, ui_value: str | None, **_kwargs: Any) -> Violation | None:
+        """Refuse a color the picker never sends: anything but #rgb or #rrggbb.
+
+        The author's ``value`` is accepted as written, because the browser
+        sends it back as it received it.
+        """
+        # A state with no value field is unset and reads as the default. An
+        # empty string is a value the picker never sends, so it is refused.
+        if ui_value is None or ui_value == self.value:
+            return None
+        return None if _PICKER_COLOR.fullmatch(ui_value) else _NOT_PICKER_COLOR
+
     def serialize(self, v: str) -> str:
         return str(v)
 
     def deserialize(self, ui_value: str | None) -> str:
-        # None or empty string means use default
-        if ui_value is None or ui_value == "":
+        # Converts a value, but never swaps an invalid one for the default:
+        # validate refuses what a client may not send, and URL seeding
+        # validates the result. Only a missing value reads as the default, so
+        # an empty string is kept for validate to refuse. An empty URL
+        # parameter never gets here, because the widget is not clearable.
+        if ui_value is None:
             return self.value
-        # Normalize first (add # prefix if missing), then validate
-        normalized = _normalize_hex_color(ui_value)
-        if not _HEX_COLOR_RE.match(normalized):
-            return self.value
-        return normalized
+        # A URL value may leave out the "#", which a link has to escape. A
+        # client value gets it too, so a forged "000000" reads as unchanged
+        # while the widget holds "#000000". That changes nothing.
+        return _normalize_hex_color(ui_value)
 
 
 class ColorPickerMixin:
@@ -382,6 +407,7 @@ class ColorPickerMixin:
             kwargs=kwargs,
             deserializer=serde.deserialize,
             serializer=serde.serialize,
+            validator=serde.validate,
             ctx=ctx,
             value_type="string_value",
             disabled=disabled,

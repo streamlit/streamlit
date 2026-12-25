@@ -119,6 +119,15 @@ class SelectSliderSerde(Generic[T]):
         # nothing for it.
         return Counter(self.formatted_options)
 
+    @cached_property
+    def _label_indexes(self) -> dict[str, list[int]]:
+        # The positions of the options that show each label, built lazily like
+        # the counts.
+        indexes: dict[str, list[int]] = {}
+        for index, label in enumerate(self.formatted_options):
+            indexes.setdefault(label, []).append(index)
+        return indexes
+
     @property
     def _is_range(self) -> bool:
         return len(self.default_indices) >= 2
@@ -126,15 +135,29 @@ class SelectSliderSerde(Generic[T]):
     def validate(
         self, ui_value: Sequence[str] | None, **_kwargs: Any
     ) -> Violation | None:
-        """Refuse a label a client was not shown.
+        """Refuse a label a client was not shown, or a value of the wrong shape.
 
-        A single slider sends one label; a range sends two and may repeat a
-        label when both ends match. Every label is checked; a wrong count is
-        left to ``deserialize``, which falls back to the default.
+        A single slider sends one label. A range sends two, its lower end
+        first, and may repeat a label, as both ends of an empty range do.
         """
-        if not ui_value:
+        if ui_value is None:
             return None
-        return widget_checks.items_of(self._label_counts, ui_value, unique=False)
+        violation = widget_checks.item_count(
+            ui_value, allowed=(2,) if self._is_range else (1,)
+        )
+        if violation is not None:
+            return violation
+        violation = widget_checks.items_of(self._label_counts, ui_value, unique=False)
+        if widget_checks.browser_refuses(violation) or not self._is_range:
+            return violation
+        # Every label names an option here. The browser sends the labels of
+        # the two options it holds, so a label several options share can stand
+        # for any of them: the range is ordered if some choice of options is.
+        low, high = ui_value
+        order = widget_checks.ordered(
+            [min(self._label_indexes[low]), max(self._label_indexes[high])]
+        )
+        return order or violation
 
     def repair(self, wire: list[str], violation: Violation) -> list[str] | None:
         """Replace a link's labels that name no option with the default's.
@@ -201,18 +224,13 @@ class SelectSliderSerde(Generic[T]):
     def deserialize(self, ui_value: list[str] | None) -> T | tuple[T, T] | str:
         """Convert formatted string list back to option value(s).
 
-        A label that names no option passes through as the label, so it does
-        not read as the stored value: ``validate`` refuses it.
+        A label that names no option passes through as the label, and a
+        wrong number of labels as a tuple, so neither reads as the stored
+        value: ``validate`` refuses both.
         """
         is_range = self._is_range
 
-        if not ui_value:
-            return self._get_default(is_range=is_range)
-
-        expected_len = 2 if is_range else 1
-        if len(ui_value) != expected_len:
-            # Wrong number of values (e.g. single URL param for a range
-            # select_slider); fall back to default so the URL param is cleared.
+        if ui_value is None:
             return self._get_default(is_range=is_range)
 
         # Look up each string value. An unknown label keeps no index.
@@ -223,6 +241,9 @@ class SelectSliderSerde(Generic[T]):
                 results.append((idx, self.options[idx]))
             else:
                 results.append((None, _UnknownLabel(s)))
+
+        if len(results) != (2 if is_range else 1):
+            return cast("tuple[T, T]", tuple(item for _, item in results))
 
         if is_range:
             (start_idx, start), (end_idx, end) = results

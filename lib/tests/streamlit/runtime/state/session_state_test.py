@@ -20,7 +20,7 @@ import json
 import logging
 import unittest
 from copy import deepcopy
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, PropertyMock, patch
@@ -57,6 +57,7 @@ from streamlit.proto.Common_pb2 import (
 from streamlit.proto.WidgetStates_pb2 import WidgetState as WidgetStateProto
 from streamlit.proto.WidgetStates_pb2 import WidgetStates as WidgetStatesProto
 from streamlit.runtime import runtime_util
+from streamlit.runtime.fragment import MemoryFragmentStorage, _FragmentLifetime
 from streamlit.runtime.runtime_util import WidgetStateSizeError
 from streamlit.runtime.scriptrunner import RerunData, RerunException, get_script_run_ctx
 from streamlit.runtime.scriptrunner_utils.script_requests import (
@@ -116,6 +117,15 @@ def _changed_ids(ss: SessionState) -> list[str]:
         for widget_id in ss._new_widget_state
         if ss._new_widget_state.get(widget_id) != ss._old_state.get(widget_id)
     ]
+
+
+def _render(ss: SessionState, *widget_ids: str) -> None:
+    """Mark widgets as rendered, as registering them in a run does.
+
+    Tests that set metadata directly need it for a change to pass the
+    boundary check.
+    """
+    ss._new_widget_state.rendered_ids.update(widget_ids)
 
 
 def _raw_session_state() -> SessionState:
@@ -1678,6 +1688,7 @@ def test_fresh_callbacks_run_before_replay_overlay() -> None:
             )
         )
         ss._old_state[wid] = False
+    _render(ss, "fresh", "replay")
 
     fresh = WidgetStatesProto()
     fresh.widgets.add(id="fresh", trigger_value=True)
@@ -1706,6 +1717,7 @@ def test_active_fresh_trigger_wins_over_replay_with_same_id() -> None:
         )
     )
     ss._old_state["trigger"] = None
+    _render(ss, "trigger")
     fresh = WidgetStatesProto()
     fresh.widgets.add(id="trigger").string_trigger_value.data = "new"
     replay = WidgetStatesProto()
@@ -1732,6 +1744,7 @@ def test_active_fresh_chat_wins_over_hydrated_replay_with_same_id() -> None:
         )
     )
     ss._old_state["chat"] = None
+    _render(ss, "chat")
     fresh = WidgetStatesProto()
     fresh.widgets.add(id="chat").chat_input_value.data = "new"
     replay = WidgetStatesProto()
@@ -1829,6 +1842,7 @@ def test_callback_mutation_survives_replay_overlay() -> None:
         )
     )
     ss._old_state["replay"] = False
+    _render(ss, "fresh", "replay")
     fresh = WidgetStatesProto()
     fresh.widgets.add(id="fresh", trigger_value=True)
     replay = WidgetStatesProto()
@@ -2170,6 +2184,7 @@ def test_disabled_widget_change_does_not_force_app_wide_rerun() -> None:
             )
         )
         ss._old_state[wid] = 0
+    _render(ss, "field", "submit")
     mock_ctx = MagicMock()
     mock_ctx.fragment_ids_this_run = None
     mock_ctx.page_script_hash = _CURRENT_PAGE_HASH
@@ -4035,6 +4050,9 @@ class MockScriptRunCtx:
     is_history_navigation: bool = False
     # No script requests, so a callback's rerun request is not queued.
     script_requests: None = None
+    fragment_storage: MemoryFragmentStorage = field(
+        default_factory=MemoryFragmentStorage
+    )
 
 
 class OmitQueryBoundWidgetStatesTest(DeltaGeneratorTestCase):
@@ -4102,6 +4120,7 @@ class OmitQueryBoundWidgetStatesTest(DeltaGeneratorTestCase):
         )
         self.session_state._old_state["bound_widget"] = "previous"
         self.session_state._old_state["plain_widget"] = "previous"
+        _render(self.session_state, "bound_widget", "plain_widget")
 
         self.session_state.on_script_will_rerun(
             widget_states, is_history_navigation=True
@@ -5646,10 +5665,6 @@ class ConditionalRemountBoundBehaviorTest(DeltaGeneratorTestCase):
         assert "my_widget" not in self.query_params._query_params
 
 
-# The labels the widgets in the URL repair tests show.
-_SPAN_LABELS = {"a": 1, "b": 1, "c": 1}
-
-
 class SeedWidgetFromUrlTest(DeltaGeneratorTestCase):
     """Tests for _seed_widget_from_url method."""
 
@@ -5723,7 +5738,7 @@ class SeedWidgetFromUrlTest(DeltaGeneratorTestCase):
             validator=lambda ui_value, **_kwargs: (
                 None
                 if ui_value.startswith("#")
-                else widget_checks.Violation("not_an_option")
+                else widget_checks.Violation("malformed")
             ),
         )
 
@@ -5737,45 +5752,39 @@ class SeedWidgetFromUrlTest(DeltaGeneratorTestCase):
 
     def test_seed_widget_repairs_a_value_with_the_widgets_repairer(self) -> None:
         """A refused URL value is repaired by the widget's repairer and checked again."""
-        self.query_params._query_params["span"] = ["b", "zzz"]
+        self.query_params._query_params["span"] = ["80", "20"]
 
         metadata = _create_test_widget_metadata(
             "widget_1",
-            value_type="string_array_value",
-            deserializer=lambda value: ("a", "c") if value is None else tuple(value),
+            value_type="double_array_value",
+            deserializer=lambda value: (0.0, 100.0) if value is None else tuple(value),
             serializer=list,
-            validator=lambda ui_value, **_kwargs: widget_checks.items_of(
-                _SPAN_LABELS, ui_value
-            ),
-            url_repairer=lambda wire, _violation: [
-                item if item in _SPAN_LABELS else "c" for item in wire
-            ],
+            validator=lambda ui_value, **_kwargs: widget_checks.ordered(ui_value),
+            url_repairer=lambda wire, _violation: sorted(wire),
         )
 
         seeded = self.session_state._seed_widget_from_url(
-            metadata, "span", "widget_1", ["b", "zzz"]
+            metadata, "span", "widget_1", ["80", "20"]
         )
 
         assert seeded is True
-        assert self.session_state._new_widget_state["widget_1"] == ("b", "c")
-        assert self.query_params._query_params["span"] == ["b", "c"]
+        assert self.session_state._new_widget_state["widget_1"] == (20.0, 80.0)
+        assert self.query_params._query_params["span"] == ["20", "80"]
 
     def test_seed_widget_clears_a_refused_value_without_a_repairer(self) -> None:
-        """A widget without a repairer, such as st.multiselect, clears the param."""
-        self.query_params._query_params["span"] = ["b", "zzz"]
+        """A widget without a repairer, such as st.date_input, clears the param."""
+        self.query_params._query_params["span"] = ["80", "20"]
 
         metadata = _create_test_widget_metadata(
             "widget_1",
-            value_type="string_array_value",
-            deserializer=lambda value: ("a", "c") if value is None else tuple(value),
+            value_type="double_array_value",
+            deserializer=lambda value: (0.0, 100.0) if value is None else tuple(value),
             serializer=list,
-            validator=lambda ui_value, **_kwargs: widget_checks.items_of(
-                _SPAN_LABELS, ui_value
-            ),
+            validator=lambda ui_value, **_kwargs: widget_checks.ordered(ui_value),
         )
 
         seeded = self.session_state._seed_widget_from_url(
-            metadata, "span", "widget_1", ["b", "zzz"]
+            metadata, "span", "widget_1", ["80", "20"]
         )
 
         assert seeded is False
@@ -6899,6 +6908,7 @@ class DisabledWidgetCallbackTest(DeltaGeneratorTestCase):
         )
         self.session_state._old_state[widget_id] = "old"
         self.session_state._new_widget_state.set_widget_metadata(metadata)
+        _render(self.session_state, widget_id)
         self.session_state.on_script_will_rerun(
             WidgetStatesProto(
                 widgets=[WidgetStateProto(id=widget_id, string_value="new")]
@@ -6937,6 +6947,7 @@ class DisabledWidgetCallbackTest(DeltaGeneratorTestCase):
         )
         self.session_state._set_widget_metadata(metadata)
         self.session_state._old_state[widget_id] = {"value": {"a": 1, "b": 2}}
+        _render(self.session_state, widget_id)
 
         self.session_state.on_script_will_rerun(
             WidgetStatesProto(
@@ -7149,6 +7160,7 @@ def _boundary_metadata(
     value_type: str = "string_value",
     callback: Callable[[], None] | None = None,
     callbacks: dict[str, Callable[[], None]] | None = None,
+    fragment_id: str | None = None,
 ) -> WidgetMetadata:
     """String-widget metadata whose default is "default"."""
     return WidgetMetadata(
@@ -7158,6 +7170,7 @@ def _boundary_metadata(
         value_type=value_type,
         callback=callback,
         callbacks=callbacks,
+        fragment_id=fragment_id,
     )
 
 
@@ -7169,21 +7182,13 @@ def _session_with(
     ss = SessionState()
     for widget_metadata in metadata:
         ss._set_widget_metadata(widget_metadata)
+        _render(ss, widget_metadata.id)
     ss._old_state.update(old_state or {})
     return ss
 
 
 def _message(*states: WidgetStateProto) -> WidgetStatesProto:
     return WidgetStatesProto(widgets=list(states))
-
-
-def _finish_run(ss: SessionState, *registered: str) -> None:
-    """End a full run that registered the widgets ``registered``."""
-    with patch(
-        "streamlit.runtime.state.session_state.get_script_run_ctx",
-        return_value=MockScriptRunCtx(),
-    ):
-        ss.on_script_finished(frozenset(registered))
 
 
 @pytest.fixture
@@ -7655,6 +7660,20 @@ def test_a_refused_value_keeps_the_previous_value_and_resyncs_once(
     assert (second.value, second.value_changed) == ("previous", False)
 
 
+def test_a_stale_widget_leaves_the_resync_set() -> None:
+    """A refused widget that stops rendering is no longer waiting for a re-sync."""
+    ss = _session_with(_boundary_metadata("w"), old_state={"w": "previous"})
+    ss.on_script_will_rerun(_message(WidgetStateProto(id="w", bool_value=True)))
+
+    with patch(
+        "streamlit.runtime.state.session_state.get_script_run_ctx",
+        return_value=MagicMock(fragment_ids_this_run=None),
+    ):
+        ss.on_script_finished(frozenset())
+
+    assert ss._pending_resync == set()
+
+
 def test_clear_resets_the_pending_client_value_sets() -> None:
     """Clearing session state forgets refusals, warnings, and unchecked values."""
     ss = _session_with(_boundary_metadata("w"), old_state={"w": "previous"})
@@ -7675,6 +7694,350 @@ def test_clear_resets_the_pending_client_value_sets() -> None:
 
 
 # endregion Client value boundary
+
+# region Rendered widgets
+
+
+def _registered(*metadata: WidgetMetadata) -> SessionState:
+    """A SessionState in which a run registered ``metadata``."""
+    ss = _session_with()
+    with patch(
+        "streamlit.runtime.state.session_state.get_script_run_ctx",
+        return_value=MockScriptRunCtx(),
+    ):
+        for widget_metadata in metadata:
+            ss.register_widget(widget_metadata, None)
+    return ss
+
+
+def _finish_run(
+    ss: SessionState,
+    *registered: str,
+    fragment_ids_this_run: list[str] | None = None,
+    remove_stale_widgets: bool = True,
+    fragments: MemoryFragmentStorage | None = None,
+) -> None:
+    """End a run that registered the widgets ``registered``.
+
+    ``fragments`` holds the session's fragments once the run has ended.
+    """
+    ctx = MockScriptRunCtx(fragment_ids_this_run=fragment_ids_this_run)
+    if fragments is not None:
+        ctx.fragment_storage = fragments
+    with patch(
+        "streamlit.runtime.state.session_state.get_script_run_ctx",
+        return_value=ctx,
+    ):
+        ss.on_script_finished(
+            frozenset(registered), remove_stale_widgets=remove_stale_widgets
+        )
+
+
+def test_registration_marks_a_widget_rendered() -> None:
+    """Registering adds the ID, and neither compaction nor a cache clear removes it."""
+    ss = _registered(_boundary_metadata("w"))
+
+    assert ss._new_widget_state.rendered_ids == {"w"}
+    ss.on_script_will_rerun(_message())
+    ss.clear()
+    assert ss._new_widget_state.rendered_ids == {"w"}
+
+
+def test_merging_widget_states_keeps_the_rendered_widgets() -> None:
+    """``WStates.update`` copies which widgets are rendered with their metadata."""
+    merged = _registered(_boundary_metadata("a"))
+    other = _registered(_boundary_metadata("b"))
+
+    merged._new_widget_state.update(other._new_widget_state)
+
+    assert merged._new_widget_state.rendered_ids == {"a", "b"}
+
+
+def test_a_full_run_forgets_the_widgets_it_did_not_register() -> None:
+    """A completed full run keeps only the rendered widgets it registered."""
+    ss = _registered(_boundary_metadata("shown"), _boundary_metadata("hidden"))
+
+    _finish_run(ss, "shown")
+
+    assert ss._new_widget_state.rendered_ids == {"shown"}
+
+
+def test_a_fragment_run_forgets_only_its_own_widgets() -> None:
+    """A fragment run covers its fragment's widgets, not the rest of the page."""
+    ss = _registered(
+        _boundary_metadata("outside"),
+        _boundary_metadata("kept", fragment_id="f"),
+        _boundary_metadata("hidden", fragment_id="f"),
+        _boundary_metadata("other_fragment", fragment_id="g"),
+    )
+
+    fragments = MemoryFragmentStorage()
+    fragments.register("f", MagicMock())
+    fragments.register("g", MagicMock())
+
+    _finish_run(ss, "kept", fragment_ids_this_run=["f"], fragments=fragments)
+
+    assert ss._new_widget_state.rendered_ids == {"outside", "kept", "other_fragment"}
+
+
+def test_a_fragment_run_forgets_the_widgets_of_nested_fragments_it_removed() -> None:
+    """A parent fragment that stops calling a nested one hides its widgets too.
+
+    The client asked only for the parent, so the nested fragment's ID is not in
+    fragment_ids_this_run, but the run removed it. A dialog the parent opened
+    is never removed by a fragment run and stays mounted with its widgets.
+    """
+    clicked = MagicMock()
+    ss = _registered(
+        _boundary_metadata(
+            "parent_button", value_type="trigger_value", fragment_id="parent"
+        ),
+        _boundary_metadata(
+            "child_button",
+            value_type="trigger_value",
+            callback=clicked,
+            fragment_id="child",
+        ),
+        _boundary_metadata("dialog_input", fragment_id="dialog"),
+        _boundary_metadata("other_input", fragment_id="other"),
+    )
+    fragments = MemoryFragmentStorage()
+    fragments.register("parent", MagicMock())
+    fragments.register("child", MagicMock(), parent_fragment_id="parent")
+    fragments.register(
+        "dialog",
+        MagicMock(),
+        parent_fragment_id="parent",
+        lifetime=_FragmentLifetime.FULL_APP_SCOPED,
+    )
+    fragments.register("other", MagicMock())
+    # The parent reruns without calling the child or opening the dialog.
+    assert fragments.clear_stale_descendants("parent", frozenset()) == ["child"]
+
+    _finish_run(
+        ss, "parent_button", fragment_ids_this_run=["parent"], fragments=fragments
+    )
+
+    assert ss._new_widget_state.rendered_ids == {
+        "parent_button",
+        "dialog_input",
+        "other_input",
+    }
+    # A forged click for the hidden button runs no callback.
+    ss._old_state["child_button"] = False
+    ss.on_script_will_rerun(
+        _message(WidgetStateProto(id="child_button", trigger_value=True))
+    )
+    clicked.assert_not_called()
+    assert "child_button" not in ss._new_widget_state.states
+
+
+def test_an_interrupted_run_forgets_no_rendered_widget() -> None:
+    """A run whose widget list is incomplete prunes nothing, like the states."""
+    ss = _registered(_boundary_metadata("a"), _boundary_metadata("b"))
+
+    _finish_run(ss, remove_stale_widgets=False)
+
+    assert ss._new_widget_state.rendered_ids == {"a", "b"}
+
+
+def test_client_widget_ids_never_add_a_rendered_widget() -> None:
+    """A page change prunes against the client's IDs, so a forged ID stays out."""
+    ss = _registered(_boundary_metadata("on_page"), _boundary_metadata("gone"))
+    ss._set_widget_metadata(_boundary_metadata("forged"))
+
+    # The page-change cleanup passes the IDs from the client's message.
+    _finish_run(ss, "on_page", "forged")
+
+    assert ss._new_widget_state.rendered_ids == {"on_page"}
+
+
+def test_a_hidden_widget_stops_waiting_for_a_resync() -> None:
+    """A hidden widget's pending re-sync is forgotten, and a shown widget's is kept."""
+    ss = _registered(_boundary_metadata("shown"), _boundary_metadata("hidden"))
+    ss._pending_resync.update({"shown", "hidden"})
+
+    _finish_run(ss, "shown")
+
+    assert ss._pending_resync == {"shown"}
+
+
+def test_an_early_stop_prunes_rendered_widgets_and_keeps_values() -> None:
+    """st.stop() before a widget forgets that it rendered, but not its value."""
+    ss = _registered(_boundary_metadata("before"), _boundary_metadata("after"))
+    ss._new_widget_state.set_from_value("after", "kept")
+
+    with patch(
+        "streamlit.runtime.state.session_state.get_script_run_ctx",
+        return_value=MockScriptRunCtx(),
+    ):
+        ss.prune_rendered_widgets(frozenset({"before"}))
+
+    assert ss._new_widget_state.rendered_ids == {"before"}
+    assert ss["after"] == "kept"
+
+
+def test_a_change_for_a_widget_the_run_hid_is_refused(
+    refusal_logs: list[str],
+) -> None:
+    """A run that stops rendering a widget refuses its next change, at debug level."""
+    callback = MagicMock()
+    ss = _registered(
+        _boundary_metadata("hidden", callback=callback),
+        _boundary_metadata("hidden_button", value_type="trigger_value"),
+    )
+    _finish_run(ss)
+    ss._old_state.update({"hidden": "previous", "hidden_button": False})
+
+    ss.on_script_will_rerun(
+        _message(
+            WidgetStateProto(id="hidden", string_value="new"),
+            WidgetStateProto(id="hidden_button", trigger_value=True),
+        )
+    )
+
+    callback.assert_not_called()
+    assert ss["hidden"] == "previous"
+    assert ss["hidden_button"] is False
+    assert "hidden" not in ss._new_widget_state.states
+    assert "hidden_button" not in ss._new_widget_state.states
+    # Nothing to correct in the browser, which removed it.
+    assert ss._pending_resync == set()
+    assert refusal_logs == []
+    assert "hidden" not in ss._warned_widget_ids
+
+
+def test_an_unchanged_value_for_a_hidden_widget_passes() -> None:
+    """The browser resends values for widgets it still shows, unchanged."""
+    ss = _registered(_boundary_metadata("hidden"))
+    _finish_run(ss)
+    ss._old_state["hidden"] = "same"
+
+    ss.on_script_will_rerun(
+        _message(WidgetStateProto(id="hidden", string_value="same"))
+    )
+
+    assert "hidden" in ss._new_widget_state.states
+    assert ss["hidden"] == "same"
+
+
+def test_a_refusal_for_a_hidden_widget_is_a_warning_under_the_parity_gate(
+    refusal_logs: list[str],
+) -> None:
+    """The e2e parity gate sees a correct browser refused as not rendered."""
+    ss = _registered(_boundary_metadata("hidden"))
+    _finish_run(ss)
+
+    with patch_config_options({"global.e2eTest": True}):
+        ss.on_script_will_rerun(
+            _message(WidgetStateProto(id="hidden", string_value="new"))
+        )
+
+    assert len(refusal_logs) == 1
+    assert "hidden (not_rendered)" in refusal_logs[0]
+
+
+def test_the_run_every_hide_race_drops_the_click() -> None:
+    """A fragment's auto-rerun hides a button just before its click arrives.
+
+    The message order is replayed: the click was made on the page the browser
+    still showed, but the fragment run had already removed the button.
+    """
+    clicked = MagicMock()
+    outside_changed = MagicMock()
+    ss = _registered(
+        _boundary_metadata(
+            "button", value_type="trigger_value", callback=clicked, fragment_id="f"
+        ),
+        _boundary_metadata("outside", callback=outside_changed),
+    )
+    _finish_run(ss, "button", "outside")
+    # The run_every rerun of fragment "f" no longer renders the button.
+    _finish_run(ss, fragment_ids_this_run=["f"])
+    ss._old_state.update({"button": False, "outside": "old"})
+
+    ss.on_script_will_rerun(
+        _message(
+            WidgetStateProto(id="button", trigger_value=True),
+            WidgetStateProto(id="outside", string_value="new"),
+        )
+    )
+
+    clicked.assert_not_called()
+    outside_changed.assert_called_once()
+
+
+def test_an_interrupted_run_keeps_accepting_the_widgets_it_did_not_reach() -> None:
+    """st.rerun() before a widget registers leaves it rendered, so its change lands."""
+    callback = MagicMock()
+    ss = _registered(_boundary_metadata("later", callback=callback))
+    _finish_run(ss, remove_stale_widgets=False)
+    ss._old_state["later"] = "old"
+
+    ss.on_script_will_rerun(_message(WidgetStateProto(id="later", string_value="new")))
+
+    callback.assert_called_once()
+
+
+def test_a_value_refused_outside_a_fragment_is_corrected_at_the_next_full_run() -> None:
+    """A fragment run keeps the re-sync of a widget outside it until it registers."""
+    outside = _boundary_metadata("outside")
+    ss = _registered(outside)
+    ss._old_state["outside"] = "previous"
+
+    # A fragment run receives the browser's whole map, with a refused value.
+    ss.on_script_will_rerun(_message(WidgetStateProto(id="outside", bool_value=True)))
+    _finish_run(ss, fragment_ids_this_run=["f"])
+    assert ss._pending_resync == {"outside"}
+
+    # The next full run registers the widget and tells the browser its value.
+    ss.on_script_will_rerun(
+        _message(WidgetStateProto(id="outside", string_value="previous"))
+    )
+    with patch(
+        "streamlit.runtime.state.session_state.get_script_run_ctx",
+        return_value=MockScriptRunCtx(),
+    ):
+        result = ss.register_widget(outside, None)
+
+    assert (result.value, result.value_changed) == ("previous", True)
+    assert ss._pending_resync == set()
+
+
+@patch(
+    "streamlit.runtime.state.session_state.get_script_run_ctx",
+    return_value=MockScriptRunCtx(),
+)
+def test_a_new_session_checks_its_values_at_registration_not_at_the_gate(
+    _mock_ctx: MagicMock, refusal_logs: list[str]
+) -> None:
+    """A reconnect's widget map has no metadata yet, so nothing is rendered either.
+
+    Its values wait for registration, which renders the widget, and a trigger
+    whose widget does not register is dropped without a log line.
+    """
+    callback = MagicMock()
+    ss = _session_with()
+
+    with patch_config_options({"global.e2eTest": True}):
+        ss.on_script_will_rerun(
+            _message(
+                WidgetStateProto(id="w", string_value="restored"),
+                WidgetStateProto(id="button", trigger_value=True),
+            )
+        )
+        result = ss.register_widget(_boundary_metadata("w", callback=callback), None)
+        ss.on_script_finished(frozenset({"w"}))
+
+    assert result.value == "restored"
+    assert ss._new_widget_state.rendered_ids == {"w"}
+    assert "button" not in ss._new_widget_state.states
+    callback.assert_not_called()
+    assert refusal_logs == []
+    assert ss._warned_widget_ids == set()
+
+
+# endregion Rendered widgets
 
 
 def test_dispatch_trigger_callbacks_handles_missing_metadata_key_error() -> None:

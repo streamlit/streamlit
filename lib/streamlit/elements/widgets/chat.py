@@ -19,9 +19,11 @@ from __future__ import annotations
 from collections.abc import Iterator, MutableMapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
+from types import MappingProxyType
 from typing import (
     TYPE_CHECKING,
     Any,
+    Final,
     Literal,
     TypeAlias,
     cast,
@@ -30,7 +32,7 @@ from typing import (
 
 from streamlit import config, runtime
 from streamlit.delta_generator_singletons import get_dg_singleton_instance
-from streamlit.elements.lib import agent_spec
+from streamlit.elements.lib import agent_spec, browser_text
 from streamlit.elements.lib.file_uploader_utils import (
     enforce_filename_restriction,
     normalize_upload_file_type,
@@ -78,6 +80,7 @@ from streamlit.runtime.state import (
     WidgetKwargs,
     register_widget,
     validate_on_change_mode,
+    widget_checks,
 )
 from streamlit.runtime.state.session_state_proxy import get_session_state
 from streamlit.runtime.uploaded_file_manager import DeletedFile, UploadedFile
@@ -85,6 +88,7 @@ from streamlit.string_util import is_emoji, validate_material_icon
 
 if TYPE_CHECKING:
     from streamlit.delta_generator import DeltaGenerator
+    from streamlit.runtime.state.widget_checks import Violation
 
 
 # Audio file validation constants
@@ -98,6 +102,12 @@ _ACCEPTED_AUDIO_MIME_TYPES: frozenset[str] = frozenset(
 )
 
 _ChatInputValueItem: TypeAlias = str | list[UploadedFile] | UploadedFile | None
+
+# The browser sends a message only with text or an attachment.
+_EMPTY_MESSAGE: Final = widget_checks.Violation(
+    "malformed",
+    MappingProxyType({"expected": "text, unless the message carries a file or audio"}),
+)
 
 
 @dataclass(repr=False)
@@ -389,14 +399,43 @@ class ChatInputSerde:
     # The browser stops input at this length, and 0 or None means no limit.
     max_chars: int | None = None
 
+    def validate(
+        self, ui_value: ChatInputValueProto | None, **_kwargs: Any
+    ) -> Violation | None:
+        """Refuse a message the browser never sends.
+
+        The browser sends text within ``max_chars``, in UTF-16 code units, and
+        sends no text only with an attached file or audio. Text of only
+        whitespace can be sent. A file or audio the widget does not accept is
+        ignored, so it does not count.
+        """
+        if ui_value is None or not ui_value.HasField("data"):
+            return None
+        if ui_value.data == "" and not self._has_attachment(ui_value):
+            return _EMPTY_MESSAGE
+        return browser_text.text_length(ui_value.data, self.max_chars)
+
+    def _has_attachment(self, ui_value: ChatInputValueProto) -> bool:
+        has_files = ui_value.HasField("file_uploader_state") and bool(
+            ui_value.file_uploader_state.uploaded_file_info
+        )
+        return (self.accept_files and has_files) or (
+            self.accept_audio and ui_value.HasField("audio_file_info")
+        )
+
     def deserialize(
         self, ui_value: ChatInputValueProto | None
     ) -> str | ChatInputValue | None:
         if ui_value is None or not ui_value.HasField("data"):
             return None
-        text = ui_value.data[: self.max_chars] if self.max_chars else ui_value.data
+        # Never cut to max_chars: validate refuses longer text.
+        text = ui_value.data
         if not self.accept_files and not self.accept_audio:
             return text
+        # Popping consumes the upload records, also for a submit the boundary
+        # check then refuses, such as text past max_chars. Nothing could read
+        # them later: the browser never resends a submit, so keeping them would
+        # only hold the files until the session ends.
         uploaded_files = _pop_upload_files(ui_value.file_uploader_state)
         for file in uploaded_files:
             if self.allowed_types and not isinstance(file, DeletedFile):
@@ -710,7 +749,10 @@ class ChatMixin:
 
         max_chars : int or None
             The maximum number of characters that can be entered. If this is
-            ``None`` (default), there will be no maximum.
+            ``None`` (default) or ``0``, there is no maximum. As in the
+            browser, a character outside the Basic Multilingual Plane, such as
+            most emoji, counts as two. Longer text set through Session State is
+            cut to fit.
 
         max_upload_size : int or None
             The maximum allowed size of each uploaded file in megabytes.
@@ -1132,6 +1174,7 @@ class ChatMixin:
             kwargs=kwargs,
             deserializer=serde.deserialize,
             serializer=serde.serialize,
+            validator=serde.validate,
             ctx=ctx,
             value_type="chat_input_value",
             disabled=disabled,
@@ -1159,7 +1202,13 @@ class ChatMixin:
             # the actual widget state here, but only inserting the provided value
             # into the chat input field. The user needs to submit the value in
             # order for the chat input to reflect the value in the backend state.
-            chat_input_proto.value = widget_state.value
+            # The browser writes this text into the field without its max_chars
+            # check, and a submit sends it as a new message, which validate
+            # refuses past max_chars. So the text is cut to the limit here, as
+            # text_input and text_area cut text app code wrote.
+            chat_input_proto.value = browser_text.truncate_utf16(
+                widget_state.value, max_chars
+            )
             chat_input_proto.set_value = True
 
             session_state = get_session_state()

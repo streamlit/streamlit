@@ -83,11 +83,25 @@ Notes:
 - Multi-page apps: query params belong to the app URL, not an individual page, so a bound value persists in the URL across `st.navigation` page switches and is shared app-wide. If two pages bind widgets to the same `key=`, they share that value — use distinct keys per page when you don't want it to carry over.
 - To keep a value across reruns or page switches *without* exposing it in the URL, use `persist_state` instead (see [Persisting widget values](#persisting-widget-values-persist_state)); when both are set, `bind` takes precedence.
 
-## Widget input constraints are mostly client-side
+## Widget input constraints
 
-Most widget input constraints—`validate` (`st.text_input`), `required` (`st.text_input`, `st.text_area`, `st.number_input`, `st.selectbox`, `st.date_input`, `st.time_input`, `st.datetime_input`), plus `st.data_editor`'s `num_rows` and column settings (`disabled`, `min_value`/`max_value`, `max_chars`, `validate`)—are primarily enforced in the browser for UX. Treat them as guardrails for normal users, **not** as a security boundary: a widget's return value (and its `st.session_state` entry) reflects what the client sent, and a modified or malicious client can submit values outside those constraints. Outside `st.data_editor` columns, the server also enforces a few constraints. It drops a value outside a widget's `options` (`st.selectbox`, `st.radio`, `st.multiselect`, `st.pills`, `st.select_slider`, …) or past `max_selections` before any callback runs, so the widget keeps its previous value (`accept_new_options=True` lifts the options check). It resets an out-of-range `min_value`/`max_value` value to the widget's default, truncates text longer than `max_chars`, and ignores values sent for a `disabled=True` widget, along with its `bind="query-params"` URL parameter.
+The server checks every value a client sends against the widget as the app rendered it, and drops a value that breaks a constraint before any callback runs, so the widget keeps its previous value. A bound URL parameter that breaks one is repaired where it can be (a reversed `st.slider` range is sorted, text past `max_chars` is cut) and cleared otherwise. This holds for a modified client too, so app code doesn't need to re-check these:
 
-For any security-relevant or sensitive decision—authorization/role checks, database writes, file paths, spending or quota limits, or anything that must not exceed a declared bound—re-validate the value in your own script before acting on it:
+- `options` (`st.selectbox`, `st.radio`, `st.multiselect`, `st.pills`, `st.select_slider`, …), unless `accept_new_options=True` lets the user type any non-empty text, and `max_selections`
+- `min_value`/`max_value`, `max_chars`, `st.date_input`'s `enabled_dates`/`disabled_dates`, and the shape of a date, time, color, or range
+- `required`: a client can't empty a required widget, and an `st.chat_input` message has text unless it carries a file or audio
+- `disabled`: a disabled widget accepts nothing
+- Rendering: a widget the latest run didn't render, such as a button behind `if is_admin:`, after `st.stop()`, or in a closed dialog, accepts no click or change
+
+Still not enforced on the server, so check these yourself when they matter:
+
+- `validate` on `st.text_input`, including the email or URL check `type` implies. It runs only in the browser.
+- `step`: any value within the bounds is accepted.
+- `st.data_editor` edits and column constraints, and dataframe or chart selections.
+- Custom component values: a component declares no constraints, so any value it can send is accepted.
+- Uploads to `st.file_uploader`, `st.camera_input`, `st.audio_input`, and `st.chat_input`: a file's contents, the MIME type the client reports, and a widget's own `max_upload_size`. The server checks only the file name's extension against `type`, and the size against `server.maxUploadSize`.
+- An untouched required widget: it returns its empty default (`None`, `""`, or `()`) until the user fills it. Only the browser blocks a form submit while a required field is empty, and a required `st.pills` or `st.segmented_control` without a default can return to empty inside a form.
+- Authorization, file contents, and business rules, such as whether *this* user may pick an option:
 
 ```python
 role = st.selectbox("Role", ["viewer", "editor"], key="role")

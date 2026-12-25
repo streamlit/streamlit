@@ -18,6 +18,7 @@ import re
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
+from types import MappingProxyType
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -77,6 +78,7 @@ from streamlit.runtime.state import (
     get_session_state,
     register_widget,
     validate_on_change_mode,
+    widget_checks,
 )
 from streamlit.runtime.state.session_state import MISSING_SESSION_STATE_VALUE
 from streamlit.string_util import to_help_str
@@ -86,6 +88,7 @@ if TYPE_CHECKING:
     import numpy as np
 
     from streamlit.delta_generator import DeltaGenerator
+    from streamlit.runtime.state.widget_checks import Violation
 
 # Type for things that point to a specific time (even if a default time, though not None).
 TimeValue: TypeAlias = time | datetime | str | Literal["now"]
@@ -157,6 +160,56 @@ _DEFAULT_MIN_BOUND_TIME: Final = time(hour=0, minute=0)
 # Include seconds so sub-minute steps can select through the end of the day;
 # minute-granular steps strip seconds during normalization.
 _DEFAULT_MAX_BOUND_TIME: Final = time(hour=23, minute=59, second=59)
+
+# The layouts the browser sends, which the serdes' `validate` reads. `[0-9]`
+# rather than `\d`, which also matches the digits of other scripts. Each is
+# matched in full, so a trailing newline is refused too. The hour stops at 23
+# because Python 3.14's `fromisoformat` reads hour 24 as midnight, which the
+# browser never sends. Seconds come with a `step` that is not a whole number of
+# minutes, and are accepted for any `step`.
+_ISO_DATE_RE: Final = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+_ISO_HOUR: Final = r"(?:[01][0-9]|2[0-3])"
+_ISO_TIME_RE: Final = re.compile(rf"{_ISO_HOUR}:[0-9]{{2}}(?::[0-9]{{2}})?")
+_ISO_DATETIME_RE: Final = re.compile(rf"{_ISO_DATE_RE.pattern}T{_ISO_TIME_RE.pattern}")
+
+_NOT_ISO_DATE: Final = widget_checks.malformed("a date as YYYY-MM-DD")
+_NOT_ISO_TIME: Final = widget_checks.malformed("a time as HH:MM or HH:MM:SS")
+_NOT_ISO_DATETIME: Final = widget_checks.malformed(
+    "a date and time as YYYY-MM-DDTHH:MM or YYYY-MM-DDTHH:MM:SS"
+)
+
+
+def _read_iso_date(text: str) -> date | Violation:
+    """Read a date in the one layout the browser sends, ``YYYY-MM-DD``."""
+    if _ISO_DATE_RE.fullmatch(text):
+        try:
+            return date.fromisoformat(text)
+        except ValueError:
+            pass
+    return _NOT_ISO_DATE
+
+
+def _read_iso_time(text: str) -> time | Violation:
+    """Read a time in a layout the browser sends, ``HH:MM`` or ``HH:MM:SS``."""
+    if _ISO_TIME_RE.fullmatch(text):
+        try:
+            return time.fromisoformat(text)
+        except ValueError:
+            pass
+    return _NOT_ISO_TIME
+
+
+def _read_iso_datetime(text: str) -> datetime | Violation:
+    """Read a naive date and time in a layout the browser sends.
+
+    That is ``YYYY-MM-DDTHH:MM``, or ``YYYY-MM-DDTHH:MM:SS``.
+    """
+    if _ISO_DATETIME_RE.fullmatch(text):
+        try:
+            return datetime.fromisoformat(text)
+        except ValueError:
+            pass
+    return _NOT_ISO_DATETIME
 
 
 def _validate_date_format(date_format: object) -> None:
@@ -1061,35 +1114,54 @@ class DateTimeInputSerde:
     min: datetime
     max: datetime
     step: int = 900
+    required: bool = False
 
     @property
     def _include_seconds(self) -> bool:
         return _step_includes_seconds(self.step)
 
+    def validate(
+        self, ui_value: Sequence[str] | None, **_kwargs: Any
+    ) -> Violation | None:
+        """Refuse what the browser never sends.
+
+        The browser sends ``[]`` or one ``YYYY-MM-DDTHH:MM`` within the bounds,
+        with ``:SS`` when ``step`` is not a whole number of minutes, and never
+        empties a required input.
+        """
+        if not ui_value:
+            # None and `[]` read as the default, so they are empty only without one.
+            return widget_checks.filled(self.value, required=self.required)
+        violation = widget_checks.item_count(ui_value, allowed=(0, 1))
+        if violation is not None:
+            return violation
+        parsed = _read_iso_datetime(ui_value[0])
+        if isinstance(parsed, widget_checks.Violation):
+            return parsed
+        return widget_checks.within(parsed, self.min, self.max)
+
     def deserialize(self, ui_value: list[str] | None) -> datetime | None:
-        if ui_value is not None and len(ui_value) > 0:
-            # Prefer seconds when present so sub-minute steps round-trip;
-            # fall back to minute-only and the legacy display format.
-            for fmt in (
-                _DATETIME_ISO_FORMAT_WITH_SECONDS,
-                _DATETIME_ISO_FORMAT,
-                _DATETIME_LEGACY_FORMAT,
-            ):
-                try:
-                    deserialized = _normalize_datetime_value(
-                        datetime.strptime(ui_value[0], fmt),
-                        keep_seconds=self._include_seconds,
-                    )
-                    break
-                except ValueError:
-                    continue
-            else:
-                # Unparseable URL query param value — revert to default.
-                return self.value
-            if deserialized < self.min or deserialized > self.max:
-                return self.value
-            return deserialized
-        return self.value
+        # Never swaps an invalid value for the default, which often equals the
+        # stored value: the boundary check validates only a changed value.
+        # The legacy layout is read for URL values, which URL seeding
+        # validates after serializing them again.
+        if ui_value is None or len(ui_value) == 0:
+            return self.value
+        # Prefer seconds when present so sub-minute steps round-trip.
+        for fmt in (
+            _DATETIME_ISO_FORMAT_WITH_SECONDS,
+            _DATETIME_ISO_FORMAT,
+            _DATETIME_LEGACY_FORMAT,
+        ):
+            try:
+                return _normalize_datetime_value(
+                    datetime.strptime(ui_value[0], fmt),
+                    keep_seconds=self._include_seconds,
+                )
+            except ValueError:
+                continue
+        # Leave the value out of the message, which a log line may quote.
+        raise ValueError("Unable to parse the date and time.")
 
     def serialize(self, v: datetime | None) -> list[str]:
         if v is None:
@@ -1101,29 +1173,38 @@ class DateTimeInputSerde:
 class TimeInputSerde:
     value: time | None
     step: int = 900
+    required: bool = False
 
     @property
     def _wire_fmt(self) -> str:
         return "%H:%M:%S" if _step_includes_seconds(self.step) else "%H:%M"
 
+    def validate(self, ui_value: str | None, **_kwargs: Any) -> Violation | None:
+        """Refuse a time that is not ``HH:MM`` or ``HH:MM:SS``, for any ``step``.
+
+        A required input is never emptied.
+        """
+        if ui_value is None:
+            # An unset value reads as the default, so it is empty only without one.
+            return widget_checks.filled(self.value, required=self.required)
+        parsed = _read_iso_time(ui_value)
+        return parsed if isinstance(parsed, widget_checks.Violation) else None
+
     def deserialize(self, ui_value: str | None) -> time | None:
+        # Never swaps an invalid value for the default, which often equals the
+        # stored value: the boundary check validates only a changed value.
         if ui_value is None:
             return self.value
         # Try HH:MM:SS first (sub-minute step), fall back to HH:MM for backward compat.
+        # Text in neither layout raises a ValueError.
         # TODO(query-params): URL values that don't align to the step
         # (e.g., ?time=14:37 with step=900) are accepted as-is.
         # Consider snapping to the nearest valid step for consistency
         # with the UI. See also SliderSerde.deserialize.
-        parsed: time | None = None
         try:
             parsed = datetime.strptime(ui_value, "%H:%M:%S").time()
         except ValueError:
-            try:
-                parsed = datetime.strptime(ui_value, "%H:%M").time()
-            except ValueError:
-                pass  # Neither format matched; handled below.
-        if parsed is None:
-            return self.value
+            parsed = datetime.strptime(ui_value, "%H:%M").time()
         # Strip seconds when step is minute-granular so the returned value is
         # consistent regardless of how the value arrived (query-param, session state).
         if not _step_includes_seconds(self.step):
@@ -1312,6 +1393,7 @@ def _validate_datetime_value(
 @dataclass
 class DateInputSerde:
     value: _DateInputValues
+    required: bool = False
     availability: _DateAvailability | None = None
 
     @staticmethod
@@ -1322,35 +1404,60 @@ class DateInputSerde:
                 return datetime.strptime(value, fmt).date()
             except ValueError:
                 continue
-        raise ValueError(f"Unable to parse date: {value}")
+        # Leave the value out of the message, which a log line may quote.
+        raise ValueError("Unable to parse the date.")
+
+    def validate(
+        self, ui_value: Sequence[str] | None, **_kwargs: Any
+    ) -> Violation | None:
+        """Refuse what the browser never sends.
+
+        The browser sends ``YYYY-MM-DD`` dates within the bounds that
+        ``enabled_dates`` and ``disabled_dates`` leave available: none or one,
+        or for a range none, its start, or both ends in order. Dates between a
+        range's ends may be unavailable. A required input gets a date, or a
+        range with both ends.
+        """
+        # An unset value reads as the default, and `[]` as no date even with a
+        # default. A range is empty until both ends are set, as in the browser.
+        selected = self.value.value if ui_value is None else ui_value
+        if self.value.is_range and selected is not None and len(selected) < 2:
+            selected = None
+        violation = widget_checks.filled(selected, required=self.required)
+        if violation is not None or ui_value is None:
+            return violation
+        violation = widget_checks.item_count(
+            ui_value, allowed=(0, 1, 2) if self.value.is_range else (0, 1)
+        )
+        if violation is not None:
+            return violation
+        dates: list[date] = []
+        for text in ui_value:
+            parsed = _read_iso_date(text)
+            if isinstance(parsed, widget_checks.Violation):
+                return parsed
+            violation = widget_checks.within(parsed, self.value.min, self.value.max)
+            if violation is not None:
+                return violation
+            if self.availability is not None and not self.availability.is_available(
+                parsed
+            ):
+                return widget_checks.Violation(
+                    "unavailable",
+                    MappingProxyType({"parameter": self.availability.param_name}),
+                )
+            dates.append(parsed)
+        return widget_checks.ordered(dates)
 
     def deserialize(self, ui_value: Any) -> DateWidgetReturn:
+        # Never swaps an invalid value for the default, which often equals the
+        # stored value: the boundary check validates only a changed value.
+        # Text in neither layout raises a ValueError. The legacy layout is
+        # read for URL values, which URL seeding validates after serializing
+        # them again.
         return_value: Sequence[date] | None
         if ui_value is not None:
-            try:
-                return_value = tuple(self._parse_date(v) for v in ui_value)
-            except ValueError:
-                # Invalid URL query param value (e.g. "not-a-date") — revert to default.
-                return_value = self.value.value
-            else:
-                # Return the default for out-of-range dates, unavailable dates, and
-                # for ranges whose start is after the end. URL seeding then sees the
-                # default and removes the bad query param.
-                if return_value and (
-                    any(d < self.value.min or d > self.value.max for d in return_value)
-                    or (
-                        self.availability is not None
-                        and any(
-                            not self.availability.is_available(d) for d in return_value
-                        )
-                    )
-                    or (
-                        self.value.is_range
-                        and len(return_value) > 1
-                        and return_value[0] > return_value[1]
-                    )
-                ):
-                    return_value = self.value.value
+            return_value = tuple(self._parse_date(v) for v in ui_value)
         else:
             return_value = self.value.value
 
@@ -1561,9 +1668,12 @@ class TimeWidgetsMixin:
             ``required=True`` for an empty required field.
 
             .. note::
-               This check runs in the user's browser and can be bypassed.
-               If requiredness is security-relevant, you must also check the
-               value on the server (in your app code) after it is submitted.
+               Streamlit refuses a change that empties a required field, even
+               from a modified client. A field the user never filled still
+               returns its empty default, and only the browser blocks a form
+               submit while such a field is empty. If requiredness is
+               security-relevant, also check for the empty default in your
+               app code.
 
         label_visibility : "visible", "hidden", or "collapsed"
             The visibility of the label. The default is ``"visible"``. If this
@@ -1807,7 +1917,7 @@ class TimeWidgetsMixin:
                 max_value="23 hours",
             )
 
-        serde = TimeInputSerde(parsed_time, step=step)
+        serde = TimeInputSerde(parsed_time, step=step, required=required)
         if parsed_time is not None:
             time_input_proto.default = parsed_time.strftime(serde._wire_fmt)
         time_input_proto.form_id = current_form_id(self.dg)
@@ -1838,6 +1948,7 @@ class TimeWidgetsMixin:
             kwargs=kwargs,
             deserializer=serde.deserialize,
             serializer=serde.serialize,
+            validator=serde.validate,
             ctx=ctx,
             value_type="string_value",
             disabled=disabled,
@@ -2119,9 +2230,12 @@ class TimeWidgetsMixin:
             ``required=True`` for an empty required field.
 
             .. note::
-               This check runs in the user's browser and can be bypassed.
-               If requiredness is security-relevant, you must also check the
-               value on the server (in your app code) after it is submitted.
+               Streamlit refuses a change that empties a required field, even
+               from a modified client. A field the user never filled still
+               returns its empty default, and only the browser blocks a form
+               submit while such a field is empty. If requiredness is
+               security-relevant, also check for the empty default in your
+               app code.
 
         label_visibility : "visible", "hidden", or "collapsed"
             The visibility of the label. The default is ``"visible"``. If this
@@ -2388,6 +2502,7 @@ class TimeWidgetsMixin:
             value=default_value_for_proto,
             min=datetime_values.min,
             max=datetime_values.max,
+            required=required,
             step=step_seconds,
         )
         widget_state = register_widget(
@@ -2397,6 +2512,7 @@ class TimeWidgetsMixin:
             kwargs=kwargs,
             deserializer=serde.deserialize,
             serializer=serde.serialize,
+            validator=serde.validate,
             ctx=ctx,
             value_type="string_array_value",
             disabled=disabled,
@@ -2771,9 +2887,12 @@ class TimeWidgetsMixin:
             an empty required range.
 
             .. note::
-               This check runs in the user's browser and can be bypassed.
-               If requiredness is security-relevant, you must also check the
-               value on the server (in your app code) after it is submitted.
+               Streamlit refuses a change that empties a required field, even
+               from a modified client. A field the user never filled still
+               returns its empty default, and only the browser blocks a form
+               submit while such a field is empty. If requiredness is
+               security-relevant, also check for the empty default in your
+               app code.
 
         label_visibility : "visible", "hidden", or "collapsed"
             The visibility of the label. The default is ``"visible"``. If this
@@ -3284,7 +3403,9 @@ class TimeWidgetsMixin:
         if isinstance(on_change, str) and on_change == "ignore":
             date_input_proto.ignore_rerun = True
 
-        serde = DateInputSerde(parsed_values, availability=proto_availability)
+        serde = DateInputSerde(
+            parsed_values, required=required, availability=proto_availability
+        )
 
         widget_state = register_widget(
             date_input_proto.id,
@@ -3293,6 +3414,7 @@ class TimeWidgetsMixin:
             kwargs=kwargs,
             deserializer=serde.deserialize,
             serializer=serde.serialize,
+            validator=serde.validate,
             ctx=ctx,
             value_type="string_array_value",
             disabled=disabled,
@@ -3325,8 +3447,7 @@ class TimeWidgetsMixin:
                     qp.remove_param(str(key))
 
         # Push set_value whenever the browser's value differs from the resolved
-        # one. The serde replaces an unavailable or out-of-range browser value
-        # with the default, so value_needs_reset alone misses that case
+        # one, such as a date the serde read in the legacy YYYY/MM/DD layout
         # (same pattern as button_group label changes).
         correct_serialization = serde.serialize(current_value)
         frontend_out_of_sync = (
@@ -3371,7 +3492,17 @@ class TimeWidgetsMixin:
                 action="value",
                 # No initial date, and not required: a later value can be cleared.
                 clearable=parsed_values.value is None and not required,
-                value_schema=agent_spec.range_of(agent_spec.DATE, partial=True)
+                # A required range that holds both ends takes nothing less. One
+                # that is still empty or holds only its start stays partial, so
+                # its reported value can be sent back unchanged.
+                value_schema=agent_spec.range_of(
+                    agent_spec.DATE,
+                    partial=not (
+                        required
+                        and isinstance(current_value, (list, tuple))
+                        and len(current_value) == 2
+                    ),
+                )
                 if parsed_values.is_range
                 else agent_spec.DATE,
                 label=label,

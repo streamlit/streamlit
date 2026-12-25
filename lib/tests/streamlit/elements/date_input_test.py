@@ -45,7 +45,9 @@ from streamlit.errors import (
 )
 from streamlit.proto.DateInput_pb2 import DateInput as DateInputProto
 from streamlit.proto.LabelVisibility_pb2 import LabelVisibility
+from streamlit.proto.WidgetStates_pb2 import WidgetState
 from streamlit.runtime.state import get_session_state
+from streamlit.runtime.state.widget_checks import Violation
 from streamlit.testing.v1.app_test import AppTest
 from tests import testutil
 from tests.delta_generator_test_case import DeltaGeneratorTestCase
@@ -1065,6 +1067,13 @@ class DateInputBindQueryParamsTest(DeltaGeneratorTestCase):
         assert list(c.default) == ["2025-03-01", "2025-03-15"]
 
 
+def _wire(dates: list[str] | None) -> Any:
+    """Dates as a validator receives them: a protobuf array, or None when unset."""
+    if dates is None:
+        return None
+    return WidgetState(string_array_value={"data": dates}).string_array_value.data
+
+
 class TestDateInputSerdeISO:
     """Tests for DateInputSerde ISO 8601 format parsing."""
 
@@ -1092,8 +1101,8 @@ class TestDateInputSerdeISO:
         result = serde.deserialize(["2025-03-01", "2025-03-15"])
         assert result == (date(2025, 3, 1), date(2025, 3, 15))
 
-    def test_deserialize_invalid_format_reverts_to_default(self):
-        """Test that invalid date strings silently revert to the default value."""
+    def test_deserialize_invalid_format_raises(self) -> None:
+        """Unparseable text raises, which URL seeding catches and clears."""
         values = _DateInputValues(
             value=(date(2025, 1, 15),),
             is_range=False,
@@ -1101,8 +1110,20 @@ class TestDateInputSerdeISO:
             max=date(2030, 12, 31),
         )
         serde = DateInputSerde(values)
-        result = serde.deserialize(["not-a-date"])
-        assert result == date(2025, 1, 15)
+        with pytest.raises(ValueError, match="Unable to parse") as raised:
+            serde.deserialize(["not-a-date"])
+        assert "not-a-date" not in str(raised.value)
+
+    def test_deserialize_reads_the_legacy_layout(self) -> None:
+        """The legacy YYYY/MM/DD layout of old links is still read."""
+        values = _DateInputValues(
+            value=(date(2025, 1, 15),),
+            is_range=False,
+            min=date(2020, 1, 1),
+            max=date(2030, 12, 31),
+        )
+        serde = DateInputSerde(values)
+        assert serde.deserialize(["2025/01/16"]) == date(2025, 1, 16)
 
     def test_deserialize_none_returns_default(self):
         """Test that None ui_value returns the default value."""
@@ -1128,22 +1149,133 @@ class TestDateInputSerdeISO:
         result = serde.deserialize([])
         assert result == ()
 
-    def test_deserialize_out_of_bounds_reverts_to_default_single(self):
-        """Test that a date beyond max_value reverts to default (single mode)."""
+    def test_deserialize_passes_out_of_bounds_dates_through(self) -> None:
+        """Out-of-bounds and reversed dates are validate's to refuse."""
+        single = DateInputSerde(
+            _DateInputValues(
+                value=(date(2025, 1, 15),),
+                is_range=False,
+                min=date(2020, 1, 1),
+                max=date(2026, 12, 31),
+            )
+        )
+        span = DateInputSerde(
+            _DateInputValues(
+                value=(date(2025, 3, 1), date(2025, 3, 15)),
+                is_range=True,
+                min=date(2020, 1, 1),
+                max=date(2026, 12, 31),
+            )
+        )
+        assert single.deserialize(["2030-06-15"]) == date(2030, 6, 15)
+        assert span.deserialize(["2025-03-15", "2019-01-01"]) == (
+            date(2025, 3, 15),
+            date(2019, 1, 1),
+        )
+
+    @pytest.mark.parametrize(
+        ("is_range", "ui_value", "expected"),
+        [
+            (False, None, None),
+            (False, [], None),
+            (False, ["2024-06-15"], None),
+            # The bounds are inclusive.
+            (False, ["2020-01-01"], None),
+            (False, ["2026-12-31"], None),
+            (False, ["2024-06-15", "2024-06-16"], {"item_counts": (0, 1)}),
+            (False, ["2027-01-01"], "out_of_range"),
+            (False, ["2019-12-31"], "out_of_range"),
+            # The legacy layout is only read from links, never sent.
+            (False, ["2024/06/15"], "malformed"),
+            (False, ["2024-6-15"], "malformed"),
+            (False, ["2024-06-15T00:00"], "malformed"),
+            # A range may be empty or hold only its start, as while picking.
+            (True, [], None),
+            (True, ["2024-06-15"], None),
+            (True, ["2024-06-15", "2024-06-15"], None),
+            (True, ["2024-06-15", "2024-06-20"], None),
+            (True, ["2024-06-20", "2024-06-15"], {"order": True}),
+            (
+                True,
+                ["2024-06-15", "2024-06-16", "2024-06-17"],
+                {"item_counts": (0, 1, 2)},
+            ),
+            (True, ["2024-06-15", "2027-01-01"], "out_of_range"),
+        ],
+    )
+    def test_validate(
+        self, is_range: bool, ui_value: list[str] | None, expected: Any
+    ) -> None:
+        """Dates in the browser's layout, within the bounds, in a valid shape."""
+        serde = DateInputSerde(
+            _DateInputValues(
+                value=None,
+                is_range=is_range,
+                min=date(2020, 1, 1),
+                max=date(2026, 12, 31),
+            )
+        )
+        violation = serde.validate(_wire(ui_value))
+        if expected is None:
+            assert violation is None
+        elif isinstance(expected, dict):
+            assert violation == Violation("bad_shape", expected)
+        else:
+            assert violation is not None
+            assert violation.kind == expected
+
+    @pytest.mark.parametrize(
+        ("is_range", "default", "ui_value", "empty"),
+        [
+            (False, None, ["2024-06-15"], False),
+            # `[]` is no date, even with a default.
+            (False, (date(2024, 6, 1),), [], True),
+            # An unset value reads as the default.
+            (False, (date(2024, 6, 1),), None, False),
+            (False, None, None, True),
+            # A range is empty until both ends are set, as in the browser.
+            (True, None, ["2024-06-15", "2024-06-20"], False),
+            (True, None, ["2024-06-15"], True),
+            (True, None, [], True),
+            (True, (date(2024, 6, 1),), None, True),
+            (True, (date(2024, 6, 1), date(2024, 6, 5)), None, False),
+        ],
+    )
+    def test_validate_refuses_emptying_a_required_input(
+        self,
+        is_range: bool,
+        default: tuple[date, ...] | None,
+        ui_value: list[str] | None,
+        empty: bool,
+    ) -> None:
+        """A required date input needs a date, or a range with both ends."""
         values = _DateInputValues(
-            value=(date(2025, 1, 15),),
-            is_range=False,
+            value=default,
+            is_range=is_range,
             min=date(2020, 1, 1),
             max=date(2026, 12, 31),
         )
-        serde = DateInputSerde(values)
-        # Above max
-        assert serde.deserialize(["2030-06-15"]) == date(2025, 1, 15)
-        # Below min
-        assert serde.deserialize(["2019-06-15"]) == date(2025, 1, 15)
+        wire = _wire(ui_value)
 
-    def test_deserialize_out_of_bounds_reverts_to_default_range(self):
-        """Test that an out-of-bounds date reverts to default (range mode)."""
+        violation = DateInputSerde(values, required=True).validate(wire)
+
+        assert violation == (Violation("empty_required") if empty else None)
+        assert DateInputSerde(values).validate(wire) is None
+
+    def test_validate_names_the_bounds(self) -> None:
+        """An out-of-range date reports both bounds."""
+        serde = DateInputSerde(
+            _DateInputValues(
+                value=None, is_range=False, min=date(2020, 1, 1), max=date(2026, 12, 31)
+            )
+        )
+        assert serde.validate(["2027-01-01"]) == Violation(
+            "out_of_range",
+            {"min_value": date(2020, 1, 1), "max_value": date(2026, 12, 31)},
+        )
+
+    def test_reversed_range_is_refused_not_reordered(self) -> None:
+        """A reversed range is read as sent and refused by validate."""
         values = _DateInputValues(
             value=(date(2025, 3, 1), date(2025, 3, 15)),
             is_range=True,
@@ -1151,25 +1283,12 @@ class TestDateInputSerdeISO:
             max=date(2026, 12, 31),
         )
         serde = DateInputSerde(values)
-        # One date below min
-        assert serde.deserialize(["2019-01-01", "2025-03-15"]) == (
-            date(2025, 3, 1),
+        reversed_range = ["2025-03-15", "2025-03-01"]
+        assert serde.deserialize(reversed_range) == (
             date(2025, 3, 15),
-        )
-
-    def test_deserialize_reversed_range_reverts_to_default(self) -> None:
-        """A reversed range falls back to the configured default."""
-        values = _DateInputValues(
-            value=(date(2025, 3, 1), date(2025, 3, 15)),
-            is_range=True,
-            min=date(2020, 1, 1),
-            max=date(2026, 12, 31),
-        )
-        serde = DateInputSerde(values)
-        assert serde.deserialize(["2025-03-15", "2025-03-01"]) == (
             date(2025, 3, 1),
-            date(2025, 3, 15),
         )
+        assert serde.validate(reversed_range) == Violation("bad_shape", {"order": True})
 
     def test_deserialize_equal_range_is_accepted(self) -> None:
         """A range with equal start and end dates is accepted unchanged."""
@@ -1617,8 +1736,8 @@ class DateInputAvailabilityTest(DeltaGeneratorTestCase):
                 enabled_dates=pd.Series([pd.Timestamp("2026-08-25"), pd.NaT]),
             )
 
-    def test_serde_unavailable_date_reverts_to_default(self) -> None:
-        """Serde rejects unavailable wire values and returns the widget default."""
+    def test_serde_refuses_an_unavailable_date(self) -> None:
+        """Validate refuses an unavailable date, naming the parameter, not the date."""
         values = _DateInputValues(
             value=(date(2024, 3, 8),),
             is_range=False,
@@ -1630,8 +1749,12 @@ class DateInputAvailabilityTest(DeltaGeneratorTestCase):
             disabled_dates=["saturday", "sunday"],
         )
         serde = DateInputSerde(values, availability=availability)
-        assert serde.deserialize(["2024-03-09"]) == date(2024, 3, 8)
-        assert serde.deserialize(["2024-03-11"]) == date(2024, 3, 11)
+        assert serde.validate(["2024-03-09"]) == Violation(
+            "unavailable", {"parameter": "disabled_dates"}
+        )
+        assert serde.validate(["2024-03-11"]) is None
+        # The deserializer reads the date as sent; validate decides.
+        assert serde.deserialize(["2024-03-09"]) == date(2024, 3, 9)
 
     def test_keyed_today_keeps_stored_bounds_with_empty_disabled_dates(
         self,
@@ -1814,8 +1937,8 @@ class DateInputAvailabilityTest(DeltaGeneratorTestCase):
         assert c.min <= "2000-03-08"
         assert c.max >= "2000-03-09"
 
-    def test_range_serde_unavailable_endpoint_reverts_to_default(self) -> None:
-        """Serde rejects unavailable endpoints and preserves other selectable ranges."""
+    def test_range_serde_refuses_an_unavailable_end_only(self) -> None:
+        """Validate checks a range's ends, not the dates between them."""
         values = _DateInputValues(
             value=(date(2024, 3, 8), date(2024, 3, 11)),
             is_range=True,
@@ -1827,15 +1950,16 @@ class DateInputAvailabilityTest(DeltaGeneratorTestCase):
             disabled_dates=["saturday", "sunday"],
         )
         serde = DateInputSerde(values, availability=availability)
-        assert serde.deserialize(["2024-03-08", "2024-03-09"]) == (
-            date(2024, 3, 8),
-            date(2024, 3, 11),
+        assert serde.validate(["2024-03-08", "2024-03-09"]) == Violation(
+            "unavailable", {"parameter": "disabled_dates"}
         )
-        # Tuesday-Wednesday is selectable and distinct from the default.
-        assert serde.deserialize(["2024-03-12", "2024-03-13"]) == (
-            date(2024, 3, 12),
-            date(2024, 3, 13),
+        # Only its start is set, and it is unavailable.
+        assert serde.validate(["2024-03-09"]) == Violation(
+            "unavailable", {"parameter": "disabled_dates"}
         )
+        # Friday to Monday spans a weekend, but both ends are available.
+        assert serde.validate(["2024-03-08", "2024-03-11"]) is None
+        assert serde.validate(["2024-03-12", "2024-03-13"]) is None
 
     def test_today_empty_allowlist_resolves_to_empty_range_when_range_mode(
         self,

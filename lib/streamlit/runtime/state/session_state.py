@@ -38,6 +38,7 @@ from typing import (
 
 from streamlit import config, util
 from streamlit.errors import (
+    StreamlitValueAssignmentNotAllowedError,
     StreamlitWidgetAlreadyInstantiatedError,
     UnserializableSessionStateError,
 )
@@ -89,6 +90,7 @@ from streamlit.runtime.stats import (
 _LOGGER: Final = get_logger(__name__)
 
 if TYPE_CHECKING:
+    from streamlit.runtime.fragment import FragmentStorage
     from streamlit.runtime.scriptrunner import RerunData
     from streamlit.runtime.session_manager import SessionManager
 
@@ -146,7 +148,8 @@ def _validate_url_value(metadata: WidgetMetadata[T], value: T) -> tuple[T, bool]
 
     Accepts a label several options share, matching the browser boundary. When
     the validator refuses the value and ``metadata.url_repairer`` returns a
-    repaired wire value, deserializes and validates the repaired value again.
+    repaired wire value, such as text past ``max_chars`` cut to the limit,
+    deserializes and validates the repaired value again.
 
     Returns
     -------
@@ -210,6 +213,12 @@ class WStates(MutableMapping[str, Any]):
 
     states: dict[str, WState] = field(default_factory=dict)
     widget_metadata: dict[str, WidgetMetadata[Any]] = field(default_factory=dict)
+    # The widgets registered by the latest run that covered them. A full run
+    # covers every widget, and a fragment run only its fragment's widgets and
+    # those of the nested fragments it removed. Only registration adds an ID;
+    # SessionState.prune_rendered_widgets removes the ones a run covered but
+    # did not register. Like the metadata, it survives `clear`.
+    rendered_ids: set[str] = field(default_factory=set)
 
     def __repr__(self) -> str:
         return util.repr_(self)
@@ -265,11 +274,13 @@ class WStates(MutableMapping[str, Any]):
         return {self[wid] for wid in self}
 
     def update(self, other: WStates) -> None:  # type: ignore[override] # ty: ignore[incompatible-method-override]
-        """Copy all widget values and metadata from 'other' into this mapping,
-        overwriting any data in this mapping that's also present in 'other'.
+        """Copy all widget values, metadata, and rendered IDs from 'other' into
+        this mapping, overwriting any data in this mapping that's also present
+        in 'other'.
         """
         self.states.update(other.states)
         self.widget_metadata.update(other.widget_metadata)
+        self.rendered_ids.update(other.rendered_ids)
 
     def clear(self) -> None:
         """Forget every widget value, keeping the metadata.
@@ -1025,6 +1036,15 @@ class SessionState:
             form_ids = ctx.shared.form_ids_this_run
 
             if widget_id in widget_ids or user_key in form_ids:
+                if widget_id is not None and _is_internal_key(widget_id):
+                    # Only a Components v2 component registers a widget under
+                    # an internal ID: the aggregator of its event triggers, keyed
+                    # "<component key>__events". App code never creates that
+                    # widget, so the advice to assign the key first would not
+                    # apply.
+                    raise StreamlitValueAssignmentNotAllowedError(
+                        user_key, detail="It holds the events of a custom component."
+                    )
                 raise StreamlitWidgetAlreadyInstantiatedError(user_key)
 
         self._new_session_state[user_key] = value
@@ -1133,9 +1153,10 @@ class SessionState:
         """Check the client values ``set_widgets_from_proto`` just stored.
 
         Each value is checked against the metadata of the run that rendered its
-        widget. An accepted value is cached deserialized, so it is not
-        deserialized again. A refused one is dropped, so the widget keeps its
-        previous value, and is logged without the value.
+        widget, and a change is refused for a widget the latest run that
+        covered it did not render. An accepted value is cached deserialized, so
+        it is not deserialized again. A refused one is dropped, so the widget
+        keeps its previous value, and is logged without the value.
 
         A value or trigger for a widget this session never registered, as a
         browser sends to a new session after a reconnect, is left for
@@ -1153,11 +1174,13 @@ class SessionState:
         """
         widget_state = self._new_widget_state
         metadata_by_id = widget_state.widget_metadata
+        rendered_ids = widget_state.rendered_ids
         changed: list[str] = []
         refused: set[str] = set()
-        # The states hold this message only, with the last entry of a repeated
-        # ID at the position of its first, so each ID is judged on its last
-        # entry. Copied because refused entries are dropped while iterating.
+        # `states` holds only this message's entries. Overwriting a repeated
+        # widget ID keeps its first-seen dict position with its last value, so
+        # each ID is checked on its last entry. Copy before iterating because
+        # refused entries are dropped in place.
         for widget_id, wstate in list(widget_state.states.items()):
             if not isinstance(wstate, Serialized):  # pragma: no cover - defensive
                 continue
@@ -1167,8 +1190,12 @@ class SessionState:
                 self._unregistered_client_ids.add(widget_id)
                 continue
 
+            is_rendered = widget_id in rendered_ids
             result = widget_checks.check_client_value(
-                state, metadata=metadata, previous=self._old_state.get(widget_id)
+                state,
+                metadata=metadata,
+                previous=self._old_state.get(widget_id),
+                is_rendered=is_rendered,
             )
             violation = result.violation
             # Accept shared labels from browsers; only the agent API refuses them.
@@ -1178,8 +1205,9 @@ class SessionState:
                 widget_checks.log_violation(
                     widget_id, violation, warned=self._warned_widget_ids
                 )
-                # A trigger resets anyway, so only a value needs a re-sync.
-                if metadata.value_type not in _TRIGGER_PROTO_FIELDS:
+                # Only a rendered widget shows the browser a value to correct,
+                # and a trigger resets anyway.
+                if is_rendered and metadata.value_type not in _TRIGGER_PROTO_FIELDS:
                     self._pending_resync.add(widget_id)
                 continue
             widget_state.cache_value(widget_id, result.value, state)
@@ -1732,6 +1760,7 @@ class SessionState:
             active_widget_ids,
             ctx.fragment_ids_this_run,
         )
+        self.prune_rendered_widgets(active_widget_ids)
 
         # Remove entries from _old_state corresponding to stale widgets.
         self._old_state = {
@@ -1779,9 +1808,62 @@ class SessionState:
         self._query_param_bound_widget_ids.intersection_update(wid_key_map.keys())
         self._persist_tracker.prune(wid_key_map.keys(), self._old_state)
 
+    def prune_rendered_widgets(self, widget_ids_this_run: frozenset[str]) -> None:
+        """Forget the rendered widgets that a run covered but did not register.
+
+        A full run covers every widget, and a fragment run only its fragment's
+        widgets, as ``_is_stale_widget`` decides for stale widget states. A
+        fragment run also covers the widgets of the nested fragments it
+        removed, whose states stay. This never adds an ID, so a client's list of
+        widget IDs can only shrink the rendered set. A forgotten widget also
+        stops waiting for a re-sync, because the browser removed it.
+
+        Stale widget removal calls this, and so does the script runner when
+        ``st.stop()`` or an uncaught exception ends a run, which keeps the
+        widget states.
+
+        Parameters
+        ----------
+        widget_ids_this_run : frozenset[str]
+            The IDs of the widgets the run registered. On a page change, the
+            IDs in the client's message.
+        """
+        ctx = get_script_run_ctx()
+        if ctx is None:
+            return
+        widget_state = self._new_widget_state
+        fragment_ids_this_run = ctx.fragment_ids_this_run
+        if fragment_ids_this_run:
+            metadata_by_id = widget_state.widget_metadata
+            fragment_storage = ctx.fragment_storage
+            widget_state.rendered_ids = {
+                widget_id
+                for widget_id in widget_state.rendered_ids
+                if (metadata := metadata_by_id.get(widget_id)) is not None
+                and not _is_stale_widget(
+                    metadata, widget_ids_this_run, fragment_ids_this_run
+                )
+                and not _is_in_removed_fragment(
+                    metadata, widget_ids_this_run, fragment_storage
+                )
+            }
+        else:
+            # A full run covers every widget, and every rendered widget has
+            # metadata, so the stale ones are those it did not register.
+            widget_state.rendered_ids.intersection_update(widget_ids_this_run)
+        # Only a rendered widget waits for a re-sync.
+        self._pending_resync.intersection_update(widget_state.rendered_ids)
+
     def get_widget_metadata(self, widget_id: str) -> WidgetMetadata[Any] | None:
         """Return the latest metadata retained for a widget id, if any."""
         return self._get_widget_metadata(widget_id)
+
+    def is_widget_rendered(self, widget_id: str) -> bool:
+        """Whether the latest run that covered a widget registered it.
+
+        Metadata outlives the widget, so it cannot answer this.
+        """
+        return widget_id in self._new_widget_state.rendered_ids
 
     def get_widget_id_from_key(self, user_key: str) -> str | None:
         """Return the element ID the widget with ``user_key`` last registered under.
@@ -1913,6 +1995,9 @@ class SessionState:
             client_value_refused = True
 
         self._set_widget_metadata(metadata)
+        # Registering is rendering: the run sends the widget to the browser,
+        # even if it later replaces it or is interrupted.
+        self._new_widget_state.rendered_ids.add(widget_id)
         if user_key is not None:
             # If the widget has a user_key, update its user_key:widget_id mapping
             self._set_key_widget_mapping(widget_id, user_key)
@@ -2132,8 +2217,12 @@ class SessionState:
                 previous = self._getitem(None, user_key)
             except KeyError:
                 pass
+        # The widget is registering in this run, which renders it.
         result = widget_checks.check_client_value(
-            state, metadata=metadata, previous=previous
+            state,
+            metadata=metadata,
+            previous=previous,
+            is_rendered=True,
         )
         violation = result.violation
         if widget_checks.browser_refuses(violation):
@@ -2491,6 +2580,28 @@ def _is_stale_widget(
     return not (
         metadata.id in active_widget_ids
         or (fragment_ids_this_run and metadata.fragment_id not in fragment_ids_this_run)
+    )
+
+
+def _is_in_removed_fragment(
+    metadata: WidgetMetadata[Any],
+    widget_ids_this_run: frozenset[str],
+    fragment_storage: FragmentStorage,
+) -> bool:
+    """Whether a widget the run did not register belongs to a fragment that is gone.
+
+    A fragment run removes the nested fragments its fragments ran without
+    calling again (``FragmentStorage.clear_stale_descendants``), and the browser
+    removes their elements with them. ``fragment_ids_this_run`` names only the
+    fragments the client asked for, so ``_is_stale_widget`` keeps those widgets.
+    A rerun request from a removed fragment is already dropped
+    (``AppSession.request_rerun``).
+    """
+    fragment_id = metadata.fragment_id
+    return (
+        fragment_id is not None
+        and metadata.id not in widget_ids_this_run
+        and not fragment_storage.contains(fragment_id)
     )
 
 

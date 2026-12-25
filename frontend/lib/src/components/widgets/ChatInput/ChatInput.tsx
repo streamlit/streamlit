@@ -328,7 +328,9 @@ function ChatInput({
       return false
     }
 
-    return value !== "" || files.length > 0
+    // A submit sends only uploaded files, so a file that failed to upload is no
+    // attachment. The server refuses a message with neither text nor one.
+    return value !== "" || files.some(f => f.status.type === "uploaded")
   }, [files, value])
 
   const acceptFile = chatInputAcceptFileProtoValueToEnum(element.acceptFile)
@@ -859,6 +861,9 @@ function ChatInput({
   const handleChange = (e: ChangeEvent<HTMLTextAreaElement>): void => {
     const { value: targetValue } = e.target
 
+    // `length` counts UTF-16 code units. The server counts them the same way
+    // (`browser_text.text_length`) and refuses longer text, so keep the two in
+    // sync. `MAX_CHARS_PARITY` tests both sides.
     if (maxChars !== 0 && targetValue.length > maxChars) {
       return
     }

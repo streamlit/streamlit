@@ -840,16 +840,27 @@ def test_select_slider_serde_deserialize_none_returns_range_default() -> None:
     assert serde.deserialize(None) == ("a", "d")
 
 
-def test_select_slider_serde_deserialize_wrong_length_falls_back_to_default() -> None:
-    """deserialize returns the default when the value count mismatches the range arity."""
+@pytest.mark.parametrize(
+    ("default_indices", "labels", "expected"),
+    [
+        ([0, 3], ["b"], ("b",)),
+        ([0, 3], ["a", "b", "c"], ("a", "b", "c")),
+        ([0, 3], [], ()),
+        ([1], ["a", "b"], ("a", "b")),
+        ([1], [], ()),
+    ],
+)
+def test_select_slider_serde_deserialize_passes_a_wrong_length_through(
+    default_indices: list[int], labels: list[str], expected: tuple[str, ...]
+) -> None:
+    """A wrong number of labels reads as a tuple of them, never as the default."""
     serde: SelectSliderSerde[str] = SelectSliderSerde(
         ["a", "b", "c", "d"],
         formatted_options=["a", "b", "c", "d"],
         formatted_option_to_index={"a": 0, "b": 1, "c": 2, "d": 3},
-        default_indices=[0, 3],
+        default_indices=default_indices,
     )
-    # A range serde expects two values; a single value triggers the fallback.
-    assert serde.deserialize(["b"]) == ("a", "d")
+    assert serde.deserialize(labels) == expected
 
 
 def test_select_slider_serde_deserialize_unknown_value_passes_through() -> None:
@@ -891,33 +902,32 @@ _SHARED_OPTIONS_MISSING = {"options": ("a", "b", "X", "c")}
             [""],
             Violation("not_an_option", {**_SHARED_OPTIONS_MISSING, "positions": (0,)}),
         ),
-        # A wrong number of labels reads as the default.
-        (False, ["a", "b"], None),
-        (False, [], None),
+        (False, ["a", "b"], Violation("bad_shape", {"item_counts": (1,)})),
+        (False, [], Violation("bad_shape", {"item_counts": (1,)})),
         (True, ["a", "c"], None),
         # An empty range lists one label twice.
         (True, ["b", "b"], None),
+        (True, ["c", "a"], Violation("bad_shape", {"order": True})),
         (
             True,
             ["b", "zz"],
             Violation("not_an_option", {**_SHARED_OPTIONS_MISSING, "positions": (1,)}),
         ),
-        (True, ["b"], None),
-        # A wrong number of labels still has each label checked.
-        (
-            True,
-            ["zz"],
-            Violation("not_an_option", {**_SHARED_OPTIONS_MISSING, "positions": (0,)}),
-        ),
+        (True, ["b"], Violation("bad_shape", {"item_counts": (2,)})),
+        (True, ["a", "b", "c"], Violation("bad_shape", {"item_counts": (2,)})),
+        # A shared label can stand for any option that shows it, so a range is
+        # ordered if some choice of options is.
         (True, ["X", "c"], Violation("ambiguous_option", {"positions": (0,)})),
         (True, ["b", "X"], Violation("ambiguous_option", {"positions": (1,)})),
         (True, ["X", "X"], Violation("ambiguous_option", {"positions": (0,)})),
+        (True, ["c", "X"], Violation("bad_shape", {"order": True})),
+        (True, ["X", "b"], Violation("bad_shape", {"order": True})),
     ],
 )
 def test_select_slider_serde_validate(
     is_range: bool, labels: list[str] | None, expected: Violation | None
 ) -> None:
-    """Each label the slider sends names an option."""
+    """Each label names an option, in the shape and order the slider sends."""
     serde: SelectSliderSerde[str] = SelectSliderSerde(
         ["a", "b", "x1", "x2", "c"],
         formatted_options=["a", "b", "X", "X", "c"],
@@ -929,6 +939,32 @@ def test_select_slider_serde_validate(
         if labels is None
         else WidgetState(string_array_value={"data": labels}).string_array_value.data
     )
+    assert serde.validate(ui_value) == expected
+
+
+@pytest.mark.parametrize(
+    ("labels", "expected"),
+    [
+        # The browser holds jan1 to mar1 and sends their labels, and "jan" is
+        # the label of jan2 too, which comes after mar1.
+        (["jan", "mar"], Violation("ambiguous_option", {"positions": (0,)})),
+        (["feb", "jan"], Violation("ambiguous_option", {"positions": (1,)})),
+        (["mar", "jan"], Violation("ambiguous_option", {"positions": (1,)})),
+        (["mar", "feb"], Violation("bad_shape", {"order": True})),
+    ],
+)
+def test_select_slider_serde_validate_orders_a_shared_label_by_any_option(
+    labels: list[str], expected: Violation
+) -> None:
+    """A shared label that is not the last option with it still orders a range."""
+    serde: SelectSliderSerde[str] = SelectSliderSerde(
+        ["jan1", "feb1", "mar1", "jan2"],
+        formatted_options=["jan", "feb", "mar", "jan"],
+        formatted_option_to_index={"jan": 3, "feb": 1, "mar": 2},
+        default_indices=[0, 2],
+    )
+    ui_value = WidgetState(string_array_value={"data": labels}).string_array_value.data
+
     assert serde.validate(ui_value) == expected
 
 

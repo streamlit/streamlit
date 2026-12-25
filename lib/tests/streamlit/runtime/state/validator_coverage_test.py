@@ -22,8 +22,7 @@ needs a validator for the server to enforce them.
 
 This test reads every `register_widget` call in `lib/streamlit` and fails for
 one that passes no `validator=`, or passes `None`, unless `_WITHOUT_VALIDATOR`
-lists the function that makes the call, with the reason, or `_PENDING` names
-the pull request that adds its validator. It reads the calls
+lists the function that makes the call, with the reason. It reads the calls
 rather than running the element mocks, so a code path no mock reaches, such as
 a custom component, a `ButtonColumn` click, or an open dialog, is covered too.
 """
@@ -80,25 +79,6 @@ _WITHOUT_VALIDATOR: dict[str, str] = {
     "elements/widgets/file_uploader.py::FileUploaderMixin._file_uploader": _UPLOADS,
     "elements/widgets/camera_input.py::CameraInputMixin._camera_input": _UPLOADS,
     "elements/widgets/audio_input.py::AudioInputMixin._audio_input": _UPLOADS,
-}
-
-
-_BOUNDS_PR = "pending: bounds for numbers, dates, and times (#16203)"
-_TEXT_PR = "pending: text, chat, and colors (#16203)"
-
-# The widgets whose validator a later pull request of the stack adds, which
-# removes their entries.
-_PENDING: dict[str, str] = {
-    "elements/widgets/number_input.py::NumberInputMixin._number_input": _BOUNDS_PR,
-    "elements/widgets/slider.py::SliderMixin._slider": _BOUNDS_PR,
-    "elements/widgets/pagination.py::PaginationMixin._pagination": _BOUNDS_PR,
-    "elements/widgets/time_widgets.py::TimeWidgetsMixin._time_input": _BOUNDS_PR,
-    "elements/widgets/time_widgets.py::TimeWidgetsMixin._datetime_input": _BOUNDS_PR,
-    "elements/widgets/time_widgets.py::TimeWidgetsMixin._date_input": _BOUNDS_PR,
-    "elements/widgets/text_widgets.py::TextWidgetsMixin._text_input": _TEXT_PR,
-    "elements/widgets/text_widgets.py::TextWidgetsMixin._text_area": _TEXT_PR,
-    "elements/widgets/chat.py::ChatMixin.chat_input": _TEXT_PR,
-    "elements/widgets/color_picker.py::ColorPickerMixin._color_picker": _TEXT_PR,
 }
 
 
@@ -174,9 +154,7 @@ def test_every_widget_registers_a_validator() -> None:
     missing = [
         f"{call.site} (line {call.line})"
         for call in _CALLS
-        if not call.has_validator
-        and call.site not in _WITHOUT_VALIDATOR
-        and call.site not in _PENDING
+        if not call.has_validator and call.site not in _WITHOUT_VALIDATOR
     ]
     assert not missing, (
         "These widgets register without a validator, so the server accepts any "
@@ -190,8 +168,8 @@ def test_every_widget_registers_a_validator() -> None:
 def test_the_list_without_a_validator_is_current() -> None:
     """A listed function that no longer registers, or now has a validator, is stale."""
     without = {call.site for call in _CALLS if not call.has_validator}
-    stale = sorted((set(_WITHOUT_VALIDATOR) | set(_PENDING)) - without)
+    stale = sorted(set(_WITHOUT_VALIDATOR) - without)
     assert not stale, (
-        f"_WITHOUT_VALIDATOR or _PENDING lists {stale}, which no longer register "
-        "a widget without a validator. Remove them."
+        f"_WITHOUT_VALIDATOR lists {stale}, which no longer register a widget "
+        "without a validator. Remove them."
     )
