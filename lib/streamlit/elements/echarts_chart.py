@@ -21,6 +21,8 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
+from numbers import Integral, Real
+from operator import itemgetter
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -28,6 +30,8 @@ from typing import (
     Literal,
     Protocol,
     TypeAlias,
+    TypedDict,
+    TypeGuard,
     cast,
     get_args,
     overload,
@@ -40,6 +44,7 @@ from streamlit.elements.lib.layout_utils import (
     Height,
     LayoutConfig,
     Width,
+    is_int,
     validate_height,
     validate_width,
 )
@@ -53,6 +58,7 @@ from streamlit.elements.lib.utils import (
 from streamlit.errors import (
     StreamlitAPIException,
     StreamlitDataframeConversionError,
+    StreamlitIncompatibleParametersError,
     StreamlitInvalidParameterTypeError,
     StreamlitValueError,
 )
@@ -62,6 +68,7 @@ from streamlit.runtime.metrics_util import gather_metrics
 from streamlit.runtime.scriptrunner_utils.script_run_context import get_script_run_ctx
 from streamlit.runtime.state import (
     WidgetCallback,
+    get_session_state,
     register_widget,
     validate_on_change_mode,
 )
@@ -143,6 +150,9 @@ _PYECHARTS_JSCODE_SENTINEL: Final = "--x_x--"
 # frontend's ``util/formatNumber.ts``.
 _NAMED_NUMBER_FORMATS: Final = frozenset(get_args(column_types.NumberFormat))
 
+# The ``data_type`` values of a selection, in the order the browser reports them.
+_SELECTION_DATA_TYPES: Final = ("main", "node", "edge")
+
 # The axis components whose ``axisLabel`` and ``axisPointer.label`` formatters
 # accept number formats. Mirrors ``NUMBER_FORMAT_AXIS_KEYS`` in the frontend's
 # ``EChartsChart/tooltipFormatters.ts``.
@@ -186,8 +196,9 @@ class EChartsSelectionState(ReadOnlyAttributeDictionary):
     The schema for the ECharts chart selection state.
 
     The selection state is stored in a read-only dictionary-like object that
-    supports both key and attribute notation. Selection states cannot be
-    programmatically changed or set through Session State.
+    supports both key and attribute notation. To set or clear a selection from
+    Python, assign a dictionary with the same schema to the chart's key in
+    Session State.
 
     This is a Streamlit-normalized snapshot of ECharts selection events, not
     the raw ``selectchanged`` or ``brushSelected`` payload. Exposed field
@@ -288,8 +299,9 @@ class EChartsState(ReadOnlyAttributeDictionary):
     To use this type in an annotation, import it from ``streamlit.typing``.
 
     The event state is stored in a read-only dictionary-like object that
-    supports both key and attribute notation. Event states cannot be
-    programmatically changed or set through Session State.
+    supports both key and attribute notation. To set or clear a selection from
+    Python, assign a dictionary with the same schema to the chart's key in
+    Session State.
 
     Only selection events are supported at this time.
 
@@ -356,9 +368,30 @@ class EChartsState(ReadOnlyAttributeDictionary):
         return super().__getitem__(key)
 
 
+class EChartsSelectionStateInput(TypedDict, total=False):
+    """The ``selection`` dictionary accepted by ``selection_default`` and Session State assignments."""
+
+    selected: list[dict[str, Any]]
+    areas: list[dict[str, Any]]
+
+
+class EChartsStateInput(TypedDict):
+    """Input for ``selection_default`` and Session State selection assignments."""
+
+    selection: EChartsSelectionStateInput
+
+
 @dataclass
 class EChartsChartSelectionSerde:
     """Serialize and deserialize the ECharts chart selection state."""
+
+    # Validated ``selection_default`` as JSON.
+    selection_default: str | None = None
+    # ``deserialize`` sets this when the browser's value is a hit report: the
+    # selection that Python set, completed with the items its areas cover.
+    # ``echarts_chart`` skips ``on_select`` for it because the user did not
+    # trigger a selection change. The mark is not part of the public state.
+    is_hit_report: bool = False
 
     def deserialize(self, ui_value: str | None) -> EChartsState:
         empty_selection_state: dict[str, Any] = {
@@ -368,8 +401,12 @@ class EChartsChartSelectionSerde:
             },
         }
 
+        json_value = self.selection_default if ui_value is None else ui_value
         selection_state: Any = (
-            empty_selection_state if ui_value is None else json.loads(ui_value)
+            empty_selection_state if json_value is None else json.loads(json_value)
+        )
+        self.is_hit_report = (
+            ui_value is not None and selection_state.pop("is_hit_report", False) is True
         )
 
         if "selection" not in selection_state:  # pragma: no cover - defensive
@@ -386,8 +423,8 @@ class EChartsChartSelectionSerde:
         return EChartsState(selection_state)
 
     def serialize(self, selection_state: EChartsState) -> str:
-        # The selection state is already JSON-clean (produced by the frontend),
-        # so no ``default`` fallback is needed here.
+        # The selection state is already JSON-clean (produced by the frontend or
+        # by ``_validate_selection_state``), so no ``default`` fallback is needed.
         return json.dumps(selection_state)
 
 
@@ -593,6 +630,376 @@ def _enables_selection(option: dict[str, Any]) -> bool:
                 return True
 
     return any(series.get("selectedMode") for series in _iter_series(option))
+
+
+def _invalid_selection_error(problem: str) -> StreamlitAPIException:
+    return StreamlitAPIException(
+        f"Invalid `st.echarts_chart` selection: {problem} Use the same schema that "
+        "the chart returns, for example "
+        '`{"selection": {"selected": [{"series_index": 0, "data_indices": [2]}], '
+        '"areas": []}}`.',
+        error_id="echarts-invalid-selection-state",
+    )
+
+
+def _is_index(value: Any) -> TypeGuard[int]:
+    return is_int(value) and int(value) >= 0
+
+
+def _to_coordinate(value: Any) -> int | float:
+    """Convert a coordinate to a plain ``int`` or ``float``, or raise if it is not a finite number."""
+    if not isinstance(value, bool) and isinstance(value, Real) and math.isfinite(value):
+        return int(value) if isinstance(value, Integral) else float(value)
+    raise _invalid_selection_error(
+        f"`coord_range` must contain finite numbers, but got {value!r}. Use epoch "
+        "milliseconds on a time axis and category positions on a category axis."
+    )
+
+
+def _to_list_if_array(value: Any) -> Any:
+    """Convert array-like inputs (NumPy arrays, pandas Series/Index) via ``tolist()``."""
+    if not isinstance(value, (bytes, bytearray, memoryview)):
+        tolist = getattr(value, "tolist", None)
+        if callable(tolist):
+            return tolist()
+    return value
+
+
+def _normalize_coord_range(value: Any, brush_type: Any) -> list[Any]:
+    """Return ``coord_range`` as plain lists, or raise if it doesn't fit the brush."""
+    if not isinstance(brush_type, str) or brush_type not in {
+        "rect",
+        "lineX",
+        "lineY",
+        "polygon",
+    }:
+        raise _invalid_selection_error(
+            "`brush_type` must be 'rect', 'lineX', 'lineY', or 'polygon', but got "
+            f"{brush_type!r}."
+        )
+
+    is_line = brush_type in {"lineX", "lineY"}
+    value = _to_list_if_array(value)
+    # Line brushes take a single pair of numbers, the others a list of pairs.
+    pairs = [value] if is_line else value
+    if not isinstance(pairs, (list, tuple)):
+        raise _invalid_selection_error(
+            f"the `coord_range` of a `{brush_type}` area doesn't have the right shape."
+        )
+    normalized_pairs = [_to_list_if_array(pair) for pair in pairs]
+    if (
+        not all(
+            isinstance(pair, (list, tuple)) and len(pair) == 2
+            for pair in normalized_pairs
+        )
+        or (brush_type == "rect" and len(normalized_pairs) != 2)
+        or (brush_type == "polygon" and len(normalized_pairs) < 3)
+    ):
+        raise _invalid_selection_error(
+            f"the `coord_range` of a `{brush_type}` area doesn't have the right shape."
+        )
+    coordinates = [[_to_coordinate(item) for item in pair] for pair in normalized_pairs]
+    return coordinates[0] if is_line else coordinates
+
+
+def _get_selection_entries(selection: dict[str, Any], key: str) -> list[dict[str, Any]]:
+    entries = selection.get(key, [])
+    if not isinstance(entries, (list, tuple)) or not all(
+        isinstance(entry, dict) for entry in entries
+    ):
+        raise _invalid_selection_error(f"`{key}` must be a list of dictionaries.")
+    return list(entries)
+
+
+def _count_series_items(series: dict[str, Any], data_type: str) -> int | None:
+    """Return how many items a series lists inline, or ``None`` if unknown.
+
+    Leaves range checks to the browser for ``dataset`` rows and nested tree
+    items, whose item counts aren't visible in ``series.data``.
+    """
+    if series.get("type") in {"tree", "treemap", "sunburst"}:
+        return None
+    if data_type == "edge":
+        items = series.get("links", series.get("edges"))
+    elif data_type == "node":
+        items = series.get("data", series.get("nodes"))
+    else:
+        items = series.get("data")
+    return len(items) if isinstance(items, (list, tuple)) else None
+
+
+def _get_series_label(value: Any) -> str | int | float | None:
+    """Return a configured series ``id`` or ``name`` as the browser reports it."""
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        return None
+    return value if value != "" else None
+
+
+def _to_component_key(value: Any) -> str | None:
+    """Convert an ECharts component ``id`` or ``name`` to its string key."""
+    if isinstance(value, (str, int, float)) and not isinstance(value, bool):
+        return str(value)
+    return None
+
+
+def _brush_has_single_target(option: dict[str, Any], brush: dict[str, Any]) -> bool:
+    """Return whether a brush covers exactly one Cartesian grid.
+
+    A public area has no field for the grid it was drawn in, so it can only
+    be redrawn when the brush leaves no choice. Keep in sync with
+    ``getBrushBinding`` in
+    ``frontend/lib/src/components/elements/EChartsChart/selectionModel.ts``.
+    """
+    grid_entries = list(_iter_config_entries(option.get("grid")))
+    implicit_grid_count = 1 if ("xAxis" in option or "yAxis" in option) else 0
+    grid_count = max(len(grid_entries), implicit_grid_count)
+
+    def get_targets(component_key: str, entries: list[dict[str, Any]]) -> list[int]:
+        index_option = brush.get(f"{component_key}Index")
+        id_option = brush.get(f"{component_key}Id")
+        name_option = brush.get(f"{component_key}Name")
+        if index_option is None and id_option is None and name_option is None:
+            return []
+        if index_option == "none" or index_option is False:
+            return []
+        max_count = grid_count if component_key == "grid" else len(entries)
+        if index_option == "all":
+            return list(range(max_count))
+        if index_option is not None:
+            raw_targets = (
+                index_option
+                if isinstance(index_option, (list, tuple))
+                else [index_option]
+            )
+            return [
+                int(item)
+                for item in raw_targets
+                if _is_index(item) and int(item) < max_count
+            ]
+        attr = "id" if id_option is not None else "name"
+        raw_keys = id_option if id_option is not None else name_option
+        raw_key_list = raw_keys if isinstance(raw_keys, (list, tuple)) else [raw_keys]
+        target_keys = {
+            key for item in raw_key_list if (key := _to_component_key(item)) is not None
+        }
+        if not target_keys:
+            return []
+        return [
+            i
+            for i, entry in enumerate(entries)
+            if _to_component_key(entry.get(attr)) in target_keys
+        ]
+
+    grid_index_by_id: dict[str, int] = {}
+    for i, grid in enumerate(grid_entries):
+        if (grid_key := _to_component_key(grid.get("id"))) is not None:
+            grid_index_by_id.setdefault(grid_key, i)
+
+    def resolve_axis_grid(axis: dict[str, Any]) -> int | None:
+        grid_index = axis.get("gridIndex")
+        if grid_index is not None:
+            return (
+                int(grid_index)
+                if _is_index(grid_index) and int(grid_index) < grid_count
+                else None
+            )
+        if (grid_key := _to_component_key(axis.get("gridId"))) is not None:
+            return grid_index_by_id.get(grid_key)
+        return 0 if grid_count > 0 else None
+
+    grids = set(get_targets("grid", grid_entries))
+    for component_key in ("xAxis", "yAxis"):
+        axes = list(_iter_config_entries(option.get(component_key)))
+        for index in get_targets(component_key, axes):
+            resolved_grid = resolve_axis_grid(axes[index])
+            if resolved_grid is not None:
+                grids.add(resolved_grid)
+    return len(grids) == 1
+
+
+def _validate_areas(
+    entries: list[dict[str, Any]],
+    option: dict[str, Any],
+    can_check_entries: bool,
+    dropped: list[str],
+) -> list[dict[str, Any]]:
+    """Complete the ``areas`` entries, leaving out those the chart can't draw.
+
+    Appends the reason for each entry it leaves out to ``dropped``.
+    """
+    brushes = list(_iter_config_entries(option.get("brush")))
+    areas: list[dict[str, Any]] = []
+    for area in entries:
+        brush_index = area.get("brush_index", 0)
+        if not _is_index(brush_index):
+            raise _invalid_selection_error(
+                "`brush_index` must be a non-negative integer."
+            )
+        brush_type = area.get("brush_type")
+        coord_range = _normalize_coord_range(area.get("coord_range"), brush_type)
+        if can_check_entries:
+            if brush_index >= len(brushes):
+                dropped.append(f"the chart has no `brush` with index {brush_index}")
+                continue
+            if not _brush_has_single_target(option, brushes[brush_index]):
+                dropped.append(
+                    f"`brush` {brush_index} must target exactly one Cartesian grid "
+                    "(for example, with `xAxisIndex` or `xAxisId`) to place an area"
+                )
+                continue
+        areas.append(
+            {
+                "brush_index": int(brush_index),
+                "brush_type": brush_type,
+                "coord_range": coord_range,
+            }
+        )
+    return sorted(areas, key=itemgetter("brush_index"))
+
+
+def _validate_selected(
+    entries: list[dict[str, Any]],
+    option: dict[str, Any],
+    can_check_entries: bool,
+    dropped: list[str],
+    *,
+    has_areas: bool,
+) -> list[dict[str, Any]]:
+    """Merge the ``selected`` entries into one complete entry per series and data type.
+
+    Leaves out items the chart can't select and appends the reasons to
+    ``dropped``. With ``has_areas``, ``selected`` can also list the items that the
+    areas cover, and those don't depend on ``selectedMode``.
+    """
+    all_series = list(_iter_config_entries(option.get("series")))
+    indices_by_group: dict[tuple[int, str], set[int]] = {}
+    for entry in entries:
+        series_index = entry.get("series_index")
+        data_indices = _to_list_if_array(entry.get("data_indices"))
+        if not _is_index(series_index):
+            raise _invalid_selection_error(
+                "each `selected` entry needs a non-negative integer `series_index`."
+            )
+        if not isinstance(data_indices, (list, tuple)) or not all(
+            _is_index(index) for index in data_indices
+        ):
+            raise _invalid_selection_error(
+                "`data_indices` must be a list of non-negative integers."
+            )
+        series_index = int(series_index)
+        series = all_series[series_index] if series_index < len(all_series) else {}
+        is_linked = series.get("type") in {"graph", "sankey", "chord"}
+        data_type = entry.get("data_type", "node" if is_linked else "main")
+        if data_type not in _SELECTION_DATA_TYPES:
+            raise _invalid_selection_error(
+                f"`data_type` must be 'main', 'node', or 'edge', but got {data_type!r}."
+            )
+
+        indices = {int(index) for index in data_indices}
+        if can_check_entries:
+            if series_index >= len(all_series):
+                dropped.append(f"the chart has no series with index {series_index}")
+                continue
+            if not series.get("selectedMode") and not has_areas:
+                dropped.append(f"series {series_index} doesn't set `selectedMode`")
+                continue
+            if not is_linked and data_type != "main":
+                dropped.append(
+                    f"series {series_index} doesn't have items of type '{data_type}'"
+                )
+                continue
+            if is_linked and data_type == "main":
+                data_type = "node"
+            count = _count_series_items(series, data_type)
+            if count is not None and any(index >= count for index in indices):
+                dropped.append(
+                    f"series {series_index} has only {count} items of type "
+                    f"'{data_type}'"
+                )
+                indices = {index for index in indices if index < count}
+        if indices:
+            indices_by_group.setdefault((series_index, data_type), set()).update(
+                indices
+            )
+
+    selected: list[dict[str, Any]] = []
+    seen_single_series: set[int] = set()
+    for series_index, data_type in sorted(
+        indices_by_group,
+        key=lambda group: (group[0], _SELECTION_DATA_TYPES.index(group[1])),
+    ):
+        series = all_series[series_index] if can_check_entries else {}
+        merged_indices = sorted(indices_by_group[series_index, data_type])
+        is_single = series.get("selectedMode") in {True, "single"}
+        if is_single and not has_areas:
+            if series_index in seen_single_series:
+                dropped.append(f"series {series_index} allows only one selected item")
+                continue
+            seen_single_series.add(series_index)
+            if len(merged_indices) > 1:
+                dropped.append(f"series {series_index} allows only one selected item")
+                merged_indices = merged_indices[:1]
+        selected.append(
+            {
+                "series_index": series_index,
+                "series_id": _get_series_label(series.get("id")),
+                "series_name": _get_series_label(series.get("name")),
+                "data_type": data_type,
+                "data_indices": merged_indices,
+            }
+        )
+    return selected
+
+
+def _validate_selection_state(value: Any, option: dict[str, Any]) -> dict[str, Any]:
+    """Validate a selection set from Python and complete it to the public schema.
+
+    Parameters
+    ----------
+    value
+        The selection from ``selection_default`` or Session State. Typed as
+        ``Any`` because users can assign arbitrary values.
+    option
+        The normalized ECharts option the selection applies to.
+
+    Returns
+    -------
+    dict
+        The selection as plain JSON values, in the form the browser reports.
+        Drops and logs entries that don't fit the chart.
+
+    Raises
+    ------
+    StreamlitAPIException
+        If the value doesn't follow the selection schema.
+    """
+    if not isinstance(value, dict) or not isinstance(value.get("selection"), dict):
+        raise _invalid_selection_error(
+            "it must be a dictionary with a `selection` dictionary."
+        )
+    selected_entries = _get_selection_entries(value["selection"], "selected")
+    area_entries = _get_selection_entries(value["selection"], "areas")
+
+    # Timeline and media variants can replace the series and brushes, and only
+    # the browser knows which variant is active. Without them, entries can be
+    # checked against the option.
+    can_check_entries = not (
+        {"baseOption", "options", "media", "timeline"} & option.keys()
+    )
+    dropped: list[str] = []
+    areas = _validate_areas(area_entries, option, can_check_entries, dropped)
+    selected = _validate_selected(
+        selected_entries, option, can_check_entries, dropped, has_areas=bool(areas)
+    )
+
+    if dropped:
+        _LOGGER.warning(
+            "Ignored parts of an `st.echarts_chart` selection that don't fit the "
+            "chart: %s.",
+            "; ".join(dict.fromkeys(dropped)),
+            stack_info=True,
+        )
+    return {"selection": {"selected": selected, "areas": areas}}
 
 
 def _validate_supported_features(option: dict[str, Any]) -> None:
@@ -1136,6 +1543,7 @@ class EChartsMixin:
         theme: Literal["streamlit"] | None = "streamlit",
         key: Key | None = None,
         on_select: Literal["ignore"] = "ignore",
+        selection_default: None = None,
         renderer: Literal["canvas", "svg"] = "canvas",
         alt: str | None = None,
     ) -> DeltaGenerator: ...
@@ -1151,6 +1559,7 @@ class EChartsMixin:
         key: Key | None = None,
         # No default: omitted on_select must match the "ignore" overload.
         on_select: Literal["rerun"] | WidgetCallback,
+        selection_default: EChartsStateInput | EChartsState | None = None,
         renderer: Literal["canvas", "svg"] = "canvas",
         alt: str | None = None,
     ) -> EChartsState: ...
@@ -1165,6 +1574,7 @@ class EChartsMixin:
         theme: Literal["streamlit"] | None = "streamlit",
         key: Key | None = None,
         on_select: Literal["rerun", "ignore"] | WidgetCallback = "ignore",
+        selection_default: EChartsStateInput | EChartsState | None = None,
         renderer: Literal["canvas", "svg"] = "canvas",
         alt: str | None = None,
     ) -> DeltaGenerator | EChartsState:
@@ -1417,8 +1827,8 @@ class EChartsMixin:
             follows its position in the app, so moving it can reset the chart
             and replay its entry animation. If this is ``None`` and selections
             are activated, identity also includes the chart's parameters, so a
-            change to the spec, theme, renderer, size, or ``alt`` resets the
-            selection.
+            change to the spec, theme, renderer, size, ``selection_default``,
+            or ``alt`` resets the selection.
 
             If selections are activated and ``key`` is provided, Streamlit
             will register the key in Session State to store the selection
@@ -1433,9 +1843,12 @@ class EChartsMixin:
             the update waits for submit.
             Clicked points (``selectedMode``) keep their indices even if
             different rows now sit at those positions, so check them before
-            indexing. The selection state is read-only. For more details, see
-            `Widget behavior
+            indexing. For more details, see `Widget behavior
             <https://docs.streamlit.io/develop/concepts/architecture/widget-behavior>`_.
+
+            To set or clear the selection from Python, assign a dictionary with
+            the same schema to the key in Session State. For more information,
+            see ``selection_default`` and Example 5.
 
             If ``key`` is provided, it will be used as a CSS class name
             prefixed with ``st-key-``, and the chart keeps its identity across
@@ -1486,6 +1899,62 @@ class EChartsMixin:
             chart to clear both point and brush selections. If your ``spec``
             enables neither, the chart still renders but never returns a
             selection, and Streamlit logs a warning.
+
+        selection_default : dict or None
+            The initial selection when the chart has no stored selection. A
+            selection you assign to ``st.session_state[key]`` before the chart
+            renders takes precedence. This uses the schema that the chart
+            returns, for example:
+            ``{"selection": {"selected": [{"series_index": 0, "data_indices": [2]}]}}``.
+            If this is ``None`` (default), Streamlit doesn't set an initial
+            selection. ``selection_default`` can't be used with
+            ``on_select="ignore"``. Changing ``selection_default`` does not
+            replace the current selection on a keyed chart. In a form with
+            ``clear_on_submit=True``, the chart returns to this default, or
+            clears the selection if no default was provided.
+
+            - ``selected`` entries need ``series_index`` and ``data_indices``,
+              and a series that sets ``selectedMode``. Add ``data_type`` to
+              select the edges of a graph, sankey, or chord series.
+            - ``areas`` entries need ``brush_type``, ``coord_range``, and a
+              ``brush`` that targets exactly one Cartesian grid.
+              ``brush_index`` defaults to ``0``. On a category axis,
+              ``coord_range`` contains 0-based positions. For example,
+              ``[1, 2]`` covers the second and third categories.
+
+            A selection set from Python doesn't call an ``on_select`` callback.
+            Streamlit ignores entries that don't fit the chart and, when it can
+            tell from ``spec``, logs a warning.
+
+            Setting a selection from Python has the following limitations:
+
+            - If a ``brush`` covers several grids, such as a price chart above
+              a volume chart, its areas can't be set because they don't record
+              their grid. The same applies to a ``brush`` without an axis or
+              grid target.
+            - Only the browser knows which items an area covers. The run that
+              sets an area returns the validated selection without computing
+              which items the area covers. If the browser adjusts the
+              selection, for example to report which items a brush covers,
+              Streamlit reruns the app, or the fragment whose run set
+              the selection, at most once after the current run finishes.
+              Inside a form, the browser sends the adjustment on submit. To
+              filter data right away, use ``coord_range``.
+            - If you set an area on every run, your app never receives the
+              items it covers. Set areas in a callback instead.
+            - To update a chart in a different ``st.fragment``, trigger a
+              full-app rerun (``st.rerun()``) so the target chart renders in
+              the same run that applies the assignment.
+            - On a category axis, ECharts rounds ``coord_range`` to whole
+              positions, so an area starts and ends at the center of a
+              category. If a category has several bars side by side, the area
+              can miss some of them, even if you set an area that the chart
+              returned.
+            - Items that the chart doesn't show, such as rows outside a zoom
+              window or in a series hidden through the legend, can't be
+              selected.
+            - Clearing the selection doesn't deselect items that set
+              ``"selected": True`` in your ``spec``.
 
         renderer : "canvas" or "svg"
             The renderer passed to ECharts. This can be one of the following:
@@ -1670,6 +2139,58 @@ class EChartsMixin:
            https://doc-echarts-chart-selection.streamlit.app/
            height: 500px
 
+        **Example 5: Set and clear a selection from Python**
+
+        Assign a selection to the chart's key in Session State to change what is
+        selected. Set it in a callback or before the chart command runs. Use
+        ``selection_default`` to start with a selection.
+
+        .. code-block:: python
+           :filename: streamlit_app.py
+
+           import streamlit as st
+
+
+           def select_days(indices):
+               st.session_state.visits = {
+                   "selection": {
+                       "selected": [{"series_index": 0, "data_indices": indices}]
+                   }
+               }
+
+
+           with st.container(horizontal=True):
+               st.button("Weekend", on_click=select_days, args=([5, 6],))
+               st.button("Clear", on_click=select_days, args=([],))
+
+           event = st.echarts_chart(
+               {
+                   "xAxis": {
+                       "type": "category",
+                       "data": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+                   },
+                   "yAxis": {"type": "value"},
+                   "series": [
+                       {
+                           "type": "bar",
+                           "selectedMode": "multiple",
+                           "data": [12, 18, 9, 14, 21, 30, 27],
+                       }
+                   ],
+               },
+               key="visits",
+               on_select="rerun",
+               selection_default={
+                   "selection": {"selected": [{"series_index": 0, "data_indices": [0]}]}
+               },
+           )
+
+           event.selection.selected
+
+        .. output::
+           https://doc-echarts-chart-set-selection.streamlit.app/
+           height: 600px
+
         """
         validate_width(width, allow_content=True)
         validate_height(height, allow_content=True)
@@ -1690,6 +2211,16 @@ class EChartsMixin:
         key = to_key(key)
         is_selection_activated = on_select != "ignore"
 
+        if selection_default is not None and not is_selection_activated:
+            raise StreamlitIncompatibleParametersError(
+                "selection_default",
+                "on_select='ignore'",
+                explanation=(
+                    "Set `on_select` to `'rerun'` or a callback to use "
+                    "`selection_default`."
+                ),
+            )
+
         if is_selection_activated:
             # Run some checks that are only relevant when selections are activated
             is_callback = on_select_callback is not None
@@ -1698,7 +2229,7 @@ class EChartsMixin:
                 key,
                 on_change=on_select_callback,
                 default_value=None,
-                writes_allowed=False,
+                writes_allowed=True,
                 enable_check_callback_rules=is_callback,
             )
 
@@ -1767,6 +2298,13 @@ class EChartsMixin:
             # Selections are activated, treat the ECharts chart as a widget.
             echarts_chart_proto.form_id = current_form_id(self.dg)
 
+        selection_default_json: str | None = None
+        if selection_default is not None:
+            selection_default_json = json.dumps(
+                _validate_selection_state(selection_default, normalized_option)
+            )
+            echarts_chart_proto.selection_default = selection_default_json
+
         # An element ID is computed for selection widgets and for any chart the
         # user gave a key. The key case is not only cosmetic: the frontend
         # derives the ``st-key-<key>`` CSS class from the ID and uses the ID as
@@ -1796,6 +2334,7 @@ class EChartsMixin:
                 width=width,
                 height=height,
                 is_selection_activated=is_selection_activated,
+                selection_default=selection_default_json,
                 alt=normalized_alt,
             )
 
@@ -1824,22 +2363,61 @@ class EChartsMixin:
                 agent_props=agent_props,
             )
 
-        serde = EChartsChartSelectionSerde()
+        serde = EChartsChartSelectionSerde(selection_default=selection_default_json)
+
+        def call_on_select() -> None:
+            # A hit report lists the items under areas that Python set, so it is
+            # not a user selection. Streamlit deserializes the incoming value,
+            # which sets ``serde.is_hit_report``, right before it runs widget
+            # callbacks.
+            if on_select_callback is not None and not serde.is_hit_report:
+                on_select_callback()
+
         widget_state = register_widget(
             echarts_chart_proto.id,
-            on_change_handler=on_select_callback,
+            on_change_handler=call_on_select
+            if on_select_callback is not None
+            else None,
             deserializer=serde.deserialize,
             serializer=serde.serialize,
             ctx=ctx,
             value_type="string_value",
         )
+        selection_state = widget_state.value
+        # Send the selection to the browser when Python assigned it in this run
+        # (``value_changed``) or in an earlier run that did not render the chart.
+        # In the earlier-run case, Session State holds either the raw assigned
+        # dict or a non-default ``EChartsState`` while the browser sends no value.
+        must_apply_selection = (
+            widget_state.value_changed
+            or not isinstance(selection_state, EChartsState)
+            or (
+                widget_state.incoming_serialized_value is None
+                and selection_state != serde.deserialize(None)
+            )
+        )
+        if must_apply_selection:
+            selection_state_json = json.dumps(
+                _validate_selection_state(selection_state, normalized_option)
+            )
+            echarts_chart_proto.selection_state = selection_state_json
+            selection_state = serde.deserialize(selection_state_json)
+            if key is not None:
+                # Store the validated selection under the key so the browser
+                # echoing it on the next run doesn't count as a change and call
+                # ``on_select``. Store a separate copy so mutations to the
+                # returned value can't reach Session State.
+                get_session_state().reset_state_value(
+                    key, serde.deserialize(selection_state_json)
+                )
         self.dg._enqueue(
             "echarts_chart",
             echarts_chart_proto,
             layout_config=layout_config,
+            has_one_shot_effect=must_apply_selection,
             agent_props=agent_props,
         )
-        return widget_state.value
+        return selection_state
 
     @property
     def dg(self) -> DeltaGenerator:

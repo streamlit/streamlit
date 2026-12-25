@@ -42,17 +42,20 @@ from streamlit.elements.echarts_chart import (
     _resolve_content_height,
     _resolve_content_width,
     _serialize_option,
+    _validate_selection_state,
 )
 from streamlit.errors import (
     StreamlitAPIException,
     StreamlitDataframeConversionError,
     StreamlitDuplicateElementKey,
+    StreamlitIncompatibleParametersError,
     StreamlitInvalidHeightError,
     StreamlitInvalidParameterTypeError,
     StreamlitInvalidWidthError,
     StreamlitValueError,
 )
 from streamlit.proto.EChartsChart_pb2 import EChartsChart as EChartsChartProto
+from streamlit.testing.v1 import AppTest
 from streamlit.util import calc_hash
 from tests.delta_generator_test_case import DeltaGeneratorTestCase
 
@@ -1900,3 +1903,535 @@ def test_extract_chart_dimension_numeric_and_bool_values(
 ) -> None:
     """Positive numbers convert to int pixels; booleans and non-positive values return None."""
     assert _extract_chart_dimension(value, "900px", "width") == expected
+
+
+_BAR_SPEC: dict[str, Any] = {
+    "xAxis": {"type": "category", "data": ["a", "b", "c"]},
+    "yAxis": {},
+    "brush": {"xAxisIndex": "all"},
+    "series": [
+        {"type": "bar", "name": "Sales", "selectedMode": "multiple", "data": [1, 2, 3]},
+        {"type": "bar", "id": "costs", "data": [1, 2, 3]},
+    ],
+}
+_TWO_GRID_SPEC: dict[str, Any] = {
+    "grid": [{}, {}],
+    "xAxis": [{}, {"gridIndex": 1}],
+    "yAxis": [{}, {"gridIndex": 1}],
+    "brush": [{"xAxisIndex": "all"}, {"xAxisIndex": 1}],
+    "series": [{"type": "scatter", "data": [[1, 1]]}],
+}
+_LINE_X_AREA = {"brush_index": 0, "brush_type": "lineX", "coord_range": [0.5, 2]}
+
+
+def _select(
+    selected: list[dict[str, Any]] | None = None,
+    areas: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    return {"selection": {"selected": selected or [], "areas": areas or []}}
+
+
+class EChartsProgrammaticSelectionTest(DeltaGeneratorTestCase):
+    """Selections set from Python through Session State or ``selection_default``."""
+
+    def _get_proto(self) -> EChartsChartProto:
+        return self.get_delta_from_queue().new_element.echarts_chart
+
+    def test_session_state_sets_completed_selection(self) -> None:
+        """A minimal selection is completed, returned, stored, and sent once."""
+        st.session_state.chart = {
+            "selection": {"selected": [{"series_index": 0, "data_indices": (2, 0, 2)}]}
+        }
+        event = st.echarts_chart(_BAR_SPEC, key="chart", on_select="rerun")
+
+        expected = _select(
+            [
+                {
+                    "series_index": 0,
+                    "series_id": None,
+                    "series_name": "Sales",
+                    "data_type": "main",
+                    "data_indices": [0, 2],
+                }
+            ]
+        )
+        assert event == expected
+        assert event.selection.selected[0]["data_indices"] == [0, 2]
+        # The browser reports this same value on the next run. Any difference
+        # would call ``on_select`` for a selection that Python set.
+        assert st.session_state.chart == expected
+        element = self.get_delta_from_queue().new_element
+        assert json.loads(element.echarts_chart.selection_state) == expected
+        assert element.has_one_shot_effect
+        assert not element.echarts_chart.HasField("selection_default")
+
+    def test_session_state_clears_selection(self) -> None:
+        """An empty selection is sent, so that the browser clears its own."""
+        st.session_state.chart = {"selection": {}}
+        event = st.echarts_chart(_BAR_SPEC, key="chart", on_select="rerun")
+
+        assert event == _select()
+        assert json.loads(self._get_proto().selection_state) == _select()
+
+    def test_no_selection_state_without_assignment(self) -> None:
+        """A run that sets nothing leaves the browser's selection alone."""
+        st.echarts_chart(_BAR_SPEC, key="chart", on_select="rerun")
+
+        element = self.get_delta_from_queue().new_element
+        assert not element.echarts_chart.HasField("selection_state")
+        assert not element.has_one_shot_effect
+
+    def test_selection_default(self) -> None:
+        """The default is returned and sent, but not as a one-shot assignment."""
+        event = st.echarts_chart(
+            _BAR_SPEC,
+            key="chart",
+            on_select="rerun",
+            selection_default=_select(areas=[_LINE_X_AREA]),
+        )
+
+        assert event == _select(areas=[_LINE_X_AREA])
+        proto = self._get_proto()
+        assert json.loads(proto.selection_default) == event
+        assert not proto.HasField("selection_state")
+
+    def test_session_state_wins_over_selection_default(self) -> None:
+        """An assigned selection replaces the default."""
+        st.session_state.chart = _select()
+        event = st.echarts_chart(
+            _BAR_SPEC,
+            key="chart",
+            on_select="rerun",
+            selection_default=_select([{"series_index": 0, "data_indices": [1]}]),
+        )
+        assert event == _select()
+
+    def test_selection_default_requires_on_select(self) -> None:
+        """A display-only chart can't have a default selection."""
+        with pytest.raises(StreamlitIncompatibleParametersError):
+            st.echarts_chart(_BAR_SPEC, selection_default=_select())
+
+    def test_returned_selection_can_be_assigned_back(self) -> None:
+        """Brushed items without ``selectedMode`` are kept next to their area."""
+        returned = _select(
+            [
+                {
+                    "series_index": 1,
+                    "series_id": "costs",
+                    "series_name": None,
+                    "data_type": "main",
+                    "data_indices": [1, 2],
+                }
+            ],
+            [_LINE_X_AREA],
+        )
+        st.session_state.chart = returned
+        with patch.object(echarts_chart_module, "_LOGGER") as logger:
+            event = st.echarts_chart(_BAR_SPEC, key="chart", on_select="rerun")
+
+        assert event == returned
+        logger.warning.assert_not_called()
+
+    def test_hit_report_skips_callback(self) -> None:
+        """Items reported for an area that Python set are not a user selection."""
+        on_select = MagicMock()
+        with patch.object(
+            echarts_chart_module,
+            "register_widget",
+            wraps=echarts_chart_module.register_widget,
+        ) as register_widget:
+            st.echarts_chart(_BAR_SPEC, key="chart", on_select=on_select)
+        deserialize = register_widget.call_args.kwargs["deserializer"]
+        call_on_select = register_widget.call_args.kwargs["on_change_handler"]
+
+        report = deserialize(json.dumps({**_select(), "is_hit_report": True}))
+        call_on_select()
+        on_select.assert_not_called()
+        # The mark is an internal detail that apps never see.
+        assert report == _select()
+
+        # ``deserialize(None)`` resets ``is_hit_report`` after a hit report.
+        deserialize(None)
+        call_on_select()
+        on_select.assert_called_once_with()
+
+        # Non-boolean wire values are not treated as a hit report.
+        on_select.reset_mock()
+        deserialize(json.dumps({**_select(), "is_hit_report": "true"}))
+        call_on_select()
+        on_select.assert_called_once_with()
+
+    def test_numpy_and_pandas_values_are_accepted(self) -> None:
+        """Indices and coordinates from NumPy/pandas become plain JSON numbers."""
+        event = st.echarts_chart(
+            _BAR_SPEC,
+            on_select="rerun",
+            selection_default=_select(
+                [
+                    {"series_index": np.int64(0), "data_indices": np.arange(2)},
+                    {"series_index": 0, "data_indices": pd.Index([2])},
+                ],
+                [
+                    {"brush_type": "lineX", "coord_range": np.array([0.5, 1.5])},
+                    {
+                        "brush_type": "rect",
+                        "coord_range": np.array([[0.5, 1.5], [2.0, 3.0]]),
+                    },
+                ],
+            ),
+        )
+        assert event.selection.selected[0]["data_indices"] == [0, 1, 2]
+        assert event.selection.areas[0]["coord_range"] == [0.5, 1.5]
+        assert event.selection.areas[1]["coord_range"] == [[0.5, 1.5], [2.0, 3.0]]
+
+        series_result = _validate_selection_state(
+            _select([{"series_index": 0, "data_indices": pd.Series([1, 2])}]),
+            _BAR_SPEC,
+        )
+        assert series_result["selection"]["selected"][0]["data_indices"] == [1, 2]
+
+
+@pytest.mark.parametrize(
+    ("spec", "value", "expected_message"),
+    [
+        (
+            _BAR_SPEC,
+            _select([{"series_index": 9, "data_indices": [0]}]),
+            "no series with index 9",
+        ),
+        (
+            _BAR_SPEC,
+            _select([{"series_index": 0, "data_indices": [3]}]),
+            "only 3 items",
+        ),
+        (
+            _BAR_SPEC,
+            _select([{"series_index": 1, "data_indices": [0]}]),
+            "doesn't set `selectedMode`",
+        ),
+        (
+            {"series": [{"type": "bar", "selectedMode": "multiple", "data": [1]}]},
+            _select(areas=[_LINE_X_AREA]),
+            "no `brush` with index 0",
+        ),
+        (
+            {**_BAR_SPEC, "brush": {}},
+            _select(areas=[_LINE_X_AREA]),
+            "exactly one Cartesian grid",
+        ),
+        (
+            _TWO_GRID_SPEC,
+            _select(areas=[_LINE_X_AREA]),
+            "exactly one Cartesian grid",
+        ),
+        (
+            {
+                "grid": [{"id": "top"}, {"id": "bottom"}],
+                "xAxis": [{"gridId": "top"}, {"gridId": "bottom"}],
+                "yAxis": [{"gridId": "top"}, {"gridId": "bottom"}],
+                "brush": {"xAxisIndex": "all"},
+                "series": [],
+            },
+            _select(areas=[_LINE_X_AREA]),
+            "exactly one Cartesian grid",
+        ),
+        (
+            {
+                "grid": [{"id": "top"}],
+                "xAxis": [{"gridId": "missing"}],
+                "yAxis": [{}],
+                "brush": {"xAxisIndex": 0},
+                "series": [],
+            },
+            _select(areas=[_LINE_X_AREA]),
+            "exactly one Cartesian grid",
+        ),
+        (
+            {**_BAR_SPEC, "brush": {"gridIndex": -1}},
+            _select(areas=[_LINE_X_AREA]),
+            "exactly one Cartesian grid",
+        ),
+        (
+            {**_BAR_SPEC, "brush": {"gridIndex": {"bad": 1}}},
+            _select(areas=[_LINE_X_AREA]),
+            "exactly one Cartesian grid",
+        ),
+        (
+            {
+                **_TWO_GRID_SPEC,
+                "xAxis": [{"id": "left"}, {"id": "right", "gridIndex": 1}],
+                "brush": {"xAxisId": ["left", "right"]},
+            },
+            _select(areas=[_LINE_X_AREA]),
+            "exactly one Cartesian grid",
+        ),
+        (
+            {**_TWO_GRID_SPEC, "brush": {"xAxisId": "missing"}},
+            _select(areas=[_LINE_X_AREA]),
+            "exactly one Cartesian grid",
+        ),
+        (
+            {
+                "series": [
+                    {
+                        "type": "treemap",
+                        "selectedMode": "multiple",
+                        "data": [{"name": "A", "value": 1}],
+                    }
+                ]
+            },
+            _select([{"series_index": 0, "data_type": "edge", "data_indices": [0]}]),
+            "doesn't have items of type 'edge'",
+        ),
+        (
+            _BAR_SPEC,
+            _select([{"series_index": 0, "data_type": "node", "data_indices": [0]}]),
+            "doesn't have items of type 'node'",
+        ),
+    ],
+    ids=[
+        "series",
+        "item",
+        "selected_mode",
+        "no_brush",
+        "unbound",
+        "two_grids",
+        "two_named_grids",
+        "missing_grid_id",
+        "negative_grid_index",
+        "unhashable_grid_index",
+        "multiple_xaxis_ids",
+        "missing_xaxis_id",
+        "incompatible_edge_on_treemap",
+        "incompatible_node_on_bar",
+    ],
+)
+def test_selection_entries_that_do_not_fit_are_dropped(
+    spec: dict[str, Any], value: dict[str, Any], expected_message: str
+) -> None:
+    """Entries the chart can't show are left out, and the reason is logged."""
+    with patch.object(echarts_chart_module, "_LOGGER") as logger:
+        assert _validate_selection_state(value, spec) == _select()
+    logger.warning.assert_called_once()
+    assert expected_message in logger.warning.call_args.args[1]
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        {**_TWO_GRID_SPEC, "brush": {"xAxisIndex": 1}},
+        {**_TWO_GRID_SPEC, "brush": {"xAxisIndex": 1, "yAxisIndex": [1]}},
+        {**_TWO_GRID_SPEC, "brush": {"gridIndex": 0}},
+        {
+            "grid": [{"id": "top"}, {"id": "bottom"}],
+            "xAxis": [{"gridId": "top"}, {"gridId": "bottom"}],
+            "yAxis": [{"gridId": "top"}, {"gridId": "bottom"}],
+            "brush": {"xAxisIndex": 1},
+            "series": [],
+        },
+        {
+            **_TWO_GRID_SPEC,
+            "xAxis": [{"id": "left"}, {"id": "right", "gridIndex": 1}],
+            "brush": {"xAxisId": "right"},
+        },
+        {
+            **_TWO_GRID_SPEC,
+            "yAxis": [{"name": "Y0"}, {"name": "Y1", "gridIndex": 1}],
+            "brush": {"yAxisName": "Y1"},
+        },
+        {
+            **_TWO_GRID_SPEC,
+            "grid": [{"id": "top"}, {"id": "bottom"}],
+            "brush": {"gridId": "bottom"},
+        },
+        {
+            **_TWO_GRID_SPEC,
+            "grid": [{"name": "Top"}, {"name": "Bottom"}],
+            "brush": {"gridName": "Bottom"},
+        },
+        # Several axes of one grid are still one place to draw the area.
+        {**_BAR_SPEC, "yAxis": [{}, {}], "brush": {"yAxisIndex": "all"}},
+    ],
+)
+def test_area_is_kept_when_brush_has_one_target(spec: dict[str, Any]) -> None:
+    """An area is unambiguous when the brush covers a single component."""
+    value = _select(areas=[_LINE_X_AREA])
+    assert _validate_selection_state(value, spec) == value
+
+
+@pytest.mark.parametrize("indices_by_entry", [[[2, 1]], [[2], [1]]])
+def test_single_selected_mode_keeps_one_item(indices_by_entry: list[list[int]]) -> None:
+    """``selectedMode: "single"`` can't show several items, even from two entries."""
+    spec = {"series": {"type": "pie", "selectedMode": "single", "data": [1, 2, 3]}}
+    entries = [
+        {"series_index": 0, "data_indices": indices} for indices in indices_by_entry
+    ]
+    result = _validate_selection_state(_select(entries), spec)
+    assert [group["data_indices"] for group in result["selection"]["selected"]] == [[1]]
+
+
+def test_single_selected_mode_keeps_one_item_across_graph_data_types() -> None:
+    """``selectedMode: "single"`` allows only one item across nodes and edges."""
+    spec = {
+        "series": {
+            "type": "graph",
+            "selectedMode": "single",
+            "data": [{"name": "a"}, {"name": "b"}],
+            "links": [{"source": "a", "target": "b"}],
+        }
+    }
+    value = _select(
+        [
+            {"series_index": 0, "data_type": "node", "data_indices": [1]},
+            {"series_index": 0, "data_type": "edge", "data_indices": [0]},
+        ]
+    )
+    with patch.object(echarts_chart_module, "_LOGGER") as logger:
+        result = _validate_selection_state(value, spec)
+    assert [
+        (group["data_type"], group["data_indices"])
+        for group in result["selection"]["selected"]
+    ] == [("node", [1])]
+    logger.warning.assert_called_once()
+    assert "allows only one selected item" in logger.warning.call_args.args[1]
+
+
+def test_graph_selection_defaults_to_nodes() -> None:
+    """Graph entries select nodes unless they name edges, each with its own size."""
+    spec = {
+        "series": {
+            "type": "graph",
+            "selectedMode": "multiple",
+            "data": [{"name": "a"}, {"name": "b"}],
+            "links": [{"source": "a", "target": "b"}],
+        }
+    }
+    result = _validate_selection_state(
+        _select(
+            [
+                {"series_index": 0, "data_type": "edge", "data_indices": [0, 1]},
+                {"series_index": 0, "data_indices": [1]},
+            ]
+        ),
+        spec,
+    )
+    assert [
+        (group["data_type"], group["data_indices"])
+        for group in result["selection"]["selected"]
+    ] == [("node", [1]), ("edge", [0])]
+
+
+def test_responsive_spec_is_left_to_the_browser() -> None:
+    """Only the browser knows the active ``media`` variant, so nothing is dropped."""
+    spec = {"baseOption": {"series": []}, "media": []}
+    value = _select([{"series_index": 4, "data_indices": [7]}], [_LINE_X_AREA])
+    result = _validate_selection_state(value, spec)
+    assert result["selection"]["selected"][0]["data_indices"] == [7]
+    assert result["selection"]["areas"] == [_LINE_X_AREA]
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        None,
+        [],
+        {"selected": []},
+        {"selection": []},
+        {"selection": {"selected": {"series_index": 0}}},
+        {"selection": {"selected": [0]}},
+        {"selection": {"selected": False}},
+        {"selection": {"areas": {}}},
+        _select([{"series_index": 0, "data_type": "", "data_indices": [0]}]),
+        _select([{"data_indices": [0]}]),
+        _select([{"series_index": True, "data_indices": [0]}]),
+        _select([{"series_index": 0, "data_indices": 0}]),
+        _select([{"series_index": 0, "data_indices": np.array(0)}]),
+        _select([{"series_index": 0, "data_indices": [-1]}]),
+        _select([{"series_index": 0, "data_type": "row", "data_indices": [0]}]),
+        _select(areas=[{"brush_type": "circle", "coord_range": [0, 1]}]),
+        _select(areas=[{"brush_type": ["lineX"], "coord_range": [0, 1]}]),
+        _select([{"series_index": 0, "data_type": ["main"], "data_indices": [0]}]),
+        _select(areas=[{"brush_type": "lineX", "coord_range": [0]}]),
+        _select(areas=[{"brush_type": "lineX", "coord_range": ["a", "b"]}]),
+        _select(areas=[{"brush_type": "lineX", "coord_range": [0, float("nan")]}]),
+        _select(areas=[{"brush_type": "rect", "coord_range": [0, 1]}]),
+        _select(areas=[{"brush_type": "polygon", "coord_range": [[0, 1], [1, 1]]}]),
+        _select(areas=[{**_LINE_X_AREA, "brush_index": -1}]),
+    ],
+)
+def test_malformed_selection_raises(value: Any) -> None:
+    """A value that doesn't follow the schema raises instead of being ignored."""
+    with pytest.raises(StreamlitAPIException) as exc:
+        _validate_selection_state(value, _BAR_SPEC)
+    assert exc.value.error_id == "echarts-invalid-selection-state"
+
+
+def test_returned_selection_assigned_while_chart_is_hidden() -> None:
+    """Restoring a returned selection while the chart is hidden reaches the browser."""
+
+    def script() -> None:
+        import streamlit as st
+
+        def show_chart(key: str, **kwargs: object) -> object:
+            return st.echarts_chart(
+                {"series": [{"type": "bar", "selectedMode": True, "data": [1, 2]}]},
+                key=key,
+                on_select="rerun",
+                **kwargs,
+            )
+
+        saved = show_chart(
+            "saved",
+            selection_default={
+                "selection": {"selected": [{"series_index": 0, "data_indices": [1]}]}
+            },
+        )
+        if st.button("Restore"):
+            st.session_state.chart = saved
+        elif st.checkbox("Show", value=True):
+            show_chart("chart")
+
+    at = AppTest.from_function(script).run()
+    assert not at.echarts_chart(key="chart").proto.HasField("selection_state")
+
+    at.button[0].click().run()
+    at.run()
+
+    assert not at.exception
+    proto = at.echarts_chart(key="chart").proto
+    assert json.loads(proto.selection_state) == at.session_state["saved"]
+    # A default that nothing replaced is not sent as an assignment.
+    assert not at.echarts_chart(key="saved").proto.HasField("selection_state")
+
+
+@pytest.mark.parametrize("is_valid", [True, False])
+def test_selection_assigned_before_chart_renders(is_valid: bool) -> None:
+    """A selection stored by a run without the chart is validated once it renders."""
+
+    def script() -> None:
+        import streamlit as st
+
+        if st.button("Valid"):
+            entry = {"series_index": 0, "data_indices": [1]}
+            st.session_state.chart = {"selection": {"selected": [entry]}}
+            st.stop()
+        if st.button("Malformed"):
+            st.session_state.chart = {"selection": {"selected": [0]}}
+            st.stop()
+        event = st.echarts_chart(
+            {"series": [{"type": "bar", "selectedMode": True, "data": [1, 2]}]},
+            key="chart",
+            on_select="rerun",
+        )
+        st.text(f"{event.selection.selected} {event.selection.areas}")
+
+    at = AppTest.from_function(script).run()
+    at.button[0 if is_valid else 1].click().run()
+    at.run()
+
+    if is_valid:
+        assert not at.exception
+        assert "'data_indices': [1]" in at.text[0].value
+        assert at.echarts_chart[0].proto.HasField("selection_state")
+    else:
+        assert "`selected` must be a list of dictionaries" in at.exception[0].message

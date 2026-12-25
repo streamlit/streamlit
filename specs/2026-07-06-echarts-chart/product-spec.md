@@ -73,6 +73,7 @@ st.echarts_chart(
     theme: Literal["streamlit"] | None = "streamlit",
     key: str | int | None = None,
     on_select: Literal["ignore", "rerun"] | Callable[..., None] = "ignore",
+    selection_default: EChartsStateInput | EChartsState | None = None,
     renderer: Literal["canvas", "svg"] = "canvas",
 ) -> DeltaGenerator | EChartsState
 ```
@@ -87,6 +88,7 @@ st.echarts_chart(
 | `theme` | `"streamlit"` or `None` | `"streamlit"` (default) applies the Streamlit theme (colors, fonts, dark/light). `None` uses ECharts' built-in default theme. Accessibility defaults are independent of `theme`. |
 | `key` | `str`, `int`, or `None` | Optional stable identity. When provided, Streamlit emits a `st-key-<key>` CSS class even if `on_select="ignore"`. When selections are active, the selection state is also readable from `st.session_state[key]`, and the selection survives changes to `spec`, `theme`, and `renderer`. Display-only charts without a `key` skip the element ID entirely. |
 | `on_select` | `"ignore"`, `"rerun"`, or `callable` | Whether the chart behaves like an input widget. `"ignore"` (default) = display only; `"rerun"` = rerun on selection and return selection state; a callable = rerun and invoke it as a callback. See [Selections](#selections). |
+| `selection_default` | `dict` or `None` | Selection to show when the chart first renders, in the schema the chart returns. Requires `on_select`. See [Setting selections from Python](#setting-selections-from-python). |
 | `renderer` | `"canvas"` or `"svg"` | Renderer passed to `echarts.init`. `"canvas"` (default) is best for large datasets; `"svg"` produces real DOM nodes that are better for printing, sharp scaling, and accessibility. |
 
 > **No `selection_mode` in v1.** Unlike `st.plotly_chart`, v1 intentionally omits a
@@ -611,12 +613,63 @@ additional coordinate ranges for one area; v1 reports only its primary `coord_ra
 `brush_index` links an area to the user's brush configuration, and `selected[].data_indices`
 remains authoritative.
 
-Selection state is **read-only** and cannot be set through Session State (same as Plotly/Vega).
+Assigning to `st.session_state[key]` sets or clears the selection, and `selection_default` starts
+the chart with one (see [Setting selections from Python](#setting-selections-from-python)). The
+returned object itself is read-only.
 The `EChartsState` envelope and its `selection` payload are attribute dictionaries, so both
 `event.selection.selected` and `event["selection"]["selected"]` work. The entries *inside*
 `selected` and `areas` are plain dicts read by key (`item["series_index"]`), matching
 `st.plotly_chart`'s `selection.points` — the shared attribute-dictionary wrapper descends into
 nested dicts but not into lists.
+
+##### Setting selections from Python
+
+Apps can set, clear, and seed a selection with the schema the chart returns, like `st.dataframe`:
+
+```python
+def clear_trend():
+    st.session_state.trend = {"selection": {"selected": [], "areas": []}}
+
+
+st.button("Clear", on_click=clear_trend)
+
+# Start with a brushed range on a time axis
+st.echarts_chart(
+    option,
+    key="trend",
+    on_select="rerun",
+    selection_default={
+        "selection": {
+            "areas": [{"brush_type": "lineX", "coord_range": [start_ms, end_ms]}]
+        }
+    },
+)
+```
+
+- **Schema.** `selected` entries need `series_index` and `data_indices`. `data_type` defaults to
+  `"node"` for graph, sankey, and chord series, and to `"main"` otherwise. `areas` entries need
+  `brush_type` and `coord_range`, and `brush_index` defaults to `0`.
+- **Validation.** A value that doesn't follow the schema raises. Entries that don't fit the chart
+  (an unknown series or item, a series without `selectedMode`, an area without a usable brush)
+  are dropped and logged, because data can change between runs.
+- **Brushed items.** Only the browser can tell which items an area covers. The run that sets an
+  area returns it as set. If the items differ from `selected`, one guarded follow-up rerun reports
+  them. It has the scope of that run (the full app or a fragment), and it waits until the current
+  run ends, so it can't stop that run before widgets further down receive the values the app set
+  for them. Inside a form, the items arrive on the next submit. An app that sets an area on every
+  run replaces the reported items each time.
+- **Callbacks.** A selection set from Python doesn't call the `on_select` callback, and neither does
+  that follow-up report. Two charts can therefore set each other's selection in their callbacks. The
+  browser marks the report on the wire, and the backend removes the mark before the value reaches
+  the app.
+- **Returned values work as input**, although `selected` mixes clicked and brushed items. The
+  frontend draws the areas first and selects only the items they don't cover, so moving the brush
+  later doesn't leave old items selected.
+- **Areas need a brush with one target.** `areas` entries don't record their grid. If a brush
+  covers several grids, an area could belong to any of them, so it is dropped and logged. An
+  optional grid index in `areas` entries could lift this limit later.
+- **Forms.** A set selection replaces an unsubmitted one. `clear_on_submit` returns to
+  `selection_default`.
 
 > **Why not the `streamlit-echarts` `events=` + `JsCode` model?** The community component surfaces
 > interactions through a `dict` of ECharts event names → **JavaScript handler strings** (wrapped in
@@ -672,7 +725,7 @@ whole state. An explicit `key` still emits `st-key-<key>` for CSS. Unrelated wid
 fullscreen toggles do not remount the chart, so those common paths are animation-free.
 
 When `on_select` is active, `st.echarts_chart` becomes a widget. In that mode, Streamlit computes
-a widget ID, persists the read-only selection state, and makes it available as the return value
+a widget ID, persists the selection state, and makes it available as the return value
 and through `st.session_state[key]` when a key is provided. This follows the Vega-Lite selection
 pattern more closely than Plotly's always-compute-ID behavior, which is a special case for
 Plotly's mutable browser-side figure state. Because a deterministic `setOption({ notMerge: true })`

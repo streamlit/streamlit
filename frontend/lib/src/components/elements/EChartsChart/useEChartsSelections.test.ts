@@ -2174,6 +2174,7 @@ describe("useEChartsSelections", () => {
       const { result } = renderHook(() =>
         useEChartsSelections(createElement(), widgetMgr)
       )
+      widgetMgr.setElementState.mockClear()
 
       act(() => {
         // Bind before the option-replacing setOption and restore, the
@@ -2247,7 +2248,12 @@ describe("useEChartsSelections", () => {
           wrapper: ({ children }) =>
             createReactElement(
               ScriptRunContext.Provider,
-              { value: { scriptRunId } as ScriptRunContextProps },
+              {
+                value: {
+                  scriptRunId,
+                  fragmentIdsThisRun: [] as string[],
+                } as ScriptRunContextProps,
+              },
               children
             ),
         }
@@ -2382,7 +2388,12 @@ describe("useEChartsSelections", () => {
           wrapper: ({ children }) =>
             createReactElement(
               ScriptRunContext.Provider,
-              { value: { scriptRunId } as ScriptRunContextProps },
+              {
+                value: {
+                  scriptRunId,
+                  fragmentIdsThisRun: [] as string[],
+                } as ScriptRunContextProps,
+              },
               children
             ),
         }
@@ -2560,6 +2571,7 @@ describe("useEChartsSelections", () => {
           disabled
         )
       )
+      widgetMgr.setElementState.mockClear()
       const chart = createFakeChart()
       chart.dispatchAction.mockImplementation(
         (payload: Record<string, unknown>) => {
