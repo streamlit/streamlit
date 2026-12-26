@@ -11,7 +11,7 @@ metadata:
 
 This is a **routing skill** that directs you to specialized references for Streamlit development.
 
-**Read the matching reference before you edit.** This file summarizes the references but doesn't replace them. Before changing code, read the reference that the [routing table](#reference-routing-table) lists for the task; for a slow app or a request to make an app faster, read `references/performance.md`. Read each reference in its own read, in full: no `head`, `limit`, or line range, and not combined with other files, because long combined output can be cut off.
+**Read the matching reference before you edit.** This file summarizes the references but doesn't replace them. Before changing code, read the reference that the [routing table](#reference-routing-table) lists for the task; for a slow app or a request to make an app faster, read `references/performance.md`; and for a new app, dashboard, or project, read `references/templates.md` and start from a matching template. Read each reference in its own read, in full: no `head`, `limit`, or line range, and not combined with other files, because long combined output can be cut off.
 
 ## Best practices quick reference
 
@@ -103,8 +103,9 @@ Use this routing table to select reference(s).
 | **General Streamlit best practices, app code review, or examples for recommended patterns and anti-patterns** — styling, layout, navigation, caching, fragments, forms, charts, widgets, accessible `alt=` names, session state, secrets, page organization, native replacements for third-party components, and type checking | read `references/best-practices.md` and `references/accessibility.md` |
 | **Modernizing an existing app** (only when the user explicitly asks) — upgrading Streamlit, dropping deprecated APIs, replacing third-party components and custom HTML, and adopting newer features, layouts, charts, and themes while keeping features, keys, and URLs intact | read `references/modernizing.md` |
 | **App is slow, reruns take too long, data loads repeatedly, work is recomputed unnecessarily, or the page shows stale or shifting content while it loads** — caching strategies (`st.cache_data`, `st.cache_resource`), `st.fragment` for partial reruns, (optionally) `parallel=True` when independent fragments can run concurrently, loading states such as `st.skeleton` that render the layout first, `on_change="ignore"` to update a widget without a rerun, and client-side validation and limits that catch bad input in the browser | read `references/performance.md` |
-| **Building a dashboard with KPIs, metrics, and charts** — composing `st.metric`, charts, and data tables into clean dashboard layouts with columns and containers, BI patterns (filter toolbars bound to the URL, card headers with ⋮ menus, certified metrics, definition drawers), and layout-first loading where `st.skeleton` holds each slow card's size while parallel fragments load it | read `references/dashboards.md` and `references/accessibility.md` |
-| **Making an app look polished** — brand colors, light/dark, page padding, icons (Material Symbols), spacing, visual hierarchy, and small design touches that elevate quality | read `references/theme.md`, then `references/design.md` |
+| **Creating a new app, dashboard, data app, internal tool, or project**, including turning a script, notebook, SQL query, or CSV into an app — starter templates for production-ready projects, dashboards, forecasting and what-if apps, review and approval workflows, and chat or agent apps | read `references/templates.md` first, then the references for the app type |
+| **Building a dashboard with KPIs, metrics, and charts** — composing `st.metric`, charts, and data tables into clean dashboard layouts with columns and containers, BI patterns (filter toolbars bound to the URL, card headers with ⋮ menus, certified metrics, definition drawers), and layout-first loading where `st.skeleton` holds each slow card's size while parallel fragments load it | for a new dashboard, read `references/templates.md` first; then read `references/dashboards.md`, `references/charts.md`, `references/data-display.md`, and `references/accessibility.md`; add `references/theme.md` for a branded or polished look |
+| **Making an app look polished or beautifying it** — brand colors, light/dark, page padding, icons (Material Symbols), spacing, visual hierarchy, and small design touches that elevate quality | read in order: `references/theme.md` (shape + cheat sheet first), `references/design.md`, `references/layouts.md`, and `references/selection-widgets.md` |
 | **Choosing the right selection widget** — when to use `st.selectbox` vs `st.radio` vs `st.pills` vs `st.segmented_control` vs `st.multiselect` vs `st.feedback` (ratings), including modern replacements for deprecated patterns, and how to filter high-cardinality values (thousands+) without sending them all to the browser | read `references/selection-widgets.md` |
 | **Custom themes, colors, padding, or styling requests** — configuring `.streamlit/config.toml` (including light/dark, sidebar, and `paddingTop`/`paddingBottom`), reading the active theme at runtime via `st.context.theme`, and the CSS pattern to use only when the user explicitly asks for CSS | read `references/theme.md` (shape + cheat sheet first) |
 | **Page structure and layout** — `st.columns`, `st.grid`, `st.tabs`, `st.sidebar`, `st.container`, `st.card`, `st.expander`, responsive layout patterns, when to use each container type, aligning side-by-side elements (widget heights, `vertical_alignment`, equal-height cards and charts), bento layouts and fixed-height regions, and fragments with discontiguous layout (triggering from outside, rendering into outside containers) | read `references/layouts.md` |
@@ -119,7 +120,7 @@ Use this routing table to select reference(s).
 | **Displaying media** — images, video, audio, and PDFs (`st.image`, `st.video`, `st.audio`, `st.pdf`) via the native viewers instead of raw HTML embeds; keyword-only `alt=` for accessible names | read `references/media-display.md` |
 | **Chat, conversational, and agentic UIs** — `st.chat_message`, `st.chat_input`, streaming responses with `st.write_stream`, compact thinking expanders with `type="compact"`, chain-of-thought / tool-call timelines with `type="step"` (including nesting steps inside a compact expander), suggestions and follow-ups, feedback, recent chats and multiple conversations, and building AI assistant interfaces | read `references/chat-ui.md` |
 | **Connecting to Snowflake** — `st.connection("snowflake")`, secrets configuration, querying data, and Snowflake-specific patterns | read `references/snowflake-connection.md` |
-| **Building or packaging a custom component, triggering events back to Python from JS/HTML, custom HTML/JS with event handling (CCv2), OR any UI element that doesn't exist as a native Streamlit widget** (e.g., drag-and-drop, custom interactive visualization, canvas drawing) | read `references/custom-components-v2.md` — **Prefer a native command when one covers the need. Never use `st.components.v1` for new components; always use `st.components.v2.component()`.** (`st.components.v1.html` and `st.components.v1.iframe` are deprecated in favor of `st.iframe`.) |
+| **Building or packaging a custom component, triggering events back to Python from JS/HTML, custom HTML/JS with event handling (CCv2), OR any UI element that doesn't exist as a native Streamlit widget and can't be built from native widgets** (e.g., drag-and-drop, custom interactive visualization, canvas drawing) | read `references/custom-components-v2.md`. For UI that seems missing from Streamlit, first check `references/api-reference.md` and `references/third-party-components.md` for a native command (e.g., `st.segmented_control`, `st.menu_button`, `st.echarts_chart`, live `st.text_input`, `run_every`, `st.data_editor`, `st.map`), and suggest upgrading when it's newer than the app's Streamlit. **Never use `st.components.v1` for new components; always use `st.components.v2.component()`.** (`st.components.v1.html` and `st.components.v1.iframe` are deprecated in favor of `st.iframe`.) |
 | **Using or replacing a third-party community component** — prefer the native command when it covers the need (`streamlit-autorefresh`, `streamlit-aggrid`, `streamlit-folium`, `streamlit-option-menu`, cookie managers, `streamlit-searchbox`, `streamlit-echarts`, `streamlit-keyup`); keep `streamlit-bokeh` for an existing Bokeh figure; otherwise `streamlit-extras`, `streamlit-pivot-table`, and other packages Streamlit does not replace | read `references/third-party-components.md` |
 | **Structuring app code** — when to split into modules vs keep in one file, helper functions, and clean project organization patterns | read `references/code-organization.md` |
 | **Environment and dependency setup** — Python environment management, installing packages, scaffolding a production-ready project (`assets/templates/project-starter/`), configuring linting/formatting (`ruff`) and type checking (`ty` or `mypy`), and configuring the development environment for Streamlit apps | read `references/environment-setup.md` |
@@ -130,52 +131,6 @@ Use this routing table to select reference(s).
 | **Checking that a change works or debugging a running app** — the agent API (`--server.enableAgentApi=true`, `POST /_stcore/agent/interact`) to drive the real app over HTTP without a browser, and reading its snapshots, errors, and console output | read `references/agent-api.md` |
 | **Writing automated tests** — `st.testing.v1.AppTest` for headless, in-process tests (simulate widgets, assert on elements) instead of launching a browser, plain pytest for pure logic, and when a browser is still needed | read `references/testing.md` |
 | **Behavior that looks like a bug in Streamlit itself** (not in the app's code or another library) — reproducing it with a minimal script, checking for existing GitHub issues, and reporting it with the user's approval | read `references/reporting-bugs.md` before searching for or filing an issue |
-
-**Fallback — "this widget doesn't exist in Streamlit":**
-
-If the user asks for a UI element or interaction that **has never been part of Streamlit's API** and cannot be built with any combination of native widgets (e.g., drag-and-drop, canvas drawing, custom interactive visualizations), **route to the CCv2 reference** (`references/custom-components-v2.md`). **Do not** route to CCv2, and do not add a third-party component, for UI that Streamlit already provides (e.g., `st.segmented_control`, `st.menu_button`, `st.echarts_chart`, live `st.text_input`, `@st.fragment(run_every=...)` / `st.set_page_config(run_every=...)`, `st.dataframe` / `st.data_editor`, `st.map` / `st.pydeck_chart`). Check `references/api-reference.md` and `references/third-party-components.md` first. If the native command is newer than the app's installed Streamlit, suggest upgrading.
-
-**Common combinations:**
-
-For **beautifying/improving an app**, read in order:
-1. `references/theme.md` — brand colors, light/dark, sidebar, padding (prefer config over CSS; links out for contrast tips)
-2. `references/design.md` — icons, hierarchy, micro-polish
-3. `references/layouts.md`
-4. `references/selection-widgets.md`
-
-Configure themes via `.streamlit/config.toml` (not CSS unless the user asks). In `theme.md`, start from **Choose a config shape**, **Where to put keys**, and **Cheat sheet**, and use the deeper sections when the ask needs them.
-
-For **building a dashboard**, read:
-1. `references/dashboards.md`
-2. `references/charts.md` and `references/accessibility.md`
-3. `references/data-display.md`
-4. `references/theme.md` — when the user wants a branded or polished look, pair with a theme (`theme.base` for a shared brand file/URL; `dense-dashboard` or `bi-dashboard` when the app should keep the appearance toggle and use compact padding)
-
-For **a forecasting app** (forecasts, what-if levers, simulations, pricing or risk models), start from the `compute-demand-simulator` template and read `references/performance.md` and `references/charts.md`. For **a workflow app** (review and approval queues, sign-offs, triage, approving what an AI agent proposes, writeback), start from the `act-review-queue` template and read `references/data-display.md` (editable tables) and `references/layouts.md` (dialogs and forms). For **a chat or agent app** (AI assistants, chatbots, agents that show their steps), start from the `chat-analyst` template and read `references/chat-ui.md`.
-
-**IMPORTANT - Use templates:**
-
-When scaffolding a **new production-ready Streamlit project** (`uv`, `ruff`, `ty`, `pytest`, `.gitignore`, and `AGENTS.md`), start from `assets/templates/project-starter/` and rename its `AGENTS.template.md` to `AGENTS.md` at the new repository root. It works for both multipage (`st.navigation` + `app_pages/`) and single-page apps; for a single-page app, drop `app_pages/`, put page code directly in `streamlit_app.py`, and replace the sample UI tests in `tests/test_app.py`. Skip it for quick prototypes or when adding an app to an existing repository; follow that repository's tooling instead. See `assets/templates/README.md` for combining the starter with app and theme templates.
-
-When creating a **new dashboard or data app**, prefer starting from a template in `assets/templates/apps/`. If one closely matches the request, copy its whole folder (several have helper modules) and adapt it:
-- `dashboard-revenue` — BI dashboard with a filter toolbar, certified KPIs, card menus, and drill-down drawers
-- `dashboard-metrics` — KPI cards, time-series charts, and a category breakdown
-- `dashboard-companies` — company/entity comparison
-- `dashboard-feature-usage` — API endpoint usage analytics
-- `dashboard-seattle-weather` — public dataset exploration
-- `dashboard-stock-peers` — financial peer analysis
-- `dashboard-background-report` — responsive page while a slow query loads in the background
-- `compute-demand-simulator` — forecasting app: what-if levers rerun a cached Monte Carlo forecast
-- `act-review-queue` — workflow app: review queue with editable decisions, validation, and writeback
-- `chat-analyst` — chat and agent app: tool-call steps, streamed answers with charts, feedback, and recent chats
-
-If no template is a close match, start from scratch but borrow relevant patterns from the templates (caching with `@st.cache_data`, `st.set_page_config()`, chart utilities, layout structure). When adapting a template, keep existing `alt=` and `page_title`, and add `alt=` on every new chart or dataframe. See `assets/templates/apps/README.md` for template descriptions. When **editing an existing app**, use the templates as a reference for caching, layout, and data-loading patterns.
-
-When applying a **custom theme**, use a config from `assets/templates/themes/configs/`:
-- Prefer `theme.base` (shared corporate/brand TOML or URL) when several apps should inherit the same brand tokens, then override per app for layout-specific tweaks
-- Defaults: `shadcn-dual` for a general brand with the appearance toggle, `dense-dashboard` for KPI layouts with compact padding and the toggle, `bi-dashboard` for the BI dashboard look, `warm-editorial` for a paper-toned editorial look, or locked `shadcn` (light) / `vscode` (dark). Other single-mode themes are aesthetic variants
-- Copy the chosen file to the app's `.streamlit/config.toml` (or point `theme.base` at a shared file)
-- See `assets/templates/themes/README.md` for the full theme list
 
 ### Step 3: Apply Guidance to Edit Code
 
