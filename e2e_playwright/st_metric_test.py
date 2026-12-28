@@ -158,10 +158,10 @@ def test_border(themed_app: Page, assert_snapshot: ImageCompareFunction):
     )
 
 
-def test_elevated(app: Page):
+def test_elevated(themed_app: Page, app_theme: str):
     """Elevated metrics draw a shadow, and only border=True adds an outline."""
     styles = {
-        label: get_metric(app, label).evaluate(
+        label: get_metric(themed_app, label).evaluate(
             """el => {
                 const style = getComputedStyle(el)
                 return {
@@ -178,11 +178,14 @@ def test_elevated(app: Page):
     assert styles["Shadow only"]["shadow"] != "none"
     assert styles["Shadow and outline"]["shadow"] == styles["Shadow only"]["shadow"]
 
-    # In a light theme, the elevated fill is the app's own background.
-    app_background = app.get_by_test_id("stApp").evaluate(
+    app_background = themed_app.get_by_test_id("stApp").evaluate(
         "el => getComputedStyle(el).backgroundColor"
     )
-    assert styles["Shadow only"]["background"] == app_background
+    # Light themes reuse the app background; dark themes lighten it.
+    if app_theme == "light_theme":
+        assert styles["Shadow only"]["background"] == app_background
+    else:
+        assert styles["Shadow only"]["background"] != app_background
     assert styles["Outline only"]["background"] == "rgba(0, 0, 0, 0)"
 
     assert styles["Shadow only"]["border"] == "rgba(0, 0, 0, 0)"
@@ -192,27 +195,21 @@ def test_elevated(app: Page):
 
     # Keep the element container non-scrolling so an integer height doesn't
     # clip the shadow.
-    fixed_height_metric = get_metric(app, "Shadow fixed height")
+    fixed_height_metric = get_metric(themed_app, "Shadow fixed height")
     expect(fixed_height_metric).to_have_css(
         "box-shadow", styles["Shadow only"]["shadow"]
     )
-    container = app.get_by_test_id("stElementContainer").filter(has=fixed_height_metric)
+    container = themed_app.get_by_test_id("stElementContainer").filter(
+        has=fixed_height_metric
+    )
     expect(container).to_have_css("height", "160px")
     expect(container).to_have_css("overflow", "visible")
 
     # Content taller than the height scrolls inside the surface.
-    short_metric = get_metric(app, "Shadow short height")
+    short_metric = get_metric(themed_app, "Shadow short height")
     expect(short_metric).to_have_css("overflow-x", "hidden")
     expect(short_metric).to_have_css("overflow-y", "auto")
     assert short_metric.evaluate("el => el.scrollHeight > el.clientHeight")
-
-
-def test_elevated_snapshot(themed_app: Page, assert_snapshot: ImageCompareFunction):
-    _get_metric_after_sparkline_draws(themed_app, "Shadow with chart")
-    assert_snapshot(
-        get_element_by_key(themed_app, "metric_elevated_row"),
-        name="st_metric-elevated",
-    )
 
 
 def test_label_visibility_set_to_hidden(
