@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Final, Literal, TypedDict, cast
 
 from streamlit.errors import StreamlitInvalidParameterTypeError, StreamlitValueError
@@ -40,6 +40,9 @@ _RADIUS_FORMAT_VALUES: Final[tuple[str, ...]] = (
     *(f"'{literal}'" for literal in _RADIUS_LITERALS),
     "a size with a px or rem unit, such as '8px' or '0.5rem'",
 )
+# Sequential and diverging chart palettes are color scales with a fixed number of
+# stops, as in `config.toml`.
+_SCALE_PALETTE_LENGTH: Final = 10
 _RADIUS_SIZE_RE: Final[re.Pattern[str]] = re.compile(
     r"(?P<number>[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:px|rem)"
 )
@@ -129,6 +132,9 @@ class ThemeVariantConfig(TypedDict, total=False):
     show_widget_border: bool
     base_radius: str
     button_radius: str
+    chart_categorical_colors: list[str] | tuple[str, ...]
+    chart_sequential_colors: list[str] | tuple[str, ...]
+    chart_diverging_colors: list[str] | tuple[str, ...]
 
 
 class ThemeConfig(ThemeVariantConfig, total=False):
@@ -151,11 +157,18 @@ _VARIANT_KEYS_IN_ORDER: Final[tuple[str, ...]] = tuple(
 _VARIANT_KEYS: Final[frozenset[str]] = frozenset(_VARIANT_KEYS_IN_ORDER)
 _ROOT_ONLY_KEYS: Final[frozenset[str]] = frozenset({"base", "light", "dark"})
 _ALLOWED_ROOT_KEYS: Final[frozenset[str]] = _VARIANT_KEYS | _ROOT_ONLY_KEYS
-# Each variant key is a bool, a radius, or a color. Bool keys are listed
-# explicitly, radius keys end in `_radius`, and every other key is validated as
-# a color (`theme_utils_test.py` requires those to end in `_color`).
+# Each variant key is a bool, a radius, a color palette, or a color. Bool keys
+# are listed explicitly, radius keys end in `_radius`, palette keys end in
+# `_colors`, and every other key is validated as a color (`theme_utils_test.py`
+# requires those to end in `_color`).
 _RADIUS_KEYS: Final[frozenset[str]] = frozenset(
     key for key in _VARIANT_KEYS if key.endswith("_radius")
+)
+_PALETTE_KEYS: Final[frozenset[str]] = frozenset(
+    key for key in _VARIANT_KEYS if key.endswith("_colors")
+)
+_SCALE_PALETTE_KEYS: Final[frozenset[str]] = frozenset(
+    {"chart_sequential_colors", "chart_diverging_colors"}
 )
 _BOOL_KEYS: Final[frozenset[str]] = frozenset({"link_underline", "show_widget_border"})
 _QUOTED_VARIANT_KEYS: Final[tuple[str, ...]] = tuple(
@@ -214,7 +227,11 @@ def theme_override_to_mapping(override: ThemeOverride) -> ThemeConfig | None:
 def _variant_to_mapping(msg: CustomThemeConfig) -> dict[str, object]:
     """Collect the variant keys that are set on ``msg``, in declaration order."""
     set_fields = {field.name: value for field, value in msg.ListFields()}
-    return {key: set_fields[key] for key in _VARIANT_KEYS_IN_ORDER if key in set_fields}
+    return {
+        key: list(set_fields[key]) if key in _PALETTE_KEYS else set_fields[key]
+        for key in _VARIANT_KEYS_IN_ORDER
+        if key in set_fields
+    }
 
 
 def _require_string_key(parameter: str, key: object) -> str:
@@ -285,24 +302,59 @@ def _set_variant_field(msg: CustomThemeConfig, key: str, value: object) -> None:
             )
     elif key in _RADIUS_KEYS:
         _validate_radius(key, value)
+    elif key in _PALETTE_KEYS:
+        palette = _validate_palette(key, value)
+        getattr(msg, key).extend(palette)
+        return
     else:
         _validate_color(key, value)
     setattr(msg, key, value)
 
 
-def _validate_color(key: str, value: object) -> None:
+def _validate_color(key: str, value: object, *, index: int | None = None) -> None:
+    """Validate a color. ``index`` is the entry's position when it is in a palette."""
+    where = f"`{key}`" if index is None else f"index {index} of `{key}`"
     if not isinstance(value, str):
-        raise StreamlitInvalidParameterTypeError(key, type(value).__name__, ["str"])
+        raise StreamlitInvalidParameterTypeError(
+            key,
+            type(value).__name__,
+            ["str"],
+            detail=(
+                None
+                if index is None
+                else f"Each palette color must be a string. Check {where}."
+            ),
+        )
     if not is_theme_api_color(value):
         raise StreamlitValueError(
             key,
             _COLOR_FORMAT_VALUES,
             detail=(
-                f"Invalid color for `{key}`: {value!r}. CSS keywords such as "
+                f"Invalid color for {where}: {value!r}. CSS keywords such as "
                 "'green', out-of-range values, and space-separated "
                 "syntax are not accepted."
             ),
         )
+
+
+def _validate_palette(key: str, value: object) -> Sequence[str]:
+    # A bare string is a sequence of characters, so reject it explicitly.
+    if isinstance(value, str) or not isinstance(value, Sequence):
+        raise StreamlitInvalidParameterTypeError(
+            key, type(value).__name__, ["list", "tuple"]
+        )
+    for index, color in enumerate(value):
+        _validate_color(key, color, index=index)
+    if key in _SCALE_PALETTE_KEYS:
+        if len(value) != _SCALE_PALETTE_LENGTH:
+            raise StreamlitValueError(
+                key,
+                (f"a palette of exactly {_SCALE_PALETTE_LENGTH} colors",),
+                detail=f"Got {len(value)}.",
+            )
+    elif not value:
+        raise StreamlitValueError(key, ("a non-empty palette of colors",))
+    return value
 
 
 def _validate_radius(key: str, value: object) -> None:

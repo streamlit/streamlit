@@ -25,6 +25,7 @@ import pytest
 
 from streamlit.elements.lib.theme_utils import (
     _BOOL_KEYS,
+    _PALETTE_KEYS,
     _RADIUS_KEYS,
     ThemeVariantConfig,
     is_theme_api_color,
@@ -103,8 +104,18 @@ _EXCLUDED_KEYS = [
     "base_font_size",
     "font_faces",
     "heading_font",
-    "chart_categorical_colors",
 ]
+
+_PALETTE_NAMES = [
+    "chart_categorical_colors",
+    "chart_sequential_colors",
+    "chart_diverging_colors",
+]
+_SCALE_PALETTE_NAMES = _PALETTE_NAMES[1:]
+
+
+def _scale(length: int = 10) -> list[str]:
+    return [f"#{index:02x}0000" for index in range(length)]
 
 
 @pytest.mark.parametrize(
@@ -126,6 +137,21 @@ _EXCLUDED_KEYS = [
             ]
         ),
         ({"dark": {"text_color": "white"}}, "text_color"),
+        ({"chart_categorical_colors": []}, "chart_categorical_colors"),
+        (
+            {"chart_categorical_colors": ["#fff", "green"]},
+            r"index 1 of `chart_categorical_colors`",
+        ),
+        ({"dark": {"chart_categorical_colors": ["#GGG"]}}, "chart_categorical_colors"),
+        *(
+            ({name: _scale(length)}, name)
+            for name in _SCALE_PALETTE_NAMES
+            for length in (0, 9, 11)
+        ),
+        *(
+            ({name: [*_scale(9), "rgb(256, 0, 0)"]}, rf"index 9 of `{name}`")
+            for name in _SCALE_PALETTE_NAMES
+        ),
         *(
             ({"button_radius": radius}, "button_radius")
             for radius in ["round", "8em", "px", "", "4", "-4px", "1e3px", "8.px"]
@@ -148,6 +174,13 @@ def test_invalid_value_raises(theme: dict[str, Any], match: str) -> None:
         {"light": "#fff"},
         *({"primary_color": value} for value in [123, None, ("#fff",)]),
         *(
+            {name: value}
+            for name in _PALETTE_NAMES
+            for value in ["#fff", None, 123, {"#fff": 1}, {"#fff"}]
+        ),
+        *({name: ["#fff", 1]} for name in _PALETTE_NAMES),
+        {"dark": {"chart_categorical_colors": "#fff"}},
+        *(
             {key: value}
             for key in ["show_widget_border", "link_underline"]
             for value in ["true", 1, None]
@@ -167,14 +200,75 @@ def test_valid_radius(value: str) -> None:
     assert serialize_theme_override({"base_radius": value}).values.base_radius == value
 
 
+@pytest.mark.parametrize("container", [list, tuple])
+def test_palettes_populate_repeated_fields(container: type) -> None:
+    """Accepts lists and tuples, at the root and in a mode section."""
+    categorical = ["#112233", "rgb(1, 2, 3)", "hsl(210, 80%, 45%)"]
+    override = serialize_theme_override(
+        {
+            "chart_categorical_colors": container(categorical),
+            "chart_sequential_colors": container(_scale()),
+            "dark": {"chart_diverging_colors": container(_scale())},
+        }
+    )
+
+    assert list(override.values.chart_categorical_colors) == categorical
+    assert list(override.values.chart_sequential_colors) == _scale()
+    assert list(override.values.dark.chart_diverging_colors) == _scale()
+    assert not override.values.chart_diverging_colors
+    assert not override.values.light.chart_categorical_colors
+
+
+def test_palettes_round_trip_as_lists() -> None:
+    """``theme_override_to_mapping`` returns palettes as lists without reordering colors."""
+    mapping = {
+        "primary_color": "#111111",
+        "chart_categorical_colors": ("#112233", "#445566"),
+        "light": {"chart_sequential_colors": _scale()},
+    }
+
+    assert theme_override_to_mapping(serialize_theme_override(mapping)) == {
+        **mapping,
+        "chart_categorical_colors": ["#112233", "#445566"],
+    }
+
+
+@pytest.mark.parametrize(
+    ("palette", "error_type"),
+    [
+        (["#fff", "green"], StreamlitValueError),
+        (["#fff", 1], StreamlitInvalidParameterTypeError),
+    ],
+)
+def test_palette_entry_error_parameter_has_no_index(
+    palette: list[Any], error_type: type[Exception]
+) -> None:
+    """The entry's position is in the message only, so telemetry tags stay few."""
+    with pytest.raises(error_type) as exc_info:
+        serialize_theme_override({"chart_categorical_colors": palette})
+
+    assert exc_info.value.exec_kwargs["parameter"] == "chart_categorical_colors"
+    assert "index 1 of `chart_categorical_colors`" in str(exc_info.value)
+    if error_type is StreamlitInvalidParameterTypeError:
+        assert "Each palette color must be a string" in str(exc_info.value)
+
+
+def test_categorical_palette_has_no_maximum_length() -> None:
+    """A categorical palette can have any non-zero number of colors."""
+    override = serialize_theme_override({"chart_categorical_colors": _scale(25)})
+
+    assert len(override.values.chart_categorical_colors) == 25
+
+
 def test_every_variant_key_has_one_value_kind() -> None:
-    """Keys outside the radius and bool kinds are all colors."""
-    kinds = [_RADIUS_KEYS, _BOOL_KEYS]
+    """Keys outside the radius, bool, and palette kinds are all colors."""
+    kinds = [_RADIUS_KEYS, _BOOL_KEYS, _PALETTE_KEYS]
     colors = set(ThemeVariantConfig.__annotations__).difference(*kinds)
 
     assert sum(len(kind) for kind in kinds) == len(set().union(*kinds))
     assert colors
     assert all(key.endswith("_color") for key in colors)
+    assert all(key.endswith("_colors") for key in _PALETTE_KEYS)
 
 
 def test_every_theme_proto_field_is_supported_or_listed_as_unsupported() -> None:
@@ -194,10 +288,6 @@ def test_every_theme_proto_field_is_supported_or_listed_as_unsupported() -> None
         "heading_font_weights",
         "metric_value_font_size",
         "metric_value_font_weight",
-        # Chart palettes
-        "chart_categorical_colors",
-        "chart_sequential_colors",
-        "chart_diverging_colors",
         # Page-level options
         "show_sidebar_border",
         "padding_top",

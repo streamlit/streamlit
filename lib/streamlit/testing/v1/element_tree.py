@@ -3460,7 +3460,8 @@ class Block:
     def theme(self) -> ThemeConfig | None:
         """The ``theme`` mapping passed to ``st.container``.
 
-        Returns ``None`` when ``theme`` was omitted or empty.
+        Returns chart palettes as lists. Returns ``None`` when ``theme`` was
+        omitted or empty.
         """
         from streamlit.proto.Block_pb2 import Block as BlockProto
 

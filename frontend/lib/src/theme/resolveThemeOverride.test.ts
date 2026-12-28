@@ -15,6 +15,7 @@
  */
 
 import { getLuminance, parseToRgba, transparentize } from "color2k"
+import { getLogger } from "loglevel"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { CustomThemeConfig, type ThemeOverride } from "@streamlit/protobuf"
@@ -77,6 +78,12 @@ describe("isEmptyThemeOverride", () => {
     ["a shared value", { values: { primaryColor: "#ff0000" } }, false],
     ["a false bool", { values: { showWidgetBorder: false } }, false],
     ["a section value", { values: { dark: { textColor: "#fff" } } }, false],
+    [
+      "a palette",
+      { values: { chartCategoricalColors: ["#ff0000", "#00ff00"] } },
+      false,
+    ],
+    ["an empty palette", { values: { chartCategoricalColors: [] } }, true],
   ])("%s -> %s", (_, override, expected) => {
     expect(isEmptyThemeOverride(override)).toBe(expected)
   })
@@ -313,6 +320,201 @@ describe("resolveThemeOverride", () => {
       expect(patch(flip, parent, page).colors.chartCategoricalColors).toEqual([
         "#123456",
       ])
+    })
+  })
+
+  describe("chart palettes set by the scope", () => {
+    const scale = (hue: string): string[] =>
+      Array.from({ length: 10 }, (_, index) => `#${hue}${index}${index}`)
+    const categorical = ["#aa0000", "#00aa00", "rgb(0, 0, 170)"]
+    const flip = { backgroundColor: "#101010" }
+
+    it("replaces the parent's palettes and leaves the others alone", () => {
+      const parent = lightTheme.emotion
+      const theme = patch({
+        values: {
+          chartCategoricalColors: categorical,
+          chartSequentialColors: scale("aa"),
+        },
+      })
+
+      expect(theme.colors.chartCategoricalColors).toEqual(categorical)
+      expect(theme.colors.chartSequentialColors).toEqual(scale("aa"))
+      expect(theme.colors.chartDivergingColors).toEqual(
+        parent.colors.chartDivergingColors
+      )
+      expect(theme.colors.bgColor).toBe(parent.colors.bgColor)
+    })
+
+    it("wins over the palette a flip takes from the other mode", () => {
+      const theme = patch({
+        values: { ...flip, chartCategoricalColors: categorical },
+      })
+
+      expect(theme.colors.chartCategoricalColors).toEqual(categorical)
+      expect(theme.colors.chartSequentialColors).toEqual(
+        darkTheme.emotion.colors.chartSequentialColors
+      )
+    })
+
+    it("reads the palette from the active section", () => {
+      const override = {
+        values: {
+          chartCategoricalColors: ["#111111"],
+          dark: { chartCategoricalColors: categorical },
+        },
+      }
+
+      expect(patch(override).colors.chartCategoricalColors).toEqual([
+        "#111111",
+      ])
+      expect(
+        patch(override, darkTheme.emotion).colors.chartCategoricalColors
+      ).toEqual(categorical)
+    })
+
+    it("keeps an enclosing scope's palette in a nested scope, also on a flip", () => {
+      const outer = patch({ values: { chartCategoricalColors: categorical } })
+
+      expect(
+        patch({ values: { primaryColor: "#ff0000" } }, outer).colors
+          .chartCategoricalColors
+      ).toEqual(categorical)
+      expect(
+        patch({ values: flip }, outer).colors.chartCategoricalColors
+      ).toEqual(categorical)
+    })
+
+    it("collapses line breaks inside a color", () => {
+      const theme = patch({
+        values: { chartCategoricalColors: ["rgb(1,\n2,\t3)"] },
+      })
+
+      expect(theme.colors.chartCategoricalColors).toEqual(["rgb(1, 2, 3)"])
+    })
+
+    it("paints no surface for a palette-only scope", () => {
+      expect(
+        resolve({ values: { chartCategoricalColors: categorical } }).surface
+      ).toEqual({ applyBackgroundColor: false, applyTextColor: false })
+    })
+
+    it("ignores a palette with a color it cannot paint, with a warning", () => {
+      const warn = vi
+        .spyOn(getLogger("resolveThemeOverride"), "warn")
+        .mockImplementation(() => {})
+      const parent = lightTheme.emotion
+      const theme = patch({
+        values: {
+          chartCategoricalColors: ["#ff0000", "not-a-color"],
+          chartSequentialColors: scale("bb"),
+        },
+      })
+
+      expect(theme.colors.chartCategoricalColors).toEqual(
+        parent.colors.chartCategoricalColors
+      )
+      expect(theme.colors.chartSequentialColors).toEqual(scale("bb"))
+      expect(warn).toHaveBeenCalledTimes(1)
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining("chartCategoricalColors")
+      )
+      warn.mockRestore()
+    })
+
+    it.each([
+      ["chartSequentialColors", 9],
+      ["chartSequentialColors", 11],
+      ["chartDivergingColors", 9],
+      ["chartDivergingColors", 11],
+    ] as const)("ignores a %s palette of %i colors", (key, length) => {
+      const warn = vi
+        .spyOn(getLogger("resolveThemeOverride"), "warn")
+        .mockImplementation(() => {})
+      const palette = Array.from({ length }, () => "#ff0000")
+
+      expect(patch({ values: { [key]: palette } }).colors[key]).toEqual(
+        lightTheme.emotion.colors[key]
+      )
+      expect(warn).toHaveBeenCalledTimes(1)
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining(key))
+      warn.mockRestore()
+    })
+
+    it("applies a valid diverging palette set by the scope", () => {
+      const diverging = scale("dd")
+
+      expect(
+        patch({ values: { chartDivergingColors: diverging } }).colors
+          .chartDivergingColors
+      ).toEqual(diverging)
+    })
+
+    it("keeps hsl() and hsla() colors in a palette as written", () => {
+      const palette = ["hsl(210, 80%, 45%)", "hsla(30, 90%, 50%, 0.8)"]
+
+      expect(
+        patch({ values: { chartCategoricalColors: palette } }).colors
+          .chartCategoricalColors
+      ).toEqual(palette)
+    })
+
+    describe("with an explicit base", () => {
+      it("uses the scope's palette over the base theme's", () => {
+        expect(
+          patch({
+            base: DARK,
+            values: { chartCategoricalColors: categorical },
+          }).colors.chartCategoricalColors
+        ).toEqual(categorical)
+      })
+
+      it("takes the base theme's palette, not a palette the parent customized", () => {
+        const parent = withColors(lightTheme.emotion, {
+          chartCategoricalColors: ["#123456"],
+        })
+
+        expect(
+          patch({ base: DARK }, parent).colors.chartCategoricalColors
+        ).toEqual(darkTheme.emotion.colors.chartCategoricalColors)
+      })
+    })
+
+    describe("in the sidebar", () => {
+      const sidebar = {
+        ...createSidebarTheme(lightTheme).emotion,
+        inSidebar: true,
+      }
+
+      it("uses the scope's palette, also on a flip", () => {
+        const values = { chartCategoricalColors: categorical }
+
+        expect(
+          patch({ values }, sidebar).colors.chartCategoricalColors
+        ).toEqual(categorical)
+        expect(
+          patch({ values: { ...values, ...flip } }, sidebar).colors
+            .chartCategoricalColors
+        ).toEqual(categorical)
+      })
+
+      it("takes the other mode's sidebar palette on a flip without one", () => {
+        const theme = patch({ values: flip }, sidebar)
+
+        expect(theme.colors.chartCategoricalColors).toEqual(
+          createSidebarTheme(darkTheme).emotion.colors.chartCategoricalColors
+        )
+        expect(theme.inSidebar).toBe(true)
+      })
+    })
+
+    it("accepts a categorical palette of any length", () => {
+      const palette = Array.from({ length: 25 }, () => "#ff0000")
+
+      expect(
+        patch({ values: { chartCategoricalColors: palette } }).colors
+          .chartCategoricalColors
+      ).toEqual(palette)
     })
   })
 

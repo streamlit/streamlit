@@ -64,7 +64,21 @@ const SHAPE_KEYS = [
   "buttonRadius",
 ] as const
 
-const SUPPORTED_KEYS = [...COLOR_KEYS, ...SHAPE_KEYS]
+/** Chart palettes: a list of colors that a scope replaces as a whole. */
+const PALETTE_KEYS = [
+  "chartCategoricalColors",
+  "chartSequentialColors",
+  "chartDivergingColors",
+] as const
+
+/** Color-scale palettes, which require `SCALE_PALETTE_LENGTH` colors. */
+const SCALE_PALETTE_KEYS: ReadonlySet<string> = new Set([
+  "chartSequentialColors",
+  "chartDivergingColors",
+])
+const SCALE_PALETTE_LENGTH = 10
+
+const SUPPORTED_KEYS = [...COLOR_KEYS, ...SHAPE_KEYS, ...PALETTE_KEYS]
 
 /** Theme colors that `createEmotionColors` derives from, and their tokens. */
 const SOURCE_TOKENS = {
@@ -81,12 +95,8 @@ const SOURCE_TOKENS = {
 const ACCENT_TOKEN_PATTERN =
   /^(red|orange|yellow|blue|green|violet|gray)(Color|TextColor|BackgroundColor)$/
 
-/** Chart palettes, which a flip takes from the variant unless the enclosing theme customized them. */
-const CHART_PALETTE_KEYS: ReadonlySet<string> = new Set([
-  "chartCategoricalColors",
-  "chartSequentialColors",
-  "chartDivergingColors",
-])
+const isPaletteKey = (key: string): boolean =>
+  PALETTE_KEYS.some(paletteKey => paletteKey === key)
 
 /**
  * Which of the scoped theme's surface styles a themed container paints: its
@@ -196,7 +206,38 @@ function mergeOverrideValues(
   }
 }
 
-/** Drops colors that cannot be painted, with a warning, and collapses whitespace in the rest. */
+/**
+ * Returns a palette with whitespace collapsed in each color, or `undefined`
+ * when a color cannot be painted or a color scale has the wrong length. A
+ * palette replaces the parent's as a whole, so a partial one isn't used.
+ */
+function usablePalette(
+  key: string,
+  palette: readonly unknown[]
+): string[] | undefined {
+  const colors: string[] = []
+  for (const color of palette) {
+    if (typeof color !== "string" || !isUsableColor(color)) {
+      LOG.warn(
+        `Ignoring theme override palette ${key}: invalid color ${JSON.stringify(color)}`
+      )
+      return undefined
+    }
+    colors.push(color.replaceAll(/\s+/g, " "))
+  }
+  if (SCALE_PALETTE_KEYS.has(key) && colors.length !== SCALE_PALETTE_LENGTH) {
+    LOG.warn(
+      `Ignoring theme override palette ${key}: expected ${SCALE_PALETTE_LENGTH} colors, got ${colors.length}`
+    )
+    return undefined
+  }
+  return colors
+}
+
+/**
+ * Drops colors and palettes that cannot be painted, with a warning, and
+ * collapses whitespace in the rest.
+ */
 function dropUnusableColors(
   input: Partial<CustomThemeConfig.$Properties>
 ): Partial<CustomThemeConfig.$Properties> {
@@ -212,6 +253,13 @@ function dropUnusableColors(
       }
       // Line breaks inside a color would break consumers that embed it in JSON.
       Object.assign(result, { [key]: value.replaceAll(/\s+/g, " ") })
+      return
+    }
+    if (isPaletteKey(key) && Array.isArray(value)) {
+      const palette = usablePalette(key, value)
+      if (palette !== undefined) {
+        Object.assign(result, { [key]: palette })
+      }
       return
     }
     Object.assign(result, { [key]: value })
@@ -394,15 +442,16 @@ function patchEmotionTheme(
     colors.secondary = tokens.primaryColor
   }
 
-  // When the surface flips, take semantic accents from the new mode. Update the
-  // link and chart palettes only if they still use the starting theme's defaults.
+  // When the surface flips, take semantic accents from the new mode. The link
+  // and chart palettes follow only while they still hold the starting theme's
+  // defaults, so customized ones are kept.
   if (variant !== undefined) {
     const linkFollowsBlue =
       startTheme.colors.link === startTheme.colors.blueTextColor
     ;(Object.keys(variant) as (keyof EmotionThemeColors)[]).forEach(key => {
       if (
         ACCENT_TOKEN_PATTERN.test(key) ||
-        (CHART_PALETTE_KEYS.has(key) &&
+        (isPaletteKey(key) &&
           isEqual(startTheme.colors[key], startDefaults[key]))
       ) {
         Object.assign(colors, { [key]: variant[key] })
@@ -438,6 +487,13 @@ function patchEmotionTheme(
   if (notNullOrUndefined(tokens.linkColor)) {
     colors.link = tokens.linkColor
   }
+  // A palette the scope sets wins over one a flip took from the other mode.
+  PALETTE_KEYS.forEach(key => {
+    const palette = tokens[key]
+    if (notNullOrUndefined(palette)) {
+      colors[key] = palette
+    }
+  })
   // Dataframe header and code text follow a new text color unless configured,
   // so a flipped surface doesn't keep the other mode's text, even when an
   // enclosing scope or the page customized it.

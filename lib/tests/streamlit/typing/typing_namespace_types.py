@@ -154,6 +154,7 @@ if TYPE_CHECKING:
     assert_type(theme_config["show_widget_border"], bool)
     assert_type(theme_config["base_radius"], str)
     assert_type(theme_config["dark"], ThemeVariantConfig)
+    assert_type(theme_config["chart_categorical_colors"], list[str] | tuple[str, ...])
 
     theme_variant_config = cast("ThemeVariantConfig", object())
     assert_type(theme_variant_config["background_color"], str)
