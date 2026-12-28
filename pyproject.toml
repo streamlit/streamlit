@@ -148,6 +148,10 @@ test = [
   #   - pdf -> streamlit-pdf
   #   - performance -> httptools, uvloop
   "streamlit[auth,charts,pdf,performance]",
+  # Authlib 1.10 rejects discovery documents whose issuer does not match the
+  # metadata URL, which breaks Entra multi-tenant login and the E2E OIDC mock
+  # server: https://github.com/authlib/authlib/blob/v1.10.0/docs/upgrades/1.10.rst
+  "authlib<1.10",
   # Test-only packages not provided by any extra:
   "seaborn",
   # Improved exception formatting (only bundled in the `all` extra):
