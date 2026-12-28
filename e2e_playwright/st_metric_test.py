@@ -27,7 +27,7 @@ from e2e_playwright.shared.app_utils import (
 )
 
 # The number of metrics in the app with `chart_data`.
-SPARKLINE_COUNT = 7
+SPARKLINE_COUNT = 8
 
 
 def test_first_metric_in_first_row(app: Page):
@@ -156,6 +156,60 @@ def test_border(themed_app: Page, assert_snapshot: ImageCompareFunction):
         metric,
         name="st_metric-border",
     )
+
+
+def test_elevated(themed_app: Page, app_theme: str):
+    """Elevated metrics draw a shadow, and only border=True adds an outline."""
+    styles = {
+        label: get_metric(themed_app, label).evaluate(
+            """el => {
+                const style = getComputedStyle(el)
+                return {
+                    shadow: style.boxShadow,
+                    background: style.backgroundColor,
+                    border: style.borderTopColor,
+                    height: el.getBoundingClientRect().height,
+                }
+            }"""
+        )
+        for label in ("Shadow only", "Shadow and outline", "Outline only")
+    }
+    assert styles["Outline only"]["shadow"] == "none"
+    assert styles["Shadow only"]["shadow"] != "none"
+    assert styles["Shadow and outline"]["shadow"] == styles["Shadow only"]["shadow"]
+
+    app_background = themed_app.get_by_test_id("stApp").evaluate(
+        "el => getComputedStyle(el).backgroundColor"
+    )
+    # Light themes reuse the app background; dark themes lighten it.
+    if app_theme == "light_theme":
+        assert styles["Shadow only"]["background"] == app_background
+    else:
+        assert styles["Shadow only"]["background"] != app_background
+    assert styles["Outline only"]["background"] == "rgba(0, 0, 0, 0)"
+
+    assert styles["Shadow only"]["border"] == "rgba(0, 0, 0, 0)"
+    assert styles["Shadow and outline"]["border"] != "rgba(0, 0, 0, 0)"
+    # The transparent border keeps an elevated metric the size of a bordered one.
+    assert abs(styles["Shadow only"]["height"] - styles["Outline only"]["height"]) < 1
+
+    # Keep the element container non-scrolling so an integer height doesn't
+    # clip the shadow.
+    fixed_height_metric = get_metric(themed_app, "Shadow fixed height")
+    expect(fixed_height_metric).to_have_css(
+        "box-shadow", styles["Shadow only"]["shadow"]
+    )
+    container = themed_app.get_by_test_id("stElementContainer").filter(
+        has=fixed_height_metric
+    )
+    expect(container).to_have_css("height", "160px")
+    expect(container).to_have_css("overflow", "visible")
+
+    # Content taller than the height scrolls inside the surface.
+    short_metric = get_metric(themed_app, "Shadow short height")
+    expect(short_metric).to_have_css("overflow-x", "hidden")
+    expect(short_metric).to_have_css("overflow-y", "auto")
+    assert short_metric.evaluate("el => el.scrollHeight > el.clientHeight")
 
 
 def test_label_visibility_set_to_hidden(

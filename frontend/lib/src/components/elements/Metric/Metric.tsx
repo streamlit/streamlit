@@ -20,6 +20,7 @@ import {
   useContext,
   useEffect,
   useId,
+  useMemo,
   useRef,
 } from "react"
 
@@ -37,6 +38,7 @@ import {
 import { Metric as MetricProto, type streamlit } from "@streamlit/protobuf"
 
 import { FlexContext } from "~lib/components/core/Layout/FlexContext"
+import ThemeProvider from "~lib/components/core/ThemeProvider"
 import { applyStreamlitTheme } from "~lib/components/elements/ArrowVegaLiteChart/CustomTheme"
 import { loadVegaEmbed } from "~lib/components/elements/ArrowVegaLiteChart/loadVegaEmbed"
 import { pruneRedundantDomainFields } from "~lib/components/elements/ArrowVegaLiteChart/pruneRedundantDomainFields"
@@ -49,6 +51,7 @@ import StreamlitMarkdown from "~lib/components/shared/StreamlitMarkdown/Streamli
 import { Placement } from "~lib/components/shared/Tooltip/Tooltip"
 import { WidgetLabelHelpIconInline } from "~lib/components/widgets/BaseWidget/WidgetLabelHelpIconInline"
 import { useCalculatedDimensions } from "~lib/hooks/useCalculatedDimensions"
+import { getElevatedSurfaceTheme } from "~lib/theme/getElevatedSurfaceTheme"
 import { formatNumber, isNumericString } from "~lib/util/formatNumber"
 import { labelVisibilityProtoValueToEnum } from "~lib/util/utils"
 
@@ -335,7 +338,7 @@ function Metric({
   element,
   widthConfig,
 }: Readonly<MetricProps>): ReactElement {
-  const theme = useEmotionTheme()
+  const surroundingTheme = useEmotionTheme()
   const chartRef = useRef<HTMLDivElement>(null)
   const flexContext = useContext(FlexContext)
 
@@ -358,12 +361,19 @@ function Metric({
     labelVisibility,
     help,
     showBorder,
+    elevated,
     chartData,
     chartType,
     format,
     deltaDescription,
     icon,
   } = element
+
+  const theme = useMemo(
+    () => getElevatedSurfaceTheme(surroundingTheme, elevated),
+    [elevated, surroundingTheme]
+  )
+  const hasSurface = showBorder || elevated
 
   const hasChartData = chartData.length > 0
   useHideVegaTooltipOnTouchScroll(hasChartData)
@@ -472,120 +482,128 @@ function Metric({
   }, [chartData, color, theme, chartWidth, chartType])
 
   return (
-    <StyledMetricContainer
-      className="stMetric"
-      data-testid="stMetric"
-      showBorder={showBorder}
-    >
-      <StyledMetricContent showBorder={showBorder}>
-        <StyledMetricLabelText
-          data-testid="stMetricLabel"
-          visibility={labelVisibilityProtoValueToEnum(labelVisibility?.value)}
-        >
-          <StyledMetricLabelRow>
-            {icon && (
-              <StyledMetricIcon>
-                <DynamicIcon
-                  iconValue={icon}
-                  size="lg"
-                  testid="stMetricIcon"
-                />
-              </StyledMetricIcon>
+    <ThemeProvider theme={theme}>
+      <StyledMetricContainer
+        className="stMetric"
+        data-testid="stMetric"
+        showBorder={showBorder}
+        isElevated={elevated}
+      >
+        <StyledMetricContent hasSurface={hasSurface}>
+          <StyledMetricLabelText
+            data-testid="stMetricLabel"
+            visibility={labelVisibilityProtoValueToEnum(
+              labelVisibility?.value
             )}
+          >
+            <StyledMetricLabelRow>
+              {icon && (
+                <StyledMetricIcon>
+                  <DynamicIcon
+                    iconValue={icon}
+                    size="lg"
+                    testid="stMetricIcon"
+                  />
+                </StyledMetricIcon>
+              )}
+              <StreamlitMarkdown
+                source={label}
+                allowHTML={false}
+                isLabel
+                truncate
+              />
+            </StyledMetricLabelRow>
+            {help && (
+              <WidgetLabelHelpIconInline
+                content={help}
+                placement={Placement.TOP_RIGHT}
+                label={label}
+              />
+            )}
+          </StyledMetricLabelText>
+          <StyledMetricValueText
+            data-testid="stMetricValue"
+            // Markdown syntax in the value counts as characters, so a styled
+            // value prints smaller than needed. It never overflows, and Markdown
+            // in metric values is rare, so parsing it is not worth the cost.
+            printFitLength={
+              isContentWidth ? undefined : formattedMetricValue.length
+            }
+          >
             <StreamlitMarkdown
-              source={label}
+              source={formattedMetricValue}
               allowHTML={false}
-              isLabel
+              isLabel // Treat the metric value with the label limitations.
+              inheritFont
               truncate
             />
-          </StyledMetricLabelRow>
-          {help && (
-            <WidgetLabelHelpIconInline
-              content={help}
-              placement={Placement.TOP_RIGHT}
-              label={label}
-            />
-          )}
-        </StyledMetricLabelText>
-        <StyledMetricValueText
-          data-testid="stMetricValue"
-          // Markdown syntax in the value counts as characters, so a styled
-          // value prints smaller than needed. It never overflows, and Markdown
-          // in metric values is rare, so parsing it is not worth the cost.
-          printFitLength={
-            isContentWidth ? undefined : formattedMetricValue.length
-          }
-        >
-          <StreamlitMarkdown
-            source={formattedMetricValue}
-            allowHTML={false}
-            isLabel // Treat the metric value with the label limitations.
-            inheritFont
-            truncate
-          />
-        </StyledMetricValueText>
-        {(deltaExists || deltaDescription) && (
-          <StyledDeltaContainer>
-            {deltaExists && (
-              <StyledMetricDeltaText
-                data-testid="stMetricDelta"
-                metricColor={color}
-                showArrow={metricDirection !== null}
-                aria-describedby={deltaDescription ? deltaA11yId : undefined}
-              >
-                {metricDirection && (
-                  <Icon
-                    testid={
-                      metricDirection === ArrowUpward
-                        ? "stMetricDeltaIcon-Up"
-                        : "stMetricDeltaIcon-Down"
-                    }
-                    content={metricDirection}
-                    size="md"
-                    margin={arrowMargin}
+          </StyledMetricValueText>
+          {(deltaExists || deltaDescription) && (
+            <StyledDeltaContainer>
+              {deltaExists && (
+                <StyledMetricDeltaText
+                  data-testid="stMetricDelta"
+                  metricColor={color}
+                  showArrow={metricDirection !== null}
+                  aria-describedby={deltaDescription ? deltaA11yId : undefined}
+                >
+                  {metricDirection && (
+                    <Icon
+                      testid={
+                        metricDirection === ArrowUpward
+                          ? "stMetricDeltaIcon-Up"
+                          : "stMetricDeltaIcon-Down"
+                      }
+                      content={metricDirection}
+                      size="md"
+                      margin={arrowMargin}
+                    />
+                  )}
+                  <StreamlitMarkdown
+                    source={formattedDelta}
+                    allowHTML={false}
+                    isLabel // Treat the metric delta with the label limitations.
+                    inheritFont
+                    truncate
                   />
-                )}
-                <StreamlitMarkdown
-                  source={formattedDelta}
-                  allowHTML={false}
-                  isLabel // Treat the metric delta with the label limitations.
-                  inheritFont
-                  truncate
-                />
-              </StyledMetricDeltaText>
-            )}
-            {deltaDescription && (
-              <StyledDeltaDescription
-                data-testid="stMetricDeltaDescription"
-                id={deltaA11yId}
-                title={deltaDescription}
-              >
-                <StreamlitMarkdown
-                  source={deltaDescription}
-                  allowHTML={false}
-                  isLabel
-                  isCaption
-                  truncate
-                />
-              </StyledDeltaDescription>
-            )}
-          </StyledDeltaContainer>
+                </StyledMetricDeltaText>
+              )}
+              {deltaDescription && (
+                <StyledDeltaDescription
+                  data-testid="stMetricDeltaDescription"
+                  id={deltaA11yId}
+                  title={deltaDescription}
+                >
+                  <StreamlitMarkdown
+                    source={deltaDescription}
+                    allowHTML={false}
+                    isLabel
+                    isCaption
+                    truncate
+                  />
+                </StyledDeltaDescription>
+              )}
+            </StyledDeltaContainer>
+          )}
+        </StyledMetricContent>
+        {hasChartData && (
+          <div
+            ref={chartContainerRef}
+            onPointerEnter={handleTooltipPointerEnter}
+          >
+            <Global
+              key={tooltipRuleKey}
+              styles={StyledVegaLiteChartTooltips}
+            />
+            <StyledMetricChart
+              ref={chartRef}
+              data-testid="stMetricChart"
+              hasSurface={hasSurface}
+            />
+          </div>
         )}
-      </StyledMetricContent>
-      {hasChartData && (
-        <div
-          ref={chartContainerRef}
-          onPointerEnter={handleTooltipPointerEnter}
-        >
-          <Global key={tooltipRuleKey} styles={StyledVegaLiteChartTooltips} />
-          <StyledMetricChart
-            ref={chartRef}
-            data-testid="stMetricChart"
-            showBorder={showBorder}
-          />
-        </div>
-      )}
-    </StyledMetricContainer>
+      </StyledMetricContainer>
+    </ThemeProvider>
   )
 }
 

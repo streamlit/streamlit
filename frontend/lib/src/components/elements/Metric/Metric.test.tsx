@@ -16,6 +16,7 @@
 
 import { screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
+import { lighten } from "color2k"
 import { getLogger } from "loglevel"
 import { logger, parse, type Spec as VgSpec, View, Warn } from "vega"
 import embed from "vega-embed"
@@ -392,6 +393,109 @@ describe("Metric element", () => {
     expect(screen.getByTestId("stMetric")).toHaveStyle(
       `border: ${expectedBorder}`
     )
+  })
+
+  describe("elevated", () => {
+    /** jsdom drops the space between the layers of a multi-layer shadow. */
+    const normalizeShadow = (shadow: string): string =>
+      shadow.replaceAll(/,\s*/g, ",")
+
+    it("has no shadow or fill unless elevated", () => {
+      render(<Metric {...getProps({ showBorder: true })} />)
+
+      const metric = screen.getByTestId("stMetric")
+      expect(getComputedStyle(metric).boxShadow).toBe("")
+      expect(metric).not.toHaveStyle({
+        backgroundColor: mockTheme.emotion.colors.bgColor,
+      })
+    })
+
+    it.each([
+      ["outlined", { showBorder: true }],
+      ["elevated", { elevated: true }],
+    ])(
+      "sets overflow-x: hidden and overflow-y: auto on %s metrics",
+      (_, props) => {
+        render(<Metric {...getProps(props)} />)
+
+        expect(screen.getByTestId("stMetric")).toHaveStyle({
+          overflowX: "hidden",
+          overflowY: "auto",
+        })
+      }
+    )
+
+    it("draws the card shadow and theme background in a light theme", () => {
+      render(<Metric {...getProps({ elevated: true })} />)
+
+      const metric = screen.getByTestId("stMetric")
+      expect(normalizeShadow(getComputedStyle(metric).boxShadow)).toBe(
+        normalizeShadow(mockTheme.emotion.shadows.card)
+      )
+      expect(metric).toHaveStyle({
+        backgroundColor: mockTheme.emotion.colors.bgColor,
+        borderRadius: mockTheme.emotion.radii.default,
+      })
+    })
+
+    it.each([
+      ["without an outline", false, "transparent"],
+      ["with an outline", true, mockTheme.emotion.colors.borderColor],
+    ])(
+      "pads an elevated metric %s like a bordered one",
+      (_name, showBorder, borderColor) => {
+        render(<Metric {...getProps({ elevated: true, showBorder })} />)
+
+        expect(screen.getByTestId("stMetric")).toHaveStyle(
+          `border: ${mockTheme.emotion.sizes.borderWidth} solid ${borderColor}`
+        )
+        expect(screen.getByTestId("stMetricLabel").parentElement).toHaveStyle({
+          padding: `calc(${mockTheme.emotion.spacing.lg} - ${mockTheme.emotion.sizes.borderWidth})`,
+        })
+      }
+    )
+
+    it("lightens the background in a dark theme", () => {
+      render(
+        <ThemeProvider theme={darkTheme.emotion}>
+          <Metric {...getProps({ elevated: true })} />
+        </ThemeProvider>
+      )
+
+      const metric = screen.getByTestId("stMetric")
+      expect(normalizeShadow(getComputedStyle(metric).boxShadow)).toBe(
+        normalizeShadow(darkTheme.emotion.shadows.card)
+      )
+      expect(metric).toHaveStyle({
+        backgroundColor: lighten(darkTheme.emotion.colors.bgColor, 0.05),
+      })
+    })
+
+    it("uses the lightened dark-theme background in the sparkline spec", async () => {
+      vi.mocked(embed).mockResolvedValue({
+        finalize: vi.fn(),
+      } as unknown as Awaited<ReturnType<typeof embed>>)
+
+      render(
+        <ThemeProvider theme={darkTheme.emotion}>
+          <Metric
+            {...getProps({
+              elevated: true,
+              chartData: [1, 2, 3],
+              chartType: MetricProto.ChartType.LINE,
+            })}
+          />
+        </ThemeProvider>
+      )
+
+      await waitFor(() => {
+        expect(vi.mocked(embed)).toHaveBeenCalled()
+      })
+      const [, spec] = vi.mocked(embed).mock.calls[0]
+      expect((spec as TopLevelSpec).config?.background).toBe(
+        lighten(darkTheme.emotion.colors.bgColor, 0.05)
+      )
+    })
   })
 
   // Metric value font styling tests

@@ -62,4 +62,8 @@ message Metric {
   // Optional icon displayed inline before the label. Accepts a single-character
   // emoji, a Material icon shortcode (":material/icon_name:"), or "spinner".
   string icon = 13;
+
+  // Whether the metric has a drop shadow and a raised background, like an
+  // elevated st.card. Independent of show_border.
+  bool elevated = 14;
 }
