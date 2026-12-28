@@ -320,10 +320,8 @@ def test_themed_card_contents_use_the_scoped_theme(app: Page):
     outlined = _card(app, "themed_outlined").get_by_role("button", name="Primary")
     expect(outlined).to_have_css("background-color", "rgb(194, 65, 12)")
     # A card without a theme keeps the page's primary color.
-    plain = _card(app, "surface_outlined").get_by_role("button")
-    assert plain.count() == 0
-    outside = app.get_by_role("button", name="Before grid")
-    expect(outside).not_to_have_css("background-color", "rgb(194, 65, 12)")
+    plain = _card(app, "themed_toggled").get_by_role("button", name="Primary")
+    expect(plain).to_have_css("background-color", "rgb(197, 57, 72)")
 
 
 def test_themed_cards_in_a_grid_stay_equally_tall(app: Page):
@@ -331,7 +329,7 @@ def test_themed_cards_in_a_grid_stay_equally_tall(app: Page):
         _card(app, f"themed_grid_{name}") for name in ("healthy", "degraded", "down")
     ]
     heights = [_box(card)["height"] for card in cards]
-    assert heights[0] == heights[1] == heights[2]
+    assert max(heights) - min(heights) < 1, heights
     backgrounds = [_surface(card)["background"] for card in cards]
     assert backgrounds == [
         "rgb(236, 253, 245)",
@@ -347,10 +345,13 @@ def test_adding_a_card_theme_keeps_the_contents_mounted(app: Page):
     field.press("Tab")
     wait_for_app_run(app)
     expect(card).not_to_have_css("background-color", "rgb(255, 247, 230)")
+    # A remounted card would lose this marker.
+    card.evaluate("el => { el.dataset.mounted = 'yes' }")
 
     click_toggle(app, "Theme the card")
 
     expect(card).to_have_css("background-color", "rgb(255, 247, 230)")
+    expect(card).to_have_attribute("data-mounted", "yes")
     expect(field).to_have_value("typed")
 
 

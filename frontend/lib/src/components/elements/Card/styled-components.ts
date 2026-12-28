@@ -73,8 +73,8 @@ export const StyledCard = styled.div<StyledCardProps>(
         colorScheme: hasLightBackgroundColor(theme) ? "light" : "dark",
       }),
       ...(paintsText && { color: theme.colors.bodyText }),
-      // Paints the raised surface: in dark themes, Card provides a theme with a
-      // lightened bgColor.
+      // Paints the raised surface. In dark themes, Card provides a lightened
+      // bgColor unless the card's scope sets its own background color.
       ...(isElevated && {
         boxShadow: theme.shadows.card,
         backgroundColor: theme.colors.bgColor,

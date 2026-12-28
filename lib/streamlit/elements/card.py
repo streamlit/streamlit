@@ -274,10 +274,13 @@ class CardMixin:
             for the full list.
 
             Set ``base`` to ``"light"`` or ``"dark"`` to start from the page's
-            theme for that mode instead of the enclosing theme. The ``light``
-            and ``dark`` keys hold values that apply only in that mode and
-            override the top-level values. The card always keeps the
-            enclosing theme's fonts.
+            theme for that mode instead of the enclosing theme. If the app has
+            no theme for that mode, the card uses Streamlit's built-in theme
+            for it and keeps only the app's radius, widget border, and link
+            underline settings. Without ``base``, the enclosing theme's
+            surface selects the mode. The ``light`` and ``dark`` keys hold
+            values that apply only in that mode and override the top-level
+            values. The card always keeps the enclosing theme's fonts.
 
             Colors, including each color in a chart palette, are hex strings
             with a leading ``#``, or ``rgb()``, ``rgba()``, ``hsl()``, or
@@ -293,8 +296,11 @@ class CardMixin:
             background gets the same padding and rounded corners as an
             outlined card. Setting a background, secondary background, or
             primary color also recalculates borders and the code-block and
-            dataframe-header fills, unless you set those colors too. Make sure
-            the colors you choose have enough contrast.
+            dataframe-header fills, unless you set those colors too. On an
+            elevated card in a dark theme, ``secondary_background_color``
+            follows the page background unless you also set
+            ``background_color``. Make sure the colors you choose have enough
+            contrast.
 
         Returns
         -------

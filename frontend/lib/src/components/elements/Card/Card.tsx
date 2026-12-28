@@ -255,8 +255,8 @@ const CardContent = ({
 }
 
 /**
- * Wraps the card in the provider for its `theme` override, which resolves
- * before the card derives its elevated surface from the scoped theme.
+ * Applies the card's `theme` override around the card, so the elevated surface
+ * is derived from the scoped theme.
  */
 const Card = ({ themeOverride, ...props }: CardProps): ReactElement => {
   if (themeOverride === null || themeOverride === undefined) {

@@ -227,8 +227,8 @@ with st.card(
     for i in range(8):
         st.write(f"Table row {i}")
 
-# Scoped themes. Keep these below the sections that have snapshots, except for
-# the themed-card snapshot at the end of this section.
+# Scoped themes. They sit after the other snapshotted sections so they don't
+# shift those snapshots; `themed_cards` has its own snapshot.
 with st.container(key="themed_cards"):
     themed_cols = st.columns(5)
     themed_specs: list[tuple[str, bool, bool, ThemeConfig]] = [
@@ -267,7 +267,7 @@ with st.container(key="themed_cards"):
                 key=key,
                 border=border,
                 elevated=elevated,
-                theme=theme,  # type: ignore[arg-type]
+                theme=theme,
             ):
                 st.write("Card body text")
                 st.button("Primary", type="primary", key=f"{key}_button")
@@ -306,6 +306,7 @@ if st.toggle("Theme the card", key="themed_toggle"):
 else:
     toggled_theme = None
 with st.card("Toggled theme", key="themed_toggled", theme=toggled_theme):
+    st.button("Primary", type="primary", key="themed_toggled_button")
     st.text_input("Kept input", key="themed_toggled_input")
 
 with st.sidebar:
