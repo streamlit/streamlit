@@ -283,6 +283,38 @@ def test_theme_toggle_keeps_contents_mounted(app: Page):
     expect(text_input).to_have_attribute("data-mounted", "yes")
 
 
+def test_theme_chart_palette_applies_to_charts_in_the_scope(app: Page):
+    """A scope's categorical palette colors its Vega-Lite and Plotly charts only."""
+    scoped = get_element_by_key(app, "container_theme_chart_palette")
+    default = get_element_by_key(app, "container_theme_chart_default")
+    vega_bar = "svg.marks path[aria-roledescription='bar']"
+    plotly_points = ".js-plotly-plot .barlayer .point path"
+
+    # The palette's second color is an hsl() value, which both engines read.
+    vega_colors = ("#15803d", "hsl(220, 100%, 50%)")
+    plotly_colors = ("rgb(21, 128, 61)", "rgb(0, 85, 255)")
+
+    # Each chart draws 3 bars for each of its 2 series. Wait for all of them, so
+    # the checks below can't pass on a chart that hasn't rendered.
+    for container in (scoped, default):
+        expect(container.locator(vega_bar)).to_have_count(6)
+        expect(container.locator(plotly_points)).to_have_count(4)
+
+    for color in vega_colors:
+        expect(scoped.locator(f"{vega_bar}[fill='{color}']")).to_have_count(3)
+        expect(default.locator(f"{vega_bar}[fill='{color}']")).to_have_count(0)
+
+    scoped_traces = scoped.locator(".js-plotly-plot .barlayer .trace")
+    for trace, color in zip(
+        (scoped_traces.nth(0), scoped_traces.nth(1)), plotly_colors, strict=True
+    ):
+        for point in trace.locator("path").all():
+            expect(point).to_have_css("fill", color)
+    for point in default.locator(plotly_points).all():
+        for color in plotly_colors:
+            expect(point).not_to_have_css("fill", color)
+
+
 def test_scoped_and_unscoped_containers_render_side_by_side(
     themed_app: Page, assert_snapshot: ImageCompareFunction
 ):

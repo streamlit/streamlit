@@ -5074,6 +5074,7 @@ def test_container_theme_round_trips() -> None:
                 "base": "dark",
                 "primary_color": "#ff4b4b",
                 "light": {"text_color": "#111"},
+                "chart_categorical_colors": ("#112233", "#445566"),
             },
         ):
             st.text("themed")
@@ -5085,6 +5086,7 @@ def test_container_theme_round_trips() -> None:
         "base": "dark",
         "primary_color": "#ff4b4b",
         "light": {"text_color": "#111"},
+        "chart_categorical_colors": ["#112233", "#445566"],
     }
 
 

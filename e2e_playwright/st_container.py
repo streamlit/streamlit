@@ -12,6 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import pandas as pd
+import plotly.graph_objects as go
+
 import streamlit as st
 from streamlit.typing import ThemeConfig
 
@@ -192,3 +195,18 @@ with st.container(border=True, key="container_theme_compare"):
                 st.text_input("Text", "Value", key=f"compare_text_{theme is None}")
                 st.checkbox("Checked", True, key=f"compare_check_{theme is None}")
                 st.slider("Slider", 0, 10, 4, key=f"compare_slider_{theme is None}")
+
+# Chart palettes follow the container they are in.
+chart_df = pd.DataFrame({"a": [1, 3, 2], "b": [2, 1, 3]})
+chart_palette = ["#15803d", "hsl(220, 100%, 50%)"]
+plotly_figure = go.Figure(
+    [go.Bar(x=["x", "y"], y=[1, 2], name="a"), go.Bar(x=["x", "y"], y=[2, 1], name="b")]
+)
+chart_scopes: list[tuple[str, ThemeConfig | None]] = [
+    ("container_theme_chart_palette", {"chart_categorical_colors": chart_palette}),
+    ("container_theme_chart_default", None),
+]
+for key, chart_theme in chart_scopes:
+    with st.container(theme=chart_theme, key=key):
+        st.bar_chart(chart_df, height=150)
+        st.plotly_chart(plotly_figure, height=150, key=f"{key}_plotly")

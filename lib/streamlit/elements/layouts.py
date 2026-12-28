@@ -352,9 +352,12 @@ class LayoutsMixin:
             ``secondary_background_color``, and ``text_color``; link, code,
             border, and dataframe colors; ``base_radius`` and
             ``button_radius``; ``link_underline``; and ``show_widget_border``.
-            Fonts, font sizes, chart palettes, and ``sidebar`` aren't supported
-            and raise an error. See ``streamlit.typing.ThemeConfig`` for the
-            full list.
+            Chart palettes are lists or tuples of colors:
+            ``chart_categorical_colors`` (one or more colors), and
+            ``chart_sequential_colors`` and ``chart_diverging_colors``
+            (exactly 10 colors each). Fonts, font
+            sizes, and ``sidebar`` aren't supported and raise an error. See
+            ``streamlit.typing.ThemeConfig`` for the full list.
 
             Set ``base`` to ``"light"`` or ``"dark"`` to start from the page's theme for
             that mode instead of the enclosing theme. If the app has no theme for that
@@ -364,8 +367,9 @@ class LayoutsMixin:
             ``dark`` keys hold values that apply only in that mode and override the
             top-level values. The container always keeps the enclosing theme's fonts.
 
-            Colors are hex strings with a leading ``#``, or ``rgb()``, ``rgba()``,
-            ``hsl()``, or ``hsla()`` with comma-separated values. Radii are ``"none"``,
+            Colors, including each color in a chart palette, are hex strings with
+            a leading ``#``, or ``rgb()``, ``rgba()``, ``hsl()``, or ``hsla()``
+            with comma-separated values. Radii are ``"none"``,
             ``"small"``, ``"medium"``, ``"large"``, ``"full"``, or a non-negative number
             with a ``px`` or ``rem`` unit, such as ``"8px"``.
 
@@ -497,6 +501,23 @@ class LayoutsMixin:
         ...     st.button("Primary", type="primary")
         >>>
         >>> st.button("Outside", type="primary")
+
+        **Example 8: Container with its own chart colors**
+
+        Use the ``chart_*_colors`` keys to give the charts in a container their
+        own palette. Charts outside the container keep the page palette.
+
+        >>> import pandas as pd
+        >>> import streamlit as st
+        >>>
+        >>> df = pd.DataFrame({"a": [1, 3, 2], "b": [2, 1, 3], "c": [3, 2, 1]})
+        >>>
+        >>> with st.container(
+        ...     theme={"chart_categorical_colors": ["#15803D", "#F59E0B", "#7C3AED"]}
+        ... ):
+        ...     st.line_chart(df)
+        >>>
+        >>> st.line_chart(df)
 
         """
         key = to_key(key)
