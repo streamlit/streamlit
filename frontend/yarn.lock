@@ -3653,7 +3653,7 @@ __metadata:
     "@streamlit/lib": "workspace:^"
     "@streamlit/protobuf": "workspace:^"
     "@streamlit/utils": "workspace:^"
-    "@swc/plugin-emotion": "npm:^20.0.6"
+    "@swc/plugin-emotion": "npm:^20.0.7"
     "@testing-library/dom": "npm:^10.4.2"
     "@testing-library/jest-dom": "npm:^8.0.0"
     "@testing-library/react": "npm:^16.3.3"
@@ -3684,7 +3684,7 @@ __metadata:
     tree-kill: "npm:^1.2.2"
     typed-signals: "npm:^3.0.0"
     typesync: "npm:^0.15.0"
-    vite: "npm:^8.4.4"
+    vite: "npm:^8.4.5"
     vite-bundle-analyzer: "npm:^1.3.9"
     vite-plugin-terminal: "npm:^1.4.0"
     vitest: "npm:^5.1.2"
@@ -3699,7 +3699,7 @@ __metadata:
     apache-arrow: "npm:^21.2.0"
     typescript: "npm:^6.0.3"
     typesync: "npm:^0.15.0"
-    vite: "npm:^8.4.4"
+    vite: "npm:^8.4.5"
     vite-plugin-dts: "npm:^5.1.2"
     vitest: "npm:^5.1.2"
   languageName: unknown
@@ -3715,7 +3715,7 @@ __metadata:
     axios-mock-adapter: "npm:^2.1.0"
     loglevel: "npm:^1.9.2"
     typesync: "npm:^0.15.0"
-    vite: "npm:^8.4.4"
+    vite: "npm:^8.4.5"
     vite-plugin-dts: "npm:^5.1.2"
     vitest: "npm:^5.1.2"
     vitest-websocket-mock: "npm:^0.8.0"
@@ -3762,7 +3762,7 @@ __metadata:
     "@streamlit/connection": "workspace:^"
     "@streamlit/protobuf": "workspace:^"
     "@streamlit/utils": "workspace:^"
-    "@swc/plugin-emotion": "npm:^20.0.6"
+    "@swc/plugin-emotion": "npm:^20.0.7"
     "@testing-library/dom": "npm:^10.4.2"
     "@testing-library/jest-dom": "npm:^8.0.0"
     "@testing-library/react": "npm:^16.3.3"
@@ -3842,7 +3842,7 @@ __metadata:
     vega-interpreter: "npm:^2.3.3"
     vega-lite: "npm:6.5.0"
     vfile: "npm:^6.0.0"
-    vite: "npm:^8.4.4"
+    vite: "npm:^8.4.5"
     vite-plugin-dts: "npm:^5.1.2"
     vitest: "npm:^5.1.2"
     vitest-fetch-mock: "npm:^0.4.5"
@@ -3880,7 +3880,7 @@ __metadata:
   resolution: "@streamlit/utils@workspace:utils"
   dependencies:
     typesync: "npm:^0.15.0"
-    vite: "npm:^8.4.4"
+    vite: "npm:^8.4.5"
     vite-plugin-dts: "npm:^5.1.2"
     vitest: "npm:^5.1.2"
   languageName: unknown
@@ -4038,12 +4038,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@swc/plugin-emotion@npm:^20.0.6":
-  version: 20.0.6
-  resolution: "@swc/plugin-emotion@npm:20.0.6"
+"@swc/plugin-emotion@npm:^20.0.7":
+  version: 20.0.7
+  resolution: "@swc/plugin-emotion@npm:20.0.7"
   dependencies:
     "@swc/counter": "npm:^0.1.3"
-  checksum: 10c0/71d815c2b0056d5f749d9f3cf40916e69f979188616a6a45a27b8f867af3854561c6dc018574e92606f8b8ea067f8931a806364292c0a9e59bab92f614f1776d
+  checksum: 10c0/4f524935b1cd7a32643037ed9c88d058c79ab24d135ff676b429b3b48f6abb48bc98a3542d730332ab7654224f8dcbd9512207834f8fafcce6e21e034c9d04ce
   languageName: node
   linkType: hard
 
@@ -7560,7 +7560,7 @@ __metadata:
     typescript: "npm:^6.0.3"
     typescript-v7: "npm:typescript@7.0.2"
     typesync: "npm:^0.15.0"
-    vite: "npm:^8.4.4"
+    vite: "npm:^8.4.5"
     vitest: "npm:^5.1.2"
   peerDependencies:
     "@typescript-eslint/utils": ^8.76.0
@@ -13158,7 +13158,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"rolldown@npm:~1.5.0":
+"rolldown@npm:~1.5.1":
   version: 1.5.1
   resolution: "rolldown@npm:1.5.1"
   dependencies:
@@ -13536,7 +13536,7 @@ __metadata:
     react-dom: "npm:^18.2.0"
     typescript: "npm:^6.0.3"
     typesync: "npm:^0.15.0"
-    vite: "npm:^8.4.4"
+    vite: "npm:^8.4.5"
     vite-plugin-dts: "npm:^5.1.2"
     vitest: "npm:^5.1.2"
   peerDependencies:
@@ -13578,7 +13578,7 @@ __metadata:
     react-dom: "npm:^18.2.0"
     typescript: "npm:^6.0.3"
     typescript-eslint: "npm:^8.76.0"
-    vite: "npm:^8.4.4"
+    vite: "npm:^8.4.5"
     vitest: "npm:^5.1.2"
     vitest-canvas-mock: "npm:^1.2.0"
   languageName: unknown
@@ -15198,16 +15198,16 @@ __metadata:
   languageName: node
   linkType: hard
 
-"vite@npm:^8.4.4":
-  version: 8.4.4
-  resolution: "vite@npm:8.4.4"
+"vite@npm:^8.4.5":
+  version: 8.4.5
+  resolution: "vite@npm:8.4.5"
   dependencies:
     fsevents: "npm:~2.3.3"
     lightningcss: "npm:^1.33.0"
     napi-windows-process-start-time: "npm:^0.1.0"
     picomatch: "npm:^4.0.7"
     postcss: "npm:^8.5.35"
-    rolldown: "npm:~1.5.0"
+    rolldown: "npm:~1.5.1"
     tinyglobby: "npm:^0.2.17"
   peerDependencies:
     "@types/node": ^20.19.0 || >=22.12.0
@@ -15254,7 +15254,7 @@ __metadata:
       optional: true
   bin:
     vite: bin/vite.js
-  checksum: 10c0/530e87079b868977a06654ce9905797fff8860e0e76dc5344ae4ad8388eb3d77683df3e704d03b5861d9a3bac76220f77ddd7ceea633b6544c1036e51708d80c
+  checksum: 10c0/b6fb5992dc32e1f11d71be35e02094b2bdf539633b5d93a744714b16af6792e2e4eca4fa854ae98962d59a508d5f05d402351f35e7e1b884c50970e17e00ad1a
   languageName: node
   linkType: hard
 
