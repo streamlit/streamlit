@@ -456,6 +456,12 @@ class TextWidgetsMixin:
             (equivalent to not setting the attribute). For more details, see
             https://developer.mozilla.org/en-US/docs/Web/HTML/Attributes/autocomplete
 
+            Streamlit reads a filled value when the user presses Enter in the
+            field, moves focus out of the widget, or submits its form.
+
+            Use ``st.form`` to submit all login fields together. Clicking a regular
+            ``st.button`` can leave autofill pending in an unfocused field.
+
         on_change : callable, "rerun", "ignore", or None
             How the text input should respond to value changes. This controls
             whether or not Streamlit reruns the app when the user interacts

@@ -15,7 +15,6 @@
  */
 
 import styled from "@emotion/styled"
-import { Input as RAInput } from "react-aria-components"
 
 import {
   getBorderColor,
@@ -76,7 +75,11 @@ export const StyledInputRoot = styled.div<StyledInputRootProps>(
   })
 )
 
-export const StyledInputElement = styled(RAInput)(({ theme }) => ({
+/**
+ * The native input avoids React Aria renders that can erase an automatic fill.
+ * React Aria renders again when hover or `:focus-visible` changes.
+ */
+export const StyledInputElement = styled.input(({ theme }) => ({
   flex: 1,
   minWidth: 0,
   border: "none",

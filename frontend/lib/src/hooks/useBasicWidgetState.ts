@@ -34,8 +34,11 @@ import type {
 
 import { useQueryParamBinding } from "./useQueryParamBinding"
 
+/** A widget value and the source of its change. */
 export type ValueWithSource<T> = {
   value: T
+  /** Skip the effect's manager write when the caller already stored this value. */
+  alreadyStored?: boolean
 } & Source
 
 // Interface for a proto that has a .formId
@@ -134,7 +137,9 @@ export function useBasicWidgetClientState<
     setNextValueWithSource(null) // Clear "event".
 
     setCurrentValue(nextValueWithSource.value)
-    updateWidgetMgrState(element, widgetMgr, nextValueWithSource, fragmentId)
+    if (nextValueWithSource.alreadyStored !== true) {
+      updateWidgetMgrState(element, widgetMgr, nextValueWithSource, fragmentId)
+    }
   }, [
     nextValueWithSource,
     updateWidgetMgrState,
