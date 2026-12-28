@@ -2676,9 +2676,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@microlink/react-json-view@npm:^1.31.61":
-  version: 1.31.61
-  resolution: "@microlink/react-json-view@npm:1.31.61"
+"@microlink/react-json-view@npm:^1.31.65":
+  version: 1.31.65
+  resolution: "@microlink/react-json-view@npm:1.31.65"
   dependencies:
     react-base16-styling: "npm:~0.10.0"
     react-lifecycles-compat: "npm:~3.0.4"
@@ -2686,7 +2686,7 @@ __metadata:
   peerDependencies:
     react: ">= 15"
     react-dom: ">= 15"
-  checksum: 10c0/fc358570893ba5192c77435f48b9197459207105db4ba472d2ab96903f87877e9af5d44291e6695baf18d469d2d472217b23015d680f60b008dc9a298c910434
+  checksum: 10c0/2ab3e9a4cc1e509dcefb937b0979826bec63c8b81746cacea42fb20fe3460bfde872b58ac277ceb57c5f7be8739ed492b7ae8749627cf39f3d90759710c57505
   languageName: node
   linkType: hard
 
@@ -3670,7 +3670,7 @@ __metadata:
     color2k: "npm:^2.0.2"
     hoist-non-react-statics: "npm:^3.3.2"
     iframe-resizer: "npm:4.3.11"
-    immer: "npm:^11.2.15"
+    immer: "npm:^11.2.26"
     jsdom: "npm:24.1.3"
     lighthouse: "npm:^13.9.1"
     lodash-es: "npm:^4.18.1"
@@ -3711,7 +3711,7 @@ __metadata:
   dependencies:
     "@streamlit/protobuf": "workspace:^"
     "@streamlit/utils": "workspace:^"
-    axios: "npm:^1.22.0"
+    axios: "npm:^1.23.0"
     axios-mock-adapter: "npm:^2.1.0"
     loglevel: "npm:^1.9.2"
     typesync: "npm:^0.15.0"
@@ -3756,7 +3756,7 @@ __metadata:
     "@luma.gl/core": "npm:^9.4.3"
     "@luma.gl/engine": "npm:^9.4.3"
     "@luma.gl/shadertools": "npm:^9.4.2"
-    "@microlink/react-json-view": "npm:^1.31.61"
+    "@microlink/react-json-view": "npm:^1.31.65"
     "@sindresorhus/slugify": "npm:^4.0.1"
     "@streamlit/component-v2-lib": "workspace:^"
     "@streamlit/connection": "workspace:^"
@@ -3783,22 +3783,22 @@ __metadata:
     "@types/xxhashjs": "npm:^0.2.2"
     "@vitejs/plugin-react-swc": "npm:^4.3.3"
     apache-arrow: "npm:^21.2.0"
-    axios: "npm:^1.22.0"
+    axios: "npm:^1.23.0"
     color2k: "npm:^2.0.2"
     d3-graphviz: "npm:^5.6.0"
     d3-selection: "npm:^3.0.1"
-    dompurify: "npm:^3.5.0"
+    dompurify: "npm:^3.5.2"
     echarts: "npm:^6.1.0"
     hoist-non-react-statics: "npm:^3.3.2"
-    hotkeys-js: "npm:^4.1.4"
-    immer: "npm:^11.2.15"
+    hotkeys-js: "npm:^4.1.5"
+    immer: "npm:^11.2.26"
     json5: "npm:^2.2.3"
     katex: "npm:^0.16.47"
     lodash: "npm:^4.18.1"
     lodash-es: "npm:^4.18.1"
     loglevel: "npm:^1.9.2"
     mapbox-gl: "npm:^1.13.2"
-    marked: "npm:^18.4.2"
+    marked: "npm:^18.4.4"
     mdast-util-find-and-replace: "npm:^3.0.5"
     mermaid: "npm:^13.0.0"
     moment: "npm:^2.31.0"
@@ -3830,7 +3830,7 @@ __metadata:
     remark-emoji: "npm:^5.0.2"
     remark-gfm: "npm:^4.0.1"
     remark-math: "npm:^6.0.0"
-    remend: "npm:^1.5.2"
+    remend: "npm:^1.5.3"
     timezone-mock: "npm:^1.4.3"
     typed-signals: "npm:^3.0.0"
     typesync: "npm:^0.15.0"
@@ -3846,7 +3846,7 @@ __metadata:
     vite-plugin-dts: "npm:^5.1.2"
     vitest: "npm:^5.1.2"
     vitest-fetch-mock: "npm:^0.4.5"
-    wavesurfer.js: "npm:^8.1.2"
+    wavesurfer.js: "npm:^8.1.5"
     xxhashjs: "npm:^0.2.2"
   peerDependencies:
     react: ^17.0.0 || ^18.0.0
@@ -5603,14 +5603,14 @@ __metadata:
   languageName: node
   linkType: hard
 
-"axios@npm:^1.22.0":
-  version: 1.22.0
-  resolution: "axios@npm:1.22.0"
+"axios@npm:^1.23.0":
+  version: 1.23.0
+  resolution: "axios@npm:1.23.0"
   dependencies:
     follow-redirects: "npm:^1.16.2"
     form-data: "npm:^4.0.6"
     https-proxy-agent: "npm:^5.0.1"
-  checksum: 10c0/6005369fc75b99c53502c773c4576a33a4419800841060cb0e7b3e29c076cad0f1863eeab0924e507723194d539b6e1ed5879e1d2c75af7877627eea15a334db
+  checksum: 10c0/2a77b3eafb1499abc60edb3b506f572f17bfccaade4100d96c3a8a1589e907e65c0b26525cff1e9ecb125508cfe8118015ba5ad895b2edcb0884d9e9cef12fda
   languageName: node
   linkType: hard
 
@@ -6988,14 +6988,14 @@ __metadata:
   linkType: hard
 
 "dompurify@npm:^3.5.1":
-  version: 3.5.1
-  resolution: "dompurify@npm:3.5.1"
+  version: 3.5.2
+  resolution: "dompurify@npm:3.5.2"
   dependencies:
     "@types/trusted-types": "npm:^2.0.7"
   dependenciesMeta:
     "@types/trusted-types":
       optional: true
-  checksum: 10c0/5c61504ed2f7ecb45b5f095926dcc0df1fd1115874269707b7c1adf72a12d30a94b6a8a3d5696822b7e0aa8e85e1da1322b0d86d1f7f7050ad486403cd5a1d81
+  checksum: 10c0/58f591f15cda318f66917d35844ec119b99e00d03b0f3d1de28caf9f36baa36462fdc70199e1bdad321b7a6cce91db6197f7ea50d58292f9cf76de0ecc0c816c
   languageName: node
   linkType: hard
 
@@ -8325,10 +8325,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"globals@npm:^17.15.0":
-  version: 17.15.0
-  resolution: "globals@npm:17.15.0"
-  checksum: 10c0/c1999d652518ee87f669ca409cfa136be56eba954a5a88be76c4612bd6aa482746c50a67389904da05e20ca00fe432233989c91fb7724fff3ac26ba4e06eb20e
+"globals@npm:^17.15.1":
+  version: 17.15.1
+  resolution: "globals@npm:17.15.1"
+  checksum: 10c0/6b2c5e6495cfb2fbf22c4e72d0f947a84085868caf06f7dc366f25882324482f1eecccc211a9d75e01d8e6831aae9462fd4e345ae51845d8cb5aa828fc39f753
   languageName: node
   linkType: hard
 
@@ -8813,10 +8813,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"hotkeys-js@npm:^4.1.4":
-  version: 4.1.4
-  resolution: "hotkeys-js@npm:4.1.4"
-  checksum: 10c0/74f3ac17f97682dd80fa1a58a578e3f9ab39970825a3540c0d1d34e85187046adf31b3668c2f550f3b524747500818da2622d20eb2257cea44dad3dc9f2ab0e7
+"hotkeys-js@npm:^4.1.5":
+  version: 4.1.5
+  resolution: "hotkeys-js@npm:4.1.5"
+  checksum: 10c0/09b0c9389fa1e3c5c458a07d9b834a07ae0ab15d01c2d77b5a6c019362c26fa86b5c30d0eb3565bdfe90e4f15b0324f358e81a36f6f1049880bedc4ddee5ef11
   languageName: node
   linkType: hard
 
@@ -8994,10 +8994,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"immer@npm:^11.2.15":
-  version: 11.2.15
-  resolution: "immer@npm:11.2.15"
-  checksum: 10c0/782bd8edad19898c96171769fb651d95979b3fc06f8383ba933985136dbfd2f22fdd8779e31a3fb5dacf9f6c48e81bad44d2542f476f007ff384d5f88ea33061
+"immer@npm:^11.2.26":
+  version: 11.2.26
+  resolution: "immer@npm:11.2.26"
+  checksum: 10c0/9d4d04d2ad252b18b4ad39411193ee0c37bd06858a04d201778b913bfd78942eff9bc18f7e33b6fba98f276c69f0d0f567f7be9895934ea3ed6b57c6968d9bbd
   languageName: node
   linkType: hard
 
@@ -10080,12 +10080,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"marked@npm:^18.4.2":
-  version: 18.4.2
-  resolution: "marked@npm:18.4.2"
+"marked@npm:^18.4.4":
+  version: 18.4.4
+  resolution: "marked@npm:18.4.4"
   bin:
     marked: bin/marked.js
-  checksum: 10c0/e1ac4f2f9b5db5a3bed6ab63fc18d92ecf36af6e879f5d6caeb5828b07cc822c30bc4f4e9a92e533374c8345f681cd78ef89c314ce7af513ad5c66feb444124b
+  checksum: 10c0/5601f49a977871485f63e164c7742d1ffbe266ac776981e4e7afcc8df50b8458d68f4cb049070171322f687a4f3d2bf4f6b4cdad60d33243fc61095f41ffaafa
   languageName: node
   linkType: hard
 
@@ -12982,10 +12982,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"remend@npm:^1.5.2":
-  version: 1.5.2
-  resolution: "remend@npm:1.5.2"
-  checksum: 10c0/da8ba53c683f9e7fae8adc8db9794186a3b751d77a9db8b4a2cfd265e3b6ecd8aec286b19ceeb1804fafe5fcc4ec1ea4c6c24d0f57a2ad7e47e3a864dac31cbc
+"remend@npm:^1.5.3":
+  version: 1.5.3
+  resolution: "remend@npm:1.5.3"
+  checksum: 10c0/3e2738f9c08f9d63aba5c02662cb909ecb460505fd5ed6001e82be28c33767559b8667cb453956273eafd4db71fa1dac3829a41afa31d8275d405389a3778cee
   languageName: node
   linkType: hard
 
@@ -13568,7 +13568,7 @@ __metadata:
     eslint-plugin-react-hooks: "npm:^7.1.0"
     eslint-plugin-streamlit-custom: "workspace:^"
     eslint-plugin-testing-library: "npm:^7.16.3"
-    globals: "npm:^17.15.0"
+    globals: "npm:^17.15.1"
     jiti: "npm:^2.7.0"
     knip: "npm:^6.57.0"
     oxfmt: "npm:^0.83.0"
@@ -15392,10 +15392,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"wavesurfer.js@npm:^8.1.2":
-  version: 8.1.2
-  resolution: "wavesurfer.js@npm:8.1.2"
-  checksum: 10c0/d3ed40148a5d4856d05c1b656d88e56c3e732e1e6d973d2790eac47710d15550b86a9058eb16e3b2f7fb6249f9bc90ca788e5428728415ac7697aba07dc1cf8c
+"wavesurfer.js@npm:^8.1.5":
+  version: 8.1.5
+  resolution: "wavesurfer.js@npm:8.1.5"
+  checksum: 10c0/8c6911557defd24654a1a98c3d99c2eb2738279f7de171a67711e9db347a3b9aacbd2d96b167a01e059b6bedf7ecfb120f6f19050085542e85f630826250c1be
   languageName: node
   linkType: hard
 
