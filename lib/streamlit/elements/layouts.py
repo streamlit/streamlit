@@ -353,8 +353,9 @@ class LayoutsMixin:
             border, and dataframe colors; ``base_radius`` and
             ``button_radius``; ``link_underline``; and ``show_widget_border``.
             Chart palettes are lists or tuples of colors.
-            ``chart_categorical_colors`` takes one or more colors, and Plotly
-            charts use only the first 10. ``chart_sequential_colors`` and
+            ``chart_categorical_colors`` takes one or more colors, which
+            repeat when a chart has more series than colors. Plotly charts use
+            only the first 10. ``chart_sequential_colors`` and
             ``chart_diverging_colors`` take exactly 10 colors each. Fonts,
             font sizes, and ``sidebar`` aren't supported and raise an error.
             See ``streamlit.typing.ThemeConfig`` for the full list.

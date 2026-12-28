@@ -349,11 +349,11 @@ def _validate_palette(key: str, value: object) -> Sequence[str]:
         if len(value) != _SCALE_PALETTE_LENGTH:
             raise StreamlitValueError(
                 key,
-                (f"a list of exactly {_SCALE_PALETTE_LENGTH} colors",),
-                detail=f"Got {len(value)} colors.",
+                (f"a palette of exactly {_SCALE_PALETTE_LENGTH} colors",),
+                detail=f"Got {len(value)}.",
             )
     elif not value:
-        raise StreamlitValueError(key, ("a non-empty list of colors",))
+        raise StreamlitValueError(key, ("a non-empty palette of colors",))
     return value
 
 

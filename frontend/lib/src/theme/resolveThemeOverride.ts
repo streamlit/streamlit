@@ -71,7 +71,7 @@ const PALETTE_KEYS = [
   "chartDivergingColors",
 ] as const
 
-/** Palettes that are color scales, which need exactly this many colors. */
+/** Color-scale palettes, which require `SCALE_PALETTE_LENGTH` colors. */
 const SCALE_PALETTE_KEYS: ReadonlySet<string> = new Set([
   "chartSequentialColors",
   "chartDivergingColors",
@@ -442,16 +442,15 @@ function patchEmotionTheme(
     colors.secondary = tokens.primaryColor
   }
 
-  // When the surface flips, take semantic accents from the new mode. Update the
-  // link and chart palettes only if they still use the starting theme's defaults.
+  // When the surface flips, take semantic accents from the new mode. The link
+  // and chart palettes follow only while they still hold the starting theme's
+  // defaults, so customized ones are kept.
   if (variant !== undefined) {
     const linkFollowsBlue =
       startTheme.colors.link === startTheme.colors.blueTextColor
     ;(Object.keys(variant) as (keyof EmotionThemeColors)[]).forEach(key => {
       if (
         ACCENT_TOKEN_PATTERN.test(key) ||
-        // Chart palettes follow the flip only while they are still the derived
-        // defaults, so a customized palette is kept.
         (isPaletteKey(key) &&
           isEqual(startTheme.colors[key], startDefaults[key]))
       ) {

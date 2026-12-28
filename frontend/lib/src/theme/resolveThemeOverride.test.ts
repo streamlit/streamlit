@@ -428,13 +428,26 @@ describe("resolveThemeOverride", () => {
       ["chartDivergingColors", 9],
       ["chartDivergingColors", 11],
     ] as const)("ignores a %s palette of %i colors", (key, length) => {
-      const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+      const warn = vi
+        .spyOn(getLogger("resolveThemeOverride"), "warn")
+        .mockImplementation(() => {})
       const palette = Array.from({ length }, () => "#ff0000")
 
       expect(patch({ values: { [key]: palette } }).colors[key]).toEqual(
         lightTheme.emotion.colors[key]
       )
+      expect(warn).toHaveBeenCalledTimes(1)
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining(key))
       warn.mockRestore()
+    })
+
+    it("applies a valid diverging palette set by the scope", () => {
+      const diverging = scale("dd")
+
+      expect(
+        patch({ values: { chartDivergingColors: diverging } }).colors
+          .chartDivergingColors
+      ).toEqual(diverging)
     })
 
     it("keeps hsl() and hsla() colors in a palette as written", () => {

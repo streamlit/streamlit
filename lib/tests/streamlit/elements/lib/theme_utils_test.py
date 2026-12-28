@@ -220,7 +220,7 @@ def test_palettes_populate_repeated_fields(container: type) -> None:
 
 
 def test_palettes_round_trip_as_lists() -> None:
-    """``theme_override_to_mapping`` returns palettes as lists, in declaration order."""
+    """``theme_override_to_mapping`` returns palettes as lists without reordering colors."""
     mapping = {
         "primary_color": "#111111",
         "chart_categorical_colors": ("#112233", "#445566"),
