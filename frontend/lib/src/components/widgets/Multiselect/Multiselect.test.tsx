@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { act, screen, waitFor } from "@testing-library/react"
+import { act, fireEvent, screen, waitFor } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 
 import {
@@ -87,7 +87,82 @@ describe("Multiselect widget", () => {
     render(<Multiselect {...props} />)
 
     const multiSelect = screen.getByTestId("stMultiSelect")
-    expect(multiSelect).toBeInTheDocument()
+    expect(multiSelect).toBeVisible()
+  })
+
+  it("renders no options while closed and shows them when opened", async () => {
+    const user = userEvent.setup()
+    render(
+      <Multiselect {...getProps({ default: [], options: ["a", "b", "c"] })} />
+    )
+
+    expect(screen.queryAllByRole("option", { hidden: true })).toHaveLength(0)
+
+    await user.click(screen.getByRole("button", { name: "Open" }))
+
+    expect(
+      screen.getAllByRole("option").map(option => option.textContent)
+    ).toEqual(["Select all", "a", "b", "c"])
+  })
+
+  it("mounts only the visible window of a long option list", async () => {
+    const user = userEvent.setup()
+    const options = Array.from(
+      { length: 1500 },
+      (_, index) => `Item ${String(index).padStart(4, "0")}`
+    )
+    render(<Multiselect {...getProps({ default: [], options })} />)
+
+    expect(screen.queryAllByRole("option", { hidden: true })).toHaveLength(0)
+
+    await user.click(screen.getByRole("button", { name: "Open" }))
+
+    const mounted = screen.getAllByRole("option", { hidden: true })
+    expect(mounted.length).toBeGreaterThan(0)
+    expect(mounted.length).toBeLessThan(200)
+    expect(screen.getByRole("option", { name: "Item 0000" })).toBeVisible()
+    expect(
+      screen.queryByRole("option", {
+        name: "Item 1400",
+        hidden: true,
+      })
+    ).toBeNull()
+
+    const scroller = screen.getByTestId("stMultiSelectOptions")
+    scroller.scrollTop = 200 * 40
+    fireEvent.scroll(scroller)
+
+    expect(screen.getByRole("option", { name: "Item 0200" })).toBeVisible()
+    expect(
+      screen.queryByRole("option", {
+        name: "Item 0000",
+        hidden: true,
+      })
+    ).toBeNull()
+  })
+
+  it("moves a long option list with Home and End", async () => {
+    const user = userEvent.setup()
+    const options = Array.from(
+      { length: 1500 },
+      (_, index) => `Item ${String(index).padStart(4, "0")}`
+    )
+    render(<Multiselect {...getProps({ default: [], options })} />)
+
+    await user.click(screen.getByRole("combobox"))
+    await user.keyboard("{End}")
+
+    expect(screen.getByRole("option", { name: "Item 1499" })).toBeVisible()
+
+    await user.keyboard("{Home}")
+
+    expect(screen.getByRole("option", { name: "Item 0000" })).toBeVisible()
+    expect(
+      screen.queryByRole("option", {
+        name: "Item 1499",
+        hidden: true,
+      })
+    ).toBeNull()
   })
 
   it("sets widget value on mount", () => {

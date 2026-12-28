@@ -15,14 +15,7 @@
  */
 
 import styled from "@emotion/styled"
-import {
-  Button,
-  Group,
-  Input,
-  ListBox,
-  ListBoxItem,
-  Popover,
-} from "react-aria-components"
+import { Button, Group, Input, ListBox, Popover } from "react-aria-components"
 
 import {
   getBorderColor,
@@ -277,11 +270,21 @@ export const StyledPopover = styled(Popover)<{ $isInSidebar?: boolean }>(
   })
 )
 
-/** Scrollable list of options inside the popover. */
-export const StyledListBox = styled(ListBox)(({ theme }) => ({
+/**
+ * Scrollable list of options inside the popover.
+ *
+ * Row styles live on the list, selected by `data-multiselect-option`, so
+ * Emotion computes them once per list render. A styled option row would
+ * repeat that work for every option React Aria turns into a collection node.
+ */
+export const StyledListBox = styled(ListBox, {
+  shouldForwardProp: (prop: string) => prop !== "$unbounded",
+})<{ $unbounded?: boolean }>(({ theme, $unbounded = false }) => ({
   outline: "none",
-  maxHeight: `min(${theme.sizes.maxDropdownHeight}, 70vh)`,
-  overflowY: "auto",
+  maxHeight: $unbounded
+    ? "none"
+    : `min(${theme.sizes.maxDropdownHeight}, 70vh)`,
+  overflowY: $unbounded ? ("visible" as const) : ("auto" as const),
   overflowX: "hidden",
   paddingTop: theme.spacing.none,
   paddingBottom: theme.spacing.none,
@@ -289,6 +292,51 @@ export const StyledListBox = styled(ListBox)(({ theme }) => ({
   paddingRight: theme.spacing.none,
   listStyle: "none",
   margin: theme.spacing.none,
+  "& [data-multiselect-option]": {
+    display: "flex",
+    alignItems: "center",
+    height: theme.sizes.dropdownItemHeight,
+    paddingLeft: theme.sizes.tagMarginInsideBorder,
+    paddingRight: getRightInset(theme),
+    cursor: "pointer",
+    background: "transparent",
+    fontSize: theme.fontSizes.sm,
+    fontWeight: theme.fontWeights.normal,
+    color: theme.colors.bodyText,
+    outline: "none",
+    position: "relative",
+    // data-focused also marks the Enter target, because Multiselect syncs
+    // focusedKey to it for aria-activedescendant.
+    "&[data-hovered] [data-item-hl], &[data-focused] [data-item-hl]": {
+      backgroundColor: theme.colors.darkenedBgMix15,
+    },
+    "&[data-disabled]": {
+      cursor: "not-allowed",
+      color: theme.colors.fadedText40,
+    },
+    // Top separator above the "Add: …" option.
+    '&[data-multiselect-option="creatable"]::before': {
+      content: '""',
+      position: "absolute",
+      top: 0,
+      left: theme.sizes.tagMarginInsideBorder,
+      right: theme.sizes.tagMarginInsideBorder,
+      height: theme.sizes.borderWidth,
+      backgroundColor: theme.colors.fadedText10,
+      transform: "translateY(-50%)",
+    },
+    // Bottom separator under "Select all" / "Select X matches".
+    '&[data-multiselect-option="bulk"]::after': {
+      content: '""',
+      position: "absolute",
+      bottom: 0,
+      left: theme.sizes.tagMarginInsideBorder,
+      right: theme.sizes.tagMarginInsideBorder,
+      height: theme.sizes.borderWidth,
+      backgroundColor: theme.colors.fadedText10,
+      transform: "translateY(50%)",
+    },
+  },
 }))
 
 export const StyledEmptyState = styled.span(({ theme }) => ({
@@ -305,66 +353,6 @@ export const StyledEmptyState = styled.span(({ theme }) => ({
   lineHeight: theme.lineHeights.base,
   textAlign: "center",
   cursor: "not-allowed",
-}))
-
-interface StyledListBoxItemProps {
-  $isCreatable?: boolean
-  $isBulkAction?: boolean
-}
-
-/**
- * Individual option row. Selected items show a highlight background.
- * `$isCreatable` adds a top separator for the "Add: …" option.
- * `$isBulkAction` adds a bottom separator for "Select all" / "Select X matches".
- */
-export const StyledListBoxItem = styled(ListBoxItem, {
-  shouldForwardProp: (prop: string) => !prop.startsWith("$"),
-})<StyledListBoxItemProps>(({ theme, $isCreatable, $isBulkAction }) => ({
-  display: "flex",
-  alignItems: "center",
-  height: theme.sizes.dropdownItemHeight,
-  paddingLeft: theme.sizes.tagMarginInsideBorder,
-  paddingRight: getRightInset(theme),
-  cursor: "pointer",
-  background: "transparent",
-  fontSize: theme.fontSizes.sm,
-  fontWeight: theme.fontWeights.normal,
-  color: theme.colors.bodyText,
-  outline: "none",
-  position: "relative",
-  // data-focused also marks the Enter target, because Multiselect syncs
-  // focusedKey to it for aria-activedescendant.
-  "&[data-hovered] [data-item-hl], &[data-focused] [data-item-hl]": {
-    backgroundColor: theme.colors.darkenedBgMix15,
-  },
-  "&[data-disabled]": {
-    cursor: "not-allowed",
-    color: theme.colors.fadedText40,
-  },
-  ...($isCreatable === true && {
-    "&::before": {
-      content: '""',
-      position: "absolute",
-      top: 0,
-      left: theme.sizes.tagMarginInsideBorder,
-      right: theme.sizes.tagMarginInsideBorder,
-      height: theme.sizes.borderWidth,
-      backgroundColor: theme.colors.fadedText10,
-      transform: "translateY(-50%)",
-    },
-  }),
-  ...($isBulkAction === true && {
-    "&::after": {
-      content: '""',
-      position: "absolute",
-      bottom: 0,
-      left: theme.sizes.tagMarginInsideBorder,
-      right: theme.sizes.tagMarginInsideBorder,
-      height: theme.sizes.borderWidth,
-      backgroundColor: theme.colors.fadedText10,
-      transform: "translateY(50%)",
-    },
-  }),
 }))
 
 /**
