@@ -80,7 +80,7 @@
     "eslint-plugin-react-hooks": "^7.1.0",
     "eslint-plugin-streamlit-custom": "workspace:^",
     "eslint-plugin-testing-library": "^7.16.3",
-    "globals": "^17.15.0",
+    "globals": "^17.15.1",
     "jiti": "^2.7.0",
     "knip": "^6.57.0",
     "oxfmt": "^0.83.0",
