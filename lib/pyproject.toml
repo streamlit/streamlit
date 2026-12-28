@@ -88,9 +88,8 @@ dependencies = [
   # See https://github.com/apache/arrow/issues/50471.
   "pyarrow>=12.0.0,!=25.0.0,<28",
   "requests>=2.27,<3",
-  # Starlette requires typing-extensions >= 4.10, and Authlib (the `auth`
-  # extra) requires >= 4.12 on Python < 3.13.
-  "typing-extensions>=4.12.0,<5",
+  # Starlette requires typing-extensions >= 4.10.
+  "typing-extensions>=4.10.0,<5",
   # ASGI web-framework. 0.46.0 is the first version whose `GZipMiddleware`
   # excludes `DEFAULT_EXCLUDED_CONTENT_TYPES` (e.g. `text/event-stream`) from
   # compression, which our gzip wrapper relies on.
