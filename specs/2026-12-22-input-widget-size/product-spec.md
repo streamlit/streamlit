@@ -11,11 +11,8 @@ Add the button `size` preset (`"small"`, `"medium"`, `"large"`) to input widgets
 inputs, selects, and date and time pickers can be compact in dense layouts such as filter
 bars, dashboards, and sidebars. The values set the height of the control itself. The label
 and font size stay the same. `"large"` is today's height, and omitting `size` renders exactly
-as today. Delivery is phased for a fast v1 (see [Scope and phases](#scope-and-phases)):
-`st.text_input`, `st.number_input`, and `st.selectbox` first, then date and time inputs
-(calendar / time-segment work), then multiselect, color picker, and pagination. The
-taller-scale widgets (`st.text_area`, `st.chat_input`, `st.file_uploader`,
-`st.audio_input`) and sliders are design-blocked follow-ups, not numbered phases.
+as today. Delivery is phased, starting with `st.text_input`, `st.number_input`, and
+`st.selectbox` (see [Scope and phases](#scope-and-phases)).
 
 ## Problem
 
@@ -39,7 +36,7 @@ Buttons, popovers, menu buttons, pills, and segmented controls already have `siz
 ### Current workarounds
 
 - Key-scoped CSS against a widget's inner elements. Every widget needs a `key`, the selectors
-  depend on Streamlit's DOM and its Base Web components, which aren't public API, and the
+  depend on Streamlit's DOM, which isn't public API, and the
   inner paddings, icons, and dropdown rows each need their own overrides ($53).
 - `label_visibility="collapsed"` to save vertical space. That hides the label but doesn't
   change the control's height.
@@ -94,7 +91,10 @@ st.select_slider(label, *, size=..., ...)
 including `"large"`, always wins ($3). The one exception is `st.pagination`, where an unset
 `size` renders as `"medium"` because that is its height today. This is the same contract as on buttons, so a future
 container default (as `st.card` does for buttons in `header_extras`) can apply to inputs
-without overriding an author's choice.
+without overriding an author's choice. A container default must not resolve inputs to
+`"small"` until their built-in targets reach 24×24, because the `st.card`
+[Compact density](../2026-08-23-st-card/product-spec.md#compact-density) follow-up keeps
+click targets at least 24×24.
 
 #### Single-line inputs
 
@@ -110,8 +110,9 @@ button heights. The color picker applies them to its swatch (square).
 Inner padding, icons, and built-in buttons (clear, chevron, password toggle, number steppers,
 calendar icon) shrink with the control. Dropdown menus and calendars that open from the widget
 use the matching size, so a compact select doesn't open a full-size menu. Font size in those
-popovers is unchanged. The color picker's popover keeps today's canvas and scales
-only its hex inputs; see [Color picker popover](#color-picker-popover).
+popovers is unchanged. The color picker's popover keeps today's width and canvas, and
+scales only its body padding and hex / RGB inputs; see
+[Color picker popover](#color-picker-popover).
 
 ![Single-line inputs at small, medium, and large (left to right)](single-line-inputs.png)
 
@@ -129,12 +130,12 @@ width, today's saturation aspect (`55%` of width), body padding that tightens wi
 same kind of control as the field. The color picker popover is a pointing tool. Width
 drives both picking precision and whether three RGB fields still fit. Shrinking height
 alone (without width) flattens the canvas and looks stubby; shrinking both costs precision
-for little layout gain. So `size` scales the trigger and the text inputs in the panel, not
-the canvas or the panel width.
+for little layout gain. So `size` scales the trigger, the body padding, and the text inputs
+in the panel, not the canvas or the panel width.
 
 | Option | Decision | Notes |
 | ------ | -------- | ----- |
-| **C2: Bottom section** (chosen) | Swatch + body padding + hex/RGB follow `size`; width 225; saturation today | Consistency without touching the canvas. Padding steps: md / lg / xl. |
+| **C2: Padding and inputs** (chosen) | Swatch + body padding + hex/RGB follow `size`; width 225; saturation today | Consistency without touching the canvas. Padding steps: md / lg / xl. |
 | C1: Swatch only | Rejected | Close; C2 is a small extra win for dense rows. |
 | C3: Height only | Rejected | Flattens the palette; saves no width. |
 | C4: Scale width and height | Deferred | Escape hatch if design wants the open panel to feel small; needs chosen widths. |
@@ -145,7 +146,11 @@ the canvas or the panel width.
 `st.pagination` is a row of buttons, so it uses the button heights: 24px, 32px, and 40px. It
 is 32px today, so an unset `size` renders as `"medium"`, as for `st.pills` and
 `st.segmented_control` in the button spec, and `"large"` is taller than today. Page buttons
-are as wide as they are tall, so even `"small"` buttons are 24×24px targets.
+are at least as wide as they are tall, so even `"small"` buttons are 24×24px targets.
+
+Unlike pills, an unset `st.pagination` stays `"medium"` inside a container that defaults
+buttons to `"small"` (such as `st.card` `header_extras`). That keeps today's rendering
+($42). An explicit `size` always wins.
 
 ![Pagination at small, medium, and large, on its own and next to buttons of the same size](pagination.png)
 
@@ -174,19 +179,19 @@ spec. Exact padding stays a theme token and can change without an API change.
 ### Examples
 
 ```python
-# A compact filter bar above a chart.
+# Phase 1: a compact filter bar above a chart.
 with st.container(horizontal=True, vertical_alignment="bottom"):
     region = st.selectbox("Region", ["North", "South"], size="small")
-    start = st.date_input("From", size="small")
     query = st.text_input("Search", size="small", icon=":material/search:")
+    rows = st.number_input("Rows", value=100, size="small")
     st.button("Apply", type="primary", size="small")
 
-# Compact settings in the sidebar.
-with st.sidebar:
-    st.number_input("Rows", value=100, size="medium")
-    st.multiselect("Columns", ["a", "b", "c"], size="medium")
+# Phases 2 and 3: the same bar with a date range and a multiselect.
+with st.container(horizontal=True, vertical_alignment="bottom"):
+    start = st.date_input("From", size="small")
+    columns = st.multiselect("Columns", ["a", "b", "c"], size="small")
 
-# A short note field that keeps its three lines.
+# Follow-up: a short note field that keeps its three lines.
 st.text_area("Notes", size="small")
 ```
 
@@ -242,14 +247,15 @@ st.text_area("Notes", size="small")
 
 `"small"` is for dense desktop layouts. It isn't engineered to meet accessibility guidelines
 such as WCAG 2.2 SC 2.5.8 (Target Size, Minimum, 24×24 CSS px). Apps that need to meet them
-should use `"medium"` or `"large"`, and shouldn't use `"small"` for touch layouts. The
-docstrings say so. The tradeoff is the point of the preset: it trades target size for
-density.
+should use `"large"` (today's size) or `"medium"`, and shouldn't use `"small"` for touch
+layouts. `"medium"` keeps built-in targets at 24×24 except the calendar day cells, which are
+22px (see the audit below). The docstrings say so. The tradeoff is the point of the preset:
+it trades target size for density.
 
 This is a deliberate, limited departure from $49. Everything in $49 that isn't target size
 holds at every size: keyboard operation, focus, accessible names, and contrast. Only the
 target size of `"small"` is below the guideline, an author opts into it explicitly, and the
-default stays compliant.
+default is unchanged.
 
 What stays the same at every size: the elements, accessible names, keyboard behavior, and
 focus rings. The label and font size don't shrink.
@@ -278,23 +284,28 @@ hit area that the control's 1px borders can clip to 22px tall.
 Calendar day cells use the size tokens: 20px at `"small"`, 22px at `"medium"`, and 24px at
 `"large"` (`cellSize`). Typing the date in the field is the alternative control.
 
-Findings for this PR:
+Findings from the prototype:
 
 - **`"small"` is intentionally below the guideline** for several built-in targets (22px
   height inside a 24px control, and "clear all" at about 20×24). That matches the docstring
   stance above. No further hit-area work is planned for `"small"` in this project.
-- **`"medium"` meets or exceeds 24×24** for the targets the hit-area helper covers. The
-  exceptions are the same pre-existing ones as at `"large"`.
-- **Pre-existing undersized targets at `"large"`** (and unchanged by this work): multiselect
-  chip remove (15×7), chat upload/mic and audio record (20×20), and the date icon's visible
-  height (16px; no hit-area helper at `"large"`). Tracked as a separate accessibility issue,
+- **`"medium"` meets 24×24** for the built-in targets, with two items to settle in
+  implementation. Multiselect "clear all" measures 23 wide on the prototype, so phase 3
+  widens its hit area to 24. Calendar day cells are 22px, which relies on the WCAG 2.5.8
+  spacing exception: cells keep today's 4px margins above and below, and the phase 2 tokens
+  must preserve enough of that gap. Other targets at `"medium"` are the same pre-existing
+  ones as at `"large"`.
+- **Pre-existing undersized targets at `"large"`** (and unchanged by this work): password
+  toggle (32×19), multiselect open (32×22), multiselect chip remove (15×7), chat upload/mic
+  and audio record (20×20), and the date icon's visible height (16px; no hit-area helper at
+  `"large"`). Tracked as a separate accessibility issue,
   not blocked by this spec.
 - **Pagination** meets 24×24 at every size, including `"small"`.
 - A smaller `theme.baseFontSize` scales every size down, as it does for buttons.
 
 ### Scope and phases
 
-[#18478](https://github.com/streamlit/streamlit/issues/18478) already decided the `size`
+[#18478](https://github.com/streamlit/streamlit/issues/18478) proposes the `size`
 contract for `st.selectbox`, `st.text_input`, `st.number_input`, `st.date_input`,
 `st.time_input`, and `st.datetime_input` (field height only; label and font unchanged;
 `None` → `"large"`). It left popovers at today's size and called out `st.multiselect` as an
@@ -329,50 +340,21 @@ widget's phase lands, it rejects `size` with the usual `TypeError`.
 
 ### Theme default (separate project)
 
-A theme or app-wide default size is **out of scope for this work**. It is a separate project
-and needs its own product and tech specs. This section only records why, what that project
-would decide, and what this work leaves ready for it.
+A theme-wide default size is a separate project with its own spec. `None` means "not set"
+($3), so a later default can apply without changing `size`: explicit `size`, then container
+default, then theme default, then `"large"`. It belongs in `config.toml` ($38), because it
+varies by deployment and changes only presentation.
 
-`None` means "not set" ($3), so a later default can compose without changing `size`:
-explicit `size`, then container default, then theme default, then `"large"`. A theme default
-belongs in `config.toml` ($38): it varies by deployment and changes only the default
-presentation, never what a line of code means.
+That project would decide:
 
-Two ideas are easy to conflate and should be decided in that separate project:
-
-- **`theme.widgetSize`**: the default `size` of widgets. It answers "how tall are controls
-  when the author doesn't say?" and nothing else. It uses the same three values as `size`.
-- **`theme.density`** (or a numeric scale): how tightly the app is laid out. It would adjust
-  spacing, such as the padding inside containers, the gaps between widgets, and vertical
-  padding, and could also set the widget size default.
-
-Candidate shapes for that later project (not decisions for this PR):
-
-| Option | Shape | Pros | Cons |
-| ------ | ----- | ---- | ---- |
-| **T1: `widgetSize` only** | `theme.widgetSize` sets the default `size` for inputs and buttons. Spacing is unchanged. | Small and predictable, and it uses the same names as `size`. | A dense app still has loose gaps and padding between its compact widgets. |
-| **T2: `density` only** | One setting scales spacing and sets widget heights. | One knob for a dense app. | Authors can't change heights without changing spacing. Heights need a rule for how a preset maps to a size. |
-| **T3: Both, independent** | `widgetSize` sets default heights, and `density` (or `spacingScale`) sets spacing. | Each does one job, and combinations are explicit. | Two settings to learn, and an app can combine them in odd ways, such as small widgets with roomy gaps. |
-| **T4: Both, with `density` as a preset** | `density = "compact"` sets spacing and implies `widgetSize = "small"` or `"medium"`. An explicit `widgetSize` overrides the implied value. | Simple for most apps, and still lets authors adjust. | More rules for precedence, and "compact" has to be defined for every widget. |
-| **T5: None** | Authors set `size` per widget, or later per container. | Smallest surface ($4). | Dense apps repeat `size` on every widget. |
-
-Constraints that project would also need to settle:
-
-- **Overlap with [#16485](https://github.com/streamlit/streamlit/pull/16485).** That
-  prototype's `theme.spacingScale` already scales rem spacing tokens and `minElementHeight`,
-  which is the `"large"` height. The `"small"` and `"medium"` heights come from other tokens
-  that it leaves unchanged. At `spacingScale = 0.75`, `"large"` would be 30px while
-  `"medium"` stays 32px. Either the presets scale with the theme, or the scale excludes
-  inputs, or `size` replaces the scale for controls.
-- **Which widgets follow `widgetSize`.** Buttons, pills, and segmented controls have their own
-  defaults (pills and segmented control default to `"medium"`), so the rule for them has to
-  be explicit.
-- **The multi-part scale.** A theme `widgetSize` of `"small"` would apply to the chat input,
-  file uploader, and audio input at their own heights (40px, not 24px).
-- **Text area default height.** It is computed in Python from `size`, which can't see the
-  theme. A theme default requires moving that default to the frontend (see the tech spec).
-
-None of those options changes what `size` means in this spec.
+- Whether the setting is a default widget size (`theme.widgetSize`), a layout density
+  (`theme.density`) that also sets spacing, both, or neither.
+- How it composes with [#16485](https://github.com/streamlit/streamlit/pull/16485), whose
+  `theme.spacingScale` scales `"large"` (via `minElementHeight`) but not the `"small"` and
+  `"medium"` heights.
+- Which widgets follow it. Buttons, pills, and segmented controls have their own defaults.
+- The multi-part scale and the text area's Python-computed default height (see the tech
+  spec).
 
 ### Why `size`, and why these values
 
@@ -392,7 +374,7 @@ docstring lists each widget's heights so the values aren't read as the single-li
 ### Option A: Per-widget `size` parameter — preferred
 
 - Pros: Matches buttons, works per widget, and fits mixed rows.
-- Cons: A new parameter on twelve commands.
+- Cons: A new parameter on nine commands in phases 1–3, and up to six more in follow-ups.
 
 ### Option B: Theme option or app-wide default
 
@@ -442,16 +424,16 @@ Decided for this PR:
   Heights and visuals in the prototype are a working draft. **Finalized design approval
   happens on each implementation PR** (phase 1 heights + dropdowns, phase 2 calendar /
   segments, phase 3 chips, and later follow-ups), not upfront here.
-- **Color picker popover:** **C2** (225px panel, today's saturation, sized hex/RGB
-  inputs). C4 remains a design escape hatch only. See
+- **Color picker popover:** **C2** (225px panel, today's canvas, body padding and hex / RGB
+  inputs scale). C4 remains a design escape hatch only. See
   [Color picker popover](#color-picker-popover).
 - **`st.pagination`.** This spec owns `size` on `st.pagination`. The button size spec does
   not cover it. Unset renders as `"medium"` (today's height).
 - **Theme default.** Out of scope. Separate project and spec; see
   [Theme default (separate project)](#theme-default-separate-project).
 - **Target-size audit.** Completed on the prototype. `"small"` stays a dense-layout
-  opt-in below WCAG target size; `"medium"` and pagination meet 24×24 for the covered
-  targets. Pre-existing undersized targets at `"large"` stay a separate issue. Formal a11y
+  opt-in below WCAG target size; `"medium"` and pagination meet 24×24 for built-in targets,
+  apart from calendar day cells (spacing exception). Pre-existing undersized targets at `"large"` stay a separate issue. Formal a11y
   sign-off can still happen on implementation PRs.
 
 ## Checklist

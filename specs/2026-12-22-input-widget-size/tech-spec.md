@@ -17,8 +17,8 @@ gives built-in icon buttons a 24×24 clickable area at the smaller sizes.
 
 Input heights come from several places that don't share a source today:
 
-- Single-line controls get 40px from `theme.sizes.minElementHeight` through Base Web
-  `overrides` (Input, Select, Datepicker, Timepicker) and Emotion styled components.
+- Single-line controls get 40px from `theme.sizes.minElementHeight` in each widget's
+  Emotion styled components (several are built on `react-aria-components`).
 - Dropdown rows, multiselect chips, and calendar cells have their own theme sizes, and the
   selectbox list virtualization needs the row height in pixels.
 - The file uploader and audio input use `largestElementHeight` (68px). The chat input sizes
@@ -86,11 +86,15 @@ dimension, all derived from existing theme tokens (`sizes`, `spacing`, `iconSize
 `lineHeights`) and never hard-coded:
 
 - Single-line control: height, paddings, icon and chevron sizes, stepper and clear-button
-  widths, multiselect chip height, dropdown row height and highlight.
+  widths, dropdown row height and highlight.
 - `calendar`: day-cell size and the calendar popover's spacing.
-- `bulky`: minimum height and padding for the text area, chat input, file uploader, and
+- `multiPart`: minimum height and padding for the text area, chat input, file uploader, and
   audio input, and the chat button and icon sizes.
 - `fileChip`: chip padding, icon box, icon size, and whether the name and size share a line.
+
+Values only one widget uses, such as the multiselect chip height, live in that widget's
+folder and read the resolved size from `useInputSize`. `shared/InputSize` holds only what
+several widgets share.
 
 `"large"` returns today's values, so unset and `"large"` render identically and unchanged.
 Values that JavaScript APIs need as numbers, such as the dropdown row height for list
@@ -100,8 +104,12 @@ virtualization and the waveform height, are precomputed in pixels with `convertR
 **Pagination.** `st.pagination` doesn't use the input tokens. Its page buttons are plain
 styled buttons, so it resolves its own height, padding, and arrow icon size in
 `Pagination/paginationSize.ts` with the existing `mapProtoButtonSize(size, "medium")`, which
-renders an unset size as `"medium"`. Its responsive page count reads the same height, so a
-smaller size fits more pages.
+renders an unset size as `"medium"`. Calling it directly, instead of `useButtonControlSize`,
+keeps an unset pagination at 32px inside a container that defaults buttons to `"small"`
+(such as `st.card` `header_extras`), which preserves today's rendering. Page buttons set
+only a `minWidth` equal to the height plus horizontal padding, so a label can be wider than
+a square. The responsive page count budgets label width plus padding, not just the height,
+and the next arrow stays visible.
 
 **Color picker popover.** Product choice is **C2**: the swatch uses the single-line
 `height` token; the ChromePicker panel stays **225px** wide with today's saturation
@@ -112,13 +120,15 @@ by size.
 **Hooks and context.**
 
 - `useInputSize(element.size)` maps the proto enum through the existing
-  `mapProtoButtonSize` (unset becomes `"large"`) and memoizes the tokens on the theme.
-- `InputSizeContext` and `useInputSizeContext()` carry the tokens to nested components that
-  don't receive the proto: uploaded-file chips and the chat input's upload button. Outside a
+  `mapProtoButtonSize` (unset becomes `"large"`) and memoizes the tokens on the resolved
+  size and theme.
+- Follow-up: `InputSizeContext` and `useInputSizeContext()` carry the tokens to nested
+  components that don't receive the proto: uploaded-file chips and the chat input's upload
+  button. Outside a
   provider the context returns `"large"`, so these components are unchanged elsewhere.
-- Styled components take the tokens through a transient `$size` prop. Base Web overrides
-  read the same tokens. Portaled content (dropdown menus, calendars) gets the tokens from the
-  widget that opens it, so it scales with the control.
+- Styled components take the tokens through a transient `$size` prop. Portaled content
+  (dropdown menus, calendars) gets the tokens from the widget that opens it, so it scales
+  with the control.
 
 **Built-in buttons.**
 
@@ -145,10 +155,16 @@ the tokens module and the hit-area helper.
   command.
 - **Frontend unit tests:** `inputSize.test.ts` checks that `"large"` matches the current
   theme values and that the pixel tokens match their CSS. Widget tests check that unset
-  renders like `"large"`.
+  renders like `"large"`, except `st.pagination`, where unset must match `"medium"` and
+  `"large"` must be taller. A pagination test uses multi-digit page labels in a narrow
+  container and checks that the next arrow isn't clipped.
 - **Hit areas:** a frontend test checks that `getMinHitAreaStyles` adds the pseudo-element
-  at `"small"` and `"medium"` and nothing at `"large"`. Each phase's E2E test measures the
-  clickable areas of its built-in buttons against the product spec's table.
+  at `"small"` and `"medium"` and nothing at `"large"`. Each phase's E2E test asserts a
+  minimum, 24×24 at `"medium"` for built-in buttons, rather than the prototype's exact
+  measurements.
+- **Selectbox and reruns:** an E2E test selects a far-down option in a long selectbox at
+  `"small"` with a non-default root font size, to cover virtualized rows. Another checks
+  that a rerun that changes only `size` keeps focus and an uncommitted draft.
 - **E2E:** one snapshot per phase that shows each widget at the three sizes in a row with a
   button of the same size, plus an open dropdown and calendar at `"small"`. Existing
   snapshots shouldn't change, which confirms the default is unchanged.
@@ -160,22 +176,23 @@ At least one PR per phase, each with its own E2E snapshot (see [Testing](#testin
 the product heights are a working draft from the prototype.
 
 1. **Phase 1 (v1):** text input, number input, and selectbox, with the shared tokens
-   module, hooks, context, and `getMinHitAreaStyles`. Settles dropdown-row scaling with the
+   module, `useInputSize`, and `getMinHitAreaStyles`. Settles dropdown-row scaling with the
    field. Smallest ship for the #18478 filter-row story. Design reviews heights and
    dropdowns on this PR.
 2. **Phase 2:** date, time, and datetime inputs, with the `calendar` tokens, quick-select,
    and time segments. Completes #18478. Design reviews the calendar and segments on this
    PR.
-3. **Phase 3:** multiselect (chip sizing and wrapping), color picker (C2: swatch + hex
-   heights only), and pagination (`mapProtoButtonSize(..., "medium")`). Color picker and
+3. **Phase 3:** multiselect (chip sizing and wrapping), color picker (C2: swatch, body
+   padding, and hex / RGB heights), and pagination (`mapProtoButtonSize(..., "medium")`). Color picker and
    pagination can land as thin PRs; multiselect can be its own PR in the same phase. Design
    reviews chips on the multiselect PR.
-4. **Follow-up:** text area, chat input, file uploader, and audio input (`bulky` /
-   `fileChip` tokens, Python text area height adjustment, waveform), and sliders, when
-   scheduled. Design approval on those PRs. Not in phases 1–3.
+4. **Follow-up:** text area, chat input, file uploader, and audio input (`multiPart` /
+   `fileChip` tokens, `InputSizeContext`, Python text area height adjustment, waveform), and
+   sliders, when scheduled. Design approval on those PRs. Not in phases 1–3.
 
 Each phase adds only the token groups it uses (`calendar` in phase 2), which keeps unused
-exports out of `knip`. The `bulky` and `fileChip` groups wait for the multi-part follow-up.
+exports out of `knip`. The `multiPart` and `fileChip` groups and `InputSizeContext` wait for
+the multi-part follow-up.
 
 ### Related work
 
@@ -214,7 +231,7 @@ every style.
 Let each widget map its own `size` to heights.
 
 - Pros: No shared module.
-- Cons: Twelve widgets would repeat the same scale, and keeping mixed rows aligned would
+- Cons: Every widget would repeat the same scale, and keeping mixed rows aligned would
   depend on every widget choosing the same values.
 
 ### A new enum for input sizes
