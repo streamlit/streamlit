@@ -315,6 +315,26 @@ def test_theme_chart_palette_applies_to_charts_in_the_scope(app: Page):
             expect(point).not_to_have_css("fill", color)
 
 
+def test_scoped_chart_palette_renders_next_to_the_page_palette(
+    themed_app: Page, assert_snapshot: ImageCompareFunction
+):
+    """A scope's chart palette renders next to the page palette in light and dark."""
+    compare = get_element_by_key(themed_app, "container_theme_chart_compare")
+    compare.scroll_into_view_if_needed()
+    # Wait until both charts in each container have drawn all of their marks.
+    expect(compare.locator("svg.marks path[aria-roledescription='bar']")).to_have_count(
+        12
+    )
+    expect(compare.locator(".js-plotly-plot .barlayer .point path")).to_have_count(8)
+    reset_hovering(themed_app)
+    themed_app.evaluate("() => document.fonts && document.fonts.ready")
+    assert_snapshot(
+        compare,
+        name="st_container-scoped_chart_palette_side_by_side",
+        image_threshold=0.01,
+    )
+
+
 def test_scoped_and_unscoped_containers_render_side_by_side(
     themed_app: Page, assert_snapshot: ImageCompareFunction
 ):

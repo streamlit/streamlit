@@ -206,7 +206,8 @@ chart_scopes: list[tuple[str, ThemeConfig | None]] = [
     ("container_theme_chart_palette", {"chart_categorical_colors": chart_palette}),
     ("container_theme_chart_default", None),
 ]
-for key, chart_theme in chart_scopes:
-    with st.container(theme=chart_theme, key=key):
-        st.bar_chart(chart_df, height=150)
-        st.plotly_chart(plotly_figure, height=150, key=f"{key}_plotly")
+with st.container(border=True, key="container_theme_chart_compare"):
+    for column, (key, chart_theme) in zip(st.columns(2), chart_scopes, strict=True):
+        with column, st.container(theme=chart_theme, key=key):
+            st.bar_chart(chart_df, height=150)
+            st.plotly_chart(plotly_figure, height=250, key=f"{key}_plotly")
