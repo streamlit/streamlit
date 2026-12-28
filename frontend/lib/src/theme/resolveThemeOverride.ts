@@ -100,11 +100,14 @@ const isPaletteKey = (key: string): boolean =>
 
 /**
  * Which of the scoped theme's surface styles a themed container paints: its
- * background (with color-scheme) and its text color.
+ * background (with color-scheme) and its text color. `setsBackgroundColor` is
+ * true only when the scope sets `backgroundColor` itself, not for an explicit
+ * `base`, which paints the base theme's background.
  */
 export interface ThemeOverrideSurfaceFlags {
   applyBackgroundColor: boolean
   applyTextColor: boolean
+  setsBackgroundColor: boolean
 }
 
 /** Active and available page themes for an explicit `base` and for light/dark flips. */
@@ -122,6 +125,7 @@ export interface ScopedTheme {
 const NO_SURFACE: ThemeOverrideSurfaceFlags = {
   applyBackgroundColor: false,
   applyTextColor: false,
+  setsBackgroundColor: false,
 }
 
 /**
@@ -587,6 +591,7 @@ export function resolveThemeOverride(
     surface: {
       applyBackgroundColor: paintsBackground,
       applyTextColor: paintsBackground || notNullOrUndefined(values.textColor),
+      setsBackgroundColor: notNullOrUndefined(values.backgroundColor),
     },
   }
 }

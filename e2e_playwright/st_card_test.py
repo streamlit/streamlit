@@ -16,8 +16,9 @@ import re
 
 from playwright.sync_api import FloatRect, Locator, Page, expect
 
-from e2e_playwright.conftest import ImageCompareFunction
+from e2e_playwright.conftest import ImageCompareFunction, wait_for_app_run
 from e2e_playwright.shared.app_utils import (
+    click_toggle,
     expect_help_tooltip,
     expect_markdown,
     get_element_by_key,
@@ -274,6 +275,83 @@ def test_surfaces(app: Page):
     assert heights["frameless"] < heights["outlined"]
     # The transparent border of an elevated card keeps its size.
     assert abs(heights["outlined"] - heights["elevated"]) < 1
+
+
+def _surface(card: Locator) -> dict[str, str]:
+    return card.evaluate(
+        """el => {
+            const style = getComputedStyle(el)
+            return {
+                background: style.backgroundColor,
+                color: style.color,
+                padding: style.paddingTop,
+                radius: style.borderTopLeftRadius,
+                shadow: style.boxShadow,
+            }
+        }"""
+    )
+
+
+def test_themed_card_paints_the_scoped_surface(app: Page):
+    outlined = _surface(_card(app, "themed_outlined"))
+    assert outlined["background"] == "rgb(255, 247, 230)"
+    assert outlined["color"] == "rgb(59, 47, 30)"
+
+    # A background color the scope sets is painted as is, even when elevated.
+    elevated = _surface(_card(app, "themed_elevated"))
+    assert elevated["background"] == "rgb(26, 26, 46)"
+    assert elevated["shadow"] != "none"
+
+    # A card without border and elevation that paints a background is inset
+    # like an outlined card.
+    borderless = _surface(_card(app, "themed_borderless"))
+    assert borderless["background"] == "rgb(236, 253, 245)"
+    assert borderless["padding"] == outlined["padding"] != "0px"
+    assert borderless["radius"] == outlined["radius"] != "0px"
+
+    # A scope that sets no surface color keeps the elevated card's fill.
+    primary_only = _surface(_card(app, "themed_primary_only"))
+    assert primary_only["background"] == "rgb(255, 255, 255)"
+
+
+def test_themed_card_contents_use_the_scoped_theme(app: Page):
+    primary = _card(app, "themed_primary_only").get_by_role("button", name="Primary")
+    expect(primary).to_have_css("background-color", "rgb(21, 128, 61)")
+    outlined = _card(app, "themed_outlined").get_by_role("button", name="Primary")
+    expect(outlined).to_have_css("background-color", "rgb(194, 65, 12)")
+    # A card without a theme keeps the page's primary color.
+    plain = _card(app, "surface_outlined").get_by_role("button")
+    assert plain.count() == 0
+    outside = app.get_by_role("button", name="Before grid")
+    expect(outside).not_to_have_css("background-color", "rgb(194, 65, 12)")
+
+
+def test_themed_cards_in_a_grid_stay_equally_tall(app: Page):
+    cards = [
+        _card(app, f"themed_grid_{name}") for name in ("healthy", "degraded", "down")
+    ]
+    heights = [_box(card)["height"] for card in cards]
+    assert heights[0] == heights[1] == heights[2]
+    backgrounds = [_surface(card)["background"] for card in cards]
+    assert backgrounds == [
+        "rgb(236, 253, 245)",
+        "rgb(255, 247, 237)",
+        "rgb(254, 242, 242)",
+    ]
+
+
+def test_adding_a_card_theme_keeps_the_contents_mounted(app: Page):
+    card = _card(app, "themed_toggled")
+    field = card.get_by_role("textbox", name="Kept input")
+    field.fill("typed")
+    field.press("Tab")
+    wait_for_app_run(app)
+    expect(card).not_to_have_css("background-color", "rgb(255, 247, 230)")
+
+    click_toggle(app, "Theme the card")
+
+    expect(card).to_have_css("background-color", "rgb(255, 247, 230)")
+    expect(field).to_have_value("typed")
 
 
 def test_card_sizing(app: Page):
@@ -539,6 +617,9 @@ def test_card_snapshots(themed_app: Page, assert_snapshot: ImageCompareFunction)
     assert_snapshot(
         get_element_by_key(themed_app, "sidebar_surfaces"), name="st_card-sidebar"
     )
+    themed = get_element_by_key(themed_app, "themed_cards")
+    expect(_card(themed_app, "themed_base_dark")).to_be_visible()
+    assert_snapshot(themed, name="st_card-themed")
 
     # The table header and code block stay readable on the elevated fill.
     elevated = _card(themed_app, "elevated_contents")

@@ -673,6 +673,7 @@ export const BlockNodeRenderer = (
         isStale={isStale}
         headerExtras={renderCardSlot(BlockProto.Card.Child.HEADER_EXTRAS)}
         body={renderCardSlot(BlockProto.Card.Child.BODY)}
+        themeOverride={node.deltaBlock.theme}
       />
     )
   }

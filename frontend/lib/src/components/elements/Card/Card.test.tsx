@@ -19,7 +19,11 @@ import { type ReactElement, useContext } from "react"
 import { screen, within } from "@testing-library/react"
 import { getContrast, lighten } from "color2k"
 
-import { Block as BlockProto } from "@streamlit/protobuf"
+import {
+  Block as BlockProto,
+  CustomThemeConfig,
+  type ThemeOverride,
+} from "@streamlit/protobuf"
 
 import {
   FlexContext,
@@ -31,8 +35,12 @@ import { ToolbarBesideBoundaryContext } from "~lib/components/shared/Toolbar/Bes
 import { ToolbarBesideContext } from "~lib/components/shared/Toolbar/Toolbar"
 import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
 import { mockTheme } from "~lib/mocks/mockTheme"
-import { mockEllipsizedLabels, render } from "~lib/test_util"
-import { darkTheme } from "~lib/theme/themeConfigs"
+import {
+  mockEllipsizedLabels,
+  render,
+  renderWithContexts,
+} from "~lib/test_util"
+import { darkTheme, lightTheme } from "~lib/theme/themeConfigs"
 import type { EmotionThemeColors } from "~lib/theme/types"
 
 import Card, { type CardProps } from "./Card"
@@ -684,6 +692,162 @@ describe("Card", () => {
 
     expect(screen.getByTestId("stCard")).toHaveStyle({
       borderColor: "transparent",
+    })
+  })
+
+  describe("theme override", () => {
+    const themeContext = {
+      activeTheme: lightTheme,
+      availableThemes: [lightTheme, darkTheme],
+    }
+    const PrimaryProbe = (): ReactElement => (
+      <div data-testid="primary">{useEmotionTheme().colors.primary}</div>
+    )
+    const renderScoped = (
+      themeOverride: ThemeOverride.$Properties,
+      elementProps: Partial<BlockProto.Card> = {},
+      parentTheme = lightTheme.emotion
+    ): void => {
+      renderWithContexts(
+        <ThemeProvider theme={parentTheme}>
+          <Card
+            {...getProps(elementProps, {
+              themeOverride,
+              body: <PrimaryProbe />,
+            })}
+          />
+        </ThemeProvider>,
+        { themeContext }
+      )
+    }
+
+    it("gives the card's contents the scoped theme", () => {
+      renderScoped({ values: { primaryColor: "#15803d" } })
+
+      expect(screen.getByTestId("primary")).toHaveTextContent("#15803d")
+    })
+
+    it("paints no surface for a scope that sets no surface color", () => {
+      renderScoped({ values: { primaryColor: "#15803d" } }, { border: true })
+
+      const card = screen.getByTestId("stCard")
+      expect(card).not.toHaveStyle({
+        backgroundColor: lightTheme.emotion.colors.bgColor,
+      })
+      expect(getComputedStyle(card).color).toBe("")
+    })
+
+    it("leaves a card with an empty override unchanged", () => {
+      renderScoped({}, { elevated: true })
+
+      expect(screen.getByTestId("primary")).toHaveTextContent(
+        lightTheme.emotion.colors.primary
+      )
+      expect(screen.getByTestId("stCard")).toHaveStyle({
+        backgroundColor: lightTheme.emotion.colors.bgColor,
+      })
+    })
+
+    it("paints the background color the scope sets on an outlined card", () => {
+      renderScoped(
+        { values: { backgroundColor: "#fff7e6", textColor: "#3b2f1e" } },
+        { border: true, elevated: false }
+      )
+
+      expect(screen.getByTestId("stCard")).toHaveStyle({
+        backgroundColor: "#fff7e6",
+        color: "#3b2f1e",
+      })
+    })
+
+    it("insets a scoped background on a card without border and elevation", () => {
+      renderScoped(
+        { values: { backgroundColor: "#fff7e6" } },
+        { border: false, elevated: false }
+      )
+
+      const card = screen.getByTestId("stCard")
+      expect(card).toHaveStyle({
+        backgroundColor: "#fff7e6",
+        borderRadius: lightTheme.emotion.radii.default,
+      })
+      expect(getComputedStyle(card).padding).not.toBe("")
+    })
+
+    it("keeps an unthemed card without border and elevation unframed", () => {
+      renderScoped(
+        { values: { primaryColor: "#15803d" } },
+        { border: false, elevated: false }
+      )
+
+      expect(getComputedStyle(screen.getByTestId("stCard")).padding).toBe("")
+    })
+
+    it("paints the preset background for an explicit base", () => {
+      renderScoped(
+        { base: CustomThemeConfig.BaseTheme.DARK },
+        { border: true, elevated: false }
+      )
+
+      expect(screen.getByTestId("stCard")).toHaveStyle({
+        backgroundColor: darkTheme.emotion.colors.bgColor,
+        color: darkTheme.emotion.colors.bodyText,
+      })
+    })
+
+    it("paints an explicit background color on an elevated dark card as it is", () => {
+      renderScoped(
+        { values: { backgroundColor: "#1a1a2e" } },
+        { elevated: true },
+        darkTheme.emotion
+      )
+
+      const card = screen.getByTestId("stCard")
+      expect(card).toHaveStyle({ backgroundColor: "#1a1a2e" })
+      expect(normalizeShadow(getComputedStyle(card).boxShadow)).not.toBe("")
+    })
+
+    it("still lightens an elevated dark card that sets no background color", () => {
+      renderScoped(
+        { values: { primaryColor: "#15803d" } },
+        { elevated: true },
+        darkTheme.emotion
+      )
+
+      expect(screen.getByTestId("stCard")).toHaveStyle({
+        backgroundColor: lighten(darkTheme.emotion.colors.bgColor, 0.05),
+      })
+    })
+
+    it("lightens the base theme's background for an elevated card with an explicit base", () => {
+      renderScoped(
+        { base: CustomThemeConfig.BaseTheme.DARK },
+        { elevated: true },
+        darkTheme.emotion
+      )
+
+      expect(screen.getByTestId("stCard")).toHaveStyle({
+        backgroundColor: lighten(darkTheme.emotion.colors.bgColor, 0.05),
+      })
+    })
+
+    it("keeps its contents mounted when a theme is added on a rerun", () => {
+      const { rerenderWithContexts } = renderWithContexts(
+        <Card {...getProps({}, { themeOverride: {} })} />,
+        { themeContext }
+      )
+      const card = screen.getByTestId("stCard")
+
+      rerenderWithContexts(
+        <Card
+          {...getProps(
+            {},
+            { themeOverride: { values: { primaryColor: "#15803d" } } }
+          )}
+        />
+      )
+
+      expect(screen.getByTestId("stCard")).toBe(card)
     })
   })
 })

@@ -39,7 +39,7 @@ trade-offs.
 | 4 | **Surface painting.** When does a themed container paint its own background and text? | When the scope sets `background_color`, it paints the background and the text color together, because text such as markdown inherits its CSS color and would otherwise keep the surrounding color on the new surface. A scope that sets only `text_color` paints text only. An explicit `base` always paints both. | Always paint the effective colors; never paint (descendants only). |
 | 5 | **Derived colors.** When a scope sets `primary_color`, `background_color`, or `secondary_background_color`, do related colors (borders, code and dataframe-header fills) follow? | **Yes for borders and fills, as `config.toml` does.** A scope that sets a surface or primary color replaces configured border, code, and dataframe-header fills unless it sets them. Inline code text is not snapped to green. See [What a scope can and cannot change](#what-a-scope-can-and-cannot-change). | Derive only when a surface changes. Keep the parent's resolved chrome always. Also snap unset inline code to green, matching today's `config.toml` custom themes exactly. |
 | 6 | **Contrast** ($49). What does v1 do about unreadable combinations? | Document it, and derive muted text and borders from the scope's own colors. No automatic enforcement. A flat `background_color` is readable in both modes because unset text and fills follow the flip (decision 5). Two failures remain likely: a flat `text_color` alone is unreadable for a viewer whose mode puts the scope on a surface of the same appearance, and a `link_color` or chart palette configured on the page is kept on a flipped surface, where it can be hard to read. The docs show a full `light` and `dark` pair, and `link_color` in the scope, for these cases. | A development-time warning for a failing pair set in one scope. |
-| 7 | **Scope of the parameter.** Which commands get `theme=`? | `st.container` only. Everything else composes by wrapping. | Also `st.card`, `st.grid`, `st.expander`, `st.tabs` ($46: one spelling per capability). |
+| 7 | **Scope of the parameter.** Which commands get `theme=`? | `st.container`, then `st.card`. Everything else composes by wrapping. | Also `st.grid`, `st.expander`, `st.tabs` ($46: one spelling per capability). |
 | 8 | **Unset mode.** For a scope without `base`, is the mode the page's mode or the enclosing surface's appearance? | The enclosing surface's appearance, from its background. Spike: a page-mode rule picks the section for the opposite appearance of the surface it lands on in four of five nested cases, including a dark sidebar on a light page. | The page's mode, carried through nested scopes. |
 | 9 | **`base` values.** Does `base` accept `"inherit"` as well as `"light"` and `"dark"`? | No. Omitting `base` is how a scope inherits ($46: one spelling per capability). Adding `"inherit"` later is compatible; removing it would not be. | Accept `"inherit"`, so code can pass a computed value such as `"dark" if dark_mode else "inherit"` instead of building the mapping conditionally. Or allow `None`. |
 | 10 | **Translucent surfaces.** What does a `background_color` or `secondary_background_color` with alpha mean for the mode, the flip, and derived colors? | The scope resolves the color over the surface it sits on, and reads the result as an opaque color. A light tint such as `rgba(220, 38, 38, 0.08)` on a white page is a light surface. Other colors (text, borders, palettes) keep their alpha. | Reject non-opaque surface colors in v1 (stricter and loosened later, but Python would have to parse alpha in every notation). Read the raw color's luminance: a light tint is then classified dark, and its text turns near-white on a near-white surface. |
@@ -67,7 +67,8 @@ Arbitrary CSS ([#9034](https://github.com/streamlit/streamlit/issues/9034)), lay
 positioning stay out of scope.
 
 The `st.card` spec defers per-card colors to "scoped themes, a follow-up". This is that
-follow-up for any container, including a card wrapped in one.
+follow-up. It ships on `st.container` and, because a card paints its own surface, on
+`st.card`.
 
 ## Proposal
 
@@ -435,8 +436,10 @@ Where a scope applies:
 ### Relationship to `st.card` and container backgrounds
 
 `st.card(elevated=True)` paints the surrounding theme's background color. Inside a themed
-container, that paint uses the scoped colors. This gives per-card colors without a `theme`
-parameter on `st.card`:
+container, that paint uses the scoped colors. `st.card(theme=...)` takes the same options
+and themes that card directly. A `background_color` you pass is painted as is, with no
+elevation lightening, and a card that paints a background gets the padding and rounded
+corners of an outlined card. Wrapping also still works:
 
 ```python
 with st.container(theme={"background_color": "#DCFCE7"}, border=True):

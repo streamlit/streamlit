@@ -18,6 +18,7 @@ import styled from "@emotion/styled"
 
 import { MARKDOWN_ELLIPSIS_CLASS } from "~lib/hooks/useLabelTitleTooltip"
 import { STALE_TRANSITION_PARAMS } from "~lib/theme/consts"
+import { hasLightBackgroundColor } from "~lib/theme/getColors"
 
 const ELLIPSIS_SELECTOR = `.${MARKDOWN_ELLIPSIS_CLASS}`
 
@@ -25,6 +26,10 @@ interface StyledCardProps {
   hasBorder: boolean
   isElevated: boolean
   isStale: boolean
+  /** The card's scope sets a background, or an explicit base. */
+  paintsBackground: boolean
+  /** The card's scope sets a text color or paints a background. */
+  paintsText: boolean
 }
 
 /**
@@ -33,8 +38,17 @@ interface StyledCardProps {
  * fullscreen view of the elements inside the card.
  */
 export const StyledCard = styled.div<StyledCardProps>(
-  ({ theme, hasBorder, isElevated, isStale }) => {
-    const hasSurface = hasBorder || isElevated
+  ({
+    theme,
+    hasBorder,
+    isElevated,
+    isStale,
+    paintsBackground,
+    paintsText,
+  }) => {
+    // A scoped background is a surface too, so its content is inset like an
+    // outlined card's instead of touching the painted edge.
+    const hasSurface = hasBorder || isElevated || paintsBackground
     return {
       boxSizing: "border-box",
       display: "flex",
@@ -53,6 +67,12 @@ export const StyledCard = styled.div<StyledCardProps>(
           hasBorder ? theme.colors.borderColor : "transparent"
         }`,
       }),
+      // A scoped theme paints its own surface, as a themed container does.
+      ...(paintsBackground && {
+        backgroundColor: theme.colors.bgColor,
+        colorScheme: hasLightBackgroundColor(theme) ? "light" : "dark",
+      }),
+      ...(paintsText && { color: theme.colors.bodyText }),
       // Paints the raised surface: in dark themes, Card provides a theme with a
       // lightened bgColor.
       ...(isElevated && {

@@ -31,6 +31,7 @@ from streamlit.elements.lib.layout_utils import (
     validate_height,
     validate_width,
 )
+from streamlit.elements.lib.theme_utils import ThemeConfig, serialize_theme_override
 from streamlit.elements.lib.utils import Key, compute_and_register_element_id, to_key
 from streamlit.errors import (
     StreamlitAPIException,
@@ -105,6 +106,7 @@ class CardMixin:
         elevated: bool = False,
         width: Width = "stretch",
         height: Height = "stretch",
+        theme: ThemeConfig | None = None,
     ) -> CardContainer:
         r"""Insert a titled panel container.
 
@@ -252,6 +254,48 @@ class CardMixin:
                 mobile devices, which makes it hard to scroll the rest of the
                 page.
 
+        theme : dict or None
+            A partial theme for this card and everything inside it. Without
+            ``base``, keys you omit inherit from the enclosing theme, except
+            for colors recalculated as described below. ``None`` (default)
+            and ``{}`` leave the enclosing theme unchanged.
+
+            Keys are the ``snake_case`` equivalents of the ``[theme]`` options
+            in ``config.toml`` (``primary_color`` for ``primaryColor``): colors
+            such as ``primary_color``, ``background_color``,
+            ``secondary_background_color``, and ``text_color``; link, code,
+            border, and dataframe colors; ``base_radius`` and
+            ``button_radius``; ``link_underline``; and ``show_widget_border``.
+            Chart palettes are lists or tuples of colors:
+            ``chart_categorical_colors`` takes one or more colors, and
+            ``chart_sequential_colors`` and ``chart_diverging_colors`` take
+            exactly 10 colors each. Fonts, font sizes, and ``sidebar`` aren't
+            supported and raise an error. See ``streamlit.typing.ThemeConfig``
+            for the full list.
+
+            Set ``base`` to ``"light"`` or ``"dark"`` to start from the page's
+            theme for that mode instead of the enclosing theme. The ``light``
+            and ``dark`` keys hold values that apply only in that mode and
+            override the top-level values. The card always keeps the
+            enclosing theme's fonts.
+
+            Colors, including each color in a chart palette, are hex strings
+            with a leading ``#``, or ``rgb()``, ``rgba()``, ``hsl()``, or
+            ``hsla()`` with comma-separated values. Radii are ``"none"``,
+            ``"small"``, ``"medium"``, ``"large"``, ``"full"``, or a
+            non-negative number with a ``px`` or ``rem`` unit, such as
+            ``"8px"``.
+
+            The card paints its own background only when you set
+            ``background_color`` or ``base``, or when ``elevated`` is
+            ``True``. A ``background_color`` you set is painted as is, even
+            on an elevated card in a dark theme. A card that paints a
+            background gets the same padding and rounded corners as an
+            outlined card. Setting a background, secondary background, or
+            primary color also recalculates borders and the code-block and
+            dataframe-header fills, unless you set those colors too. Make sure
+            the colors you choose have enough contrast.
+
         Returns
         -------
         CardContainer
@@ -340,6 +384,30 @@ class CardMixin:
             https://doc-card4.streamlit.app/
             height: 250px
 
+        **Example 5: A card with its own theme**
+
+        Use ``theme`` to change the colors of a card and everything inside it.
+        Other cards keep the page theme.
+
+        .. code-block:: python
+            :filename: streamlit_app.py
+
+            import streamlit as st
+
+            col1, col2 = st.columns(2)
+            with col1:
+                with st.card("Healthy", elevated=True, theme={"primary_color": "#15803D"}):
+                    st.metric("Uptime", "99.9%")
+                    st.button("Details", type="primary", key="healthy")
+            with col2:
+                with st.card("Degraded", elevated=True, theme={"primary_color": "#C2410C"}):
+                    st.metric("Uptime", "97.2%")
+                    st.button("Details", type="primary", key="degraded")
+
+        .. output::
+            https://doc-card5.streamlit.app/
+            height: 300px
+
         """
         if label is None:
             raise StreamlitMissingRequiredParameterError("label")
@@ -386,6 +454,11 @@ class CardMixin:
         block_proto.card.elevated = elevated
         block_proto.width_config.CopyFrom(get_width_config(width))
         block_proto.height_config.CopyFrom(get_height_config(height))
+
+        # Serialize before registering the key, so an invalid theme doesn't leave the
+        # key registered. Always set, even when empty, so adding or removing a theme
+        # on a rerun doesn't remount the card's contents.
+        block_proto.theme.CopyFrom(serialize_theme_override(theme))
 
         maybe_key = to_key(key)
         if maybe_key:

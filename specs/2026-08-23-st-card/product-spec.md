@@ -107,7 +107,7 @@ this design does not optimize for them.
 
 ### Non-goals
 
-- Custom fill colors, shadow settings, and outline styles. Theming is a follow-up.
+- Custom fill colors, shadow settings, and outline styles. Per-card theming is `theme=`, see the scoped container themes spec.
 - Clickable, selectable, or collapsible cards.
 - Replacing `st.metric` for KPI tiles.
 - Compact density for widgets other than buttons
@@ -412,10 +412,10 @@ sparkline uses the raised surface colors.
 
 There is no `background` parameter. A light-theme elevated card paints the theme's
 background color, so a fill that differs from the page, such as white cards on a gray
-page, is not supported yet. It comes from a scoped container theme, a follow-up.
+page, comes from `theme=` (scoped themes), not a dedicated parameter.
 
 `border` is an optional boolean and `elevated` is a boolean. A single color value
-wouldn't work in both light and dark mode, so per-card colors come with scoped themes.
+wouldn't work in both light and dark mode, so per-card colors come from `theme=`.
 Third-party components that don't use Streamlit's theme may not adapt.
 
 ### Sizing

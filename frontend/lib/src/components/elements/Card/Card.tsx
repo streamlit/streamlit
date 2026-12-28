@@ -24,7 +24,7 @@ import {
   useState,
 } from "react"
 
-import type { Block as BlockProto } from "@streamlit/protobuf"
+import type { Block as BlockProto, ThemeOverride } from "@streamlit/protobuf"
 import { isNullOrEmptyString, notNullOrUndefined } from "@streamlit/utils"
 
 import {
@@ -32,6 +32,7 @@ import {
   FlexContextProvider,
 } from "~lib/components/core/Layout/FlexContext"
 import { Direction } from "~lib/components/core/Layout/utils"
+import { ScopedThemeProvider } from "~lib/components/core/ScopedThemeProvider"
 import ThemeProvider from "~lib/components/core/ThemeProvider"
 import { DefaultButtonSizeContext } from "~lib/components/shared/BaseButton/DefaultButtonSizeContext"
 import { DynamicIcon } from "~lib/components/shared/Icon/DynamicIcon"
@@ -45,6 +46,7 @@ import TooltipIcon, {
 import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
 import { useLabelTitleTooltip } from "~lib/hooks/useLabelTitleTooltip"
 import { getElevatedSurfaceTheme } from "~lib/theme/getElevatedSurfaceTheme"
+import type { ThemeOverrideSurfaceFlags } from "~lib/theme/resolveThemeOverride"
 
 import {
   StyledCard,
@@ -78,9 +80,16 @@ export interface CardProps {
   headerExtras: ReactNode
   /** Rendered body, which holds the card's own content. */
   body: ReactNode
+  /** The card's `theme` override. Always set by the backend, even when empty. */
+  themeOverride?: ThemeOverride.$Properties | null
 }
 
-const Card = ({
+interface CardContentProps extends Omit<CardProps, "themeOverride"> {
+  /** Which of the card's scoped theme surface styles the card paints. */
+  scopedSurface?: ThemeOverrideSurfaceFlags
+}
+
+const CardContent = ({
   element,
   hasFixedHeight,
   hasStretchHeight,
@@ -90,12 +99,17 @@ const Card = ({
   isStale,
   headerExtras,
   body,
-}: CardProps): ReactElement => {
+  scopedSurface,
+}: CardContentProps): ReactElement => {
   const { label, icon, caption, help, border, elevated } = element
   const theme = useEmotionTheme()
+  // A background color the scope sets is the card's color, so it isn't
+  // lightened to raise the card in dark themes.
+  const setsBackgroundColor = scopedSurface?.setsBackgroundColor === true
   const cardTheme = useMemo(
-    () => getElevatedSurfaceTheme(theme, elevated),
-    [elevated, theme]
+    () =>
+      setsBackgroundColor ? theme : getElevatedSurfaceTheme(theme, elevated),
+    [elevated, setsBackgroundColor, theme]
   )
   const parentContext = useContext(FlexContext)
   const baseId = useId()
@@ -221,6 +235,8 @@ const Card = ({
         hasBorder={border}
         isElevated={elevated}
         isStale={isStale}
+        paintsBackground={scopedSurface?.applyBackgroundColor === true}
+        paintsText={scopedSurface?.applyTextColor === true}
       >
         {headerContent}
         {hasFixedHeight ? (
@@ -235,6 +251,21 @@ const Card = ({
         )}
       </StyledCard>
     </ThemeProvider>
+  )
+}
+
+/**
+ * Wraps the card in the provider for its `theme` override, which resolves
+ * before the card derives its elevated surface from the scoped theme.
+ */
+const Card = ({ themeOverride, ...props }: CardProps): ReactElement => {
+  if (themeOverride === null || themeOverride === undefined) {
+    return <CardContent {...props} />
+  }
+  return (
+    <ScopedThemeProvider override={themeOverride}>
+      {surface => <CardContent {...props} scopedSurface={surface} />}
+    </ScopedThemeProvider>
   )
 }
 

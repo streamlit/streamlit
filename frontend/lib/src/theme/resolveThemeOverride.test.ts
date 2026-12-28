@@ -95,7 +95,11 @@ describe("resolveThemeOverride", () => {
 
     expect(resolve({}, parent)).toEqual({
       theme: parent,
-      surface: { applyBackgroundColor: false, applyTextColor: false },
+      surface: {
+        applyBackgroundColor: false,
+        applyTextColor: false,
+        setsBackgroundColor: false,
+      },
     })
     expect(resolve({}, parent).theme).toBe(parent)
   })
@@ -396,7 +400,11 @@ describe("resolveThemeOverride", () => {
     it("paints no surface for a palette-only scope", () => {
       expect(
         resolve({ values: { chartCategoricalColors: categorical } }).surface
-      ).toEqual({ applyBackgroundColor: false, applyTextColor: false })
+      ).toEqual({
+        applyBackgroundColor: false,
+        applyTextColor: false,
+        setsBackgroundColor: false,
+      })
     })
 
     it("ignores a palette with a color it cannot paint, with a warning", () => {
@@ -1018,11 +1026,32 @@ describe("resolveThemeOverride", () => {
         false,
       ],
     ])("paints for %s", (_, override, background, text) => {
-      expect(resolve(override).surface).toEqual({
+      expect(resolve(override).surface).toMatchObject({
         applyBackgroundColor: background,
         applyTextColor: text,
       })
     })
+
+    it.each([
+      ["a background", { values: { backgroundColor: "#101010" } }, true],
+      ["an explicit base", { base: LIGHT }, false],
+      [
+        "a background and an explicit base",
+        { base: LIGHT, values: { backgroundColor: "#f0f0f0" } },
+        true,
+      ],
+      [
+        "a background in the active section",
+        { values: { light: { backgroundColor: "#f0f0f0" } } },
+        true,
+      ],
+      ["a text color", { values: { textColor: "#222222" } }, false],
+    ])(
+      "reports that %s sets the background color: %s",
+      (_, override, sets) => {
+        expect(resolve(override).surface.setsBackgroundColor).toBe(sets)
+      }
+    )
 
     it("reads a background from the active section", () => {
       const override = { values: { dark: { backgroundColor: "#101010" } } }

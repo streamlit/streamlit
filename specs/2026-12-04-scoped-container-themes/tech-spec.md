@@ -761,15 +761,17 @@ takes a different resolution path (see step 3).
 
 ## Extending to other containers
 
-The v1 scope is `st.container` only (product decision 7). The pieces are reusable:
+`st.container` and `st.card` take `theme=` (product decision 7). The pieces are reusable:
 `ThemeOverride`, the serializer, `resolveThemeOverride`, and `ScopedThemeProvider` do not
 depend on the command. The field is already on `Block.theme`, so a follow-up command only
 needs to accept `theme=`, serialize into that field, and — for commands that render through
 their own component (`st.card`, `st.expander`, `st.tabs`) — ensure `BlockNodeRenderer` (or
 that component) still wraps when the field is set.
 
-Until those commands take `theme=`, wrapping already works: a themed container around a card,
-a tab set, or an expander themes its header and content, and a card inside a themed container
+`st.card` serializes `theme` into `Block.theme` and `Card.tsx` wraps its content in
+`ScopedThemeProvider`, using the surface flags to paint its own background and text. Until the
+other commands take `theme=`, wrapping already works: a themed container around a tab set or
+an expander themes its header and content, and a card inside a themed container
 keeps stretch height and grid placement (spike item 5). A themed wrapper around each card in a
 grid needs `height="stretch"`, because the wrapper becomes the grid cell and defaults to
 content height. Surfaces that wrapping cannot reach are the sidebar itself and page-wide
