@@ -105,8 +105,8 @@ smaller size fits more pages.
 
 **Color picker popover.** Product choice is **C2**: the swatch uses the single-line
 `height` token; the ChromePicker panel stays **225px** wide with today's saturation
-aspect; body padding and hex / RGB inputs follow `size` (`StyledChromePicker`). Do not
-override saturation `paddingBottom` by size.
+aspect and body padding; hex / RGB inputs use the same `height` token via
+`StyledChromePicker`. Do not override saturation `paddingBottom` or body padding by size.
 
 **Hooks and context.**
 
