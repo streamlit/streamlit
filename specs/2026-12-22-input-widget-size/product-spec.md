@@ -111,7 +111,7 @@ Inner padding, icons, and built-in buttons (clear, chevron, password toggle, num
 calendar icon) shrink with the control. Dropdown menus and calendars that open from the widget
 use the matching size, so a compact select doesn't open a full-size menu. Font size in those
 popovers is unchanged. The color picker's popover keeps today's width and canvas, and
-scales only its body padding and hex / RGB inputs; see
+scales only its body padding and color value inputs; see
 [Color picker popover](#color-picker-popover).
 
 ![Single-line inputs at small, medium, and large (left to right)](single-line-inputs.png)
@@ -124,7 +124,7 @@ A row of sized inputs lines up with buttons of the same size:
 
 The swatch uses the single-line heights. The open panel follows **C2**: fixed **225px**
 width, today's saturation aspect (`55%` of width), body padding that tightens with
-`size`, and hex / RGB inputs that match the control height (24 / 32 / 40).
+`size`, and color value inputs (HEX, RGB, and HSL) that match the control height (24 / 32 / 40).
 
 **Why not scale the panel like a menu.** A dropdown row and a calendar day cell are the
 same kind of control as the field. The color picker popover is a pointing tool. Width
@@ -135,7 +135,7 @@ in the panel, not the canvas or the panel width.
 
 | Option | Decision | Notes |
 | ------ | -------- | ----- |
-| **C2: Padding and inputs** (chosen) | Swatch + body padding + hex/RGB follow `size`; width 225; saturation today | Consistency without touching the canvas. Padding steps: md / lg / xl. |
+| **C2: Padding and inputs** (chosen) | Swatch + body padding + color value inputs follow `size`; width 225; saturation today | Consistency without touching the canvas. Padding steps: md / lg / xl. |
 | C1: Swatch only | Rejected | Close; C2 is a small extra win for dense rows. |
 | C3: Height only | Rejected | Flattens the palette; saves no width. |
 | C4: Scale width and height | Deferred | Escape hatch if design wants the open panel to feel small; needs chosen widths. |
@@ -173,8 +173,7 @@ uploaded-file chips scale with the widget. File chips are 24, 32, and 40px tall,
 
 ![Text area, chat input, file uploader, and audio input at small, medium, and large](multi-part-widgets.png)
 
-These heights are a draft for a later follow-up PR; design approval lands there, not on this
-spec. Exact padding stays a theme token and can change without an API change.
+These heights are a draft. Design signs off on them in the follow-up PR, not on this spec. Exact padding stays a theme token and can change without an API change.
 
 ### Examples
 
@@ -186,7 +185,7 @@ with st.container(horizontal=True, vertical_alignment="bottom"):
     rows = st.number_input("Rows", value=100, size="small")
     st.button("Apply", type="primary", size="small")
 
-# Phases 2 and 3: the same bar with a date range and a multiselect.
+# Phases 2 and 3: the same bar with a date filter and a multiselect.
 with st.container(horizontal=True, vertical_alignment="bottom"):
     start = st.date_input("From", size="small")
     columns = st.multiselect("Columns", ["a", "b", "c"], size="small")
@@ -202,7 +201,9 @@ st.text_area("Notes", size="small")
   value, placeholder, and options don't change, so text stays legible at every size.
 - **Minimum height where content grows.** Multiselects that wrap their chips, text areas, and
   chat inputs grow with their content, as today. `size` sets their starting and minimum
-  height, and the chip and row heights.
+  height, and the chip and row heights. A wrapping multiselect's maximum height still cuts
+  through the fifth chip row, using the size's chip height. With `wrap=False`, the control
+  stays pinned to the size's height.
 - **Text area height.** With the default `height`, a text area keeps showing three lines at
   every size, so smaller sizes are shorter only by the smaller padding. An explicit `height`
   (a number, `"content"`, or `"stretch"`) is still the element height, and `size` only
@@ -247,9 +248,11 @@ st.text_area("Notes", size="small")
 
 `"small"` is for dense desktop layouts. It isn't engineered to meet accessibility guidelines
 such as WCAG 2.2 SC 2.5.8 (Target Size, Minimum, 24×24 CSS px). Apps that need to meet them
-should use `"large"` (today's size) or `"medium"`, and shouldn't use `"small"` for touch
-layouts. `"medium"` keeps built-in targets at 24×24 except the calendar day cells, which are
-22px (see the audit below). The docstrings say so. The tradeoff is the point of the preset:
+should prefer `"large"` (today's size) or `"medium"`, and shouldn't use `"small"` for touch
+layouts. `"medium"` sizes its built-in buttons to at least 24×24, except the calendar day
+cells (22px, see the audit below) and the pre-existing undersized targets listed there. A
+smaller `theme.baseFontSize` scales every size down. The docstrings say so without promising
+that every target meets the guideline. The tradeoff is the point of the preset:
 it trades target size for density.
 
 This is a deliberate, limited departure from $49. Everything in $49 that isn't target size
@@ -289,11 +292,13 @@ Findings from the prototype:
 - **`"small"` is intentionally below the guideline** for several built-in targets (22px
   height inside a 24px control, and "clear all" at about 20×24). That matches the docstring
   stance above. No further hit-area work is planned for `"small"` in this project.
-- **`"medium"` meets 24×24** for the built-in targets, with two items to settle in
-  implementation. Multiselect "clear all" measures 23 wide on the prototype, so phase 3
+- **`"medium"` meets 24×24** for the built-in buttons this work resizes, with three items
+  to settle in implementation. Multiselect "clear all" measures 23 wide on the prototype, so phase 3
   widens its hit area to 24. Calendar day cells are 22px, which relies on the WCAG 2.5.8
   spacing exception: cells keep today's 4px margins above and below, and the phase 2 tokens
-  must preserve enough of that gap. Other targets at `"medium"` are the same pre-existing
+  must preserve enough of that gap. The calendar's previous and next month arrows share
+  `smallElementHeight` with the day cells, so phase 2 keeps them at 24×24 instead of relying
+  on the day-grid exception. Other targets at `"medium"` are the same pre-existing
   ones as at `"large"`.
 - **Pre-existing undersized targets at `"large"`** (and unchanged by this work): password
   toggle (32×19), multiselect open (32×22), multiselect chip remove (15×7), chat upload/mic
@@ -317,14 +322,14 @@ time segments is new work beyond the issue.
 | ----------- | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------ |
 | **1 (v1)**  | `st.text_input`, `st.number_input`, `st.selectbox` | Core of #18478. Shared single-line tokens, hit-area helper, and dropdown-row scaling. Smallest ship that unblocks compact filter rows with buttons. |
 | 2           | `st.date_input`, `st.time_input`, `st.datetime_input` | Rest of #18478. New `calendar` tokens, quick-select, and time segments. |
-| 3           | `st.multiselect`, `st.color_picker`, `st.pagination` | Remaining single-line after #18478. Multiselect is the hard part (chips wrap; see [Behavior](#behavior)). Color picker is C2 and a small PR in the same phase. Pagination is button heights with unset → `"medium"`. |
+| 3           | `st.multiselect`, `st.color_picker`, `st.pagination` | Remaining single-line after #18478. Multiselect is the hard part (chips wrap; see [Behavior](#behavior)). Color picker keeps its popover canvas and scales only the swatch, padding, and inputs (C2), a small PR in the same phase. Pagination is button heights with unset → `"medium"`. |
 | Follow-up   | `st.text_area`, `st.chat_input`, `st.file_uploader`, `st.audio_input` | **Not in phases 1–3.** Separate taller scale; needs design sign-off on heights, padding, chips, waveform, and how `size` interacts with `height` on text area / chat (see [Out of scope](#out-of-scope-future-work)). |
 | Follow-up   | `st.slider`, `st.select_slider`                                                                              | **Not in phases 1–3.** Needs a design decision on the thumb value label and track (see [Out of scope](#out-of-scope-future-work)). |
 | Button spec follow-up | `st.page_link`, `st.feedback` | Already deferred in the [button size spec](../2026-11-22-button-size/product-spec.md), which owns them. |
 | Not planned | `st.checkbox`, `st.toggle`, `st.radio`, `st.camera_input` | Checkbox, toggle, and radio are already 24px tall. Camera input is a video preview sized by the camera, not a control. |
 | Not planned | `st.data_editor`, `st.dataframe`, and custom components | Cell and row sizing follows the grid and column configuration, and custom components own their rendering. |
 
-**Phase 3 grouping.** Color picker is easy (C2) and multiselect is hard; they share a phase
+**Phase 3 grouping.** Color picker is easy (its popover keeps today's canvas, option C2) and multiselect is hard; they share a phase
 as the leftover single-line set, not because they share complexity. Ship color picker (and
 pagination) as thin PRs alongside or ahead of multiselect so chips don't gate them.
 
@@ -421,19 +426,20 @@ docstring lists each widget's heights so the values aren't read as the single-li
 Decided for this PR:
 
 - **Design approval process.** This spec PR locks the API, phases, and behavior contract.
-  Heights and visuals in the prototype are a working draft. **Finalized design approval
-  happens on each implementation PR** (phase 1 heights + dropdowns, phase 2 calendar /
+  Heights and visuals in the prototype are a working draft. **Design signs off on each
+  implementation PR** (phase 1 heights + dropdowns, phase 2 calendar /
   segments, phase 3 chips, and later follow-ups), not upfront here.
-- **Color picker popover:** **C2** (225px panel, today's canvas, body padding and hex / RGB
-  inputs scale). C4 remains a design escape hatch only. See
+- **Color picker popover:** **C2** (225px panel, today's canvas, body padding and color
+  value inputs scale). C4 remains a design escape hatch only. See
   [Color picker popover](#color-picker-popover).
 - **`st.pagination`.** This spec owns `size` on `st.pagination`. The button size spec does
   not cover it. Unset renders as `"medium"` (today's height).
 - **Theme default.** Out of scope. Separate project and spec; see
   [Theme default (separate project)](#theme-default-separate-project).
 - **Target-size audit.** Completed on the prototype. `"small"` stays a dense-layout
-  opt-in below WCAG target size; `"medium"` and pagination meet 24×24 for built-in targets,
-  apart from calendar day cells (spacing exception). Pre-existing undersized targets at `"large"` stay a separate issue. Formal a11y
+  opt-in below WCAG target size; `"medium"` and pagination meet 24×24 for the built-in
+  buttons this work resizes, apart from calendar day cells (spacing exception).
+  Pre-existing undersized targets stay a separate issue. Formal a11y
   sign-off can still happen on implementation PRs.
 
 ## Checklist

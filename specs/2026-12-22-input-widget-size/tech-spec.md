@@ -98,7 +98,9 @@ several widgets share.
 
 `"large"` returns today's values, so unset and `"large"` render identically and unchanged.
 Values that JavaScript APIs need as numbers, such as the dropdown row height for list
-virtualization and the waveform height, are precomputed in pixels with `convertRemToPx`.
+virtualization and the waveform height, are precomputed in pixels with `convertRemToPx`,
+passing `theme.fontSizes.baseFontSize` explicitly instead of reading the document's computed
+font size.
 `calc()` expressions can't be converted, so those tokens are computed from their parts.
 
 **Pagination.** `st.pagination` doesn't use the input tokens. Its page buttons are plain
@@ -107,15 +109,18 @@ styled buttons, so it resolves its own height, padding, and arrow icon size in
 renders an unset size as `"medium"`. Calling it directly, instead of `useButtonControlSize`,
 keeps an unset pagination at 32px inside a container that defaults buttons to `"small"`
 (such as `st.card` `header_extras`), which preserves today's rendering. Page buttons set
-only a `minWidth` equal to the height plus horizontal padding, so a label can be wider than
-a square. The responsive page count budgets label width plus padding, not just the height,
-and the next arrow stays visible.
+`minWidth` equal to the height and apply horizontal `padding` inside the border-box, with no
+fixed width. Single-digit buttons stay square, and multi-digit labels can grow wider. The
+responsive page count budgets `max(height, label width + horizontal padding)` plus gaps per
+page, and the next arrow stays visible.
 
-**Color picker popover.** Product choice is **C2**: the swatch uses the single-line
+**Color picker popover.** Product choice is **C2** (the popover keeps today's canvas and width and scales only its padding and inputs): the swatch uses the single-line
 `height` token; the ChromePicker panel stays **225px** wide with today's saturation
-aspect; body padding is `md` / `lg` / `xl` by size; hex / RGB inputs use the same
-`height` token via `StyledChromePicker`. Do not override saturation `paddingBottom`
-by size.
+aspect; body padding is `md` / `lg` / `xl` by size; the color value inputs (HEX, RGB, and
+HSL) use the same `height` token via `StyledChromePicker`. `StyledColorPicker`'s `minWidth`
+and `StyledColorPreview`'s `height` also use the `height` token, so a 40px floor doesn't
+remain at `"small"` and `"medium"` with a collapsed label and `width="content"`. Do not
+override saturation `paddingBottom` by size.
 
 **Hooks and context.**
 
@@ -160,8 +165,9 @@ the tokens module and the hit-area helper.
   container and checks that the next arrow isn't clipped.
 - **Hit areas:** a frontend test checks that `getMinHitAreaStyles` adds the pseudo-element
   at `"small"` and `"medium"` and nothing at `"large"`. Each phase's E2E test asserts a
-  minimum, 24×24 at `"medium"` for built-in buttons, rather than the prototype's exact
-  measurements.
+  minimum, 24×24 at `"medium"` for the built-in buttons this work resizes, rather than the
+  prototype's exact measurements. It excludes the pre-existing undersized targets listed in
+  the product spec's audit.
 - **Selectbox and reruns:** an E2E test selects a far-down option in a long selectbox at
   `"small"` with a non-default root font size, to cover virtualized rows. Another checks
   that a rerun that changes only `size` keeps focus and an uncommitted draft.
@@ -172,8 +178,8 @@ the tokens module and the hit-area helper.
 ### Rollout
 
 At least one PR per phase, each with its own E2E snapshot (see [Testing](#testing)).
-**Finalized design approval is gathered on each implementation PR**, not on the spec PR;
-the product heights are a working draft from the prototype.
+Design signs off on each implementation PR, not on the spec PR. The product heights are a
+working draft from the prototype.
 
 1. **Phase 1 (v1):** text input, number input, and selectbox, with the shared tokens
    module, `useInputSize`, and `getMinHitAreaStyles`. Settles dropdown-row scaling with the
@@ -183,7 +189,7 @@ the product heights are a working draft from the prototype.
    and time segments. Completes #18478. Design reviews the calendar and segments on this
    PR.
 3. **Phase 3:** multiselect (chip sizing and wrapping), color picker (C2: swatch, body
-   padding, and hex / RGB heights), and pagination (`mapProtoButtonSize(..., "medium")`). Color picker and
+   padding, and color value input heights), and pagination (`mapProtoButtonSize(..., "medium")`). Color picker and
    pagination can land as thin PRs; multiselect can be its own PR in the same phase. Design
    reviews chips on the multiselect PR.
 4. **Follow-up:** text area, chat input, file uploader, and audio input (`multiPart` /
