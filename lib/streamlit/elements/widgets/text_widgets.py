@@ -1146,6 +1146,12 @@ class TextWidgetsMixin:
             - ``None``: This is the same as ``on_change="rerun"``. This value
               exists for backwards compatibility and shouldn't be used.
 
+            A browser can fill the text area without sending a change event.
+            Streamlit reads the filled value when the user leaves the field,
+            presses Ctrl+Enter or Cmd+Enter, or submits the form.
+            A regular ``st.button`` can leave a filled value pending if the text
+            area has no focus. Use ``st.form`` to submit that value.
+
         args : list or tuple
             An optional list or tuple of args to pass to the callback.
 

@@ -58,6 +58,7 @@ import { useCalculatedDimensions } from "~lib/hooks/useCalculatedDimensions"
 import { useDebouncedCallback } from "~lib/hooks/useDebouncedCallback"
 import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
 import useOnInputChange from "~lib/hooks/useOnInputChange"
+import { useTextInputDomValue } from "~lib/hooks/useTextInputDomValue"
 import useUpdateUiValue from "~lib/hooks/useUpdateUiValue"
 import { convertRemToPx } from "~lib/theme/utils"
 import { isEnterKeyPressed } from "~lib/util/inputUtils"
@@ -535,45 +536,30 @@ function TextInput({
     additionalAction: handleAcceptedChange,
   })
 
-  useEffect(() => {
-    const input = inputRef.current
-    if (disabled || !input) {
-      return undefined
-    }
-
-    // An autofill can fire a native event that React does not report as a
-    // change. Read the value before a render can replace it.
-    const handleValueChange = (): void => {
-      const value = readChangedInputValue(input, uiValueRef.current, maxChars)
-      if (value !== undefined) {
-        onChange({ target: { value } })
-      }
-    }
-    input.addEventListener("input", handleValueChange, true)
-    input.addEventListener("change", handleValueChange, true)
-    return () => {
-      input.removeEventListener("input", handleValueChange, true)
-      input.removeEventListener("change", handleValueChange, true)
-    }
-  }, [disabled, maxChars, onChange])
+  const readChangedValue = useTextInputDomValue({
+    inputRef,
+    uiValueRef,
+    disabled,
+    maxChars,
+    onChange,
+  })
 
   /**
    * Copy a fill that sends no event into React state and mark it dirty.
    * The caller commits the value.
    */
   const reconcileInputValue = useCallback((): void => {
-    const input = inputRef.current
-    if (disabled || !input || isComposingRef.current) {
+    if (isComposingRef.current) {
       return
     }
-    const value = readChangedInputValue(input, uiValueRef.current, maxChars)
+    const value = readChangedValue()
     if (value !== undefined) {
       setDirtyAndRef(true)
       setUiValueAndRef(value)
       setHasRequiredError(false)
       setHasUserError(false)
     }
-  }, [disabled, maxChars, setDirtyAndRef, setUiValueAndRef])
+  }, [readChangedValue, setDirtyAndRef, setUiValueAndRef])
 
   const formSubmitValidatorRef = useRef<() => boolean>(() => true)
   formSubmitValidatorRef.current = () => {
@@ -916,34 +902,6 @@ function getStateFromWidgetMgr(
   element: TextInputProto
 ): string | null {
   return widgetMgr.getStringValue(element) ?? null
-}
-
-/**
- * Return the field value if it differs from what the browser displays for uiValue.
- * Return undefined if they match or if the new value exceeds maxChars.
- * For a value that exceeds maxChars, restore the displayed value.
- */
-function readChangedInputValue(
-  input: HTMLInputElement,
-  uiValue: string | null,
-  maxChars: number
-): string | undefined {
-  const value = input.value
-  // Single-line controls remove line breaks. Email and URL also trim ASCII
-  // whitespace. Compare against the value the browser can display.
-  const currentValue = (uiValue ?? "").replaceAll(/[\r\n]/g, "")
-  const displayedValue =
-    input.type === "email" || input.type === "url"
-      ? currentValue.replaceAll(/^[\t\f ]+|[\t\f ]+$/g, "")
-      : currentValue
-  if (value === displayedValue) {
-    return undefined
-  }
-  if (maxChars !== 0 && value.length > maxChars) {
-    input.value = displayedValue
-    return undefined
-  }
-  return value
 }
 
 function getDefaultStateFromProto(element: TextInputProto): string | null {
