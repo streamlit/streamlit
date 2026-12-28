@@ -9,7 +9,8 @@
   ],
   "type": "module",
   "scripts": {
-    "typecheck:all": "cd $INIT_CWD && node \"$PROJECT_CWD/node_modules/typescript-v7/bin/tsc\""
+    "typecheck:all": "cd $INIT_CWD && node \"$PROJECT_CWD/node_modules/typescript-v7/bin/tsc\"",
+    "build:types": "cd \"$INIT_CWD\" && node \"$PROJECT_CWD/node_modules/typescript-v7/bin/tsc\" -p tsconfig.build.json --incremental false && node \"$PROJECT_CWD/typescript-config/finalize-declarations.mjs\""
   },
   "devDependencies": {
     "@testing-library/dom": "^10.4.2",
