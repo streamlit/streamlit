@@ -228,15 +228,8 @@ const BaseColorPicker = (props: BaseColorPickerProps): React.ReactElement => {
     [setReference]
   )
 
-  // Keep the 225px panel and default saturation aspect. Scale only the bottom
-  // section (body padding) and hex/RGB input heights — not the canvas.
-  const bodyPadding =
-    size?.controlSize === "small"
-      ? theme.spacing.md
-      : size?.controlSize === "medium"
-        ? theme.spacing.lg
-        : theme.spacing.xl
-
+  // Keep the 225px panel, default saturation aspect, and today's body padding.
+  // Only hex/RGB input heights follow `size` (StyledChromePicker).
   const customChromePickerStyles = {
     default: {
       picker: {
@@ -256,7 +249,7 @@ const BaseColorPicker = (props: BaseColorPickerProps): React.ReactElement => {
         userSelect: "none" as const,
       },
       body: {
-        padding: bodyPadding,
+        padding: theme.spacing.xl,
       },
     },
   }
