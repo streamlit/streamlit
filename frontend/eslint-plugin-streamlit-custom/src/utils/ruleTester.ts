@@ -14,20 +14,17 @@
  * limitations under the License.
  */
 
-import { RuleTester } from "@typescript-eslint/rule-tester"
-import { afterAll, describe, it } from "vitest"
+import type { TSESLint } from "@typescript-eslint/utils"
+import { RuleTester } from "eslint"
+import { describe, it } from "vitest"
 
-// @see https://typescript-eslint.io/packages/rule-tester/#vitest
-RuleTester.afterAll = afterAll
 RuleTester.describe = describe
-RuleTester.describeSkip = describe.skip
 RuleTester.it = it
 RuleTester.itOnly = it.only
-RuleTester.itSkip = it.skip
 
-export const ruleTester = new RuleTester({
+const eslintRuleTester = new RuleTester({
   languageOptions: {
-    ecmaVersion: 2018,
+    ecmaVersion: "latest",
     sourceType: "module",
     parserOptions: {
       ecmaFeatures: {
@@ -36,3 +33,21 @@ export const ruleTester = new RuleTester({
     },
   },
 })
+
+type RuleTesterArguments = Parameters<RuleTester["run"]>
+
+/** Run custom rule tests on the ESLint rule interface. */
+export const ruleTester = {
+  run<MessageId extends string, Options extends readonly unknown[]>(
+    name: string,
+    rule: TSESLint.RuleModule<MessageId, Options>,
+    tests: RuleTesterArguments[2]
+  ): void {
+    // The rules use the common interface. The ESLint context types differ.
+    eslintRuleTester.run(
+      name,
+      rule as unknown as RuleTesterArguments[1],
+      tests
+    )
+  },
+}

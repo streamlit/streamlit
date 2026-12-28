@@ -25,8 +25,10 @@ import {
 export default defineConfig({
   test: {
     globals: true,
-    // Include all workspaces that have a vite.config.ts file
-    projects: ["*/vite.config.ts"],
+    projects: [
+      "*/vite.config.ts",
+      "eslint-plugin-streamlit-custom/vitest.config.ts",
+    ],
 
     // Global coverage configuration
     coverage: {
