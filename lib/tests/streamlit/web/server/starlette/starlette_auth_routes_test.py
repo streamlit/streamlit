@@ -31,6 +31,7 @@ from urllib.parse import parse_qs, urlparse
 import httpx2
 import pytest
 from authlib.integrations import starlette_client
+from authlib.integrations.base_client import InvalidIDTokenError
 from joserfc import jwt
 from joserfc.errors import InvalidClaimError
 from joserfc.jwk import RSAKey
@@ -1182,12 +1183,13 @@ class TestStreamlitStarletteOAuth:
         self, iss: str, tid: str, key_issuer: str
     ) -> None:
         """Test that Entra issuers must match the tenant and the signing key."""
-        with pytest.raises(InvalidClaimError):
+        with pytest.raises(InvalidIDTokenError) as exc_info:
             _parse_signed_id_token(
                 _ENTRA_ISSUER_TEMPLATE,
                 {"iss": iss, "tid": tid},
                 key_issuer=key_issuer,
             )
+        assert isinstance(exc_info.value.__cause__, InvalidClaimError)
 
     def test_rejects_entra_issuer_for_unknown_signing_key(self) -> None:
         """Test that the Entra issuer check fails closed for an unknown key ID."""
@@ -1208,10 +1210,11 @@ class TestStreamlitStarletteOAuth:
         )
         assert userinfo["iss"] == "https://provider.example"
 
-        with pytest.raises(InvalidClaimError):
+        with pytest.raises(InvalidIDTokenError) as exc_info:
             _parse_signed_id_token(
                 "https://provider.example", {"iss": "https://other.example"}
             )
+        assert isinstance(exc_info.value.__cause__, InvalidClaimError)
 
     def test_enables_s256_pkce_from_provider_metadata(self) -> None:
         """Test that S256 provider metadata generates PKCE authorize data."""
