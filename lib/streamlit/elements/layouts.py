@@ -49,6 +49,7 @@ from streamlit.elements.lib.layout_utils import (
     validate_wrap,
 )
 from streamlit.elements.lib.policies import check_widget_policies
+from streamlit.elements.lib.theme_utils import ThemeConfig, serialize_theme_override
 from streamlit.elements.lib.utils import Key, compute_and_register_element_id, to_key
 from streamlit.errors import (
     StreamlitIncompatibleParametersError,
@@ -176,6 +177,7 @@ class LayoutsMixin:
         vertical_alignment: VerticalAlignment = "top",
         gap: Gap | None = "small",
         autoscroll: bool | None = None,
+        theme: ThemeConfig | None = None,
     ) -> DeltaGenerator:
         """Insert a multi-element container.
 
@@ -334,6 +336,46 @@ class LayoutsMixin:
             .. |st.chat_message| replace:: ``st.chat_message``
             .. _st.chat_message: https://docs.streamlit.io/develop/api-reference/chat/st.chat_message
 
+        theme : dict or None
+            A partial theme for this container and everything inside it.
+            Without ``base``, keys you omit inherit from the enclosing theme,
+            except for colors recalculated as described below. ``None``
+            (default) and ``{}`` leave the enclosing theme unchanged. This
+            differs from the ``theme`` parameter of charts, where
+            ``None`` turns off Streamlit's theme. A chart with
+            ``theme="streamlit"`` inside a themed container uses the
+            container's theme.
+
+            Keys are the ``snake_case`` equivalents of the ``[theme]`` options
+            in ``config.toml`` (``primary_color`` for ``primaryColor``): colors
+            such as ``primary_color``, ``background_color``,
+            ``secondary_background_color``, and ``text_color``; link, code,
+            border, and dataframe colors; ``base_radius`` and
+            ``button_radius``; ``link_underline``; and ``show_widget_border``.
+            Fonts, font sizes, chart palettes, and ``sidebar`` aren't supported
+            and raise an error. See ``streamlit.typing.ThemeConfig`` for the
+            full list.
+
+            Set ``base`` to ``"light"`` or ``"dark"`` to start from the page's theme for
+            that mode instead of the enclosing theme. If the app has no theme for that
+            mode, the container uses Streamlit's built-in theme for it and keeps only
+            the app's radius, widget border, and link underline settings. Without
+            ``base``, the enclosing theme's surface selects the mode. The ``light`` and
+            ``dark`` keys hold values that apply only in that mode and override the
+            top-level values. The container always keeps the enclosing theme's fonts.
+
+            Colors are hex strings with a leading ``#``, or ``rgb()``, ``rgba()``,
+            ``hsl()``, or ``hsla()`` with comma-separated values. Radii are ``"none"``,
+            ``"small"``, ``"medium"``, ``"large"``, ``"full"``, or a non-negative number
+            with a ``px`` or ``rem`` unit, such as ``"8px"``.
+
+            Setting a background, secondary background, or primary color also
+            recalculates borders and the code-block and dataframe-header fills, unless
+            you set those colors too. The container paints its own background only when
+            it sets ``background_color`` or ``base``. Make sure the colors you choose
+            have enough contrast. A background doesn't add padding, so use
+            ``border=True`` for an inset card. Dialogs and toasts aren't scoped.
+
         Examples
         --------
         **Example 1: Inserting elements using ``with`` notation**
@@ -440,6 +482,22 @@ class LayoutsMixin:
             https://doc-container6.streamlit.app/
             height: 200px
 
+        **Example 7: Container with its own theme**
+
+        Use ``theme`` to change the colors of a container and everything
+        inside it. The rest of the app keeps the page theme.
+
+        >>> import streamlit as st
+        >>>
+        >>> with st.container(
+        ...     border=True,
+        ...     theme={"base": "dark", "primary_color": "#15803D"},
+        ... ):
+        ...     st.write("This container is dark.")
+        ...     st.button("Primary", type="primary")
+        >>>
+        >>> st.button("Outside", type="primary")
+
         """
         key = to_key(key)
         block_proto = BlockProto()
@@ -493,6 +551,11 @@ class LayoutsMixin:
         validate_height(height, allow_content=True)
         block_proto.height_config.CopyFrom(get_height_config(height))
 
+        # Serialize before registering the key, so an invalid theme doesn't leave the
+        # key registered. Always set, even when empty, so adding or removing a theme
+        # on a rerun doesn't remount the container's contents.
+        block_proto.theme.CopyFrom(serialize_theme_override(theme))
+
         if key:
             # At the moment, the ID is only used for extracting the
             # key on the frontend and setting it as CSS class.
@@ -509,8 +572,8 @@ class LayoutsMixin:
         return self.dg._block(
             block_proto,
             agent_props=agent_spec.block(
-                # `border` and `horizontal` are surface styling and layout
-                # direction, neither of which a non-visual client can use.
+                # `border` and `theme` are styling and `horizontal` is layout
+                # direction; a non-visual client can use none of them.
                 "container",
                 key=key,
             ),

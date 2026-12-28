@@ -5056,3 +5056,49 @@ def test_card_header_extras_raises_when_slot_block_is_missing() -> None:
     assert isinstance(card, Card)
     with pytest.raises(TypeError, match="Card header_extras is missing"):
         _ = card.header_extras
+
+
+def test_container_theme_round_trips() -> None:
+    """``Block.theme`` returns the mapping passed to ``st.container``."""
+
+    def script() -> None:
+        import streamlit as st
+
+        with st.container(key="plain"):
+            st.text("plain")
+        with st.container(key="empty", theme={}):
+            st.text("empty")
+        with st.container(
+            key="themed",
+            theme={
+                "base": "dark",
+                "primary_color": "#ff4b4b",
+                "light": {"text_color": "#111"},
+            },
+        ):
+            st.text("themed")
+
+    at = AppTest.from_function(script).run()
+    assert at.get_by_key("plain").theme is None
+    assert at.get_by_key("empty").theme is None
+    assert at.get_by_key("themed").theme == {
+        "base": "dark",
+        "primary_color": "#ff4b4b",
+        "light": {"text_color": "#111"},
+    }
+
+
+def test_theme_is_none_on_specialized_blocks() -> None:
+    """``Block.theme`` is ``None`` on blocks that hold a Block sub-message."""
+
+    def script() -> None:
+        import streamlit as st
+
+        col, _ = st.columns(2)
+        col.text("column")
+        with st.expander("Expander"):
+            st.text("expander")
+
+    at = AppTest.from_function(script).run()
+    assert at.columns[0].theme is None
+    assert at.expander[0].theme is None

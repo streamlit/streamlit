@@ -43,6 +43,7 @@ from typing import (
 from streamlit import dataframe_util, util
 from streamlit.elements.heading import HeadingProtoTag
 from streamlit.elements.lib.layout_utils import SIZE_TO_REM_MAPPING, SpaceSize
+from streamlit.elements.lib.theme_utils import ThemeConfig, theme_override_to_mapping
 from streamlit.elements.widgets.button_group import _sent_label
 from streamlit.elements.widgets.slider import SliderSerde, SliderStep
 from streamlit.elements.widgets.time_widgets import (
@@ -3454,6 +3455,21 @@ class Block:
         if self.type == "form" and proto is not None:
             return cast("str", proto.form.form_id)
         return None
+
+    @property
+    def theme(self) -> ThemeConfig | None:
+        """The ``theme`` mapping passed to ``st.container``.
+
+        Returns ``None`` when ``theme`` was omitted or empty.
+        """
+        from streamlit.proto.Block_pb2 import Block as BlockProto
+
+        proto = self.proto
+        # Specialized blocks (columns, expanders, cards, ...) hold a Block
+        # sub-message instead of the Block itself and never carry a theme.
+        if not isinstance(proto, BlockProto) or not proto.HasField("theme"):
+            return None
+        return theme_override_to_mapping(proto.theme)
 
     def get_by_key(self, key: str) -> Node:
         """Return the unique current node with this user key.
