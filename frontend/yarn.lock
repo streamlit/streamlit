@@ -332,9 +332,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@deck.gl/aggregation-layers@npm:^9.4.2":
-  version: 9.4.2
-  resolution: "@deck.gl/aggregation-layers@npm:9.4.2"
+"@deck.gl/aggregation-layers@npm:^9.4.3":
+  version: 9.4.3
+  resolution: "@deck.gl/aggregation-layers@npm:9.4.3"
   dependencies:
     "@luma.gl/shadertools": "npm:^9.4.2"
     "@math.gl/core": "npm:^4.1.0"
@@ -345,13 +345,13 @@ __metadata:
     "@deck.gl/layers": ~9.4.0
     "@luma.gl/core": ~9.4.0
     "@luma.gl/engine": ~9.4.0
-  checksum: 10c0/360c3cd8d25405a7b34cd4f1ec91b3aa386d6e6e77570e13a94be7d4d93f5433fc5723f531b31999c80fa8d6c59075c786efaffcc12a6535f7f97279fb19d505
+  checksum: 10c0/86aeb8c77532292543fad9998a53f649570b2fb8cf893d70f03f04e25d5c24eee14bffa1604db38c06a2f4f88363c095808e6231d380b029d2101bb33a6fb41d
   languageName: node
   linkType: hard
 
-"@deck.gl/carto@npm:^9.4.2":
-  version: 9.4.2
-  resolution: "@deck.gl/carto@npm:9.4.2"
+"@deck.gl/carto@npm:^9.4.3":
+  version: 9.4.3
+  resolution: "@deck.gl/carto@npm:9.4.3"
   dependencies:
     "@carto/api-client": "npm:^0.5.19"
     "@loaders.gl/compression": "npm:^4.4.3"
@@ -384,13 +384,13 @@ __metadata:
     "@deck.gl/layers": ~9.4.0
     "@loaders.gl/core": ^4.4.3
     "@luma.gl/core": ~9.4.0
-  checksum: 10c0/8b0845244ab0baea44eaa4e52549b2354d7285dda43fec378bd6e8004f451f33c7339c918555d0e35b438fac799eb33ad263759716f0044f9944feb6aa8c25c0
+  checksum: 10c0/15ae13a50975eb5c2c3ea13c71e78666b53e6bc6d94d3f9d0e5a26ac0f4ba574f897efb14cf2e4180e4efee802b418f32afd563d7f05a047dc5969538dd74bed
   languageName: node
   linkType: hard
 
-"@deck.gl/core@npm:^9.4.2":
-  version: 9.4.2
-  resolution: "@deck.gl/core@npm:9.4.2"
+"@deck.gl/core@npm:^9.4.3":
+  version: 9.4.3
+  resolution: "@deck.gl/core@npm:9.4.3"
   dependencies:
     "@loaders.gl/core": "npm:^4.4.3"
     "@loaders.gl/images": "npm:^4.4.3"
@@ -409,13 +409,13 @@ __metadata:
     "@types/offscreencanvas": "npm:^2019.6.4"
     gl-matrix: "npm:^3.0.0"
     mjolnir.js: "npm:^3.1.1"
-  checksum: 10c0/887445785c3fe6d07ac8758f86fc3bff0ce2190334403a3f715f15e5ef1134c3fdf3027b1b25c59706f802e0d3d0b26f62d7650c7d3c3b7f0bd48dad00b3138f
+  checksum: 10c0/0ccf4bf2e8cac4c5f4f4d473515f9ece8ef1bb985b83b46b470718aca242b993dd424f5673a7fd32765cd177889bded5aff9b32f2c428ff667a2fce685588cad
   languageName: node
   linkType: hard
 
-"@deck.gl/extensions@npm:^9.4.2":
-  version: 9.4.2
-  resolution: "@deck.gl/extensions@npm:9.4.2"
+"@deck.gl/extensions@npm:^9.4.3":
+  version: 9.4.3
+  resolution: "@deck.gl/extensions@npm:9.4.3"
   dependencies:
     "@luma.gl/shadertools": "npm:^9.4.2"
     "@luma.gl/webgl": "npm:^9.4.2"
@@ -424,13 +424,13 @@ __metadata:
     "@deck.gl/core": ~9.4.0
     "@luma.gl/core": ~9.4.0
     "@luma.gl/engine": ~9.4.0
-  checksum: 10c0/22d1ced45b466de569c5b51353defb7eea1b37a92de5bdff7fac517897260707de5a1bc782b18ae18938931d7be08a4bcd5555178f98bc15164570de1541651f
+  checksum: 10c0/4bcac1792959615131e9d51c50c038e15f4a64ab5f1b3b4a8401a7fada37add2b57cbb1d1109397060006e0f600ecb80d66eaf0d05e518e88df1e78166f12f6d
   languageName: node
   linkType: hard
 
-"@deck.gl/geo-layers@npm:^9.4.2":
-  version: 9.4.2
-  resolution: "@deck.gl/geo-layers@npm:9.4.2"
+"@deck.gl/geo-layers@npm:^9.4.3":
+  version: 9.4.3
+  resolution: "@deck.gl/geo-layers@npm:9.4.3"
   dependencies:
     "@loaders.gl/3d-tiles": "npm:^4.4.3"
     "@loaders.gl/gis": "npm:^4.4.3"
@@ -457,24 +457,24 @@ __metadata:
     "@loaders.gl/core": ^4.4.3
     "@luma.gl/core": ~9.4.0
     "@luma.gl/engine": ~9.4.0
-  checksum: 10c0/2eecc2f0ac05f080badb00d8a7bedf29d0273e6651aae7d8ece50dc5fbcfcd4903e0c21c9fbe73b81964ab39990f91c6a67a40bac64373f9a3ab8bb2b0663aa4
+  checksum: 10c0/9634e5bdada73d6705b7fd3f2aef7d3de53bba10aa23e5754fa7e048a393458f4262e08b58f12010a3b7a603b4ff7e46dbdfc1ae6c826b59ba3a39f70a267cd9
   languageName: node
   linkType: hard
 
-"@deck.gl/json@npm:^9.4.2":
-  version: 9.4.2
-  resolution: "@deck.gl/json@npm:9.4.2"
+"@deck.gl/json@npm:^9.4.3":
+  version: 9.4.3
+  resolution: "@deck.gl/json@npm:9.4.3"
   dependencies:
     jsep: "npm:^0.3.0"
   peerDependencies:
     "@deck.gl/core": ~9.4.0
-  checksum: 10c0/6cf6f77aa43703e1899c94598eea29a84f9baf7060a8e36ad60a54daa14a575f2596a96c5e5fbc0b550b3b4182e07c6025dffd62657612f8b27f4cf4410a7451
+  checksum: 10c0/81e0ff5639a9d1a9f224053d0c2436b25854fda8f2bf8ed16a030635280ddc617173686ba5b34fb1c97ae9b76b4f0227bd13e9b4533ed3f75a8d291d3b7fc87c
   languageName: node
   linkType: hard
 
-"@deck.gl/layers@npm:^9.4.2":
-  version: 9.4.2
-  resolution: "@deck.gl/layers@npm:9.4.2"
+"@deck.gl/layers@npm:^9.4.3":
+  version: 9.4.3
+  resolution: "@deck.gl/layers@npm:9.4.3"
   dependencies:
     "@loaders.gl/images": "npm:^4.4.3"
     "@loaders.gl/schema": "npm:^4.4.3"
@@ -490,13 +490,13 @@ __metadata:
     "@loaders.gl/core": ^4.4.3
     "@luma.gl/core": ~9.4.0
     "@luma.gl/engine": ~9.4.0
-  checksum: 10c0/cc153436c9f76bebba514b982015e9da1abcbb4a958af9db86da0a6992675a93521ecf5a1a6397fd45a5119c200076360cce1c903ade2372834f81275adb90cf
+  checksum: 10c0/16dd56f94ead1d537b20f08175845774f4cf6c8c7df885342c83130b9e276691bb03f2083fa4c3a8a91b80fd134b744063cb796822e34ced9a99a9f3df91191a
   languageName: node
   linkType: hard
 
-"@deck.gl/mesh-layers@npm:^9.4.2":
-  version: 9.4.2
-  resolution: "@deck.gl/mesh-layers@npm:9.4.2"
+"@deck.gl/mesh-layers@npm:^9.4.3":
+  version: 9.4.3
+  resolution: "@deck.gl/mesh-layers@npm:9.4.3"
   dependencies:
     "@loaders.gl/gltf": "npm:^4.4.3"
     "@loaders.gl/schema": "npm:^4.4.3"
@@ -508,32 +508,32 @@ __metadata:
     "@luma.gl/engine": ~9.4.0
     "@luma.gl/gltf": ~9.4.0
     "@luma.gl/shadertools": ~9.4.0
-  checksum: 10c0/8c3e4fd6b93725b55f57052b6d952a12c212bdbd52ff896da00801869184149cca606e4e8b1897c0585a3bca7a33ec9fc4b3a1bf4b15e1e6105e4293e063b0fe
+  checksum: 10c0/31a99dfc88ba781b8d531abbbc79b1f1f1a198dbc8bdb0f0184913b1825cf1aad6c4c99b3d365fa7292478642d5c8d68cf193bac7ba38516ed133e8bd7ae89f1
   languageName: node
   linkType: hard
 
-"@deck.gl/react@npm:^9.4.2":
-  version: 9.4.2
-  resolution: "@deck.gl/react@npm:9.4.2"
+"@deck.gl/react@npm:^9.4.3":
+  version: 9.4.3
+  resolution: "@deck.gl/react@npm:9.4.3"
   peerDependencies:
     "@deck.gl/core": ~9.4.0
     "@deck.gl/widgets": ~9.4.0
     react: ">=16.3.0"
     react-dom: ">=16.3.0"
-  checksum: 10c0/dcb6d7de8929773cc16317848f2f6dd7c4f5ba20ed420718350218d5ac6616c67e2655c1c827844a808509427b949cace5466d10e0d3b272e44329afb79730ab
+  checksum: 10c0/790d7b3bef074b7c0de357920239be90ff5e15a7bc069cff13db2705d72b8b35ac9ee0e518e0ba986878d83f3141e61a6d08851c13a112bd487e9c8b027fccd2
   languageName: node
   linkType: hard
 
-"@deck.gl/widgets@npm:^9.4.2":
-  version: 9.4.2
-  resolution: "@deck.gl/widgets@npm:9.4.2"
+"@deck.gl/widgets@npm:^9.4.3":
+  version: 9.4.3
+  resolution: "@deck.gl/widgets@npm:9.4.3"
   dependencies:
     "@floating-ui/dom": "npm:^1.7.5"
     preact: "npm:^10.17.0"
   peerDependencies:
     "@deck.gl/core": ~9.4.0
     "@luma.gl/core": ~9.4.0
-  checksum: 10c0/b409fc746348dc1d91cc3d1b51c4259018ec1248093d1f4bdfa39fc498ee2a83f37f6d4fd7c1d4f2a6d95a605c17e3a36e3c339d60d07b076a070fa0dbdad914
+  checksum: 10c0/113c997884171ac231072c070a50781ca26c110e07f0e2f87b4483e47dff4a3efa8f2ea4c41087500893487aac498fad63fcbfe507207902e50d05d02267f210
   languageName: node
   linkType: hard
 
@@ -3726,16 +3726,16 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@streamlit/lib@workspace:lib"
   dependencies:
-    "@deck.gl/aggregation-layers": "npm:^9.4.2"
-    "@deck.gl/carto": "npm:^9.4.2"
-    "@deck.gl/core": "npm:^9.4.2"
-    "@deck.gl/extensions": "npm:^9.4.2"
-    "@deck.gl/geo-layers": "npm:^9.4.2"
-    "@deck.gl/json": "npm:^9.4.2"
-    "@deck.gl/layers": "npm:^9.4.2"
-    "@deck.gl/mesh-layers": "npm:^9.4.2"
-    "@deck.gl/react": "npm:^9.4.2"
-    "@deck.gl/widgets": "npm:^9.4.2"
+    "@deck.gl/aggregation-layers": "npm:^9.4.3"
+    "@deck.gl/carto": "npm:^9.4.3"
+    "@deck.gl/core": "npm:^9.4.3"
+    "@deck.gl/extensions": "npm:^9.4.3"
+    "@deck.gl/geo-layers": "npm:^9.4.3"
+    "@deck.gl/json": "npm:^9.4.3"
+    "@deck.gl/layers": "npm:^9.4.3"
+    "@deck.gl/mesh-layers": "npm:^9.4.3"
+    "@deck.gl/react": "npm:^9.4.3"
+    "@deck.gl/widgets": "npm:^9.4.3"
     "@emotion-icons/emotion-icon": "npm:^4.1.0"
     "@emotion-icons/material-outlined": "npm:^3.14.0"
     "@emotion-icons/material-rounded": "npm:^3.14.0"
