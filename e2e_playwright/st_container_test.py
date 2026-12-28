@@ -21,6 +21,8 @@ from e2e_playwright.shared.app_utils import (
     click_checkbox,
     get_checkbox,
     get_element_by_key,
+    reset_focus,
+    reset_hovering,
 )
 
 
@@ -287,4 +289,20 @@ def test_scoped_and_unscoped_containers_render_side_by_side(
     """A scoped theme renders next to the unthemed default in light and dark."""
     compare = get_element_by_key(themed_app, "container_theme_compare")
     expect(compare.get_by_role("textbox", name="Text")).to_have_count(2)
-    assert_snapshot(compare, name="st_container-scoped_theme_side_by_side")
+    # Scoped primary is fixed in the app script; assert it in CSS so a slightly
+    # looser snapshot threshold cannot hide a real theme-wiring regression.
+    expect(compare.get_by_role("button", name="Primary").nth(1)).to_have_css(
+        "background-color", "rgb(214, 51, 108)"
+    )
+    # Clear hover/focus so slider thumbs and buttons are not mid-interaction.
+    reset_hovering(themed_app)
+    reset_focus(themed_app)
+    themed_app.evaluate("() => document.fonts && document.fonts.ready")
+    # Chromium antialiasing on primary buttons differs slightly between the
+    # changed-files (8-core) and full-suite (64-core) runners (~0.6% pixels).
+    # Keep the threshold above that noise so we do not chase oscillating snaps.
+    assert_snapshot(
+        compare,
+        name="st_container-scoped_theme_side_by_side",
+        image_threshold=0.01,
+    )
