@@ -122,8 +122,8 @@ A row of sized inputs lines up with buttons of the same size:
 #### Color picker popover
 
 The swatch uses the single-line heights. The open panel follows **C2**: fixed **225px**
-width, today's saturation aspect (`55%` of width), and hex / RGB inputs that match the
-control height (24 / 32 / 40).
+width, today's saturation aspect (`55%` of width), bottom-section padding that follows
+`size`, and hex / RGB inputs that match the control height (24 / 32 / 40).
 
 **Why not scale the panel like a menu.** A dropdown row and a calendar day cell are the
 same kind of control as the field. The color picker popover is a pointing tool. Width
@@ -134,7 +134,7 @@ the canvas or the panel width.
 
 | Option | Decision | Notes |
 | ------ | -------- | ----- |
-| **C2: Inputs only** (chosen) | Swatch + hex/RGB follow `size`; width 225; saturation today | Consistency without touching the canvas. |
+| **C2: Bottom section only** (chosen) | Swatch + bottom padding + hex/RGB follow `size`; width 225; saturation today | Consistency without touching the canvas. |
 | C1: Swatch only | Rejected | Close; C2 is a small extra win for dense rows. |
 | C3: Height only | Rejected | Flattens the palette; saves no width. |
 | C4: Scale width and height | Deferred | Escape hatch if design wants the open panel to feel small; needs chosen widths. |
