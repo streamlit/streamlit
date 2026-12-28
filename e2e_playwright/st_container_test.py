@@ -294,8 +294,8 @@ def test_theme_chart_palette_applies_to_charts_in_the_scope(app: Page):
     vega_colors = ("#15803d", "hsl(220, 100%, 50%)")
     plotly_colors = ("rgb(21, 128, 61)", "rgb(0, 85, 255)")
 
-    # Each chart draws 3 bars for each of its 2 series. Wait for all of them, so
-    # the checks below can't pass on a chart that hasn't rendered.
+    # Wait for all 6 Vega-Lite bars and 4 Plotly bars, so the checks below can't
+    # pass on a chart that hasn't rendered.
     for container in (scoped, default):
         expect(container.locator(vega_bar)).to_have_count(6)
         expect(container.locator(plotly_points)).to_have_count(4)
@@ -313,6 +313,32 @@ def test_theme_chart_palette_applies_to_charts_in_the_scope(app: Page):
     for point in default.locator(plotly_points).all():
         for color in plotly_colors:
             expect(point).not_to_have_css("fill", color)
+
+
+def test_theme_chart_palette_change_recolors_mounted_charts(app: Page):
+    """Changing a scope's palette on a rerun recolors its charts without remounting."""
+    scoped = get_element_by_key(app, "container_theme_chart_rerun")
+    vega_bar = "svg.marks path[aria-roledescription='bar']"
+    plotly_plot = scoped.locator(".js-plotly-plot")
+    plotly_points = scoped.locator(".js-plotly-plot .barlayer .point path")
+
+    def expect_colors(vega: tuple[str, str], plotly: tuple[str, str]) -> None:
+        for color in vega:
+            expect(scoped.locator(f"{vega_bar}[fill='{color}']")).to_have_count(3)
+        expect(plotly_points).to_have_count(4)
+        # Points are drawn in series order, 2 per series.
+        for index, color in enumerate((plotly[0], plotly[0], plotly[1], plotly[1])):
+            expect(plotly_points.nth(index)).to_have_css("fill", color)
+
+    expect_colors(("#15803d", "#7c3aed"), ("rgb(21, 128, 61)", "rgb(124, 58, 237)"))
+    plotly_plot.evaluate("el => { el.dataset.mountedBeforeRerun = 'yes' }")
+
+    click_checkbox(app, "Change chart palette")
+    wait_for_app_run(app)
+
+    expect_colors(("#b91c1c", "#0e7490"), ("rgb(185, 28, 28)", "rgb(14, 116, 144)"))
+    # Plotly recolored the live figure instead of replacing it.
+    expect(plotly_plot).to_have_attribute("data-mounted-before-rerun", "yes")
 
 
 def test_scoped_chart_palette_renders_next_to_the_page_palette(

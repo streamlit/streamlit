@@ -211,3 +211,15 @@ with st.container(border=True, key="container_theme_chart_compare"):
         with column, st.container(theme=chart_theme, key=key):
             st.bar_chart(chart_df, height=150)
             st.plotly_chart(plotly_figure, height=250, key=f"{key}_plotly")
+
+# A scope's palette can change on a rerun while its charts stay mounted.
+if st.checkbox("Change chart palette", key="container_theme_chart_rerun_toggle"):
+    rerun_palette = ["#b91c1c", "#0e7490"]
+else:
+    rerun_palette = ["#15803d", "#7c3aed"]
+with st.container(
+    theme={"chart_categorical_colors": rerun_palette},
+    key="container_theme_chart_rerun",
+):
+    st.bar_chart(chart_df, height=150)
+    st.plotly_chart(plotly_figure, height=250, key="container_theme_chart_rerun_plotly")

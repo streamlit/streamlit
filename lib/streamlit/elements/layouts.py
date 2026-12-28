@@ -352,12 +352,12 @@ class LayoutsMixin:
             ``secondary_background_color``, and ``text_color``; link, code,
             border, and dataframe colors; ``base_radius`` and
             ``button_radius``; ``link_underline``; and ``show_widget_border``.
-            Chart palettes are lists or tuples of colors:
-            ``chart_categorical_colors`` (one or more colors), and
-            ``chart_sequential_colors`` and ``chart_diverging_colors``
-            (exactly 10 colors each). Fonts, font
-            sizes, and ``sidebar`` aren't supported and raise an error. See
-            ``streamlit.typing.ThemeConfig`` for the full list.
+            Chart palettes are lists or tuples of colors.
+            ``chart_categorical_colors`` takes one or more colors, and Plotly
+            charts use only the first 10. ``chart_sequential_colors`` and
+            ``chart_diverging_colors`` take exactly 10 colors each. Fonts,
+            font sizes, and ``sidebar`` aren't supported and raise an error.
+            See ``streamlit.typing.ThemeConfig`` for the full list.
 
             Set ``base`` to ``"light"`` or ``"dark"`` to start from the page's theme for
             that mode instead of the enclosing theme. If the app has no theme for that

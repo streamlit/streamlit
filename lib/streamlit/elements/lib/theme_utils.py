@@ -313,13 +313,17 @@ def _set_variant_field(msg: CustomThemeConfig, key: str, value: object) -> None:
 
 def _validate_color(key: str, value: object, *, index: int | None = None) -> None:
     """Validate a color. ``index`` is the entry's position when it is in a palette."""
-    where = f"`{key}`" if index is None else f"entry {index} of `{key}`"
+    where = f"`{key}`" if index is None else f"index {index} of `{key}`"
     if not isinstance(value, str):
         raise StreamlitInvalidParameterTypeError(
             key,
             type(value).__name__,
             ["str"],
-            detail=None if index is None else f"Invalid type for {where}.",
+            detail=(
+                None
+                if index is None
+                else f"Each palette color must be a string. Check {where}."
+            ),
         )
     if not is_theme_api_color(value):
         raise StreamlitValueError(

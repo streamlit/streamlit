@@ -15,6 +15,7 @@
  */
 
 import { getLuminance, parseToRgba, transparentize } from "color2k"
+import { getLogger } from "loglevel"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { CustomThemeConfig, type ThemeOverride } from "@streamlit/protobuf"
@@ -399,7 +400,9 @@ describe("resolveThemeOverride", () => {
     })
 
     it("ignores a palette with a color it cannot paint, with a warning", () => {
-      const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+      const warn = vi
+        .spyOn(getLogger("resolveThemeOverride"), "warn")
+        .mockImplementation(() => {})
       const parent = lightTheme.emotion
       const theme = patch({
         values: {
@@ -412,6 +415,10 @@ describe("resolveThemeOverride", () => {
         parent.colors.chartCategoricalColors
       )
       expect(theme.colors.chartSequentialColors).toEqual(scale("bb"))
+      expect(warn).toHaveBeenCalledTimes(1)
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining("chartCategoricalColors")
+      )
       warn.mockRestore()
     })
 
@@ -430,7 +437,7 @@ describe("resolveThemeOverride", () => {
       warn.mockRestore()
     })
 
-    it("keeps hsl() and rgb() colors in a palette as written", () => {
+    it("keeps hsl() and hsla() colors in a palette as written", () => {
       const palette = ["hsl(210, 80%, 45%)", "hsla(30, 90%, 50%, 0.8)"]
 
       expect(

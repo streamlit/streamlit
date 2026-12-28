@@ -140,7 +140,7 @@ def _scale(length: int = 10) -> list[str]:
         ({"chart_categorical_colors": []}, "chart_categorical_colors"),
         (
             {"chart_categorical_colors": ["#fff", "green"]},
-            r"entry 1 of `chart_categorical_colors`",
+            r"index 1 of `chart_categorical_colors`",
         ),
         ({"dark": {"chart_categorical_colors": ["#GGG"]}}, "chart_categorical_colors"),
         *(
@@ -149,7 +149,7 @@ def _scale(length: int = 10) -> list[str]:
             for length in (0, 9, 11)
         ),
         *(
-            ({name: [*_scale(9), "rgb(256, 0, 0)"]}, rf"entry 9 of `{name}`")
+            ({name: [*_scale(9), "rgb(256, 0, 0)"]}, rf"index 9 of `{name}`")
             for name in _SCALE_PALETTE_NAMES
         ),
         *(
@@ -248,7 +248,9 @@ def test_palette_entry_error_parameter_has_no_index(
         serialize_theme_override({"chart_categorical_colors": palette})
 
     assert exc_info.value.exec_kwargs["parameter"] == "chart_categorical_colors"
-    assert "entry 1 of `chart_categorical_colors`" in str(exc_info.value)
+    assert "index 1 of `chart_categorical_colors`" in str(exc_info.value)
+    if error_type is StreamlitInvalidParameterTypeError:
+        assert "Each palette color must be a string" in str(exc_info.value)
 
 
 def test_categorical_palette_has_no_maximum_length() -> None:
