@@ -687,6 +687,18 @@ def test_statistics_menu_for_numeric_column(
     # Take a snapshot of the statistics panel
     assert_snapshot(statistics_menu, name="st_dataframe-statistics_numeric_column")
 
+    # The histogram tooltip must stack above the column menu portal.
+    statistics_chart.locator(".mark-rect.role-mark path").first.hover()
+    tooltip = themed_app.locator("#vg-tooltip-element")
+    expect(tooltip).to_be_visible()
+    expect(tooltip).to_contain_text("Range")
+    expect(tooltip).to_contain_text("Count")
+    tooltip_z_index, portal_z_index = (
+        int(locator.evaluate("element => getComputedStyle(element).zIndex"))
+        for locator in (tooltip, themed_app.get_by_test_id("portal"))
+    )
+    assert tooltip_z_index > portal_z_index
+
 
 def test_statistics_menu_for_categorical_columns(
     themed_app: Page, assert_snapshot: ImageCompareFunction
