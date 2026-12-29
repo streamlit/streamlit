@@ -32,7 +32,7 @@ import { WebsocketConnection } from "./WebsocketConnection"
 
 const LOG = getLogger("ConnectionManager")
 
-interface Props {
+export interface ConnectionManagerProps {
   /** The app's SessionInfo instance */
   getLastSessionId: () => string | undefined
 
@@ -85,10 +85,19 @@ interface Props {
 }
 
 /**
+ * What the app needs from a connection manager. Hosts that run the app without
+ * a Streamlit server can implement this to connect it in another way.
+ */
+export type AppConnectionManager = Pick<
+  ConnectionManager,
+  keyof ConnectionManager
+>
+
+/**
  * Manages our connection to the Server.
  */
 export class ConnectionManager {
-  private readonly props: Props
+  private readonly props: ConnectionManagerProps
 
   private websocketConnection?: WebsocketConnection | null
 
@@ -102,7 +111,7 @@ export class ConnectionManager {
    */
   private heartbeatAckTimeoutId?: ReturnType<typeof setTimeout>
 
-  constructor(props: Props) {
+  constructor(props: ConnectionManagerProps) {
     this.props = props
 
     // This method returns a promise, but we don't care about its result.

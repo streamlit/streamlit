@@ -3211,6 +3211,8 @@ def _update_config_with_env_vars(
       `App.run(config=...)`.
     - Converts other options to their declared type, as `streamlit run` does.
       A value that cannot be converted is logged and not applied.
+    - On Emscripten, logs a warning and skips those options if click isn't
+      installed.
 
     This function only logs invalid values, so a config reload cannot crash a
     running server; `_validate_env_vars` raises for them at startup. On a
@@ -3228,7 +3230,19 @@ def _update_config_with_env_vars(
             continue
         # Import click only once a value needs converting, so a config parse
         # without STREAMLIT_* variables does not depend on the CLI library.
-        import click
+        try:
+            import click
+        except ImportError:
+            # Browser hosts may leave click out. Everywhere else it is a required
+            # dependency, so fail instead of ignoring the user's settings.
+            if not env_util.IS_EMSCRIPTEN:
+                raise
+            _LOGGER.warning(
+                "Ignoring environment variable %s: reading it requires click, "
+                "which is not installed.",
+                opt_val.env_var,
+            )
+            continue
 
         try:
             converted_value = _convert_env_var_value(opt_val, env_var_value)
@@ -3254,7 +3268,9 @@ def _validate_env_vars(overridden_keys: Collection[str] = ()) -> None:
 
     Skips options in `overridden_keys`, and options already loaded from
     `options_from_flags` (CLI flags or `App.run(config=...)`), because the
-    environment variable has no effect on them.
+    environment variable has no effect on them. On Emscripten, does nothing if
+    click isn't installed, because `_update_config_with_env_vars` skips the
+    variables then.
 
     Raises
     ------
@@ -3273,7 +3289,12 @@ def _validate_env_vars(overridden_keys: Collection[str] = ()) -> None:
             _DEFINED_BY_FLAG
         ):
             continue
-        _convert_env_var_value(opt_val, env_var_value)
+        try:
+            _convert_env_var_value(opt_val, env_var_value)
+        except ImportError:
+            if not env_util.IS_EMSCRIPTEN:
+                raise
+            return
 
 
 def _is_valid_theme_section(section_path: str) -> bool:
