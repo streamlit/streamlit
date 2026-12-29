@@ -31,6 +31,7 @@ from streamlit import (
     secrets,
     url_util,
 )
+from streamlit.deprecation_util import configure_server_deprecation_warnings
 from streamlit.errors import StreamlitSecretNotFoundError
 from streamlit.logger import get_logger
 from streamlit.watcher import report_watchdog_availability, watch_file
@@ -233,6 +234,7 @@ def prepare_streamlit_environment(main_script_path: str) -> None:
 
     This function:
     - Validates config environment variables and raises on invalid values
+    - Configures how Streamlit deprecation warnings are reported
     - Ensures common MIME types are correctly registered
     - Sets the MAPBOX_API_KEY environment variable for PyDeck
     - Loads secrets from secrets.toml if it exists
@@ -267,6 +269,7 @@ def prepare_streamlit_environment(main_script_path: str) -> None:
             raise
         raise RuntimeError(exc.format_message()) from None
 
+    configure_server_deprecation_warnings()
     _initialize_mimetypes()
     _fix_pydeck_mapbox_api_warning()
 

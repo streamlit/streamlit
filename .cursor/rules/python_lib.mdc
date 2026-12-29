@@ -65,7 +65,8 @@ as the only signal. If you show one of those, also log the same message.
   `refresh_mode="background"`, JSON keys dropped, `st.echo` cannot read the
   source file). Use `st.exception(StreamlitAPIWarning)` when the in-app stack
   should point at user code.
-- **Deprecations:** use `show_deprecation_warning()`, which already logs.
+- **Deprecations:** use `show_deprecation_warning()`, which already warns in the
+  terminal. Say "in a future release" instead of a removal date.
 
 ## Element self-containment
 
