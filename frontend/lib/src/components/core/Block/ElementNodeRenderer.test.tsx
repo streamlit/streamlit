@@ -424,6 +424,43 @@ describe("ElementNodeRenderer Block Component", () => {
         ElementContainerConfig.LARGE_OVERFLOW_VISIBLE
       )
     })
+
+    it.each([
+      [false, false, MinStretchWidth.FIT_CONTENT, undefined],
+      [false, true, MinStretchWidth.FIT_CONTENT, { overflow: "visible" }],
+      [true, false, MinStretchWidth.NONE, undefined],
+      [true, true, MinStretchWidth.NONE, { overflow: "visible" }],
+    ])(
+      "keeps the content width in a horizontal container only with wrap=false (wrap=%s, elevated=%s)",
+      async (wrap, elevated, minStretchWidth, styleOverrides) => {
+        const scriptRunId = "SCRIPT_RUN_ID"
+        const node = createMetricNode(scriptRunId, { elevated })
+        renderWithContexts(
+          <FlexContext.Provider
+            value={{
+              direction: Direction.HORIZONTAL,
+              isInHorizontalLayout: true,
+              isInRoot: false,
+              isInContentWidthContainer: false,
+              parentWidth: undefined,
+              isDirectlyInColumn: false,
+              wrap,
+            }}
+          >
+            <ElementNodeRenderer {...getProps({ node })} />
+          </FlexContext.Provider>,
+          { scriptRunContext: { scriptRunId } }
+        )
+
+        await waitFor(() =>
+          expect(screen.queryByTestId("stSkeleton")).toBeNull()
+        )
+
+        const config = mockElementContainer.mock.calls.at(-1)?.[0].config
+        expect(config?.minStretchWidth).toBe(minStretchWidth)
+        expect(config?.styleOverrides).toEqual(styleOverrides)
+      }
+    )
   })
 
   describe("render Alert", () => {
@@ -592,24 +629,35 @@ describe("ElementNodeRenderer Block Component", () => {
       expect(lastCall?.[0].config).toBe(ElementContainerConfig.FULL_WIDTH)
     })
 
-    it("should use fit-content config when no widthConfig is set (horizontal layout)", () => {
-      const scriptRunId = "SCRIPT_RUN_ID"
-      const node = createElementNode(scriptRunId, "markdown", {
-        body: "**bold text**",
-      })
-      const props = getProps({ node })
-      render(
-        <FlexContext.Provider value={horizontalFlexContext}>
-          <ElementNodeRenderer {...props} />
-        </FlexContext.Provider>
-      )
+    it.each([
+      [true, { width: "fit-content" }],
+      [
+        false,
+        {
+          width: "fit-content",
+          flex: "9999 0 8rem",
+          maxWidth: "fit-content",
+        },
+      ],
+    ])(
+      "should use fit-content config when no widthConfig is set (horizontal layout, wrap=%s)",
+      (wrap, styleOverrides) => {
+        const scriptRunId = "SCRIPT_RUN_ID"
+        const node = createElementNode(scriptRunId, "markdown", {
+          body: "**bold text**",
+        })
+        const props = getProps({ node })
+        render(
+          <FlexContext.Provider value={{ ...horizontalFlexContext, wrap }}>
+            <ElementNodeRenderer {...props} />
+          </FlexContext.Provider>
+        )
 
-      expect(screen.getByTestId("stElementContainer")).toBeVisible()
-      const lastCall = mockElementContainer.mock.calls.at(-1)
-      expect(lastCall?.[0].config?.styleOverrides).toEqual({
-        width: "fit-content",
-      })
-    })
+        expect(screen.getByTestId("stElementContainer")).toBeVisible()
+        const lastCall = mockElementContainer.mock.calls.at(-1)
+        expect(lastCall?.[0].config?.styleOverrides).toEqual(styleOverrides)
+      }
+    )
 
     it("should use DEFAULT config when widthConfig is set", () => {
       const scriptRunId = "SCRIPT_RUN_ID"
@@ -909,7 +957,11 @@ describe("ElementNodeRenderer Block Component", () => {
       ["selectbox", widgetProto, ElementContainerConfig.MEDIUM_ELEMENT],
       ["slider", widgetProto, ElementContainerConfig.MEDIUM_ELEMENT],
       ["textInput", widgetProto, ElementContainerConfig.MEDIUM_ELEMENT],
-      ["dateTimeInput", widgetProto, ElementContainerConfig.DEFAULT],
+      [
+        "dateTimeInput",
+        widgetProto,
+        ElementContainerConfig.FIT_CONTENT_ELEMENT,
+      ],
       ["timeInput", widgetProto, ElementContainerConfig.MEDIUM_ELEMENT],
       ["bidiComponent", { id: "bidi-1" }, ElementContainerConfig.DEFAULT],
     ])(

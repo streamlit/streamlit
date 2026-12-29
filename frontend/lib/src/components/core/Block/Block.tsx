@@ -485,6 +485,14 @@ export const BlockNodeRenderer = (
       minStretchBehavior = "8rem"
     }
   }
+  // Blocks in a single-line row need a minimum width, so the row scrolls
+  // instead of collapsing them.
+  if (
+    flexContext?.direction === Direction.HORIZONTAL &&
+    flexContext.wrap === false
+  ) {
+    minStretchBehavior ??= "8rem"
+  }
 
   const styles = useLayoutStyles({
     element: node.deltaBlock,

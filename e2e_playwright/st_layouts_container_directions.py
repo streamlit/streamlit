@@ -113,3 +113,38 @@ with st.container(
 ):
     for label in _TOOLBAR_LABELS:
         st.button(label, key=f"wrap-{label}")
+
+# Horizontal no-wrap container with stretch-width elements: they keep a usable
+# width, so the container scrolls.
+with st.container(
+    horizontal=True, wrap=False, width=300, key="container-horizontal-no-wrap-stretch"
+):
+    st.subheader("Metrics and filters")
+    st.write("Text next to elements that don't shrink")
+    for i in range(4):
+        st.metric(f"Metric {i}", "12,345", "+3%", border=True)
+    for i in range(2):
+        st.text_input(f"Input {i}", key=f"no-wrap-input-{i}")
+
+# Same with right-aligned elements, which overflow to the right and not to the left.
+with st.container(
+    horizontal=True,
+    wrap=False,
+    width=300,
+    horizontal_alignment="right",
+    key="container-horizontal-no-wrap-right",
+):
+    for i in range(4):
+        st.metric(f"Right {i}", "12,345", border=True)
+
+# Same with a fixed height, which leaves no space for more lines in print.
+with st.container(
+    horizontal=True,
+    wrap=False,
+    width=300,
+    height=150,
+    key="container-horizontal-no-wrap-fixed-height",
+):
+    for i in range(4):
+        with st.container(border=True, height="stretch"):
+            st.write(f"Box {i}")

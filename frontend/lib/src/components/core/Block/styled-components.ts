@@ -133,6 +133,8 @@ interface StyledElementContainerProps {
   overflow: React.CSSProperties["overflow"]
   flex?: React.CSSProperties["flex"]
   minWidth?: React.CSSProperties["minWidth"]
+  /** Defaults to the container's width. */
+  maxWidth?: React.CSSProperties["maxWidth"]
   textAlign?: React.CSSProperties["textAlign"]
   alignSelf?: React.CSSProperties["alignSelf"]
   minHeight?: React.CSSProperties["minHeight"]
@@ -188,6 +190,7 @@ export const StyledElementContainer = styled.div<StyledElementContainerProps>(
     overflow,
     flex,
     minWidth,
+    maxWidth = "100%",
     textAlign,
     alignSelf,
     minHeight,
@@ -202,7 +205,7 @@ export const StyledElementContainer = styled.div<StyledElementContainerProps>(
     maxHeight,
     ...(contain !== undefined ? { contain } : {}),
     textAlign,
-    maxWidth: "100%",
+    maxWidth,
     // Important so that individual elements don't take up too much space
     // in horizontal layouts. Particularly when an element uses the full screen wrapper.
     // Some components support zero width (e.g. iframe).
@@ -577,9 +580,9 @@ export const StyledFlexContainerBlock =
       const keepsPrintFlexForAlignment =
         direction === Direction.VERTICAL &&
         (crossAxis === "center" || crossAxis === "end")
+      const isHeightDefinite = hasDefiniteHeight ?? isFixedLengthHeight(height)
       const keepsPrintFlexForHeight =
-        direction === Direction.VERTICAL &&
-        (hasDefiniteHeight ?? isFixedLengthHeight(height))
+        direction === Direction.VERTICAL && isHeightDefinite
       const keepsPrintFlex =
         keepsPrintFlexForAlignment || keepsPrintFlexForHeight
       // Print cannot scroll, so a definite-height block without the fixed-height
@@ -609,6 +612,17 @@ export const StyledFlexContainerBlock =
       const printRules: CSSObject = {
         ...(direction === Direction.HORIZONTAL
           ? {
+              // Print cannot scroll, so a single-line row wraps instead of
+              // cutting off elements that don't fit. A definite-height row, or
+              // one inside a fixed-height container, has no space for more
+              // lines, so its elements only shrink.
+              ...(!$wrap && {
+                "&:not(:has(> .stColumn)) > *": { flexShrink: 1, minWidth: 0 },
+                ...(!isHeightDefinite && {
+                  [`&:not([${PRINT_FIXED_HEIGHT_ATTRIBUTE}] *):not(:has(> .stColumn))`]:
+                    { flexWrap: "wrap" },
+                }),
+              }),
               // A row of bordered cards that stays side by side prints like
               // one card, so a page break does not cut every card at once.
               [PRINT_KEEP_TOGETHER_BORDERED_COLUMNS]: printKeepTogetherRules,
@@ -756,11 +770,25 @@ export const StyledFlexContainerBlock =
       }
     },
     // Unknown `safe` must not drop the fallback alignment.
-    ({ $fillJustify }) =>
-      $fillJustify?.safe &&
-      css`
-        justify-content: ${$fillJustify.safe};
-      `
+    ({ $fillJustify, $wrap, direction, justify }) => {
+      const { JUSTIFY_CENTER, JUSTIFY_END } = BlockProto.FlexContainer.Justify
+      // Without `safe`, a centered or end-aligned row that overflows can't
+      // scroll to its first elements.
+      const isAlignedSingleLineRow =
+        direction === Direction.HORIZONTAL &&
+        $wrap !== true &&
+        (justify === JUSTIFY_CENTER || justify === JUSTIFY_END)
+      const safeJustify =
+        $fillJustify?.safe ??
+        (isAlignedSingleLineRow
+          ? `safe ${getJustifyContent(justify)}`
+          : undefined)
+      return safeJustify === undefined
+        ? undefined
+        : css`
+            justify-content: ${safeJustify};
+          `
+    }
   )
 
 interface StyledLayoutWrapperProps {

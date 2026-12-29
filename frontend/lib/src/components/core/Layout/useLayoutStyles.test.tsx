@@ -964,6 +964,54 @@ describe("#useLayoutStyles", () => {
       })
     })
 
+    describe("stretch width in a horizontal container by wrap", () => {
+      it.each<
+        [
+          boolean,
+          MinFlexElementWidth,
+          streamlit.WidthConfig.$Properties,
+          string,
+          string | undefined,
+        ]
+      >([
+        [false, "8rem", { useStretch: true }, "1 0 8rem", undefined],
+        [
+          false,
+          "fit-content",
+          { useStretch: true },
+          "1 0 fit-content",
+          undefined,
+        ],
+        [false, undefined, { useStretch: true }, "1 1 fit-content", "8rem"],
+        [true, "8rem", { useStretch: true }, "1 1 8rem", undefined],
+        [true, undefined, { useStretch: true }, "1 1 fit-content", undefined],
+        [false, undefined, { useContent: true }, "0 0 fit-content", undefined],
+        [false, undefined, { pixelWidth: 100 }, "0 0 100px", undefined],
+      ])(
+        "with wrap=%s, minStretchBehavior=%s, and widthConfig %o, sets flex to %s and minWidth to %s",
+        (wrap, minStretchBehavior, widthConfig, flex, minWidth) => {
+          const element = new MockElement({
+            widthConfig: new streamlit.WidthConfig(widthConfig),
+          })
+          const { result } = renderHook(
+            () => useLayoutStyles({ element, minStretchBehavior }),
+            {
+              wrapper: ({ children }: { children: ReactNode }) => (
+                <FlexContextProvider
+                  direction={Direction.HORIZONTAL}
+                  wrap={wrap}
+                >
+                  {children}
+                </FlexContextProvider>
+              ),
+            }
+          )
+          expect(result.current.flex).toBe(flex)
+          expect(result.current.minWidth).toBe(minWidth)
+        }
+      )
+    })
+
     describe("that has remWidth in widthConfig", () => {
       it.each([
         [

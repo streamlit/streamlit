@@ -1012,7 +1012,45 @@ describe("BlockNodeRenderer card blocks", () => {
     const cardWrapper = screen
       .getAllByTestId("stLayoutWrapper")
       .find(wrapper => wrapper.classList.contains("st-key-row_card"))
-    expect(cardWrapper).toHaveStyle({ flex: "1 1 12.5rem" })
+    expect(cardWrapper).toHaveStyle({ flex: "1 0 12.5rem" })
+  })
+
+  it.each([
+    [false, "1 0 8rem"],
+    [true, "1 1 fit-content"],
+  ])("sizes a stretching form in a row with wrap=%s", (wrap, flex) => {
+    const form = new BlockNode(
+      FAKE_SCRIPT_HASH,
+      [text("form child")],
+      new BlockProto({
+        id: "$$ID-abc123-row_form",
+        allowEmpty: true,
+        form: { formId: "row_form", border: true },
+        widthConfig: { useStretch: true },
+      })
+    )
+    const row = new BlockNode(
+      FAKE_SCRIPT_HASH,
+      [form],
+      new BlockProto({
+        allowEmpty: true,
+        flexContainer: {
+          direction: BlockProto.FlexContainer.Direction.HORIZONTAL,
+          wrap,
+        },
+        widthConfig: { useStretch: true },
+      })
+    )
+    renderWithContexts(makeBlockNodeComponent(row))
+
+    const formWrapper = screen
+      .getAllByTestId("stLayoutWrapper")
+      .find(
+        wrapper =>
+          wrapper.contains(screen.getByTestId("stForm")) &&
+          !wrapper.contains(screen.getByTestId("stHorizontalBlock"))
+      )
+    expect(formWrapper).toHaveStyle({ flex })
   })
 
   it("places st-key-* on the layout wrapper", () => {

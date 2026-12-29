@@ -163,6 +163,70 @@ describe("StyledFlexContainerBlock print layout", () => {
     expect(css).toContain("margin-bottom:20px")
   })
 
+  it.each([
+    {
+      name: "wraps a single-line row",
+      $wrap: false,
+      wraps: true,
+      shrinks: true,
+    },
+    {
+      name: "only shrinks the elements of a fixed-height single-line row",
+      $wrap: false,
+      height: "200px",
+      wraps: false,
+      shrinks: true,
+    },
+    {
+      name: "adds no single-line rule to a wrapping row",
+      $wrap: true,
+      wraps: false,
+      shrinks: false,
+    },
+  ])("$name", ({ $wrap, height, wraps, shrinks }) => {
+    const css = cssOf(
+      render(
+        createElement(StyledFlexContainerBlock, {
+          direction: Direction.HORIZONTAL,
+          border: false,
+          $wrap,
+          height,
+        })
+      )
+    )
+
+    // Rows inside a fixed-height container must not wrap either.
+    const wrapRule = new RegExp(
+      `:not\\(\\[${PRINT_FIXED_HEIGHT_ATTRIBUTE}\\] \\*\\):not\\(:has\\(> ?\\.stColumn\\)\\)\\{[^}]*flex-wrap:wrap`
+    )
+    const shrinkRule =
+      /:not\(:has\(> ?\.stColumn\)\) ?> ?\*\{[^}]*flex-shrink:1;min-width:0/
+    expect(wrapRule.test(css)).toBe(wraps)
+    expect(shrinkRule.test(css)).toBe(shrinks)
+  })
+
+  it.each([
+    [false, BlockProto.FlexContainer.Justify.JUSTIFY_CENTER, "safe center"],
+    [false, BlockProto.FlexContainer.Justify.JUSTIFY_END, "safe end"],
+    [false, BlockProto.FlexContainer.Justify.JUSTIFY_START, undefined],
+    [true, BlockProto.FlexContainer.Justify.JUSTIFY_END, undefined],
+  ])(
+    "keeps the start of an aligned single-line row reachable (wrap=%s, justify=%s)",
+    ($wrap, justify, expected) => {
+      const css = cssOf(
+        render(
+          createElement(StyledFlexContainerBlock, {
+            direction: Direction.HORIZONTAL,
+            border: false,
+            $wrap,
+            justify,
+          })
+        )
+      )
+      expect(css.match(/justify-content:(safe [\w-]+)/)?.[1]).toBe(expected)
+    }
+  )
+
   it("keeps a bordered chart card on one page", () => {
     const css = cssOf(
       render(

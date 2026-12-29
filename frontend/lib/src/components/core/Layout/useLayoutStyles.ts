@@ -220,7 +220,8 @@ const getFlex = (
   widthConfig: LayoutDimensionConfig,
   heightConfig: LayoutDimensionConfig,
   direction: Direction | undefined,
-  minStretchBehavior?: MinFlexElementWidth
+  minStretchBehavior: MinFlexElementWidth,
+  wrap: boolean | undefined
 ): string | undefined => {
   if (direction === Direction.HORIZONTAL) {
     switch (widthConfig.type) {
@@ -231,6 +232,13 @@ const getFlex = (
       case DimensionType.CONTENT:
         return "0 0 fit-content"
       case DimensionType.STRETCH:
+        // A single-line row scrolls when its elements don't fit, so elements
+        // must not shrink below their minimum width. Elements without one,
+        // such as text, shrink to wrap or truncate, down to the `minWidth`
+        // set in `useLayoutStyles`.
+        if (wrap === false && minStretchBehavior !== undefined) {
+          return `1 0 ${minStretchBehavior}`
+        }
         return `1 1 ${minStretchBehavior ?? "fit-content"}`
       case DimensionType.AUTO:
         return undefined
@@ -353,6 +361,15 @@ export const useLayoutStyles = ({
         minStretchBehavior,
         flexContext.parentWidth
       )
+    } else if (
+      flexContext?.wrap === false &&
+      direction === Direction.HORIZONTAL &&
+      widthConfig.type === DimensionType.STRETCH &&
+      minStretchBehavior === undefined
+    ) {
+      // Siblings with their own minimum don't shrink in a single-line row, so
+      // without a floor, this element would absorb the whole deficit.
+      minWidth = "8rem"
     }
 
     const heightConfig = getHeight(element, subElement)
@@ -407,7 +424,8 @@ export const useLayoutStyles = ({
       widthConfig,
       heightConfig,
       direction,
-      minStretchBehavior
+      minStretchBehavior,
+      flexContext?.wrap
     )
 
     // A pixel `row_height` cell is a definite-height column. Stretch

@@ -228,6 +228,36 @@ const CHART_CONFIG = ElementContainerConfig.LARGE_OVERFLOW_VISIBLE.with({
 const ELEVATED_METRIC_CONFIG = ElementContainerConfig.DEFAULT.with({
   styleOverrides: { overflow: "visible" },
 })
+const ELEVATED_FIT_CONTENT_METRIC_CONFIG =
+  ElementContainerConfig.FIT_CONTENT_ELEMENT.with({
+    styleOverrides: { overflow: "visible" },
+  })
+
+const CONTENT_WIDTH_MARKDOWN_CONFIG = new ElementContainerConfig({
+  styleOverrides: { width: "fit-content" },
+})
+// Siblings don't shrink in a single-line row, so text needs its own minimum:
+// 8rem, or its content width if that is narrower. From there, the text takes
+// free space before stretch siblings do, up to its content width.
+const SINGLE_LINE_ROW_MARKDOWN_CONFIG = CONTENT_WIDTH_MARKDOWN_CONFIG.with({
+  styleOverrides: { flex: "9999 0 8rem", maxWidth: "fit-content" },
+})
+
+/** Returns the container config for a metric without a chart. */
+function getChartlessMetricConfig(
+  elevated: boolean,
+  isInSingleLineRow: boolean
+): ElementContainerConfig {
+  // In a single-line row, metrics keep their content width so the row scrolls.
+  // Elsewhere, fit-content would let a long value overflow a content-width
+  // container.
+  if (isInSingleLineRow) {
+    return elevated
+      ? ELEVATED_FIT_CONTENT_METRIC_CONFIG
+      : ElementContainerConfig.FIT_CONTENT_ELEMENT
+  }
+  return elevated ? ELEVATED_METRIC_CONFIG : ElementContainerConfig.DEFAULT
+}
 
 export interface ElementNodeRendererProps extends BaseBlockProps {
   node: ElementNode
@@ -254,7 +284,10 @@ const RawElementNodeRenderer = (
   props: RawElementNodeRendererProps
 ): ReactElement | null => {
   const { node, isStale } = props
-  const { isInRoot, isInHorizontalLayout } = useRequiredContext(FlexContext)
+  const { isInRoot, isInHorizontalLayout, wrap } =
+    useRequiredContext(FlexContext)
+
+  const isInSingleLineRow = isInHorizontalLayout && wrap === false
 
   const elementProps = {
     disableFullscreenMode: props.disableFullscreenMode,
@@ -500,11 +533,11 @@ const RawElementNodeRenderer = (
       // - In vertical layouts: stretch (100%)
       const config = node.element.widthConfig
         ? ElementContainerConfig.DEFAULT
-        : isInHorizontalLayout
-          ? new ElementContainerConfig({
-              styleOverrides: { width: "fit-content" },
-            })
-          : ElementContainerConfig.FULL_WIDTH
+        : isInSingleLineRow
+          ? SINGLE_LINE_ROW_MARKDOWN_CONFIG
+          : isInHorizontalLayout
+            ? CONTENT_WIDTH_MARKDOWN_CONFIG
+            : ElementContainerConfig.FULL_WIDTH
 
       return (
         <ElementContainer node={node} config={config} isStale={isStale}>
@@ -519,13 +552,16 @@ const RawElementNodeRenderer = (
     case "metric": {
       const metricProto = node.element.metric as MetricProto
       const hasChart = metricProto.chartData.length > 0
-      let metricConfig = hasChart
-        ? ElementContainerConfig.LARGE_ELEMENT
-        : ElementContainerConfig.DEFAULT
-      if (metricProto.elevated) {
-        metricConfig = hasChart
+      let metricConfig: ElementContainerConfig
+      if (hasChart) {
+        metricConfig = metricProto.elevated
           ? ElementContainerConfig.LARGE_OVERFLOW_VISIBLE
-          : ELEVATED_METRIC_CONFIG
+          : ElementContainerConfig.LARGE_ELEMENT
+      } else {
+        metricConfig = getChartlessMetricConfig(
+          metricProto.elevated,
+          isInSingleLineRow
+        )
       }
       return (
         <ElementContainer node={node} config={metricConfig} isStale={isStale}>
@@ -1270,7 +1306,8 @@ const RawElementNodeRenderer = (
       return (
         <ElementContainer
           node={node}
-          config={ElementContainerConfig.DEFAULT}
+          // The 8rem of other inputs would cut off the date and time.
+          config={ElementContainerConfig.FIT_CONTENT_ELEMENT}
           isStale={isStale}
         >
           <DateTimeInput
