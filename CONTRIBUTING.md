@@ -483,7 +483,7 @@ To check for unused exports and unused `dependencies` / `devDependencies`, run:
 make frontend-knip
 ```
 
-Knip also fails on undeclared (`unlisted`) imports: every direct import must be listed in that workspace's `package.json`. See [`frontend/AGENTS.md`](./frontend/AGENTS.md).
+Knip also fails on undeclared (`unlisted`) imports: every direct import must be listed in that workspace's `package.json`.
 
 ### VS-Code / Cursor Setup
 

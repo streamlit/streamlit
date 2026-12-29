@@ -63,6 +63,8 @@ Changes to these high-fan-out internals can affect every message, delta, element
 ## Theming and Styling
 
 - **Use theme properties**: Always strongly prefer theme properties from `useEmotionTheme()` instead of hardcoded values so components respond correctly to Streamlit's configurable theme options: `theme.colors`, `theme.spacing`, `theme.sizes`, `theme.radii`, `theme.fontSizes`, `theme.fontWeights`, `theme.fonts`, `theme.lineHeights`, `theme.shadows`, `theme.iconSizes`, `theme.breakpoints`, `theme.zIndices`. See `frontend/lib/src/theme/` to find out more about theming.
+  - Don't read colors from `ThemeContext`: it holds the page theme, so it ignores the sidebar theme and `st.container(theme=...)`.
+  - Set an explicit text color on portaled overlays (`theme.colors.bodyText`, or `getPopoverContainerStyle()`). They render outside the surface that opened them, so they otherwise inherit the page's text color.
 - **Avoid inline `style` props**: Prefer `@emotion/styled` components over inline `style` attributes. Move styled components to `styled-components.ts` when possible.
 - Leverage object style notation in Emotion.
 - **Avoid complex/deeply nested CSS selectors**: Prefer flat, simple selectors in styled components. Deeply nested selectors (e.g., `& > div > span > button`) are fragile, hard to maintain, and often indicate a need to refactor into smaller styled components.
