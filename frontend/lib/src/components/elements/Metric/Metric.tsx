@@ -450,7 +450,12 @@ function Metric({
         // Drop the hover highlight layer from the x/y domains. It's empty
         // until hovered, so Vega would log "Infinite extent" warnings for it.
         patch: pruneRedundantDomainFields,
+        // Disable the default CSS of vega-embed and vega-tooltip. They add it
+        // as adopted stylesheets, which override Streamlit's styles on every
+        // Vega chart and on the shared tooltip.
+        defaultStyle: false,
         tooltip: {
+          disableDefaultStyle: true,
           theme: "custom",
           formatTooltip: (value: { y: number }) => {
             // Only show the y value in the tooltip since
