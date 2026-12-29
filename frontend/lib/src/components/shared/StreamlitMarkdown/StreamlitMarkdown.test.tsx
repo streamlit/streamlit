@@ -52,6 +52,11 @@ vi.mock("@streamlit/utils", async () => {
   }
 })
 
+beforeAll(async () => {
+  // Load the syntax highlighter before Vitest starts timing the rendering tests.
+  await import("~lib/components/elements/CodeBlock/StreamlitSyntaxHighlighter")
+}, 30_000)
+
 // Fixture Generator
 const getMarkdownElement = (body: string): ReactElement => {
   const components = {
@@ -1763,10 +1768,6 @@ st.write("Hello")
 })
 
 describe("CustomCodeTag Element", () => {
-  beforeAll(async () => {
-    await import("~lib/components/elements/CodeBlock/StreamlitSyntaxHighlighter")
-  }, 30_000)
-
   it("should render without crashing", async () => {
     const props = getCustomCodeTagProps()
     render(<CustomCodeTag {...props} />)
