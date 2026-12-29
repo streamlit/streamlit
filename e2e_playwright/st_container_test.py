@@ -424,9 +424,11 @@ def test_fixed_height_container_does_not_clip_element_toolbar(app: Page):
     menu_button.blur()
 
     # Hover the bar so it would stay open, then check that it still hides once
-    # its element scrolls out of view.
+    # its element scrolls out of view. Check its button rather than the CSS
+    # visibility, which resets once the hidden bar is no longer hovered.
     dataframe.hover()
     toolbar.hover()
-    expect(toolbar).to_have_css("visibility", "visible")
+    fullscreen_button = toolbar.get_by_role("button", name="Fullscreen")
+    expect(fullscreen_button).to_be_visible()
     container.evaluate("el => { el.scrollTop = el.scrollHeight }")
-    expect(toolbar).to_have_css("visibility", "hidden")
+    expect(fullscreen_button).not_to_be_visible()
