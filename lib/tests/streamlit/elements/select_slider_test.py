@@ -968,6 +968,29 @@ def test_select_slider_serde_validate_orders_a_shared_label_by_any_option(
     assert serde.validate(ui_value) == expected
 
 
+@pytest.mark.parametrize(
+    ("labels", "expected"),
+    [
+        (["jan", "mar"], ("jan1", "mar1")),
+        (["jan", "jan"], ("jan1", "jan2")),
+        (["mar", "jan"], ("mar1", "jan2")),
+        (["jan"], "jan2"),
+    ],
+)
+def test_select_slider_serde_deserialize_reads_a_shared_label_range_in_order(
+    labels: list[str], expected: str | tuple[str, str]
+) -> None:
+    """A range's lower end takes the first option with a shared label, any other end the last."""
+    serde: SelectSliderSerde[str] = SelectSliderSerde(
+        ["jan1", "feb1", "mar1", "jan2"],
+        formatted_options=["jan", "feb", "mar", "jan"],
+        formatted_option_to_index={"jan": 3, "feb": 1, "mar": 2},
+        default_indices=[0, 2] if len(labels) == 2 else [0],
+    )
+
+    assert serde.deserialize(labels) == expected
+
+
 def test_select_slider_serde_deserialize_range_sorts_ascending() -> None:
     """deserialize returns an out-of-order range in ascending option order."""
     serde: SelectSliderSerde[str] = SelectSliderSerde(

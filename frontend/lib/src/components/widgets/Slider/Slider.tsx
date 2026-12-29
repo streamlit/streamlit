@@ -46,7 +46,12 @@ import { formatNumber } from "~lib/util/formatNumber"
 import { labelVisibilityProtoValueToEnum } from "~lib/util/utils"
 import type { WidgetStateManager, WidgetUpdate } from "~lib/WidgetStateManager"
 
-import { fromTrackValue, sliderTrackMax, toTrackValue } from "./sliderStep"
+import {
+  clampToBounds,
+  fromTrackValue,
+  sliderTrackMax,
+  toTrackValue,
+} from "./sliderStep"
 import {
   StyledRASlider,
   StyledSlider,
@@ -232,20 +237,25 @@ function Slider({
   // the same React batch.
   // React Aria stops on `min + n * step`. Extend the track only when `max` is
   // just past the last step, and commit that end position as `max`.
-  // React Aria also rounds a thumb to the step's precision, which can commit a
-  // value just past a bound. The server mirrors that rounding
-  // (`_browser_bounds` in `slider.py`) to accept such a value, so a change to
-  // how this slider rounds or clamps needs the same change there.
+  // React Aria's rounding can put a thumb just past a bound or reverse a
+  // range's ends, which the server refuses, so the values are clamped to the
+  // bounds and put in order.
   const trackMax = sliderTrackMax(element.min, element.max, element.step)
-  const trackToValue = useCallback(
-    (trackValue: number): number =>
-      fromTrackValue(trackValue, element.max, trackMax),
-    [element.max, trackMax]
+  const trackToSliderValue = useCallback(
+    (trackValue: number | number[]): number[] =>
+      clampToBounds(
+        toArray(trackValue).map(value =>
+          fromTrackValue(value, element.max, trackMax)
+        ),
+        element.min,
+        element.max
+      ),
+    [element.min, element.max, trackMax]
   )
 
   const handleFinalChange = useCallback(
     (newValue: number | number[]): void => {
-      const finalValue = toArray(newValue).map(trackToValue)
+      const finalValue = trackToSliderValue(newValue)
       // React Aria fires onChangeEnd after every thumb press and keyboard
       // shortcut, even when the value did not move (e.g. clicking a thumb or
       // pressing Home at the minimum). Only commit an actual change.
@@ -254,15 +264,15 @@ function Slider({
       }
       setIsDragging(false)
     },
-    [element, widgetMgr, trackToValue, setValueWithSource]
+    [element, widgetMgr, trackToSliderValue, setValueWithSource]
   )
 
   const handleChange = useCallback(
     (newValue: number | number[]): void => {
-      setUiValue(toArray(newValue).map(trackToValue))
+      setUiValue(trackToSliderValue(newValue))
       setIsDragging(true)
     },
-    [trackToValue]
+    [trackToSliderValue]
   )
 
   useLayoutEffect(() => {

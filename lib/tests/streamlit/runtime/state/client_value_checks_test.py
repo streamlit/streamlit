@@ -757,8 +757,8 @@ def test_a_shared_label_at_a_range_end_is_accepted(refusal_logs: list[str]) -> N
     """A select_slider range whose start shares its label with a later option.
 
     The browser sends the labels of the options it holds, jan1 to mar1, and
-    "jan" also names jan2. The labels resolve as before, to the last option
-    with each label, and the range is sorted.
+    "jan" also names jan2. The lower end takes the first option with its label,
+    so the range reads as the browser holds it.
     """
     at = AppTest.from_function(_shared_label_range_app).run()
 
@@ -770,9 +770,8 @@ def test_a_shared_label_at_a_range_end_is_accepted(refusal_logs: list[str]) -> N
         )
 
     assert refusal_logs == []
-    assert at.select_slider[0].value == ("mar1", "jan2")
-    # Order-only normalization must not resend swapped labels, which would make
-    # the browser resolve the shared label to its first index and collapse the range.
+    assert at.select_slider[0].value == ("jan1", "mar1")
+    # The labels read back as sent, so the browser is not resynced.
     assert at.select_slider[0].proto.set_value is False
 
 
@@ -1301,6 +1300,8 @@ def test_a_fraction_that_truncates_to_the_held_value_changes_nothing() -> None:
         ("ratio", "1.5", 0.5, None),
         ("level", "101", 10, None),
         ("level", ["40", "50"], 10, None),
+        # A bound with more decimals than the step is held as written.
+        ("rounded", "0.12", 0.5, None),
         # A reversed range is sorted, as the browser sends it.
         ("span", ["80", "30"], (30, 80), ["30", "80"]),
         ("span", "50", (20, 80), None),
@@ -1322,6 +1323,8 @@ def test_a_bound_url_value_outside_the_bounds_is_cleared(
         "st.number_input('Ratio', 0.0, 1.0, 0.5, key='ratio', bind='query-params')\n"
         "st.slider('Level', 0, 100, 10, key='level', bind='query-params')\n"
         "st.slider('Span', 0, 100, (20, 80), key='span', bind='query-params')\n"
+        "st.slider('Rounded', 0.123, 1.0, 0.5, step=0.1, key='rounded', "
+        "bind='query-params')\n"
         "st.pagination(5, key='page', bind='query-params')\n"
     )
     at = AppTest.from_string(script)
@@ -1331,49 +1334,6 @@ def test_a_bound_url_value_outside_the_bounds_is_cleared(
     assert not at.exception
     assert at.session_state[key] == expected_value
     assert at.query_params.get(key) == expected_param
-
-
-_ROUNDED_SLIDER: str = (
-    "import streamlit as st\n"
-    "st.slider('Ratio', 0.123, 1.0, 0.5, step=0.1, key='ratio', "
-    "bind='query-params', on_change=lambda: st.session_state.update(calls=1))\n"
-)
-
-
-def test_a_bound_the_browser_rounds_reads_as_the_bound(
-    refusal_logs: list[str],
-) -> None:
-    """React Aria commits min_value=0.123 as 0.12 for a 0.1 step, which is accepted.
-
-    The value reads as the bound, so the app never sees a value past it, and
-    a value past what the browser rounds to is still refused.
-    """
-    at = AppTest.from_string(_ROUNDED_SLIDER).run()
-    ratio_id = _widget_id(at, "ratio")
-
-    with patch_config_options({"global.e2eTest": True}):
-        at._run(widget_state=forged(ratio_id, double_array_value=_numbers(0.12)))
-        assert at.session_state.ratio == 0.123
-        assert at.session_state.calls == 1
-        assert refusal_logs == []
-
-        at._run(widget_state=forged(ratio_id, double_array_value=_numbers(0.11)))
-
-    assert not at.exception
-    assert at.session_state.ratio == 0.123
-    assert len(refusal_logs) == 1
-    assert "(out_of_range" in refusal_logs[0]
-
-
-def test_a_link_with_a_rounded_bound_seeds_the_bound() -> None:
-    """A link the browser wrote with the rounded bound seeds the bound itself."""
-    at = AppTest.from_string(_ROUNDED_SLIDER)
-    at.query_params["ratio"] = "0.12"
-    at.run()
-
-    assert not at.exception
-    assert at.session_state.ratio == 0.123
-    assert at.query_params.get("ratio") == "0.123"
 
 
 def _temporal_app() -> None:

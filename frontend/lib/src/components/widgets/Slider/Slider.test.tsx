@@ -504,6 +504,93 @@ describe("Slider widget", () => {
     })
   })
 
+  describe("Values React Aria rounds past a bound", () => {
+    it.each([
+      // React Aria rounds 0.123 to 0.12 for a 0.1 step, and the last step
+      // below 0.9996 to 1.
+      { key: "Home", min: 0.123, max: 1, rounded: 0.12, expected: 0.123 },
+      { key: "End", min: 0, max: 0.9996, rounded: 1, expected: 0.9996 },
+    ] as const)(
+      "commits $expected, not $rounded, for $key",
+      async ({ key, min, max, rounded, expected }) => {
+        const props = getProps({
+          dataType: SliderProto.DataType.FLOAT,
+          format: "%0.4f",
+          default: [0.5],
+          min,
+          max,
+          step: 0.1,
+        })
+        render(<Slider {...props} />)
+        vi.spyOn(props.widgetMgr, "setDoubleArrayValue")
+
+        await triggerChangeEvent(screen.getByRole("slider"), key)
+
+        expect(props.widgetMgr.setDoubleArrayValue).toHaveBeenCalledWith(
+          props.element.id,
+          [expected],
+          expect.objectContaining({ fromUser: true })
+        )
+        expect(props.widgetMgr.setDoubleArrayValue).not.toHaveBeenCalledWith(
+          props.element.id,
+          [rounded],
+          expect.anything()
+        )
+        expect(screen.getByTestId("stSliderThumbValue")).toHaveTextContent(
+          expected.toFixed(4)
+        )
+      }
+    )
+
+    it("commits max when a whole step passes it by float error", async () => {
+      // From -0.8999999999999999, one step lands on 0.10000000000000009.
+      const props = getProps({
+        dataType: SliderProto.DataType.FLOAT,
+        format: "%0.1f",
+        default: [-0.8999999999999999],
+        min: -3.9,
+        max: 0.1,
+        step: 1,
+      })
+      render(<Slider {...props} />)
+      vi.spyOn(props.widgetMgr, "setDoubleArrayValue")
+
+      await triggerChangeEvent(screen.getByRole("slider"), "ArrowRight")
+
+      expect(props.widgetMgr.setDoubleArrayValue).toHaveBeenCalledWith(
+        props.element.id,
+        [0.1],
+        expect.objectContaining({ fromUser: true })
+      )
+      expect(props.widgetMgr.setDoubleArrayValue).not.toHaveBeenCalledWith(
+        props.element.id,
+        [0.10000000000000009],
+        expect.anything()
+      )
+    })
+
+    it("leaves select_slider indices as they are", async () => {
+      const props = getProps({
+        default: [0, 1],
+        min: 0,
+        max: 2,
+        format: "%s",
+        type: SliderProto.Type.SELECT_SLIDER,
+        options: ["red", "orange", "yellow"],
+      })
+      render(<Slider {...props} />)
+      vi.spyOn(props.widgetMgr, "setStringArrayValue")
+
+      await triggerChangeEvent(screen.getAllByRole("slider")[0], "End")
+
+      expect(props.widgetMgr.setStringArrayValue).toHaveBeenCalledWith(
+        props.element.id,
+        ["orange", "orange"],
+        expect.objectContaining({ fromUser: true })
+      )
+    })
+  })
+
   describe("Thumb value label positioning", () => {
     const SLIDER_WIDTH = 200
     const THUMB_WIDTH = 20

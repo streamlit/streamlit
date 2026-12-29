@@ -233,10 +233,15 @@ class SelectSliderSerde(Generic[T]):
         if ui_value is None:
             return self._get_default(is_range=is_range)
 
-        # Look up each string value. An unknown label keeps no index.
+        # Look up each string value. An unknown label keeps no index. A label
+        # several options share names the last of them, except at a range's
+        # lower end, which takes the first, so a range validate accepts reads
+        # in order.
         results: list[tuple[int | None, T | str]] = []
-        for s in ui_value:
+        for position, s in enumerate(ui_value):
             idx = self.formatted_option_to_index.get(s)
+            if idx is not None and is_range and position == 0:
+                idx = self.formatted_options.index(s)
             if idx is not None and idx < len(self.options):
                 results.append((idx, self.options[idx]))
             else:
@@ -739,19 +744,11 @@ class SelectSliderMixin:
         serialized_value: list[str] | None = None
         # A format_func change, such as a language switch, leaves the browser
         # showing the held value's old labels, which the server would refuse on
-        # the next run. Ignore order-only swaps caused by deserialize() sorting
-        # a range with a shared label (e.g. ["jan", "mar"] -> ["mar", "jan"]),
-        # since resending swapped labels collapses the browser's first-match
-        # lookup, while still resyncing when format_func swaps unique labels.
+        # the next run.
         labels_changed = False
         if widget_state.incoming_serialized_values is not None:
             serialized_value = serde.serialize(current_value)
-            incoming_values = widget_state.incoming_serialized_values
-            if incoming_values != serialized_value:
-                is_shared_label_swap = sorted(incoming_values) == sorted(
-                    serialized_value
-                ) and any(serde._label_counts[label] > 1 for label in serialized_value)
-                labels_changed = not is_shared_label_swap
+            labels_changed = widget_state.incoming_serialized_values != serialized_value
 
         if value_needs_reset or widget_state.value_changed or labels_changed:
             if serialized_value is None:

@@ -649,8 +649,7 @@ class WidgetWritesTest(SnapshotCase):
                 11,
                 _Refused("'page' takes values from 1 to 10, inclusive."),
             ),
-            # A browser may commit 0.12 for this bound, which the slider reads
-            # as 0.123. A request is held to the bound as written instead.
+            # A bound with more decimals than the step is held as written.
             (
                 "slider_below_a_rounded_bound",
                 "rounded",

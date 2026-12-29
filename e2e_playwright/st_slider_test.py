@@ -39,7 +39,7 @@ from e2e_playwright.shared.app_utils import (
     tab_until_focused,
 )
 
-NUM_SLIDER_WIDGETS = 45
+NUM_SLIDER_WIDGETS = 47
 
 
 def test_slider_rendering(themed_app: Page, assert_snapshot: ImageCompareFunction):
@@ -808,12 +808,12 @@ def test_default_time_sliders_reach_time_max(app: Page):
     )
 
 
-def test_bounds_the_browser_rounds_read_as_the_bounds(app: Page):
+def test_bounds_the_browser_rounds_commit_as_the_bounds(app: Page):
     """Home and End commit a bound React Aria rounded to the step's precision.
 
-    The browser sends 0.12 for min_value=0.123 and 1.0 for max_value=0.9996.
-    The server reads each as its bound, and the parity gate fails the test if
-    it refuses one.
+    React Aria gives 0.12 for min_value=0.123 and 1.0 for max_value=0.9996,
+    and the slider commits the bound. The parity gate fails the test if the
+    server refuses a value.
     """
     rounded_min = get_slider(app, "Rounded min slider")
     rounded_min.scroll_into_view_if_needed()
@@ -831,12 +831,58 @@ def test_bounds_the_browser_rounds_read_as_the_bounds(app: Page):
         app, "Rounded max slider value:", "0.9996", exact_match=True
     )
 
-    # End on the lower thumb of a range commits [1.0, 1.0]: React Aria shows
-    # the upper thumb rounded too. Both ends read as max_value.
+    # End on the lower thumb of a range gives [1.0, 1.0]: React Aria shows
+    # the upper thumb rounded too. Both ends commit as max_value.
     rounded_range = get_slider(app, "Rounded range slider")
     rounded_range.scroll_into_view_if_needed()
     rounded_range.get_by_role("slider").first.press("End")
     wait_for_app_run(app)
     expect_prefixed_markdown(
         app, "Rounded range slider value:", "0.9996 0.9996", exact_match=True
+    )
+
+
+def test_whole_steps_from_a_fractional_min_commit_within_bounds_in_order(app: Page):
+    """Float error past max_value or between a range's ends is not committed.
+
+    The parity gate fails the test if the server refuses a value.
+    """
+    whole_step = get_slider(app, "Whole step slider")
+    whole_step.scroll_into_view_if_needed()
+    # The fourth step lands on 0.10000000000000009, which commits as max_value.
+    for _ in range(4):
+        whole_step.get_by_role("slider").press("ArrowRight")
+        wait_for_app_run(app)
+    expect_prefixed_markdown(app, "Whole step slider value:", "0.1", exact_match=True)
+
+    whole_step_range = get_slider(app, "Whole step range slider")
+    whole_step_range.scroll_into_view_if_needed()
+    thumbs = whole_step_range.get_by_role("slider")
+    for _ in range(3):
+        thumbs.last.press("ArrowLeft")
+        wait_for_app_run(app)
+    expect_prefixed_markdown(
+        app,
+        "Whole step range slider value:",
+        "-3.9 3.0999999999999996",
+        exact_match=True,
+    )
+
+    # Dragging the lower thumb onto the upper one snaps it to 3.1, 1 ULP above
+    # the upper end, so the range commits in order.
+    lower_box = thumbs.first.bounding_box()
+    slider_box = whole_step_range.bounding_box()
+    assert lower_box is not None
+    assert slider_box is not None
+    thumb_y = lower_box["y"] + lower_box["height"] / 2
+    app.mouse.move(lower_box["x"] + lower_box["width"] / 2, thumb_y)
+    app.mouse.down()
+    app.mouse.move(slider_box["x"] + slider_box["width"] - 1, thumb_y, steps=5)
+    app.mouse.up()
+    wait_for_app_run(app)
+    expect_prefixed_markdown(
+        app,
+        "Whole step range slider value:",
+        "3.0999999999999996 3.1",
+        exact_match=True,
     )
