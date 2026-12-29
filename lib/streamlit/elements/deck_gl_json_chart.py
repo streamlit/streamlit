@@ -30,7 +30,7 @@ from typing import (
 )
 
 from streamlit.deprecation_util import (
-    make_deprecated_name_warning,
+    make_use_container_width_warning,
     show_deprecation_warning,
 )
 from streamlit.elements.lib import agent_data, agent_spec
@@ -587,13 +587,8 @@ class PydeckMixin:
         """
         if use_container_width is not None:
             show_deprecation_warning(
-                make_deprecated_name_warning(
-                    "use_container_width",
-                    "width",
-                    "2025-12-31",
-                    "For `use_container_width=True`, use `width='stretch'`. "
-                    "For `use_container_width=False`, specify an integer width.",
-                    include_st_prefix=False,
+                make_use_container_width_warning(
+                    use_container_width, false_keeps_width=True
                 ),
                 show_in_browser=False,
             )

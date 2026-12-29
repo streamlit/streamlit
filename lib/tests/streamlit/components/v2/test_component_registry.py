@@ -33,6 +33,7 @@ from streamlit.components.v2.component_registry import (
 from streamlit.components.v2.manifest_scanner import ComponentConfig, ComponentManifest
 from streamlit.errors import (
     StreamlitComponentRegistryError,
+    StreamlitDeprecationWarning,
     StreamlitInvalidParameterTypeError,
 )
 
@@ -529,11 +530,12 @@ def test_component_mount_ignores_isolate_styles_kwarg() -> None:
             isolate_styles=False,
         )
 
-        mount(
-            key="k",
-            isolate_styles=True,  # legacy-style kwarg should be dropped silently
-            on_clicked_change=on_clicked_change,
-        )
+        with pytest.warns(StreamlitDeprecationWarning, match="isolate_styles"):
+            mount(
+                key="k",
+                isolate_styles=True,  # legacy-style kwarg is dropped with a warning
+                on_clicked_change=on_clicked_change,
+            )
 
     args, kwargs = mock_bidi_component.call_args
     assert args[0] == "test_component"

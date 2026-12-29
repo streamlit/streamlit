@@ -122,9 +122,7 @@ bottom: _DeltaGenerator = _cast(
 # Deprecated: use `st.bottom` instead
 from streamlit.deprecation_util import deprecate_obj_name as _deprecate_obj_name
 
-_bottom: _DeltaGenerator = _deprecate_obj_name(
-    _bottom_dg_internal, "_bottom", "bottom", "2026-07-01"
-)
+_bottom: _DeltaGenerator = _deprecate_obj_name(_bottom_dg_internal, "_bottom", "bottom")
 
 
 from streamlit.elements.dialog_decorator import dialog_decorator as _dialog_decorator

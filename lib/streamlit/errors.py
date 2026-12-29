@@ -160,6 +160,14 @@ class UnserializableSessionStateError(
     """Raised when a session state value cannot be pickled."""
 
 
+class StreamlitDeprecationWarning(DeprecationWarning):
+    """Warning category for deprecated Streamlit commands and parameters.
+
+    Use this category to filter Streamlit deprecations with Python's ``warnings``
+    module or with test tools like pytest, for example to fail tests on them.
+    """
+
+
 class StreamlitAPIWarning(StreamlitAPIException, Warning):
     """Used to display a warning.
 
