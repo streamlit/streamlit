@@ -90,7 +90,7 @@
     "react-dom": "^18.2.0",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.77.0",
-    "vite": "^8.4.5",
+    "vite": "^8.4.6",
     "vitest": "^5.1.2",
     "vitest-canvas-mock": "^1.2.0"
   }
