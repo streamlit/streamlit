@@ -7,9 +7,9 @@ created: 2026-12-04
 
 ## Summary
 
-Add a typed `theme` mapping to `st.container`. The mapping overrides Streamlit's semantic
-theme tokens, such as colors and radii, for that container and everything inside it, and
-nothing outside it. In this spec, a **scope** is a themed container and the descendants that
+Add a typed `theme` mapping to `st.container`, and to `st.card` for a single titled panel.
+The mapping overrides Streamlit's semantic theme tokens, such as colors and radii, for that
+container or card and everything inside it, and nothing outside it. In this spec, a **scope** is a themed container and the descendants that
 inherit its override. This supports a green "Approve" button next to a red "Delete" button,
 a status card with its own accent, and a group of charts with a different palette, without
 CSS selectors against Streamlit's DOM.

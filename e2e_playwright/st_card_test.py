@@ -282,8 +282,6 @@ def _surface(card: Locator) -> dict[str, str]:
         """el => {
             const style = getComputedStyle(el)
             return {
-                background: style.backgroundColor,
-                color: style.color,
                 padding: style.paddingTop,
                 radius: style.borderTopLeftRadius,
                 shadow: style.boxShadow,

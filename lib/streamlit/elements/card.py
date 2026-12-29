@@ -204,8 +204,8 @@ class CardMixin:
             (default), the card has a border unless ``elevated`` is ``True``.
             With ``border=False`` and ``elevated=False``, the card is a
             titled section with no frame and no padding, unless ``theme``
-            gives it a background. Use this inside something that is already
-            framed. Set ``border=False`` for a card nested inside another card
+            gives it a background. Use a card without a frame inside something
+            that is already framed. Set ``border=False`` for a card nested inside another card
             or inside ``st.grid(border=True)``, so the frames don't stack.
 
         elevated : bool
@@ -261,7 +261,8 @@ class CardMixin:
             for colors recalculated as described below. ``None`` (default)
             and ``{}`` leave the enclosing theme unchanged. This differs from
             the ``theme`` parameter of charts, where ``None`` turns off
-            Streamlit's theme.
+            Streamlit's theme. A chart with ``theme="streamlit"`` inside a
+            themed card uses the card's theme.
 
             Keys are the ``snake_case`` equivalents of the ``[theme]`` options
             in ``config.toml`` (``primary_color`` for ``primaryColor``): colors
@@ -297,17 +298,17 @@ class CardMixin:
             ``background_color`` or ``base``, or when ``elevated`` is
             ``True``. A card that paints a background gets the same padding
             and rounded corners as an outlined card. An explicit
-            ``background_color`` isn't lightened for elevation, and
-            translucent colors first blend with the enclosing background.
+            ``background_color`` isn't lightened for elevation. If it is
+            translucent, it blends with the enclosing background first.
             Dialogs and toasts aren't scoped.
 
             Setting a background, secondary background, or primary color also
             recalculates borders and the code-block and dataframe-header
             fills, unless you set those colors too. On an elevated card in a
-            dark theme, input and code-block fills adapt to the raised surface
-            unless you set ``secondary_background_color`` or
-            ``code_background_color``. Make sure the colors you choose have
-            enough contrast.
+            dark theme, the card surface lightens and input and code-block
+            fills adapt to it, unless you set ``background_color``,
+            ``secondary_background_color``, or ``code_background_color``. Make
+            sure the colors you choose have enough contrast.
 
         Returns
         -------

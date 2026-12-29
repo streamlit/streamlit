@@ -880,6 +880,14 @@ describe("Card", () => {
         expect(screen.getByTestId("secondary")).toHaveTextContent("#4a1d6b")
       })
 
+      it("recesses the secondary fill when only the code fill is set", () => {
+        renderElevatedDark({ values: { codeBackgroundColor: "#6b3a1d" } })
+        expect(screen.getByTestId("code")).toHaveTextContent("#6b3a1d")
+        expect(screen.getByTestId("secondary")).toHaveTextContent(
+          darkTheme.emotion.colors.bgColor
+        )
+      })
+
       it("recesses the secondary background when the scope doesn't set it", () => {
         renderElevatedDark({ values: { primaryColor: "#15803d" } })
 

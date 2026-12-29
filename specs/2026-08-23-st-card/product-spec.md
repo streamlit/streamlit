@@ -134,6 +134,7 @@ st.card(
     key: Key | None = None,
     border: bool | None = None,
     elevated: bool = False,
+    theme: ThemeConfig | None = None,
     width: "stretch" | "content" | int = "stretch",
     height: "stretch" | "content" | int = "stretch",
 ) -> CardContainer
@@ -154,6 +155,7 @@ bordered group, use `st.container(border=True)`.
 | `help` | A help icon beside the label that shows a tooltip, as in `st.metric` and widget labels. |
 | `key` | Same as `st.container`: a stable identity and the `st-key-<key>` CSS class. The card is not a widget, so the key registers no widget state and writes nothing to session state. |
 | `border`, `elevated` | Choose the surface. See [Surface](#surface). |
+| `theme` | A partial theme for this card and everything inside it. Same mapping as `st.container(theme=...)`. See the scoped container themes spec. |
 | `width`, `height` | Same values as `st.container`, except `height` defaults to `"stretch"`. |
 
 The card is the body, so `with card:` and `card.line_chart(...)` write to it. `with`

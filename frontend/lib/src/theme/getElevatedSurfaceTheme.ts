@@ -24,8 +24,8 @@ const ELEVATED_DARK_LIGHTEN_AMOUNT = 0.05
 
 /**
  * Surface colors an elevated surface keeps as the author set them. A translucent
- * color was already blended with the background it renders on, before the
- * surface lightens.
+ * `secondaryBg` was already blended with the pre-elevation background; a
+ * translucent `codeBackgroundColor` stays translucent.
  */
 export interface ElevatedSurfaceKeptColors {
   secondaryBg?: boolean

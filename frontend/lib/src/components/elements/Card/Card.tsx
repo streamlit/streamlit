@@ -106,8 +106,9 @@ const CardContent = ({
 }: CardContentProps): ReactElement => {
   const { label, icon, caption, help, border, elevated } = element
   const theme = useEmotionTheme()
-  // Colors the scope sets win over the ones elevation derives in dark themes:
-  // its background isn't lightened, and its input and code fills are kept.
+  // Colors the scope sets win over dark-theme elevation derivations: an
+  // explicit background skips elevation altogether, while explicit input or
+  // code fills stay untouched as the card surface lightens.
   const setsBackgroundColor = scopedSurface?.setsBackgroundColor === true
   const setsSecondaryBg = scopedSurface?.setsSecondaryBackgroundColor === true
   const setsCodeBackground = scopedSurface?.setsCodeBackgroundColor === true
@@ -265,8 +266,8 @@ const CardContent = ({
 }
 
 /**
- * Applies the card's `theme` override around the card, so the elevated surface
- * is derived from the scoped theme.
+ * Wraps `CardContent` in `ScopedThemeProvider` so it derives any elevated
+ * surface from the card's scoped theme.
  */
 const Card = ({ themeOverride, ...props }: CardProps): ReactElement => {
   if (themeOverride === null || themeOverride === undefined) {
