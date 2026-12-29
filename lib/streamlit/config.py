@@ -3211,8 +3211,8 @@ def _update_config_with_env_vars(
       `App.run(config=...)`.
     - Converts other options to their declared type, as `streamlit run` does.
       A value that cannot be converted is logged and not applied.
-    - On Emscripten, logs a warning and skips those options if click isn't
-      installed.
+    - On Emscripten without click, logs a warning and skips the options that
+      need converting.
 
     This function only logs invalid values, so a config reload cannot crash a
     running server; `_validate_env_vars` raises for them at startup. On a

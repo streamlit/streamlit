@@ -87,6 +87,8 @@ export interface ConnectionManagerProps {
 /**
  * What the app needs from a connection manager. Hosts that run the app without
  * a Streamlit server can implement this to connect it in another way.
+ * `getBaseUriParts` must return a pathname without a trailing slash, as
+ * `parseUriIntoBaseParts` does.
  */
 export type AppConnectionManager = Pick<
   ConnectionManager,

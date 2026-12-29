@@ -192,7 +192,11 @@ declare const PACKAGE_METADATA: {
 /**
  * Lets a host that runs the app without a Streamlit server, such as Pyodide in
  * a Web Worker, replace how the app talks to its backend. The app calls each
- * function in place of the matching default constructor.
+ * function in place of the matching default constructor, and calls
+ * `createConnectionManager` again when the host restarts the connection.
+ *
+ * The connection manager must not report `CONNECTED` before
+ * `createConnectionManager` returns, or the app can't request its first run.
  */
 export interface BackendOverrides {
   createConnectionManager?: (

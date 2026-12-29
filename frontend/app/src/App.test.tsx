@@ -612,8 +612,6 @@ describe("App", () => {
       const createConnectionManager = vi.fn(
         (_props: ConnectionManagerProps) => connectionManager
       )
-      vi.mocked(ConnectionManager).mockClear()
-      vi.mocked(DefaultStreamlitEndpoints).mockClear()
 
       renderApp({ ...getProps(), createConnectionManager, createEndpoints })
 
@@ -10245,6 +10243,18 @@ describe("App", () => {
           expect(pushStateSpy).toHaveBeenLastCalledWith({}, "", mainPageUrl)
         }
       )
+
+      it("returns to the exact MAIN_PAGE_BASE_URL path the page was loaded at", () => {
+        window.history.replaceState({}, "", "/foo")
+        renderAppAtBasePath("/backend")
+        globalThis.__mockStreamlitConfig.MAIN_PAGE_BASE_URL =
+          "https://example.com/foo/"
+        window.history.replaceState({}, "", "/foo/page2")
+
+        navigateTo("page_script_hash")
+
+        expect(pushStateSpy).toHaveBeenLastCalledWith({}, "", "/foo")
+      })
 
       it("puts other pages below a base path that ends in an HTML file", () => {
         renderAppAtBasePath("/app.html")
