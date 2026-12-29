@@ -35,7 +35,9 @@ import {
 } from "@streamlit/app/src/components/MainMenu/mainMenuTestHelpers"
 import { MetricsManager } from "@streamlit/app/src/MetricsManager"
 import {
+  type AppConnectionManager,
   ConnectionManager,
+  type ConnectionManagerProps,
   ConnectionState,
   DefaultStreamlitEndpoints,
   type ErrorDetails,
@@ -591,6 +593,41 @@ describe("App", () => {
       "data-test-script-state",
       ScriptRunState.COMPILATION_ERROR
     )
+  })
+
+  describe("backend overrides", () => {
+    it("uses the host's connection manager and endpoints", () => {
+      const endpoints = mockEndpoints()
+      const connectionManager: AppConnectionManager = {
+        isConnected: vi.fn(() => true),
+        getBaseUriParts: vi.fn(() => new URL("http://localhost/")),
+        sendMessage: vi.fn(),
+        incrementMessageCacheRunCount: vi.fn(),
+        advertiseMessageHashes: vi.fn(() => []),
+        disconnect: vi.fn(),
+        onHeartbeatSent: vi.fn(),
+        onHeartbeatAckReceived: vi.fn(),
+      }
+      const createEndpoints = vi.fn(() => endpoints)
+      const createConnectionManager = vi.fn(
+        (_props: ConnectionManagerProps) => connectionManager
+      )
+
+      renderApp({ ...getProps(), createConnectionManager, createEndpoints })
+
+      expect(ConnectionManager).not.toHaveBeenCalled()
+      expect(DefaultStreamlitEndpoints).not.toHaveBeenCalled()
+      expect(createEndpoints).toHaveBeenCalledTimes(1)
+      expect(createConnectionManager).toHaveBeenCalledTimes(1)
+
+      const props = createConnectionManager.mock.calls[0][0]
+      expect(props.endpoints).toBe(endpoints)
+
+      act(() => {
+        props.connectionStateChanged(ConnectionState.CONNECTED)
+      })
+      expect(connectionManager.sendMessage).toHaveBeenCalled()
+    })
   })
 
   describe("streamlit server version changes", () => {
@@ -10188,6 +10225,36 @@ describe("App", () => {
           expect(pushStateSpy).toHaveBeenLastCalledWith({}, "", mainPageUrl)
         }
       )
+
+      it.each([
+        { loadedPath: "/foo", mainPageUrl: "/foo" },
+        { loadedPath: "/foo/", mainPageUrl: "/foo/" },
+        // Loading a subpage doesn't tell which form the host serves.
+        { loadedPath: "/foo/page2", mainPageUrl: "/foo/" },
+      ])(
+        "returns to $mainPageUrl if the page was loaded at $loadedPath",
+        ({ loadedPath, mainPageUrl }) => {
+          window.history.replaceState({}, "", loadedPath)
+          renderAppAtBasePath("/foo")
+          window.history.replaceState({}, "", "/foo/page2")
+
+          navigateTo("page_script_hash")
+
+          expect(pushStateSpy).toHaveBeenLastCalledWith({}, "", mainPageUrl)
+        }
+      )
+
+      it("keeps the loaded path without a trailing slash when MAIN_PAGE_BASE_URL has one", () => {
+        window.history.replaceState({}, "", "/foo")
+        renderAppAtBasePath("/backend")
+        globalThis.__mockStreamlitConfig.MAIN_PAGE_BASE_URL =
+          "https://example.com/foo/"
+        window.history.replaceState({}, "", "/foo/page2")
+
+        navigateTo("page_script_hash")
+
+        expect(pushStateSpy).toHaveBeenLastCalledWith({}, "", "/foo")
+      })
 
       it("puts other pages below a base path that ends in an HTML file", () => {
         renderAppAtBasePath("/app.html")
