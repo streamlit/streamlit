@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { memo, type ReactElement, useEffect, useRef } from "react"
+import { memo, type ReactElement, useCallback, useEffect, useRef } from "react"
 
 import { FloatingFocusManager } from "@floating-ui/react"
 
@@ -162,6 +162,18 @@ const ColumnVisibilityMenu: React.FC<ColumnVisibilityMenuProps> = ({
     referenceSetFn: setReference,
   })
 
+  // Return focus to the trigger explicitly. FloatingFocusManager would look for
+  // a tabbable element, but a toolbar beside its element takes its buttons out
+  // of the tab order while focus is in this menu.
+  const triggerRef = useRef<HTMLElement | null>(null)
+  const handleReferenceRef = useCallback(
+    (node: HTMLDivElement | null): void => {
+      setReferenceRef(node)
+      triggerRef.current = node?.querySelector("button") ?? null
+    },
+    [setReferenceRef]
+  )
+
   // Determine column visibility based on hidden property and column order:
   const isColumnVisible = (c: BaseColumn): boolean =>
     !(c.isHidden === true || isHiddenViaColumnOrder(c, columnOrder))
@@ -190,11 +202,15 @@ const ColumnVisibilityMenu: React.FC<ColumnVisibilityMenuProps> = ({
   }
 
   return (
-    <div ref={setReferenceRef}>
+    <div ref={handleReferenceRef}>
       {children}
       {isOpen && (
         <DataFrameOverlayPortal>
-          <FloatingFocusManager context={context} initialFocus={panelRef}>
+          <FloatingFocusManager
+            context={context}
+            initialFocus={panelRef}
+            returnFocus={triggerRef}
+          >
             <StyledColumnVisibilityMenuPanel
               ref={setFloatingRef}
               style={floatingStyles}

@@ -40,7 +40,7 @@ export interface StyledToolbarWrapperProps {
   isShown?: boolean
   /**
    * Makes the portaled bar non-interactive and hides it from assistive tech
-   * while it is hidden or its element is under an inert/aria-hidden ancestor.
+   * while its element is under an inert ancestor.
    * Declared here because `inert` is missing from this project's React types.
    */
   inert?: "" | undefined

@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { screen } from "@testing-library/react"
+import { screen, waitFor } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 import { Field, Int64, Utf8 } from "apache-arrow"
 
@@ -142,6 +142,34 @@ describe("DataFrame ColumnVisibilityMenu", () => {
     expect(checkboxes[1]).toBeChecked() // Index (visible)
     expect(checkboxes[2]).toBeChecked() // Column 1 (visible)
     expect(checkboxes[3]).not.toBeChecked() // Column 2 (hidden)
+  })
+
+  it("returns focus to a trigger that is not in the tab order", async () => {
+    const trigger = (
+      <button type="button" tabIndex={-1}>
+        Toggle Visibility
+      </button>
+    )
+    const { rerender } = render(
+      <ColumnVisibilityMenu {...defaultProps}>{trigger}</ColumnVisibilityMenu>
+    )
+    const button = screen.getByText("Toggle Visibility")
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("stDataFrameColumnVisibilityMenu")
+      ).toHaveFocus()
+    })
+    expect(button).not.toHaveFocus()
+
+    rerender(
+      <ColumnVisibilityMenu {...defaultProps} isOpen={false}>
+        {trigger}
+      </ColumnVisibilityMenu>
+    )
+
+    await waitFor(() => {
+      expect(button).toHaveFocus()
+    })
   })
 
   it("closes the menu when the Escape key is pressed", async () => {

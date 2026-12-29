@@ -49,7 +49,8 @@ import { toolbarActionAriaLabel } from "./toolbarAriaLabel"
 
 /**
  * Whether element toolbars sit beside their element instead of floating above
- * it. `Card` sets this for card bodies so the bar cannot cover the header.
+ * it. `Card` sets this for card bodies so the bar cannot cover the header, and
+ * `ToolbarScrollBoundary` for scroll containers so they cannot clip the bar.
  */
 export const ToolbarBesideContext = createContext(false)
 ToolbarBesideContext.displayName = "ToolbarBesideContext"
