@@ -10244,7 +10244,7 @@ describe("App", () => {
         }
       )
 
-      it("returns to the exact MAIN_PAGE_BASE_URL path the page was loaded at", () => {
+      it("keeps the loaded path without a trailing slash when MAIN_PAGE_BASE_URL has one", () => {
         window.history.replaceState({}, "", "/foo")
         renderAppAtBasePath("/backend")
         globalThis.__mockStreamlitConfig.MAIN_PAGE_BASE_URL =

@@ -33,7 +33,7 @@ import { WebsocketConnection } from "./WebsocketConnection"
 const LOG = getLogger("ConnectionManager")
 
 export interface ConnectionManagerProps {
-  /** The app's SessionInfo instance */
+  /** Returns the previous session ID, if any, for reconnecting. */
   getLastSessionId: () => string | undefined
 
   /** The app's StreamlitEndpoints instance */
@@ -87,8 +87,10 @@ export interface ConnectionManagerProps {
 /**
  * What the app needs from a connection manager. Hosts that run the app without
  * a Streamlit server can implement this to connect it in another way.
- * `getBaseUriParts` must return a pathname without a trailing slash, as
- * `parseUriIntoBaseParts` does.
+ *
+ * While connected, `getBaseUriParts` must return a URL, or the app can't request
+ * reruns. Its pathname must be `/` or have no trailing slash, as in
+ * `parseUriIntoBaseParts`.
  */
 export type AppConnectionManager = Pick<
   ConnectionManager,

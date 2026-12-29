@@ -3238,8 +3238,8 @@ def _update_config_with_env_vars(
             if not env_util.IS_EMSCRIPTEN:
                 raise
             _LOGGER.warning(
-                "Ignoring environment variable %s: reading it requires click, "
-                "which is not installed.",
+                "Ignoring environment variable %s because click is not installed. "
+                "Install click, or set the option in .streamlit/config.toml instead.",
                 opt_val.env_var,
             )
             continue
