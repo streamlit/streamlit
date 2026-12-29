@@ -204,8 +204,8 @@ export function supportsStatistics(columnKind: string): boolean {
  * Duration cells store Arrow ticks; NumberColumn displays seconds, so
  * numeric statistics use the same conversion.
  *
- * Decimal cells store the unscaled integer. They are formatted with their
- * scale for all column kinds, like the grid cells.
+ * Decimal cells store an unscaled integer (`1.50` is stored as 150). Apply the
+ * scale for every column kind, as `getCellFromArrow` does for the grid cells.
  */
 function toStatisticsValue(
   cell: Pick<DataFrameCell, "content" | "contentType" | "field">,

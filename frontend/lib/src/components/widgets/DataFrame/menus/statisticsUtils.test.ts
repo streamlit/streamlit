@@ -614,7 +614,7 @@ describe("statisticsUtils", () => {
       },
       {
         // 0.25 and 0.75, whose unscaled integers exceed MAX_SAFE_INTEGER.
-        name: "number column with unsafe unscaled integers",
+        name: "number column with unscaled integers beyond the safe integer range",
         kind: "number",
         unscaled: [
           BigInt("2500000000000000000000000000"),
@@ -638,7 +638,7 @@ describe("statisticsUtils", () => {
         },
       },
       {
-        name: "date column",
+        name: "date column with fractional epoch seconds",
         kind: "date",
         unscaled: [BigInt("170406720050")],
         scale: 2,
