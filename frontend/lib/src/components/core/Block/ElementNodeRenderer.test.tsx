@@ -957,17 +957,36 @@ describe("ElementNodeRenderer Block Component", () => {
       ["selectbox", widgetProto, ElementContainerConfig.MEDIUM_ELEMENT],
       ["slider", widgetProto, ElementContainerConfig.MEDIUM_ELEMENT],
       ["textInput", widgetProto, ElementContainerConfig.MEDIUM_ELEMENT],
-      [
-        "dateTimeInput",
-        widgetProto,
-        ElementContainerConfig.FIT_CONTENT_ELEMENT,
-      ],
+      ["dateTimeInput", widgetProto, ElementContainerConfig.DEFAULT],
       ["timeInput", widgetProto, ElementContainerConfig.MEDIUM_ELEMENT],
       ["bidiComponent", { id: "bidi-1" }, ElementContainerConfig.DEFAULT],
     ])(
       "renders %s with the expected container config",
       async (type, proto, config) => {
         expect(await renderAndGetContainerConfig(type, proto)).toBe(config)
+      }
+    )
+
+    it.each([
+      [true, ElementContainerConfig.DEFAULT],
+      [false, ElementContainerConfig.FIT_CONTENT_ELEMENT],
+    ])(
+      "keeps the content width of a datetime input only with wrap=false (wrap=%s)",
+      async (wrap, expectedConfig) => {
+        const config = await renderAndGetContainerConfig(
+          "dateTimeInput",
+          widgetProto,
+          {},
+          {
+            direction: Direction.HORIZONTAL,
+            isInHorizontalLayout: true,
+            isDirectlyInColumn: false,
+            isInRoot: false,
+            isInContentWidthContainer: false,
+            wrap,
+          }
+        )
+        expect(config).toBe(expectedConfig)
       }
     )
 

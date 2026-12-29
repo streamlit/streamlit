@@ -1318,8 +1318,14 @@ const RawElementNodeRenderer = (
       return (
         <ElementContainer
           node={node}
-          // The 8rem of other inputs would cut off the date and time.
-          config={ElementContainerConfig.FIT_CONTENT_ELEMENT}
+          // In a single-line row, the 8rem of other inputs would cut off the
+          // date and time. Elsewhere, fit-content would let the input overflow
+          // a narrow content-width container.
+          config={
+            isInSingleLineRow
+              ? ElementContainerConfig.FIT_CONTENT_ELEMENT
+              : ElementContainerConfig.DEFAULT
+          }
           isStale={isStale}
         >
           <DateTimeInput
