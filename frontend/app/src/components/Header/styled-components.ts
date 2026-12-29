@@ -29,6 +29,8 @@ export const StyledLogoContainer = styled.div(({ theme }) => ({
 
 interface StyledHeaderProps {
   isTransparentBackground?: boolean
+  /** Declared here because @types/react omits the `inert` HTML attribute. */
+  inert?: "" | undefined
 }
 
 export const StyledHeader = styled.header<StyledHeaderProps>(

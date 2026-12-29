@@ -40,6 +40,8 @@ export interface HeaderProps {
   onToggleSidebar: () => void
   /** Lets the parent move focus to the expand button after a collapse. */
   expandButtonRef?: Ref<HTMLButtonElement>
+  /** Takes the header out of the Tab order and accessibility tree. */
+  inert?: "" | undefined
   navigation?: ReactNode
   rightContent?: ReactNode
   logoComponent?: ReactNode
@@ -51,6 +53,7 @@ const Header = ({
   isSidebarOpen,
   onToggleSidebar,
   expandButtonRef,
+  inert,
   navigation,
   rightContent,
   logoComponent,
@@ -79,6 +82,7 @@ const Header = ({
       className="stAppHeader"
       data-testid="stHeader"
       isTransparentBackground={!hasAnyContent}
+      inert={inert}
     >
       {hasAnyContent ? (
         <StyledHeaderToolbar

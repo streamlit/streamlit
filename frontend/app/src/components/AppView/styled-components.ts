@@ -95,6 +95,8 @@ export const StyledSkipToContentLink = styled.a(({ theme }) => ({
 interface StyledAppViewMainProps {
   isEmbedded: boolean
   disableScrolling: boolean
+  /** Declared here because @types/react omits the `inert` HTML attribute. */
+  inert?: "" | undefined
 }
 
 export const StyledAppViewMain = styled.main<StyledAppViewMainProps>(

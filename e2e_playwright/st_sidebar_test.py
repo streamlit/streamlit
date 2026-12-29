@@ -582,9 +582,14 @@ def test_sidebar_can_be_collapsed_and_expanded_with_keyboard(app: Page):
     expect(sidebar_content).not_to_have_attribute("inert", "")
     expect(app.get_by_role("region", name="Sidebar")).to_have_count(1)
 
-    # Re-expanded with the keyboard, the collapse button hides again instead of
-    # staying revealed from the earlier focus.
+    # Opening the sidebar moves focus to the collapse button, which stays on
+    # screen while focused. It hides again once focus moves on.
+    expect(collapse_button).to_be_focused()
+    expect(collapse_container).to_have_css("opacity", "1")
+    app.keyboard.press("Tab")
     expect(collapse_container).to_have_css("opacity", "0")
+    # The desktop sidebar sits beside the page, which stays reachable.
+    expect(app.get_by_test_id("stMain")).not_to_have_attribute("inert", "")
 
     # Collapse with the mouse, then expand with the keyboard. The hover reveal
     # doesn't outlast the pointer leaving, even though Firefox sends no mouseout
@@ -597,6 +602,7 @@ def test_sidebar_can_be_collapsed_and_expanded_with_keyboard(app: Page):
     expand_button.focus()
     app.keyboard.press("Enter")
     wait_until(app, create_sidebar_expanded_checker(sidebar))
+    app.keyboard.press("Tab")
     expect(collapse_container).to_have_css("opacity", "0")
 
 
@@ -628,8 +634,57 @@ def test_sidebar_collapse_button_always_visible_and_inert_when_collapsed_on_over
     wait_until(app, create_sidebar_expanded_checker(sidebar))
     app.mouse.move(695, 795)
     collapse_container = app.get_by_test_id("stSidebarCollapseButton")
-    expect(collapse_container).to_have_css("opacity", "1")
+    # Opening moved focus to the button; move it on so focus can't reveal it.
+    app.keyboard.press("Tab")
     expect(collapse_container.get_by_role("button")).not_to_be_focused()
+    expect(collapse_container).to_have_css("opacity", "1")
+
+
+def test_overlay_sidebar_takes_focus_and_closes_on_escape(app: Page):
+    """Test that an open overlay sidebar behaves like a modal drawer: focus moves
+    into it, the page behind it is unreachable, and Escape closes it.
+    """
+    sidebar = app.get_by_test_id("stSidebar")
+    main = app.get_by_test_id("stMain")
+    header = app.get_by_test_id("stHeader")
+    expand_button = app.get_by_test_id("stExpandSidebarButton")
+    collapse_button = app.get_by_test_id("stSidebarCollapseButton").get_by_role(
+        "button", name="Collapse sidebar"
+    )
+
+    app.set_viewport_size({"width": 400, "height": 800})
+    wait_until(app, create_sidebar_collapsed_checker(sidebar))
+    expect(main).not_to_have_attribute("inert", "")
+
+    expand_button.focus()
+    app.keyboard.press("Enter")
+    wait_until(app, create_sidebar_expanded_checker(sidebar))
+
+    # Focus moves into the sidebar and the page behind it is out of reach.
+    expect(collapse_button).to_be_focused()
+    expect(main).to_have_attribute("inert", "")
+    expect(header).to_have_attribute("inert", "")
+    for _ in range(14):
+        app.keyboard.press("Tab")
+        expect(main.locator(":focus")).to_have_count(0)
+        expect(header.locator(":focus")).to_have_count(0)
+
+    # Escape closes a popup inside the sidebar without closing the sidebar, and
+    # the page stays unreachable afterward.
+    sidebar.get_by_test_id("stDateInput").first.get_by_role("spinbutton").first.click()
+    calendar = app.get_by_test_id("stDateInputCalendar")
+    expect(calendar).to_be_visible()
+    app.keyboard.press("Escape")
+    expect(calendar).not_to_be_visible()
+    expect(sidebar).to_have_attribute("data-collapsed", "false")
+    expect(main).to_have_attribute("inert", "")
+
+    # Escape then closes the sidebar and hands focus back to Expand.
+    app.keyboard.press("Escape")
+    wait_until(app, create_sidebar_collapsed_checker(sidebar))
+    expect(expand_button).to_be_focused()
+    expect(main).not_to_have_attribute("inert", "")
+    expect(header).not_to_have_attribute("inert", "")
 
 
 @pytest.mark.only_browser("chromium")

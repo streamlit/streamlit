@@ -755,6 +755,87 @@ describe("Sidebar Component", () => {
     })
   })
 
+  describe("Escape key", () => {
+    const setWindowWidth = (width: number): void => {
+      Object.defineProperty(window, "innerWidth", {
+        value: width,
+        writable: true,
+        configurable: true,
+      })
+    }
+
+    beforeEach(() => {
+      // Overlay-sized viewport, set before render so the sidebar measures it on mount.
+      setWindowWidth(500)
+    })
+
+    afterEach(() => {
+      setWindowWidth(1024)
+    })
+
+    it("requests a persisted collapse with focus handoff when Escape is pressed", async () => {
+      const user = userEvent.setup()
+      const mockOnToggleCollapse = vi.fn()
+      renderSidebar({
+        isCollapsed: false,
+        onToggleCollapse: mockOnToggleCollapse,
+      })
+
+      await user.keyboard("{Escape}")
+
+      expect(mockOnToggleCollapse).toHaveBeenCalledExactlyOnceWith(
+        true,
+        true,
+        true
+      )
+    })
+
+    it("ignores Escape that a popup already handled", () => {
+      const mockOnToggleCollapse = vi.fn()
+      renderSidebar({
+        isCollapsed: false,
+        onToggleCollapse: mockOnToggleCollapse,
+      })
+
+      const event = new KeyboardEvent("keydown", {
+        key: "Escape",
+        cancelable: true,
+        bubbles: true,
+      })
+      event.preventDefault()
+      document.dispatchEvent(event)
+
+      expect(mockOnToggleCollapse).not.toHaveBeenCalled()
+    })
+
+    it("does not collapse sidebar on Escape when it is already collapsed", async () => {
+      const user = userEvent.setup()
+      const mockOnToggleCollapse = vi.fn()
+      renderSidebar({
+        isCollapsed: true,
+        onToggleCollapse: mockOnToggleCollapse,
+      })
+
+      await user.keyboard("{Escape}")
+
+      expect(mockOnToggleCollapse).not.toHaveBeenCalled()
+    })
+
+    it("does not collapse sidebar on Escape on desktop viewport", async () => {
+      const user = userEvent.setup()
+      setWindowWidth(1024)
+      const mockOnToggleCollapse = vi.fn()
+      renderSidebar({
+        isCollapsed: false,
+        onToggleCollapse: mockOnToggleCollapse,
+      })
+
+      await user.keyboard("{Escape}")
+
+      expect(mockOnToggleCollapse).not.toHaveBeenCalled()
+    })
+  })
+
   describe("Click Outside Behavior on Mobile", () => {
     beforeEach(() => {
       // Set mobile viewport (less than theme.breakpoints.md which is typically 768px)

@@ -16,6 +16,7 @@
 
 import {
   type ReactElement,
+  type Ref,
   useCallback,
   useContext,
   useEffect,
@@ -72,16 +73,19 @@ export interface SidebarProps {
   children?: ReactElement
   hasElements: boolean
   isCollapsed: boolean
+  /** Lets the parent move focus into the sidebar after it opens. */
+  collapseButtonRef?: Ref<HTMLButtonElement>
   /**
    * @param collapsed The new collapsed state.
    * @param shouldPersist Whether to save the state for the next visit.
-   * @param shouldReturnFocus Whether to move focus to the header's expand
-   *   button once the sidebar has collapsed.
+   * @param shouldMoveFocus Whether to move focus to the control that replaces
+   *   the activated one: the header's expand button after a collapse, or the
+   *   collapse button after an expand.
    */
   onToggleCollapse: (
     collapsed: boolean,
     shouldPersist?: boolean,
-    shouldReturnFocus?: boolean
+    shouldMoveFocus?: boolean
   ) => void
   widgetsDisabled: boolean
 }
@@ -91,6 +95,7 @@ const Sidebar: React.FC<SidebarProps> = ({
   children,
   hasElements,
   isCollapsed,
+  collapseButtonRef,
   onToggleCollapse,
   widgetsDisabled,
 }): ReactElement => {
@@ -224,6 +229,25 @@ const Sidebar: React.FC<SidebarProps> = ({
     appRootRef,
   ])
 
+  // An overlay sidebar covers the page like a modal drawer, so Escape closes
+  // it. Escape that a popup inside the sidebar (selectbox, date picker) already
+  // handled has `defaultPrevented` set and only closes that popup.
+  const isOverlayOpen = isMobileViewport && !isCollapsed
+  useEffect(() => {
+    if (!isOverlayOpen) {
+      return
+    }
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === "Escape" && !event.defaultPrevented) {
+        onToggleCollapse(true, true, true)
+      }
+    }
+    document.addEventListener("keydown", handleKeyDown)
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown)
+    }
+  }, [isOverlayOpen, onToggleCollapse])
+
   function resetSidebarWidth(): void {
     // Double clicking on the resize handle resets sidebar to initial width or default
     const resetWidth = notNullOrUndefined(initialSidebarWidth)
@@ -239,7 +263,7 @@ const Sidebar: React.FC<SidebarProps> = ({
     onToggleCollapse(!isCollapsed)
   }, [isCollapsed, onToggleCollapse])
 
-  // Return focus to the header's expand button: the collapse button unmounts
+  // Hand focus to the header's expand button: the collapse button unmounts
   // on collapse, so focus would otherwise fall back to the page body.
   const handleCollapseButtonClick = useCallback(() => {
     onToggleCollapse(true, true, true)
@@ -332,6 +356,7 @@ const Sidebar: React.FC<SidebarProps> = ({
           {(!isSidebarLocked || isMobileViewport) && !isCollapsed && (
             <StyledCollapseSidebarButton data-testid="stSidebarCollapseButton">
               <BaseButton
+                ref={collapseButtonRef}
                 kind={BaseButtonKind.HEADER_NO_PADDING}
                 onClick={handleCollapseButtonClick}
                 aria-label="Collapse sidebar"

@@ -373,8 +373,9 @@ export const StyledCollapseSidebarButton = styled.div(({ theme }) => {
     // take keyboard focus, so keyboard users could never reveal it.
     opacity: 0,
     // Reveal the button while the pointer is over the sidebar or the button has
-    // focus.
-    [`${StyledSidebarContent}:hover &, &:focus-within`]: {
+    // keyboard focus. `:focus-visible` keeps it from staying revealed after a
+    // mouse click moves focus onto it (opening the sidebar does that).
+    [`${StyledSidebarContent}:hover &, &:has(:focus-visible)`]: {
       opacity: 1,
     },
     marginLeft: theme.spacing.sm,

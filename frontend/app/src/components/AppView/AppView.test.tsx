@@ -1840,6 +1840,73 @@ describe("AppView element", () => {
       ).toHaveFocus()
     })
 
+    it("moves focus into the sidebar after expanding with the expand button", async () => {
+      const user = userEvent.setup()
+      renderAppViewWithSidebar(PageConfig.SidebarState.COLLAPSED)
+
+      await user.click(screen.getByRole("button", { name: "Expand sidebar" }))
+
+      expect(screen.getByTestId("stSidebar")).toHaveAttribute(
+        "data-collapsed",
+        "false"
+      )
+      expect(
+        screen.getByRole("button", { name: "Collapse sidebar" })
+      ).toHaveFocus()
+    })
+
+    describe("with an overlay sidebar", () => {
+      const setWindowWidth = (width: number): void => {
+        act(() => {
+          Object.defineProperty(window, "innerWidth", {
+            value: width,
+            writable: true,
+            configurable: true,
+          })
+          window.dispatchEvent(new Event("resize"))
+        })
+      }
+
+      beforeEach(() => {
+        setWindowWidth(500)
+      })
+
+      afterEach(() => {
+        // Restore the default test viewport width.
+        setWindowWidth(1024)
+      })
+
+      it("makes the page inert and closes on Escape, returning focus to the expand button", async () => {
+        const user = userEvent.setup()
+        renderAppViewWithSidebar(PageConfig.SidebarState.COLLAPSED)
+        expect(screen.getByTestId("stMain").hasAttribute("inert")).toBe(false)
+
+        await user.click(
+          screen.getByRole("button", { name: "Expand sidebar" })
+        )
+
+        expect(
+          screen.getByRole("button", { name: "Collapse sidebar" })
+        ).toHaveFocus()
+        expect(screen.getByTestId("stMain").hasAttribute("inert")).toBe(true)
+        expect(screen.getByTestId("stHeader").hasAttribute("inert")).toBe(true)
+
+        await user.keyboard("{Escape}")
+
+        expect(screen.getByTestId("stSidebar")).toHaveAttribute(
+          "data-collapsed",
+          "true"
+        )
+        expect(
+          screen.getByRole("button", { name: "Expand sidebar" })
+        ).toHaveFocus()
+        expect(screen.getByTestId("stMain").hasAttribute("inert")).toBe(false)
+        expect(screen.getByTestId("stHeader").hasAttribute("inert")).toBe(
+          false
+        )
+      })
+    })
+
     it("does not move focus to the expand button when the sidebar collapses on its own", () => {
       renderAppViewWithSidebar(PageConfig.SidebarState.EXPANDED)
 

@@ -348,28 +348,34 @@ function AppView(props: AppViewProps): ReactElement {
   ])
 
   const expandButtonRef = useRef<HTMLButtonElement>(null)
-  const shouldFocusExpandButtonRef = useRef(false)
+  const collapseButtonRef = useRef<HTMLButtonElement>(null)
+  const shouldMoveFocusRef = useRef(false)
 
-  // The expand button only mounts once the sidebar has collapsed, so focus
-  // can't move there in the click handler.
+  // Activating the expand or collapse button unmounts it, which would drop
+  // focus to the page body. Move focus to the control that replaces it: the
+  // collapse button in the opened sidebar, or the expand button in the header.
+  // Both only mount once the sidebar's state has changed, so this can't run in
+  // the click handler.
   useEffect(() => {
-    if (isSidebarCollapsed && shouldFocusExpandButtonRef.current) {
-      expandButtonRef.current?.focus()
+    if (shouldMoveFocusRef.current) {
+      const target = isSidebarCollapsed ? expandButtonRef : collapseButtonRef
+      // The sidebar slides in from off-screen, so don't let focusing scroll.
+      target.current?.focus({ preventScroll: true })
     }
-    shouldFocusExpandButtonRef.current = false
+    shouldMoveFocusRef.current = false
   }, [isSidebarCollapsed])
 
   const setSidebarCollapsedWithOptionalPersistence = useCallback(
     (
       isCollapsed: boolean,
       shouldPersist: boolean = true,
-      shouldReturnFocus: boolean = false
+      shouldMoveFocus: boolean = false
     ) => {
       // Locked sidebar (desktop only) cannot be collapsed; skip localStorage writes.
       if (isEffectivelyLocked) {
         return
       }
-      shouldFocusExpandButtonRef.current = isCollapsed && shouldReturnFocus
+      shouldMoveFocusRef.current = shouldMoveFocus
       setSidebarIsCollapsed(isCollapsed)
       if (shouldPersist) {
         saveSidebarState(pageLinkBaseUrl, isCollapsed)
@@ -379,8 +385,16 @@ function AppView(props: AppViewProps): ReactElement {
   )
 
   const toggleSidebar = useCallback(() => {
-    setSidebarCollapsedWithOptionalPersistence(!isSidebarCollapsed, true)
+    setSidebarCollapsedWithOptionalPersistence(!isSidebarCollapsed, true, true)
   }, [setSidebarCollapsedWithOptionalPersistence, isSidebarCollapsed])
+
+  // An open overlay sidebar covers the page, so keep the page out of the Tab
+  // order and the accessibility tree. `inert` goes on the header and main
+  // elements rather than their parent, because React Aria popups clear it from
+  // the elements they hide.
+  const isOverlaySidebarOpen =
+    showSidebar && isMobileViewport && !isSidebarCollapsed
+  const pageInert = isOverlaySidebarOpen ? "" : undefined
 
   // logo component to be used in the header when sidebar is closed
   const logoElement = appLogo ? (
@@ -419,6 +433,7 @@ function AppView(props: AppViewProps): ReactElement {
             endpoints={endpoints}
             hasElements={hasSidebarElements}
             isCollapsed={isSidebarCollapsed}
+            collapseButtonRef={collapseButtonRef}
             onToggleCollapse={setSidebarCollapsedWithOptionalPersistence}
             widgetsDisabled={widgetsDisabled}
           >
@@ -434,6 +449,7 @@ function AppView(props: AppViewProps): ReactElement {
           isSidebarOpen={showSidebar && !isSidebarCollapsed}
           onToggleSidebar={toggleSidebar}
           expandButtonRef={expandButtonRef}
+          inert={pageInert}
           navigation={
             navigationPosition === Navigation.Position.TOP &&
             shouldShowNavigation(appPages) ? (
@@ -454,6 +470,7 @@ function AppView(props: AppViewProps): ReactElement {
           disableScrolling={disableScrolling}
           className="stMain"
           data-testid="stMain"
+          inert={pageInert}
         >
           <Profiler id="Main">
             <StyledAppViewBlockContainer
