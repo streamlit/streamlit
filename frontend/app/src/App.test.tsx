@@ -3016,6 +3016,42 @@ describe("App", () => {
       ).toBe("dark")
     })
 
+    it("sends the query string a bound widget wrote before React applies it", () => {
+      window.history.pushState({}, "", "/?q=42")
+      renderApp(getProps())
+
+      const widgetStateManager =
+        getStoredValue<WidgetStateManager>(WidgetStateManager)
+      const connectionManager = getMockConnectionManager()
+      widgetStateManager.registerQueryParamBinding(
+        "slider",
+        "q",
+        "double_array_value",
+        [10],
+        false,
+        "repeated"
+      )
+
+      // act() applies the state update from the URL write only when its
+      // callback returns, so the rerun sent inside it sees the update still
+      // pending, as when the rerun timer runs first (WebKit).
+      act(() => {
+        widgetStateManager.setDoubleArrayValue("slider", [43], {
+          formId: undefined,
+          fragmentId: undefined,
+          fromUser: true,
+          triggerRerun: false,
+        })
+        widgetStateManager.sendUpdateWidgetsMessage(undefined)
+      })
+
+      expect(window.location.search).toBe("?q=43")
+      expect(
+        // @ts-expect-error - sendMessage is not typed as a vitest mock
+        connectionManager.sendMessage.mock.calls[0][0].rerunScript.queryString
+      ).toBe("q=43")
+    })
+
     it("does not send a rerun when the websocket has no base URI", () => {
       const logErrorSpy = vi.spyOn(LOG, "error").mockImplementation(() => {})
       try {

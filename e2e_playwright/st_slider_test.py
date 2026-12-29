@@ -585,6 +585,16 @@ def test_slider_query_param_date_invalid_iso_resets(page: Page, app_base_url: st
     expect(page).not_to_have_url(re.compile(r"[?&]bound_date="))
 
 
+def test_slider_query_param_date_corrected_url_uses_iso(page: Page, app_base_url: str):
+    """Test that the server rewrites a corrected date slider URL as an ISO date."""
+    # The date slider drops the time, so the server corrects the param.
+    page.goto(build_app_url(app_base_url, query={"bound_date": "2024-03-20T06:00"}))
+    wait_for_app_loaded(page)
+
+    expect_prefixed_markdown(page, "Bound date value:", "2024-03-20")
+    expect(page).to_have_url(re.compile(r"bound_date=2024-03-20(&|$)"))
+
+
 def test_slider_query_param_date_updates_url_with_iso(app: Page):
     """Test that interacting with a date slider updates the URL with ISO format."""
     slider = get_element_by_key(app, "bound_date")

@@ -412,6 +412,14 @@ export class App extends PureComponent<Props, State> {
   private readonly initialPathname: string = window.location.pathname
 
   /**
+   * The query string last written to `state.queryParams`. A bound widget's
+   * change writes the URL and sends its rerun from a timer, which can fire
+   * before React applies the matching state update (as in WebKit), so reruns
+   * read this field instead.
+   */
+  private latestQueryParams = normalizeQueryString(window.location.search)
+
+  /**
    * Best-effort signal for attributing runs to a history navigation: whether a
    * NewSession arrived after the latest rerun request. That NewSession can still
    * belong to an earlier request.
@@ -645,7 +653,7 @@ export class App extends PureComponent<Props, State> {
       pageLinkBaseUrl: "",
       // Initialize from URL so bound widget params from shared links are
       // preserved on first page navigation (before handlePageInfoChanged fires).
-      queryParams: normalizeQueryString(window.location.search),
+      queryParams: this.latestQueryParams,
       deployedAppMetadata: {},
       libConfig: {},
       appConfig: {},
@@ -717,6 +725,7 @@ export class App extends PureComponent<Props, State> {
         this.setState({ pageLinkBaseUrl })
       },
       queryParamsChanged: queryParams => {
+        this.latestQueryParams = queryParams
         this.setState({ queryParams })
       },
       deployedAppMetadataChanged: deployedAppMetadata => {
@@ -1505,6 +1514,7 @@ export class App extends PureComponent<Props, State> {
 
   /** Update local query-param state and notify the host. */
   syncQueryParams = (queryString: string): void => {
+    this.latestQueryParams = queryString
     this.setState({ queryParams: queryString })
 
     this.hostCommunicationMgr.sendMessageToHost({
@@ -2975,8 +2985,7 @@ export class App extends PureComponent<Props, State> {
       return
     }
 
-    const { currentPageScriptHash, pendingPageScriptHash, queryParams } =
-      this.state
+    const { currentPageScriptHash, pendingPageScriptHash } = this.state
     let queryString = queryStringOverride ?? this.getQueryString()
     let pageName = ""
 
@@ -3024,7 +3033,7 @@ export class App extends PureComponent<Props, State> {
         pendingPageScriptHash !== null &&
         queryStringOverride === undefined
       ) {
-        queryString = normalizeQueryString(queryParams)
+        queryString = normalizeQueryString(this.latestQueryParams)
       }
     } else {
       let pathname
@@ -3341,7 +3350,7 @@ export class App extends PureComponent<Props, State> {
       : undefined
 
   getQueryString = (): string => {
-    const { queryParams } = this.state
+    const queryParams = this.latestQueryParams
 
     const queryString =
       queryParams && queryParams.length > 0
