@@ -129,6 +129,8 @@ describe("ScopedThemeProvider", () => {
       applyBackgroundColor: false,
       applyTextColor: true,
       setsBackgroundColor: false,
+      setsSecondaryBackgroundColor: false,
+      setsCodeBackgroundColor: false,
     })
   })
 })

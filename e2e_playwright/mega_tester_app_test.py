@@ -479,6 +479,10 @@ def test_scoped_container_themes_follow_host_theme(
         pytest.skip("The app under test does not support `st.container(theme=...)`.")
     expect(mode_aware).to_be_visible()
     mode_aware.scroll_into_view_if_needed()
+    # Older apps under test may not support `st.card(theme=...)`.
+    card = app_target.locator(".st-key-scoped_theme_card_mode_aware").get_by_test_id(
+        "stCard"
+    )
 
     def push_host_theme(base: int, background: str, text: str) -> None:
         _send_host_message(
@@ -503,12 +507,16 @@ def test_scoped_container_themes_follow_host_theme(
         "background-color", "rgb(18, 18, 18)"
     )
     expect(mode_aware).to_have_css("background-color", "rgb(76, 5, 25)")
+    if card.count() > 0:
+        expect(card).to_have_css("background-color", "rgb(76, 5, 25)")
 
     push_host_theme(0, "#FAFAFA", "#111111")
     expect(app_target.get_by_test_id("stApp")).to_have_css(
         "background-color", "rgb(250, 250, 250)"
     )
     expect(mode_aware).to_have_css("background-color", "rgb(255, 228, 230)")
+    if card.count() > 0:
+        expect(card).to_have_css("background-color", "rgb(255, 228, 230)")
 
 
 def test_mega_tester_app_interactions_validate_behavior(app: Page) -> None:

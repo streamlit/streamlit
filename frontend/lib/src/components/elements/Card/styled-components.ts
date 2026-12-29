@@ -26,9 +26,9 @@ interface StyledCardProps {
   hasBorder: boolean
   isElevated: boolean
   isStale: boolean
-  /** The card's scope sets a background, or an explicit base. */
+  /** Whether to paint the scoped background: the scope sets a background color or an explicit base. */
   paintsBackground: boolean
-  /** The card's scope sets a text color or paints a background. */
+  /** Whether to paint the scoped text color: the scope sets a text color or paints a background. */
   paintsText: boolean
 }
 

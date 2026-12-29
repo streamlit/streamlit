@@ -300,6 +300,34 @@ with st.container(key="themed_grid"):
         ):
             st.metric("Uptime", "80%")
 
+# The header extras and the chart inside a themed card use the card's theme.
+with st.card(
+    "Themed extras",
+    key="themed_extras",
+    theme={
+        "primary_color": "#15803d",
+        "chart_categorical_colors": ["#7c3aed", "#0e7490"],
+    },
+) as extras_card:
+    extras_card.header_extras.button(
+        "Action", type="primary", key="themed_extras_button"
+    )
+    st.bar_chart(pd.DataFrame({"a": [1, 3, 2], "b": [2, 1, 3]}), height=150)
+
+# An elevated dark card keeps the input and code fills its scope sets.
+with st.card(
+    "Elevated dark fills",
+    key="themed_elevated_dark_fills",
+    elevated=True,
+    theme={
+        "base": "dark",
+        "secondary_background_color": "#4a1d6b",
+        "code_background_color": "#6b3a1d",
+    },
+):
+    st.text_input("Input", "value", key="themed_elevated_dark_input")
+    st.code("print('hello')", language="python")
+
 # A scope can be added on a rerun without remounting the card's contents.
 if st.toggle("Theme the card", key="themed_toggle"):
     toggled_theme: ThemeConfig | None = {"background_color": "#fff7e6"}

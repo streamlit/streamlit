@@ -293,50 +293,74 @@ def _surface(card: Locator) -> dict[str, str]:
     return surface
 
 
-def test_themed_card_paints_the_scoped_surface(app: Page):
-    outlined = _surface(_card(app, "themed_outlined"))
-    assert outlined["background"] == "rgb(255, 247, 230)"
-    assert outlined["color"] == "rgb(59, 47, 30)"
+def test_themed_cards(app: Page):
+    outlined_card = _card(app, "themed_outlined")
+    outlined = _surface(outlined_card)
+    expect(outlined_card).to_have_css("background-color", "rgb(255, 247, 230)")
+    expect(outlined_card).to_have_css("color", "rgb(59, 47, 30)")
 
     # A background color the scope sets is painted as is, even when elevated.
-    elevated = _surface(_card(app, "themed_elevated"))
-    assert elevated["background"] == "rgb(26, 26, 46)"
-    assert elevated["shadow"] != "none"
+    elevated_card = _card(app, "themed_elevated")
+    expect(elevated_card).to_have_css("background-color", "rgb(26, 26, 46)")
+    assert _surface(elevated_card)["shadow"] != "none"
 
     # A card without border and elevation that paints a background is inset
     # like an outlined card.
-    borderless = _surface(_card(app, "themed_borderless"))
-    assert borderless["background"] == "rgb(236, 253, 245)"
+    borderless_card = _card(app, "themed_borderless")
+    expect(borderless_card).to_have_css("background-color", "rgb(236, 253, 245)")
+    borderless = _surface(borderless_card)
     assert borderless["padding"] == outlined["padding"] != "0px"
     assert borderless["radius"] == outlined["radius"] != "0px"
 
     # A scope that sets no surface color keeps the elevated card's fill.
-    primary_only = _surface(_card(app, "themed_primary_only"))
-    assert primary_only["background"] == "rgb(255, 255, 255)"
+    expect(_card(app, "themed_primary_only")).to_have_css(
+        "background-color", "rgb(255, 255, 255)"
+    )
 
-
-def test_themed_card_contents_use_the_scoped_theme(app: Page):
+    # The card's contents use the scoped theme, and a card without a theme
+    # keeps the page's primary color.
     primary = _card(app, "themed_primary_only").get_by_role("button", name="Primary")
     expect(primary).to_have_css("background-color", "rgb(21, 128, 61)")
-    outlined = _card(app, "themed_outlined").get_by_role("button", name="Primary")
-    expect(outlined).to_have_css("background-color", "rgb(194, 65, 12)")
-    # A card without a theme keeps the page's primary color.
+    scoped = _card(app, "themed_outlined").get_by_role("button", name="Primary")
+    expect(scoped).to_have_css("background-color", "rgb(194, 65, 12)")
     plain = _card(app, "themed_toggled").get_by_role("button", name="Primary")
     expect(plain).to_have_css("background-color", "rgb(197, 57, 72)")
 
-
-def test_themed_cards_in_a_grid_stay_equally_tall(app: Page):
-    cards = [
+    # Per-card themes in a grid: cards of different heights stay equally tall.
+    grid_cards = [
         _card(app, f"themed_grid_{name}") for name in ("healthy", "degraded", "down")
     ]
-    heights = [_box(card)["height"] for card in cards]
+    heights = [_box(card)["height"] for card in grid_cards]
     assert max(heights) - min(heights) < 1, heights
-    backgrounds = [_surface(card)["background"] for card in cards]
-    assert backgrounds == [
-        "rgb(236, 253, 245)",
-        "rgb(255, 247, 237)",
-        "rgb(254, 242, 242)",
-    ]
+    for card, background in zip(
+        grid_cards,
+        ["rgb(236, 253, 245)", "rgb(255, 247, 237)", "rgb(254, 242, 242)"],
+        strict=True,
+    ):
+        expect(card).to_have_css("background-color", background)
+
+
+def test_themed_card_header_extras_and_charts_use_the_scoped_theme(app: Page):
+    card = _card(app, "themed_extras")
+    action = card.get_by_role("button", name="Action")
+    expect(action).to_have_css("background-color", "rgb(21, 128, 61)")
+    bars = "svg.marks path[aria-roledescription='bar']"
+    expect(card.locator(bars)).to_have_count(6)
+    for color in ("#7c3aed", "#0e7490"):
+        expect(card.locator(f"{bars}[fill='{color}']")).to_have_count(3)
+
+
+def test_themed_elevated_dark_card_keeps_the_fills_it_sets(app: Page):
+    card = _card(app, "themed_elevated_dark_fills")
+    expect(card).to_be_visible()
+    # An elevated dark card lightens its own surface, but input and code fills
+    # the scope sets are kept.
+    expect(card.get_by_test_id("stCode").locator("pre")).to_have_css(
+        "background-color", "rgb(107, 58, 29)"
+    )
+    expect(card.get_by_test_id("stTextInputRootElement")).to_have_css(
+        "background-color", "rgb(74, 29, 107)"
+    )
 
 
 def test_adding_a_card_theme_keeps_the_contents_mounted(app: Page):
@@ -346,13 +370,19 @@ def test_adding_a_card_theme_keeps_the_contents_mounted(app: Page):
     field.press("Tab")
     wait_for_app_run(app)
     expect(card).not_to_have_css("background-color", "rgb(255, 247, 230)")
-    # A remounted card would lose this marker.
-    card.evaluate("el => { el.dataset.mounted = 'yes' }")
+    # A remounted textbox would lose this marker.
+    field.evaluate("el => { el.dataset.mounted = 'yes' }")
 
     click_toggle(app, "Theme the card")
 
     expect(card).to_have_css("background-color", "rgb(255, 247, 230)")
-    expect(card).to_have_attribute("data-mounted", "yes")
+    expect(field).to_have_attribute("data-mounted", "yes")
+    expect(field).to_have_value("typed")
+
+    click_toggle(app, "Theme the card")
+
+    expect(card).not_to_have_css("background-color", "rgb(255, 247, 230)")
+    expect(field).to_have_attribute("data-mounted", "yes")
     expect(field).to_have_value("typed")
 
 

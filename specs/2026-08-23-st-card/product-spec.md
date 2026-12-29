@@ -746,7 +746,7 @@ block, so nothing needs reserving now.
 - **Card theme.** `st.card(theme=...)` takes the same mapping as
   `st.container(theme=...)` in
   [#16290](https://github.com/streamlit/streamlit/pull/16290), for brand or status colors such as a red
-  `border_color` on an alerting panel. Until then, wrap the card in a themed container.
+  `border_color` on an alerting panel. Shipped; see the scoped container themes spec.
 
 ### Interaction
 

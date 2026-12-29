@@ -774,7 +774,7 @@ describe("Card", () => {
       expect(getComputedStyle(card).padding).not.toBe("")
     })
 
-    it("keeps an unthemed card without border and elevation unframed", () => {
+    it("adds no padding to a borderless card whose theme sets no background", () => {
       renderScoped(
         { values: { primaryColor: "#15803d" } },
         { border: false, elevated: false }
@@ -828,6 +828,64 @@ describe("Card", () => {
 
       expect(screen.getByTestId("stCard")).toHaveStyle({
         backgroundColor: lighten(darkTheme.emotion.colors.bgColor, 0.05),
+      })
+    })
+
+    describe("elevated dark card fills", () => {
+      const FillsProbe = (): ReactElement => {
+        const { colors } = useEmotionTheme()
+        return (
+          <>
+            <div data-testid="secondary">{colors.secondaryBg}</div>
+            <div data-testid="code">{colors.codeBackgroundColor}</div>
+          </>
+        )
+      }
+      const renderElevatedDark = (
+        themeOverride: ThemeOverride.$Properties
+      ): void => {
+        renderWithContexts(
+          <ThemeProvider theme={darkTheme.emotion}>
+            <Card
+              {...getProps(
+                { elevated: true },
+                { themeOverride, body: <FillsProbe /> }
+              )}
+            />
+          </ThemeProvider>,
+          { themeContext }
+        )
+      }
+
+      it("keeps the secondary and code backgrounds the scope sets while lightening the card", () => {
+        renderElevatedDark({
+          values: {
+            secondaryBackgroundColor: "#4a1d6b",
+            codeBackgroundColor: "#6b3a1d",
+          },
+        })
+
+        expect(screen.getByTestId("stCard")).toHaveStyle({
+          backgroundColor: lighten(darkTheme.emotion.colors.bgColor, 0.05),
+        })
+        expect(screen.getByTestId("secondary")).toHaveTextContent("#4a1d6b")
+        expect(screen.getByTestId("code")).toHaveTextContent("#6b3a1d")
+      })
+
+      it("keeps fills set in the active dark section", () => {
+        renderElevatedDark({
+          values: { dark: { secondaryBackgroundColor: "#4a1d6b" } },
+        })
+
+        expect(screen.getByTestId("secondary")).toHaveTextContent("#4a1d6b")
+      })
+
+      it("recesses the secondary background when the scope doesn't set it", () => {
+        renderElevatedDark({ values: { primaryColor: "#15803d" } })
+
+        expect(screen.getByTestId("secondary")).toHaveTextContent(
+          darkTheme.emotion.colors.bgColor
+        )
       })
     })
 

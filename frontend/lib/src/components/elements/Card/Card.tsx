@@ -80,7 +80,10 @@ export interface CardProps {
   headerExtras: ReactNode
   /** Rendered body, which holds the card's own content. */
   body: ReactNode
-  /** The card's `theme` override. Always set by the backend, even when empty. */
+  /**
+   * The card's theme override. The backend always sends it, even when empty;
+   * without it, the card keeps the surrounding theme.
+   */
   themeOverride?: ThemeOverride.$Properties | null
 }
 
@@ -105,11 +108,19 @@ const CardContent = ({
   const theme = useEmotionTheme()
   // A background color the scope sets is the card's color, so it isn't
   // lightened to raise the card in dark themes.
+  // Input and code fills the scope sets are kept for the same reason.
   const setsBackgroundColor = scopedSurface?.setsBackgroundColor === true
+  const setsSecondaryBg = scopedSurface?.setsSecondaryBackgroundColor === true
+  const setsCodeBackground = scopedSurface?.setsCodeBackgroundColor === true
   const cardTheme = useMemo(
     () =>
-      setsBackgroundColor ? theme : getElevatedSurfaceTheme(theme, elevated),
-    [elevated, setsBackgroundColor, theme]
+      setsBackgroundColor
+        ? theme
+        : getElevatedSurfaceTheme(theme, elevated, {
+            secondaryBg: setsSecondaryBg,
+            codeBackgroundColor: setsCodeBackground,
+          }),
+    [elevated, setsBackgroundColor, setsSecondaryBg, setsCodeBackground, theme]
   )
   const parentContext = useContext(FlexContext)
   const baseId = useId()

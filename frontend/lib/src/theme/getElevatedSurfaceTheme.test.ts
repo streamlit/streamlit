@@ -96,4 +96,25 @@ describe("getElevatedSurfaceTheme", () => {
       surroundings.colors.bgColor
     )
   })
+
+  it("keeps the secondary and code backgrounds listed as kept", () => {
+    const authored = {
+      ...darkTheme.emotion,
+      colors: {
+        ...darkTheme.emotion.colors,
+        secondaryBg: "#4a1d6b",
+        codeBackgroundColor: "#6b3a1d",
+      },
+    }
+    const surfaceTheme = getElevatedSurfaceTheme(authored, true, {
+      secondaryBg: true,
+      codeBackgroundColor: true,
+    })
+
+    expect(surfaceTheme.colors.bgColor).toBe(
+      lighten(authored.colors.bgColor, 0.05)
+    )
+    expect(surfaceTheme.colors.secondaryBg).toBe("#4a1d6b")
+    expect(surfaceTheme.colors.codeBackgroundColor).toBe("#6b3a1d")
+  })
 })

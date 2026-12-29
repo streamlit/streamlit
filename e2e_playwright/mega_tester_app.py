@@ -76,6 +76,10 @@ def _container_supports_theme() -> bool:
     return "theme" in inspect.signature(st.container).parameters
 
 
+def _card_supports_theme() -> bool:
+    return hasattr(st, "card") and "theme" in inspect.signature(st.card).parameters
+
+
 def _module_available(module_name: str) -> bool:
     try:
         return importlib.util.find_spec(module_name) is not None
@@ -1081,6 +1085,16 @@ def _render_blocks(minor_version: int, help_text: str | None, disabled: bool) ->
             key="scoped_theme_mode_aware",
         ):
             st.write("Scoped theme: mode-aware")
+        if _card_supports_theme():
+            with st.card(
+                "Scoped card theme",
+                theme={
+                    "light": {"background_color": "#ffe4e6", "text_color": "#111111"},
+                    "dark": {"background_color": "#4c0519", "text_color": "#eeeeee"},
+                },
+                key="scoped_theme_card_mode_aware",
+            ):
+                st.write("Scoped card theme: mode-aware")
     else:
         st.caption("Scoped container themes are not supported.")
 

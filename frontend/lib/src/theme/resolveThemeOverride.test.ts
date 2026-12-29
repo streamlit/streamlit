@@ -99,6 +99,8 @@ describe("resolveThemeOverride", () => {
         applyBackgroundColor: false,
         applyTextColor: false,
         setsBackgroundColor: false,
+        setsSecondaryBackgroundColor: false,
+        setsCodeBackgroundColor: false,
       },
     })
     expect(resolve({}, parent).theme).toBe(parent)
@@ -404,6 +406,8 @@ describe("resolveThemeOverride", () => {
         applyBackgroundColor: false,
         applyTextColor: false,
         setsBackgroundColor: false,
+        setsSecondaryBackgroundColor: false,
+        setsCodeBackgroundColor: false,
       })
     })
 
@@ -1052,6 +1056,41 @@ describe("resolveThemeOverride", () => {
         expect(resolve(override).surface.setsBackgroundColor).toBe(sets)
       }
     )
+
+    it.each([
+      [
+        "a secondary background",
+        { values: { secondaryBackgroundColor: "#252b3a" } },
+        { secondary: true, code: false },
+      ],
+      [
+        "a code background",
+        { values: { codeBackgroundColor: "#30364a" } },
+        { secondary: false, code: true },
+      ],
+      [
+        "both, in the active section",
+        {
+          values: {
+            light: {
+              secondaryBackgroundColor: "#f0f0f0",
+              codeBackgroundColor: "#e0e0e0",
+            },
+          },
+        },
+        { secondary: true, code: true },
+      ],
+      [
+        "neither, with only a background",
+        { values: { backgroundColor: "#101010" } },
+        { secondary: false, code: false },
+      ],
+    ])("reports which fills %s sets", (_, override, expected) => {
+      const { surface } = resolve(override)
+
+      expect(surface.setsSecondaryBackgroundColor).toBe(expected.secondary)
+      expect(surface.setsCodeBackgroundColor).toBe(expected.code)
+    })
 
     it("reads a background from the active section", () => {
       const override = { values: { dark: { backgroundColor: "#101010" } } }

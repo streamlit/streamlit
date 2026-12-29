@@ -203,10 +203,10 @@ class CardMixin:
             Whether to show a border around the card. If this is ``None``
             (default), the card has a border unless ``elevated`` is ``True``.
             With ``border=False`` and ``elevated=False``, the card is a
-            titled section with no frame and no padding, for use inside
-            something that is already framed. Set ``border=False`` for a card
-            nested inside another card or inside ``st.grid(border=True)``, so
-            the frames don't stack.
+            titled section with no frame and no padding, unless ``theme``
+            gives it a background. Use this inside something that is already
+            framed. Set ``border=False`` for a card nested inside another card
+            or inside ``st.grid(border=True)``, so the frames don't stack.
 
         elevated : bool
             Whether to raise the card with a drop shadow. If this is
@@ -258,7 +258,9 @@ class CardMixin:
             A partial theme for this card and everything inside it. Without
             ``base``, keys you omit inherit from the enclosing theme, except
             for colors recalculated as described below. ``None`` (default)
-            and ``{}`` leave the enclosing theme unchanged.
+            and ``{}`` leave the enclosing theme unchanged. This differs from
+            the ``theme`` parameter of charts, where ``None`` turns off
+            Streamlit's theme.
 
             Keys are the ``snake_case`` equivalents of the ``[theme]`` options
             in ``config.toml`` (``primary_color`` for ``primaryColor``): colors
@@ -291,16 +293,18 @@ class CardMixin:
 
             The card paints its own background only when you set
             ``background_color`` or ``base``, or when ``elevated`` is
-            ``True``. A ``background_color`` you set is painted as is, even
-            on an elevated card in a dark theme. A card that paints a
-            background gets the same padding and rounded corners as an
-            outlined card. Setting a background, secondary background, or
-            primary color also recalculates borders and the code-block and
-            dataframe-header fills, unless you set those colors too. On an
-            elevated card in a dark theme, ``secondary_background_color``
-            follows the page background unless you also set
-            ``background_color``. Make sure the colors you choose have enough
-            contrast.
+            ``True``. A card that paints a background gets the same padding
+            and rounded corners as an outlined card. An explicit
+            ``background_color`` isn't lightened for elevation, and
+            translucent colors first blend with the enclosing background.
+            Dialogs and toasts aren't scoped.
+
+            Setting a background, secondary background, or primary color also
+            recalculates borders and the code-block and dataframe-header
+            fills, unless you set those colors too. On an elevated card in a
+            dark theme, ``secondary_background_color`` and
+            ``code_background_color`` that you set are kept. Make sure the
+            colors you choose have enough contrast.
 
         Returns
         -------
