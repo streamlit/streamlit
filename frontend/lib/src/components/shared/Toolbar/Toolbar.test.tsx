@@ -396,6 +396,74 @@ describe("Toolbar beside an element", () => {
     expect(screen.getByTestId("stElementToolbarAnchor")).toBeVisible()
   })
 
+  it("stacks a bar in st.bottom on the same layer as st.bottom", async () => {
+    render(
+      <div className="stBottom">
+        <ToolbarBesideContext.Provider value={true}>
+          <div data-testid="toolbar-host">
+            <Toolbar {...getToolbarProps({ locked: true })} />
+          </div>
+        </ToolbarBesideContext.Provider>
+      </div>
+    )
+
+    const toolbar = await screen.findByTestId("stElementToolbar")
+    await flushFloatingUi()
+    expect(toolbar).toHaveStyle({ zIndex: String(zIndices.bottom) })
+  })
+
+  it("stays within an outer scroll container around the boundary", async () => {
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(
+      toolbarRect.height
+    )
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(
+      toolbarRect.width
+    )
+    // Floating UI measures scroll containers by their client size.
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(400)
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(300)
+    const makeRect = (top: number): typeof hostRect => ({
+      ...hostRect,
+      top,
+      y: top,
+      bottom: top + 400,
+      height: 400,
+    })
+    // The outer container cuts off the top of the inner one and its element.
+    const outerTop = 200
+    vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(
+      function mockRect(this: HTMLElement) {
+        switch (this.getAttribute("data-testid")) {
+          case "stElementToolbar":
+            return toolbarRect
+          case "outer":
+            return makeRect(outerTop)
+          default:
+            return makeRect(80)
+        }
+      }
+    )
+
+    render(
+      <div data-testid="outer" style={{ overflow: "auto" }}>
+        <BoundaryHost>
+          <ToolbarBesideContext.Provider value={true}>
+            <div data-testid="toolbar-host">
+              <Toolbar {...getToolbarProps({ locked: true })} />
+            </div>
+          </ToolbarBesideContext.Provider>
+        </BoundaryHost>
+      </div>
+    )
+
+    const toolbar = await screen.findByTestId("stElementToolbar")
+    await flushFloatingUi()
+    const [, barTop] = /translate\([\d.-]+px, ([\d.-]+)px\)/.exec(
+      toolbar.style.transform
+    ) ?? [null, "NaN"]
+    expect(Number(barTop)).toBeGreaterThanOrEqual(outerTop)
+  })
+
   const viewportHeight = VIEWPORT.height
   // The app header is 3.75rem tall at the default 16px root font size.
   const appHeaderHeight = 60
@@ -628,7 +696,7 @@ describe("Toolbar beside an element", () => {
       isHidden: true,
     },
     {
-      name: "also does so inside a dialog",
+      name: "hides a bar in a dialog when its element is outside the boundary",
       wrapper: ({ children }: { children: ReactNode }) => (
         <IsDialogContext.Provider value={true}>
           {children}

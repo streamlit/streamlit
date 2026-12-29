@@ -330,18 +330,27 @@ describe("element toolbar placement", () => {
 
   it.each([
     [
-      "container",
+      "fixed-height container",
       () => makeVerticalBlock([], { flexContainer, ...pixelHeight }),
       "stVerticalBlock",
     ],
     [
-      "form",
+      "fixed-height form",
       () => makeVerticalBlock([], { ...form, ...pixelHeight }),
       "stForm",
     ],
     [
-      "tab panel",
+      "fixed-height tab panel",
       () => makeVerticalBlock([tab()], { tabContainer: {}, ...pixelHeight }),
+      "stTabPanel",
+    ],
+    [
+      "stretch-height tab panel",
+      () =>
+        makeVerticalBlock([tab()], {
+          tabContainer: {},
+          heightConfig: { useStretch: true },
+        }),
       "stTabPanel",
     ],
     [
@@ -354,7 +363,7 @@ describe("element toolbar placement", () => {
       "stVerticalBlock",
     ],
   ])(
-    "puts toolbars beside elements within a fixed-height %s",
+    "puts toolbars beside elements within a %s",
     (_name, makeNode, boundary) => {
       renderProbeIn(makeNode())
 

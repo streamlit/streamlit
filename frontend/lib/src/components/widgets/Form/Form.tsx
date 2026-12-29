@@ -34,9 +34,7 @@ export interface Props {
   children?: ReactNode
   widgetMgr: WidgetStateManager
   border: boolean
-  // TODO(lawilby): This prop drill-down can be removed once
-  // we are using a portal to render the toolbars. But we want to
-  // do a patch to reduce the impact on existing usages of st.form.
+  /** `auto` makes the form a scroll container, so toolbars inside sit beside their element. */
   overflow?: React.CSSProperties["overflow"]
   /** Whether the form fills its parent and grows to fit taller content. */
   isStretchHeight?: boolean

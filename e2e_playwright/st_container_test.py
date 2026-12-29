@@ -423,7 +423,8 @@ def test_fixed_height_container_does_not_clip_element_toolbar(app: Page):
     expect(menu_button).to_be_focused()
     menu_button.blur()
 
-    # Hovering the bar keeps it open while its element scrolls out of view.
+    # Hover the bar so it would stay open, then check that it still hides once
+    # its element scrolls out of view.
     dataframe.hover()
     toolbar.hover()
     expect(toolbar).to_have_css("visibility", "visible")

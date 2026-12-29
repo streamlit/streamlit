@@ -18,11 +18,10 @@
  * Element toolbar rendered beside its element, used for `st.card` bodies and
  * inside scroll containers such as fixed-height `st.container`.
  *
- * The bar lives in the shared overlay portal so it is never clipped by the container
- * and never covers the element's own controls, and no permanent gutter is
- * reserved for it. One visually hidden entry tab stop stays in the element's
- * place in the tab order. The portaled buttons are not tabbable until focus
- * enters through that tab stop or lands on a bar button.
+ * The bar lives in the shared overlay portal so the container never clips it,
+ * and no permanent gutter is reserved for it. One visually hidden entry tab stop
+ * stays in the element's place in the tab order. The portaled buttons are not
+ * tabbable until focus enters through that tab stop or lands on a bar button.
  *
  * Why a portal instead of an in-tree `position: fixed` bar: an in-tree bar
  * would get native tab order, but ancestor stacking contexts and `transform` /
@@ -35,12 +34,11 @@
  * - Focusing a bar button scrolls the element into view only for keyboard
  *   focus. A mouse press must not move the fixed bar before the click ends.
  * - A bar without actions renders only the in-tree anchor.
- * - Placement: the bar avoids covering its own element. It flips to the opposite
- *   side before overlapping it, and overlaps its edge only if neither side has
- *   room in the viewport. Otherwise it shifts only along its alignment axis. The
- *   bar shifts vertically toward the visible area. A scroll container can
- *   provide itself as the vertical limit; if the bar is taller than that area, it
- *   can extend past it.
+ * - Horizontal placement: the bar sits to the right, flips to the left if needed,
+ *   and overlaps the element's edge only when neither side has room.
+ * - Vertical placement: the bar follows the visible part of its element, limited
+ *   by the scroll containers around it. A bar taller than that area can extend
+ *   past it.
  *   Main-page bars also stay below the app header and beside the sidebar.
  *   The bar may briefly overlap neighboring content such as a card header.
  * - In element fullscreen the same bar stays mounted. It stacks at `popup` and
@@ -241,6 +239,9 @@ export function BesideToolbar({
   // True when the element is inside a portaled overlay, such as an `st.popover`
   // body, so the bar must stack at `popup` to stay above it.
   const [isInOverlayRoot, setIsInOverlayRoot] = useState(false)
+  // True when the element is in the sticky `st.bottom` container, which would
+  // otherwise paint over the bar.
+  const [isInBottom, setIsInBottom] = useState(false)
   // True when the reference sits under an expanded fullscreen frame. The bar
   // then stacks at `popup` and sits at the top-end as a horizontal bar.
   const [isInExpandedFullscreen, setIsInExpandedFullscreen] = useState(false)
@@ -323,13 +324,14 @@ export function BesideToolbar({
             : ["left-start"],
           ...visibleAreaOptions,
         }),
-        // Follow the visible part of the element within its scroll container.
-        // limitShift keeps the bar within one bar length of its element instead
-        // of pinning it beside other content once the element is mostly
-        // scrolled out of view.
+        // Follow the visible part of the element within its scroll containers.
+        // `altBoundary` measures against all of the element's clipping
+        // ancestors, so nested containers limit the bar too. limitShift keeps
+        // the bar within one bar length of its element instead of pinning it
+        // beside other content once the element is mostly scrolled out of view.
         activeBoundary &&
           shift({
-            boundary: activeBoundary,
+            altBoundary: true,
             padding: gapPx,
             limiter: limitShift(),
           }),
@@ -341,9 +343,10 @@ export function BesideToolbar({
           crossAxis: !isInExpandedFullscreen,
           limiter: limitShift(),
         }),
-        // Without a boundary, this checks every scroll container around the
-        // element. The header inset is measured from the innermost one, so it
-        // only applies if that is the page.
+        // Omit the `boundary` option so this checks every scroll container
+        // around the element. Skip the header inset inside a custom boundary,
+        // because the padding could be measured from that container's edge
+        // instead of the page's.
         hide({
           strategy: "referenceHidden",
           padding: activeBoundary ? gapPx : visibleAreaOptions.padding,
@@ -364,6 +367,7 @@ export function BesideToolbar({
     elementRef.current = element
     refs.setReference(element)
     setIsInOverlayRoot(element?.closest("[data-st-overlay-root]") !== null)
+    setIsInBottom(Boolean(element?.closest(".stBottom")))
     setIsInExpandedFullscreen(isUnderExpandedFullscreen(element))
     setMainArea(element?.closest("main") ?? null)
     // Measure before paint so a locked bar on a zero-size host (inactive tab,
@@ -536,12 +540,15 @@ export function BesideToolbar({
   // Stack the bar with its surroundings:
   // - dialogs, popovers, expanded fullscreen: `popup` (above the frame)
   // - sidebar: `header + 2`, one above `StyledSidebar` (`header + 1`)
+  // - `st.bottom`: `bottom`, the same layer; the portal comes later in the DOM
   // - main page: `priority`, below the app header and `st.bottom`
   const shownZIndex = isAboveAppChrome
     ? theme.zIndices.popup
     : isInSidebar
       ? theme.zIndices.header + 2
-      : theme.zIndices.priority
+      : isInBottom
+        ? theme.zIndices.bottom
+        : theme.zIndices.priority
 
   const applyToolbarButtonTabIndices = useCallback(
     (root: HTMLElement | null, tabbable: boolean): void => {

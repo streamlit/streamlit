@@ -27,7 +27,10 @@ import { ToolbarBesideBoundaryContext } from "./BesideToolbar"
 import { ToolbarBesideContext } from "./Toolbar"
 
 export interface ToolbarScrollBoundaryProps {
-  /** Whether the container currently clips and scrolls its content. */
+  /**
+   * Whether the container scrolls vertically when its content overflows, even
+   * if the content currently fits.
+   */
   isScrollable: boolean
   scrollContainerRef: RefObject<HTMLElement>
   children: ReactNode
