@@ -242,6 +242,7 @@ export {
   makeElementWithInfoText,
   normalizeQueryString,
   notUndefined,
+  overrideEmbedSearch,
   preserveEmbedQueryParams,
   setCookie,
 } from "./util/utils"

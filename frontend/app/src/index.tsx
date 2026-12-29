@@ -23,6 +23,7 @@ import log from "loglevel"
 import { createRoot } from "react-dom/client"
 import { HelmetProvider } from "react-helmet-async"
 
+import { loadMcpView } from "./agent/view/loadMcpView"
 import ThemedApp from "./ThemedApp"
 import { preloadIconFont } from "./util/preloadIconFont"
 
@@ -33,18 +34,36 @@ if (process.env.NODE_ENV === "development") {
 
 preloadIconFont()
 
-const rootDomNode = document.getElementById("root")
-
-if (!rootDomNode) {
-  throw new Error("#root DOM element not found")
+declare global {
+  // oxlint-disable-next-line no-var -- A global of the page is declared with `var`.
+  var __stMcpView: boolean | undefined
 }
 
-const reactRoot = createRoot(rootDomNode)
+function render(): void {
+  const rootDomNode = document.getElementById("root")
 
-reactRoot.render(
-  <StrictMode>
-    <HelmetProvider>
-      <ThemedApp streamlitExecutionStartedAt={streamlitExecutionStartedAt} />
-    </HelmetProvider>
-  </StrictMode>
-)
+  if (!rootDomNode) {
+    throw new Error("#root DOM element not found")
+  }
+
+  const reactRoot = createRoot(rootDomNode)
+
+  reactRoot.render(
+    <StrictMode>
+      <HelmetProvider>
+        <ThemedApp streamlitExecutionStartedAt={streamlitExecutionStartedAt} />
+      </HelmetProvider>
+    </StrictMode>
+  )
+}
+
+if (globalThis.__stMcpView === true) {
+  // The document of an MCP Apps host's view sets the flag. The view's code
+  // loads on demand, so other pages do not carry it.
+  void loadMcpView({
+    importStartMcpView: () => import("./agent/view/startMcpView"),
+    render,
+  })
+} else {
+  render()
+}
