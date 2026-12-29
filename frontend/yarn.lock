@@ -14539,23 +14539,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"vega-expression@npm:^6.2.4, vega-expression@npm:~6.2.4":
+"vega-expression@npm:^6.2.4, vega-expression@npm:~6.2.2, vega-expression@npm:~6.2.4":
   version: 6.2.4
   resolution: "vega-expression@npm:6.2.4"
   dependencies:
     "@types/estree": "npm:^1.0.9"
     vega-util: "npm:^2.1.5"
   checksum: 10c0/433fd59cea3a1de06e563ffb84d64ec2f961202d08cf2fba56f38dbd5179258abad4ffd031d3cef94ed2e516ab470ccef386c749e50e85f7f788bd9a9378a488
-  languageName: node
-  linkType: hard
-
-"vega-expression@npm:~6.2.2":
-  version: 6.2.3
-  resolution: "vega-expression@npm:6.2.3"
-  dependencies:
-    "@types/estree": "npm:^1.0.9"
-    vega-util: "npm:^2.1.4"
-  checksum: 10c0/e0b26048e52407386bfe31ad78e1a3c2f1b425cedfc2ceec0c374e91a60b4291755bca7ef12936157f325c8f68ca75312795d95b4e669be624c5cdf5d5953522
   languageName: node
   linkType: hard
 
@@ -14630,16 +14620,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"vega-interpreter@npm:^2.3.2":
-  version: 2.3.3
-  resolution: "vega-interpreter@npm:2.3.3"
-  dependencies:
-    vega-util: "npm:^2.1.4"
-  checksum: 10c0/ae8b63478f5ee6347e3d8e3267813231fe7820bd8028d331aabb04913711e63e38dc56e60c17b947e883a2563bfac3bb3c99ffbf92fbafd1e4e598a3be586acf
-  languageName: node
-  linkType: hard
-
-"vega-interpreter@npm:^2.3.4":
+"vega-interpreter@npm:^2.3.2, vega-interpreter@npm:^2.3.4":
   version: 2.3.4
   resolution: "vega-interpreter@npm:2.3.4"
   dependencies:
@@ -14850,14 +14831,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"vega-util@npm:^2.1.0, vega-util@npm:^2.1.4, vega-util@npm:~2.1.3":
-  version: 2.1.4
-  resolution: "vega-util@npm:2.1.4"
-  checksum: 10c0/c07e17d291598fb13cadc3da9d945b7aa4133f899671990437850301e918464c25298260134e4e671bd965c1c2988926b9f5249a9f1edb437fe4d199fe8c3589
-  languageName: node
-  linkType: hard
-
-"vega-util@npm:^2.1.5, vega-util@npm:~2.1.5":
+"vega-util@npm:^2.1.0, vega-util@npm:^2.1.5, vega-util@npm:~2.1.3, vega-util@npm:~2.1.5":
   version: 2.1.5
   resolution: "vega-util@npm:2.1.5"
   checksum: 10c0/f1ec57cb47055634a1492c8c542e0947e078aa1bb0fe2812eb8bda94112aa4d820d9948a7fbc7361bdcae661425c325a8ae4881ab830bebc9b9a629de8aabcd3
