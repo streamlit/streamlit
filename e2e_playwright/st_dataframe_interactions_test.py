@@ -761,3 +761,18 @@ def test_statistics_menu_for_categorical_columns(
     ).not_to_be_visible()
 
     assert_snapshot(statistics_menu, name="st_dataframe-statistics_boolean_column")
+
+
+def test_statistics_menu_applies_decimal_scale(app: Page):
+    """Test that the statistics of a decimal column use its scaled values."""
+    df = get_element_by_key(app, "decimal-statistics-test").get_by_test_id(
+        "stDataFrame"
+    )
+    expect_canvas_to_be_visible(df)
+
+    open_column_menu(df, 1, "small")
+    app.get_by_test_id("stDataFrameColumnMenu").get_by_text("Statistics").hover()
+
+    # The sum of 1.50, 2.50 and 3.50:
+    statistics_content = app.get_by_test_id("stDataFrameStatisticsContent")
+    expect(statistics_content.get_by_text("7.5", exact=True)).to_be_visible()
