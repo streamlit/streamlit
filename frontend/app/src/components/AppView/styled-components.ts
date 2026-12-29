@@ -52,10 +52,7 @@ export const StyledAppViewContainer = styled.div({
  * Visually hidden until keyboard focus, then shown above app chrome so users
  * can bypass repeated header/sidebar controls (WCAG 2.4.1).
  */
-export const StyledSkipToContentLink = styled.a<{
-  /** Declared here because @types/react omits the `inert` HTML attribute. */
-  inert?: "" | undefined
-}>(({ theme }) => ({
+export const StyledSkipToContentLink = styled.a(({ theme }) => ({
   position: "absolute",
   width: "1px",
   height: "1px",

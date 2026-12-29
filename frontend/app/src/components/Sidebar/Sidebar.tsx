@@ -41,6 +41,7 @@ import {
   BaseButton,
   BaseButtonKind,
   DynamicIcon,
+  hasOpenUserDialog,
   IsSidebarContext,
   NavigationContext,
   SidebarConfigContext,
@@ -79,9 +80,8 @@ export interface SidebarProps {
   /**
    * @param collapsed The new collapsed state.
    * @param shouldPersist Whether to save the state for the next visit.
-   * @param shouldMoveFocus Whether to move focus to the control that replaces
-   *   the activated one: the header's expand button after a collapse, or the
-   *   collapse button after an expand.
+   * @param shouldMoveFocus Whether to focus Expand after closing or Collapse
+   *   after opening.
    */
   onToggleCollapse: (
     collapsed: boolean,
@@ -233,7 +233,8 @@ const Sidebar: React.FC<SidebarProps> = ({
   // An overlay sidebar covers the page like a modal drawer, so Escape closes
   // it. Escape that a popup inside the sidebar (selectbox, date picker) already
   // handled has `defaultPrevented` set and only closes that popup. Element
-  // fullscreen closes on Escape without setting it, so check its state instead.
+  // fullscreen and a non-dismissible `st.dialog` let Escape through without
+  // setting it, so check their state instead.
   const { isFullScreen } = useContext(ViewStateContext)
   const isOverlayOpen = isMobileViewport && !isCollapsed
   useEffect(() => {
@@ -241,7 +242,11 @@ const Sidebar: React.FC<SidebarProps> = ({
       return
     }
     const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === "Escape" && !event.defaultPrevented) {
+      if (
+        event.key === "Escape" &&
+        !event.defaultPrevented &&
+        !hasOpenUserDialog()
+      ) {
         onToggleCollapse(true, true, true)
       }
     }
@@ -357,7 +362,17 @@ const Sidebar: React.FC<SidebarProps> = ({
           {/* The sidebar stays mounted when collapsed; the header renders
               Expand in place of Collapse. */}
           {(!isSidebarLocked || isMobileViewport) && !isCollapsed && (
-            <StyledCollapseSidebarButton data-testid="stSidebarCollapseButton">
+            <StyledCollapseSidebarButton
+              data-testid="stSidebarCollapseButton"
+              // The button sits at the top of the scrolling content. AppView
+              // focuses it without the browser's scroll, so a sidebar that was
+              // scrolled before it closed would reopen with it off-screen.
+              onFocus={() => {
+                if (sidebarRef.current) {
+                  sidebarRef.current.scrollTop = 0
+                }
+              }}
+            >
               <BaseButton
                 ref={collapseButtonRef}
                 kind={BaseButtonKind.HEADER_NO_PADDING}

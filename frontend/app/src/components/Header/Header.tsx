@@ -40,7 +40,7 @@ export interface HeaderProps {
   onToggleSidebar: () => void
   /** Lets the parent move focus to the expand button after a collapse. */
   expandButtonRef?: Ref<HTMLButtonElement>
-  /** Takes the header out of the Tab order and accessibility tree. */
+  /** Set while an overlay sidebar covers the header, to make it non-interactive. */
   inert?: "" | undefined
   navigation?: ReactNode
   rightContent?: ReactNode

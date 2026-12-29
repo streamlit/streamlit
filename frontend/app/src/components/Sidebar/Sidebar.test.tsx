@@ -793,7 +793,7 @@ describe("Sidebar Component", () => {
       )
     })
 
-    it("ignores Escape that a popup already handled", () => {
+    it("does not collapse when Escape's default was prevented", () => {
       const mockOnToggleCollapse = vi.fn()
       renderSidebar({
         isCollapsed: false,
@@ -809,6 +809,27 @@ describe("Sidebar Component", () => {
       document.dispatchEvent(event)
 
       expect(mockOnToggleCollapse).not.toHaveBeenCalled()
+    })
+
+    it("ignores Escape while an st.dialog is open", async () => {
+      const user = userEvent.setup()
+      const mockOnToggleCollapse = vi.fn()
+      renderSidebar({
+        isCollapsed: false,
+        onToggleCollapse: mockOnToggleCollapse,
+      })
+      // A non-dismissible dialog lets Escape through without preventing it.
+      const dialog = document.createElement("div")
+      dialog.setAttribute("data-st-user-dialog", "true")
+      document.body.appendChild(dialog)
+
+      try {
+        await user.keyboard("{Escape}")
+
+        expect(mockOnToggleCollapse).not.toHaveBeenCalled()
+      } finally {
+        dialog.remove()
+      }
     })
 
     it("ignores Escape while an element is fullscreen", async () => {

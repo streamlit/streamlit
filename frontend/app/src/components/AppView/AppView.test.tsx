@@ -42,6 +42,7 @@ import {
 } from "@streamlit/lib/testing"
 import {
   Block as BlockProto,
+  ChatInput as ChatInputProto,
   Element,
   ForwardMsgMetadata,
   Logo as LogoProto,
@@ -160,6 +161,8 @@ function createChatInputNode(
         placeholder: "Enter Text Here",
         disabled: false,
         default: "",
+        acceptFile: ChatInputProto.AcceptFile.NONE,
+        fileType: [],
         isAutoPositionedAtBottom,
       },
     }),
@@ -1890,10 +1893,8 @@ describe("AppView element", () => {
         ).toHaveFocus()
         expect(screen.getByTestId("stMain").hasAttribute("inert")).toBe(true)
         expect(screen.getByTestId("stHeader").hasAttribute("inert")).toBe(true)
-        // The skip link targets the inert main area, so it leaves the Tab order too.
-        expect(
-          screen.getByTestId("stSkipToContent").hasAttribute("inert")
-        ).toBe(true)
+        // The skip link would target the inert main area, so it isn't rendered.
+        expect(screen.queryByTestId("stSkipToContent")).not.toBeInTheDocument()
 
         await user.keyboard("{Escape}")
 
@@ -1908,6 +1909,41 @@ describe("AppView element", () => {
         expect(screen.getByTestId("stHeader").hasAttribute("inert")).toBe(
           false
         )
+        expect(screen.getByTestId("stSkipToContent")).toBeInTheDocument()
+      })
+
+      it("makes the scroll-to-bottom main container inert in apps with a pinned chat input", async () => {
+        const user = userEvent.setup()
+        const bottomWithChatInput = new BlockNode(
+          FAKE_SCRIPT_HASH,
+          [createChatInputNode("chat", true)],
+          new BlockProto({ allowEmpty: true })
+        )
+        const elements = new AppRoot(
+          FAKE_SCRIPT_HASH,
+          new BlockNode(FAKE_SCRIPT_HASH, [
+            elementsWithSidebar.main,
+            elementsWithSidebar.sidebar,
+            elementsWithSidebar.event,
+            bottomWithChatInput,
+          ])
+        )
+        renderAppView(
+          { elements },
+          {
+            sidebarConfigContext: {
+              initialSidebarState: PageConfig.SidebarState.COLLAPSED,
+            },
+          }
+        )
+        const container = screen.getByTestId("stAppScrollToBottomContainer")
+        expect(container.hasAttribute("inert")).toBe(false)
+
+        await user.click(
+          screen.getByRole("button", { name: "Expand sidebar" })
+        )
+
+        expect(container.hasAttribute("inert")).toBe(true)
       })
     })
 

@@ -26,7 +26,8 @@ interface Props {
   isEmbedded: boolean
   disableScrolling: boolean
   id?: string
-  inert?: ""
+  /** Takes the container out of the Tab order and accessibility tree. */
+  inert?: "" | undefined
   children: ReactNode
 }
 
