@@ -107,7 +107,7 @@ this design does not optimize for them.
 
 ### Non-goals
 
-- Custom fill colors, shadow settings, and outline styles. Per-card theming is `theme=`, see the scoped container themes spec.
+- Separate fill, shadow, or outline style parameters. Use `theme=` for per-card colors.
 - Clickable, selectable, or collapsible cards.
 - Replacing `st.metric` for KPI tiles.
 - Compact density for widgets other than buttons
@@ -584,12 +584,12 @@ dark mode. `elevated=True` swaps the outline for a shadow and, in dark themes, a
 background, which is the look requested in
 [#12301](https://github.com/streamlit/streamlit/issues/12301). The tinted-page fill in
 [#10531](https://github.com/streamlit/streamlit/issues/10531) and
-[#12418](https://github.com/streamlit/streamlit/issues/12418) needs a scoped container
-theme.
+[#12418](https://github.com/streamlit/streamlit/issues/12418) needs `st.card(theme=...)` or a
+scoped container theme.
 
 A `background` parameter next to `border` and `elevated` is not in v1. The three together
 are confusing, and an elevated card in dark mode needs a lighter fill than the page
-anyway. A different fill comes from a scoped container theme.
+anyway. A different fill comes from `st.card(theme=...)` or a scoped container theme.
 
 An adaptive default (transparent in light mode, raised in dark mode) would make cards
 differ from bordered metrics and containers on the same page. It would also need a third
@@ -736,7 +736,7 @@ block, so nothing needs reserving now.
 
 ### Surface follow-ups
 
-- **Background color.** A scoped container theme sets a different card fill, such as
+- **Background color.** `st.card(theme=...)` or a scoped container theme sets a different card fill, such as
   white cards on a gray page. A
   `background` parameter, if added, must mean the same thing as
   `st.container(background=...)` in

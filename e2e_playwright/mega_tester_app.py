@@ -1095,6 +1095,8 @@ def _render_blocks(minor_version: int, help_text: str | None, disabled: bool) ->
                 key="scoped_theme_card_mode_aware",
             ):
                 st.write("Scoped card theme: mode-aware")
+        else:
+            st.caption("Scoped card themes are not supported.")
     else:
         st.caption("Scoped container themes are not supported.")
 

@@ -213,8 +213,9 @@ class CardMixin:
             ``False`` (default), the card has no shadow. If this is ``True``,
             the card also paints the surrounding theme's background color. In
             dark themes, it lightens that color and adapts the surface colors
-            used by elements inside the card. An elevated card has no border
-            unless you set ``border=True``.
+            used by elements inside the card. A ``background_color`` set in
+            ``theme`` is used as is. An elevated card has no border unless you
+            set ``border=True``.
 
             A container that scrolls, such as ``st.container(height=...)``,
             clips the shadow, so use an outlined card (``elevated=False``)
@@ -268,12 +269,13 @@ class CardMixin:
             ``secondary_background_color``, and ``text_color``; link, code,
             border, and dataframe colors; ``base_radius`` and
             ``button_radius``; ``link_underline``; and ``show_widget_border``.
-            Chart palettes are lists or tuples of colors:
-            ``chart_categorical_colors`` takes one or more colors, and
-            ``chart_sequential_colors`` and ``chart_diverging_colors`` take
-            exactly 10 colors each. Fonts, font sizes, and ``sidebar`` aren't
-            supported and raise an error. See ``streamlit.typing.ThemeConfig``
-            for the full list.
+            Chart palettes are lists or tuples of colors.
+            ``chart_categorical_colors`` takes one or more colors, which
+            repeat when a chart has more series than colors. Plotly charts use
+            only the first 10. ``chart_sequential_colors`` and
+            ``chart_diverging_colors`` take exactly 10 colors each. Fonts,
+            font sizes, and ``sidebar`` aren't supported and raise an error.
+            See ``streamlit.typing.ThemeConfig`` for the full list.
 
             Set ``base`` to ``"light"`` or ``"dark"`` to start from the page's
             theme for that mode instead of the enclosing theme. If the app has
@@ -302,9 +304,10 @@ class CardMixin:
             Setting a background, secondary background, or primary color also
             recalculates borders and the code-block and dataframe-header
             fills, unless you set those colors too. On an elevated card in a
-            dark theme, ``secondary_background_color`` and
-            ``code_background_color`` that you set are kept. Make sure the
-            colors you choose have enough contrast.
+            dark theme, input and code-block fills adapt to the raised surface
+            unless you set ``secondary_background_color`` or
+            ``code_background_color``. Make sure the colors you choose have
+            enough contrast.
 
         Returns
         -------

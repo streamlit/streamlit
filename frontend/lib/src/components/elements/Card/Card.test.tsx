@@ -890,22 +890,28 @@ describe("Card", () => {
     })
 
     it("keeps its contents mounted when a theme is added on a rerun", () => {
+      const body = <div data-testid="card-body-content">Body</div>
       const { rerenderWithContexts } = renderWithContexts(
-        <Card {...getProps({}, { themeOverride: {} })} />,
+        <Card {...getProps({}, { themeOverride: {}, body })} />,
         { themeContext }
       )
       const card = screen.getByTestId("stCard")
+      const bodyNode = screen.getByTestId("card-body-content")
 
       rerenderWithContexts(
         <Card
           {...getProps(
             {},
-            { themeOverride: { values: { primaryColor: "#15803d" } } }
+            {
+              themeOverride: { values: { primaryColor: "#15803d" } },
+              body,
+            }
           )}
         />
       )
 
       expect(screen.getByTestId("stCard")).toBe(card)
+      expect(screen.getByTestId("card-body-content")).toBe(bodyNode)
     })
   })
 })

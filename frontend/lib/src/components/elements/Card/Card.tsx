@@ -88,7 +88,7 @@ export interface CardProps {
 }
 
 interface CardContentProps extends Omit<CardProps, "themeOverride"> {
-  /** Which of the card's scoped theme surface styles the card paints. */
+  /** Surface styles the card paints, and which surface colors its scoped theme sets. */
   scopedSurface?: ThemeOverrideSurfaceFlags
 }
 
@@ -106,9 +106,8 @@ const CardContent = ({
 }: CardContentProps): ReactElement => {
   const { label, icon, caption, help, border, elevated } = element
   const theme = useEmotionTheme()
-  // A background color the scope sets is the card's color, so it isn't
-  // lightened to raise the card in dark themes.
-  // Input and code fills the scope sets are kept for the same reason.
+  // Colors the scope sets win over the ones elevation derives in dark themes:
+  // its background isn't lightened, and its input and code fills are kept.
   const setsBackgroundColor = scopedSurface?.setsBackgroundColor === true
   const setsSecondaryBg = scopedSurface?.setsSecondaryBackgroundColor === true
   const setsCodeBackground = scopedSurface?.setsCodeBackgroundColor === true

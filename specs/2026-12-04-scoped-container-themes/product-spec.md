@@ -232,7 +232,7 @@ from them (decision 5):
    `[theme.sidebar]` in the sidebar.
 3. The user's selection (Light, Dark, or Auto, which follows the operating system), or a
    theme pushed by an embedding host. Layers 1 to 3 are **the page's theme**.
-4. The nearest enclosing `st.container(theme=...)`, then each nested one, innermost last.
+4. The nearest enclosing `st.container(theme=...)` or `st.card(theme=...)`, then each nested one, innermost last.
 
 An inner scope inherits unspecified tokens from the nearest themed container:
 

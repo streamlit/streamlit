@@ -262,8 +262,8 @@ message ThemeOverride {
   // because CustomThemeConfig.base is a non-optional proto3 enum.
   optional CustomThemeConfig.BaseTheme base = 1;
   // Flat values are shared. values.light and values.dark override them per mode.
-  // The frontend reads only the tokens st.container(theme=...) and st.card(theme=...) support. It
-  // ignores values.base and every other field.
+  // The frontend reads only the tokens that `theme=` on st.container and
+  // st.card supports. It ignores values.base and every other field.
   CustomThemeConfig values = 2;
 }
 

@@ -339,26 +339,22 @@ def test_themed_cards(app: Page):
     ):
         expect(card).to_have_css("background-color", background)
 
-
-def test_themed_card_header_extras_and_charts_use_the_scoped_theme(app: Page):
-    card = _card(app, "themed_extras")
-    action = card.get_by_role("button", name="Action")
+    # The header extras and the chart inside a themed card use its theme.
+    extras = _card(app, "themed_extras")
+    action = extras.get_by_role("button", name="Action")
     expect(action).to_have_css("background-color", "rgb(21, 128, 61)")
     bars = "svg.marks path[aria-roledescription='bar']"
-    expect(card.locator(bars)).to_have_count(6)
+    expect(extras.locator(bars)).to_have_count(6)
     for color in ("#7c3aed", "#0e7490"):
-        expect(card.locator(f"{bars}[fill='{color}']")).to_have_count(3)
+        expect(extras.locator(f"{bars}[fill='{color}']")).to_have_count(3)
 
-
-def test_themed_elevated_dark_card_keeps_the_fills_it_sets(app: Page):
-    card = _card(app, "themed_elevated_dark_fills")
-    expect(card).to_be_visible()
     # An elevated dark card lightens its own surface, but input and code fills
     # the scope sets are kept.
-    expect(card.get_by_test_id("stCode").locator("pre")).to_have_css(
+    dark = _card(app, "themed_elevated_dark_fills")
+    expect(dark.get_by_test_id("stCode").locator("pre")).to_have_css(
         "background-color", "rgb(107, 58, 29)"
     )
-    expect(card.get_by_test_id("stTextInputRootElement")).to_have_css(
+    expect(dark.get_by_test_id("stTextInputRootElement")).to_have_css(
         "background-color", "rgb(74, 29, 107)"
     )
 

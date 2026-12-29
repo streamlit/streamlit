@@ -22,7 +22,11 @@ import type { EmotionTheme } from "./types"
 /** How much lighter an elevated surface is than its surroundings in dark themes. */
 const ELEVATED_DARK_LIGHTEN_AMOUNT = 0.05
 
-/** Surface colors an elevated surface keeps as the author set them. */
+/**
+ * Surface colors an elevated surface keeps as the author set them. A translucent
+ * color was already blended with the background it renders on, before the
+ * surface lightens.
+ */
 export interface ElevatedSurfaceKeptColors {
   secondaryBg?: boolean
   codeBackgroundColor?: boolean

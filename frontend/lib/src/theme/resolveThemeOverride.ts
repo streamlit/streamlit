@@ -98,22 +98,26 @@ const ACCENT_TOKEN_PATTERN =
 const isPaletteKey = (key: string): boolean =>
   PALETTE_KEYS.some(paletteKey => paletteKey === key)
 
-/**
- * What the scope paints and which surface colors it sets itself.
- *
- * `applyBackgroundColor` and `applyTextColor` say whether the scope's container
- * paints its background (with color-scheme) and its text color.
- * - `setsBackgroundColor`: the active values include a `backgroundColor`.
- *   Setting only `base` doesn't count, though it paints the base background.
- * - `setsSecondaryBackgroundColor` and `setsCodeBackgroundColor`: the active
- *   values include that color. An elevated card keeps these as the author set
- *   them instead of deriving its own.
- */
+/** What the scope paints, and which surface colors it sets itself. */
 export interface ThemeOverrideSurfaceFlags {
+  /** Whether the scope's container paints its background, with color-scheme. */
   applyBackgroundColor: boolean
+  /** Whether the scope's container paints its text color. */
   applyTextColor: boolean
+  /**
+   * True when the active values include a `backgroundColor`. Setting only
+   * `base` doesn't count, though it paints the base background.
+   */
   setsBackgroundColor: boolean
+  /**
+   * True when the active values include a `secondaryBackgroundColor`. An
+   * elevated card keeps it instead of deriving its own.
+   */
   setsSecondaryBackgroundColor: boolean
+  /**
+   * True when the active values include a `codeBackgroundColor`. An elevated
+   * card keeps it instead of deriving its own.
+   */
   setsCodeBackgroundColor: boolean
 }
 
