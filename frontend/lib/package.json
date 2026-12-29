@@ -31,7 +31,6 @@
     "lint": "cd \"$PROJECT_CWD\" && yarn exec oxlint --config ./.oxlintrc.json --deny-warnings lib/src",
     "lint:fix": "cd \"$PROJECT_CWD\" && yarn exec oxlint --config ./.oxlintrc.json --deny-warnings --fix lib/src",
     "format": "yarn run -T oxfmt --config ../.oxfmtrc.json './src/**/*.{js,ts,jsx,tsx}'",
-    "formatCheck": "yarn run -T oxfmt --check --config ../.oxfmtrc.json './src/**/*.{js,ts,jsx,tsx}'",
     "typesync": "typesync",
     "typesync:ci": "typesync --dry=fail"
   },

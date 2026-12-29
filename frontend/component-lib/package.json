@@ -24,7 +24,6 @@
     "lint": "cd \"$PROJECT_CWD\" && yarn exec oxlint --config ./.oxlintrc.json --deny-warnings component-lib/src",
     "typecheck": "yarn run typecheck:all",
     "format": "yarn run -T oxfmt --config ../.oxfmtrc.json './src/**/*.{js,ts,jsx,tsx}'",
-    "formatCheck": "yarn run -T oxfmt --check --config ../.oxfmtrc.json './src/**/*.{js,ts,jsx,tsx}'",
     "typesync": "typesync",
     "typesync:ci": "typesync --dry=fail"
   },

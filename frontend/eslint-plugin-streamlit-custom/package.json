@@ -10,7 +10,6 @@
   ],
   "scripts": {
     "format": "yarn run -T oxfmt --config ../.oxfmtrc.json './src/**/*.{js,ts,jsx,tsx}'",
-    "formatCheck": "yarn run -T oxfmt --check --config ../.oxfmtrc.json './src/**/*.{js,ts,jsx,tsx}'",
     "lint": "cd \"$PROJECT_CWD\" && yarn exec oxlint --config ./.oxlintrc.json --deny-warnings eslint-plugin-streamlit-custom/src",
     "test": "vitest run",
     "testWatch": "vitest",
