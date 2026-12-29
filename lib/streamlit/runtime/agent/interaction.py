@@ -1065,7 +1065,7 @@ async def _wait_ignoring_cancellation(future: asyncio.Future[Any]) -> None:
 
 
 @contextlib.contextmanager
-def _script_ctx(ctx: ScriptRunContext) -> Generator[None, None, None]:
+def script_ctx(ctx: ScriptRunContext) -> Generator[None, None, None]:
     """Make ``ctx`` the calling worker thread's script context while in use.
 
     App code run in a worker, such as a ``format_func``, may read
@@ -1101,7 +1101,7 @@ def _build_in_worker(
     ``st.session_state`` or ``st.context`` and would otherwise format a label
     the run never offered.
     """
-    with _script_ctx(ctx):
+    with script_ctx(ctx):
         built_snapshot = snapshot.build_snapshot(
             session_id=session_id,
             messages=messages,
@@ -1129,7 +1129,7 @@ def _validate_in_worker(
     resolved once every key has been accepted, so a refusal that names one
     key, such as a form error, wins over ``cross_dialog_batch``.
     """
-    with _script_ctx(ctx):
+    with script_ctx(ctx):
         widget_states = widget_writes.build_widget_states(
             session_state,
             widget_state=widget_state,
