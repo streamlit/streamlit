@@ -173,10 +173,9 @@ describe("Sidebar Component", () => {
         }
       )
 
-      // Collapse control is visibility:hidden until header hover.
       const collapseButton = within(
         screen.getByTestId("stSidebarCollapseButton")
-      ).getByRole("button", { hidden: true })
+      ).getByRole("button")
       expect(collapseButton).toHaveAttribute("aria-label", "Collapse sidebar")
       expect(collapseButton).toHaveAttribute("aria-expanded", "true")
       expect(collapseButton).toHaveAttribute("aria-controls", "stSidebar")
@@ -192,8 +191,7 @@ describe("Sidebar Component", () => {
         }
       )
 
-      // Avoid a focusable offscreen "Collapse sidebar" beside the header expand
-      // control (especially on small viewports where visibility stays visible).
+      // Avoid a focusable "Collapse sidebar" beside the header expand control.
       expect(
         screen.queryByTestId("stSidebarCollapseButton")
       ).not.toBeInTheDocument()
@@ -257,50 +255,21 @@ describe("Sidebar Component", () => {
       expect(collapseButton).toHaveStyle("opacity: 0")
     })
 
-    it("keeps the hidden collapse button focusable and reveals it on keyboard focus", async () => {
+    it("keeps the hidden collapse button reachable by keyboard", async () => {
       const user = userEvent.setup()
       renderSidebar({}, { navigationContext: { appPages: SAMPLE_PAGES } })
 
-      const collapseButton = screen.getByTestId("stSidebarCollapseButton")
-      expect(collapseButton).toHaveStyle("opacity: 0")
-      // visibility:hidden would make the button unreachable by Tab.
-      expect(collapseButton).not.toHaveStyle("visibility: hidden")
+      // visibility:hidden would make the button unreachable by Tab. The
+      // reveal on focus is CSS (:focus-within), which jsdom can't evaluate, so
+      // it's covered by the e2e test.
+      expect(screen.getByTestId("stSidebarCollapseButton")).not.toHaveStyle(
+        "visibility: hidden"
+      )
 
       await user.tab()
       expect(
-        within(collapseButton).getByRole("button", {
-          name: "Collapse sidebar",
-        })
+        screen.getByRole("button", { name: "Collapse sidebar" })
       ).toHaveFocus()
-      expect(collapseButton).toHaveStyle("opacity: 1")
-    })
-
-    it("hides the collapse button again once keyboard focus leaves the sidebar", async () => {
-      const user = userEvent.setup()
-      renderSidebar(
-        {},
-        {
-          navigationContext: { appPages: SAMPLE_PAGES },
-        }
-      )
-      const collapseButton = screen.getByTestId("stSidebarCollapseButton")
-
-      await user.tab()
-      expect(collapseButton).toHaveStyle("opacity: 1")
-
-      // Tab through the page navigation links until focus leaves the sidebar.
-      const sidebar = screen.getByTestId("stSidebar")
-      for (
-        let i = 0;
-        i < 10 && sidebar.contains(document.activeElement);
-        i++
-      ) {
-        await user.tab()
-      }
-      expect(sidebar).not.toContainElement(
-        document.activeElement as HTMLElement
-      )
-      expect(collapseButton).toHaveStyle("opacity: 0")
     })
 
     it("removes the collapse button entirely when sidebar is locked on desktop", async () => {

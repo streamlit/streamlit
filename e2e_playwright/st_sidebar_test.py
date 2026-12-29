@@ -551,7 +551,13 @@ def test_sidebar_can_be_collapsed_and_expanded_with_keyboard(app: Page):
     expand_button = app.get_by_test_id("stExpandSidebarButton")
     expect(expand_button).to_be_focused()
 
-    # The widgets of the off-screen sidebar are skipped.
+    # The widgets of the off-screen sidebar are skipped, going backward (the
+    # sidebar precedes the header in DOM order) ...
+    app.keyboard.press("Shift+Tab")
+    expect(app.get_by_test_id("stSkipToContent")).to_be_focused()
+
+    # ... and forward.
+    expand_button.focus()
     for _ in range(3):
         app.keyboard.press("Tab")
         expect(sidebar.locator(":focus")).to_have_count(0)
@@ -560,6 +566,10 @@ def test_sidebar_can_be_collapsed_and_expanded_with_keyboard(app: Page):
     app.keyboard.press("Enter")
     wait_until(app, create_sidebar_expanded_checker(sidebar))
     expect(sidebar).not_to_have_attribute("inert", "")
+
+    # Re-expanded with the keyboard, the collapse button hides again instead of
+    # staying revealed from the earlier focus.
+    expect(collapse_container).to_have_css("opacity", "0")
 
 
 def test_sidebar_collapse_button_always_visible_and_inert_when_collapsed_on_overlay(
@@ -581,8 +591,13 @@ def test_sidebar_collapse_button_always_visible_and_inert_when_collapsed_on_over
     expect(app.get_by_test_id("stExpandSidebarButton")).to_be_focused()
     expect(sidebar.locator(":focus")).to_have_count(0)
 
-    # Tablet widths are still an overlay and can't hover.
+    # Tablet widths are still an overlay and can't hover. Expand with the
+    # keyboard and keep the pointer away, so hover or focus can't reveal it.
     app.set_viewport_size({"width": 700, "height": 800})
-    app.get_by_test_id("stExpandSidebarButton").click()
+    app.get_by_test_id("stExpandSidebarButton").focus()
+    app.keyboard.press("Enter")
     wait_until(app, create_sidebar_expanded_checker(sidebar))
-    expect(app.get_by_test_id("stSidebarCollapseButton")).to_have_css("opacity", "1")
+    app.mouse.move(695, 795)
+    collapse_container = app.get_by_test_id("stSidebarCollapseButton")
+    expect(collapse_container).to_have_css("opacity", "1")
+    expect(collapse_container.get_by_role("button")).not_to_be_focused()

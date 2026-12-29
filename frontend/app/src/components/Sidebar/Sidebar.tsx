@@ -15,7 +15,6 @@
  */
 
 import {
-  type FocusEvent,
   type ReactElement,
   useCallback,
   useContext,
@@ -143,30 +142,16 @@ const Sidebar: React.FC<SidebarProps> = ({
 
   const lastInnerWidthRef = useRef(innerWidth)
 
-  // The collapse button is revealed while the pointer is over the sidebar or
-  // keyboard focus is inside it, so keyboard users can reach it.
-  const [isSidebarHovered, setIsSidebarHovered] = useState<boolean>(false)
-  const [hasKeyboardFocus, setHasKeyboardFocus] = useState<boolean>(false)
-  const showSidebarCollapse = isSidebarHovered || hasKeyboardFocus
+  // When hovering sidebar header. Keyboard focus on the button reveals it in CSS.
+  const [showSidebarCollapse, setShowSidebarCollapse] =
+    useState<boolean>(false)
 
   const onMouseOver = useCallback(() => {
-    setIsSidebarHovered(true)
+    setShowSidebarCollapse(true)
   }, [])
 
   const onMouseOut = useCallback(() => {
-    setIsSidebarHovered(false)
-  }, [])
-
-  const handleFocus = useCallback((event: FocusEvent<HTMLDivElement>) => {
-    // Only keyboard focus reveals the button, so clicking a sidebar widget
-    // doesn't leave it showing after the pointer moves away.
-    setHasKeyboardFocus(event.target.matches(":focus-visible"))
-  }, [])
-
-  const handleBlur = useCallback((event: FocusEvent<HTMLDivElement>) => {
-    if (!event.currentTarget.contains(event.relatedTarget)) {
-      setHasKeyboardFocus(false)
-    }
+    setShowSidebarCollapse(false)
   }, [])
 
   const initializeSidebarWidth = useCallback(
@@ -344,8 +329,6 @@ const Sidebar: React.FC<SidebarProps> = ({
         ref={sidebarRef}
         onMouseOver={onMouseOver}
         onMouseOut={onMouseOut}
-        onFocus={handleFocus}
-        onBlur={handleBlur}
         scrollbarGutterSize={scrollbarGutterSize}
       >
         <StyledSidebarHeaderContainer
@@ -353,9 +336,8 @@ const Sidebar: React.FC<SidebarProps> = ({
           data-testid="stSidebarHeader"
         >
           {renderLogoContent()}
-          {/* Unmount while collapsed. The sidebar stays mounted offscreen, so on
-              small viewports (where this button stays visible) it would be a
-              focusable duplicate of the header expand button. */}
+          {/* The sidebar stays mounted when collapsed; the header renders
+              Expand in place of Collapse. */}
           {(!isSidebarLocked || isMobileViewport) && !isCollapsed && (
             <StyledCollapseSidebarButton
               showSidebarCollapse={showSidebarCollapse}

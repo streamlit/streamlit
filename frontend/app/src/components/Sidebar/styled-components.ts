@@ -376,6 +376,9 @@ export const StyledCollapseSidebarButton =
         // Hide with opacity, not visibility: a visibility:hidden button can't
         // take keyboard focus, so keyboard users could never reveal it.
         opacity: showSidebarCollapse ? 1 : 0,
+        "&:focus-within": {
+          opacity: 1,
+        },
         marginLeft: theme.spacing.sm,
         transition: "left 300ms",
         transitionDelay: "left 300ms",
@@ -389,10 +392,10 @@ export const StyledCollapseSidebarButton =
           visibility: "hidden",
         },
 
-        [`@media (max-width: ${theme.breakpoints.md})`]: {
+        [`@media (max-width: ${theme.breakpoints.md}), (hover: none)`]: {
           // Always show the collapse button where the sidebar is an overlay
-          // (the same breakpoint Sidebar.tsx uses), since touch screens can't
-          // hover:
+          // (the same breakpoint Sidebar.tsx uses) and on touch-only devices,
+          // which can't hover. A transparent button would still take taps.
           opacity: 1,
         },
       }

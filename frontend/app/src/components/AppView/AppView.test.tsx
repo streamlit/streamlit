@@ -1840,19 +1840,35 @@ describe("AppView element", () => {
       ).toHaveFocus()
     })
 
-    it("does not move focus to the expand button after expanding the sidebar", async () => {
-      const user = userEvent.setup()
-      renderAppViewWithSidebar(PageConfig.SidebarState.COLLAPSED)
+    it("does not move focus to the expand button when the sidebar collapses on its own", () => {
+      renderAppViewWithSidebar(PageConfig.SidebarState.EXPANDED)
 
-      await user.click(screen.getByTestId("stExpandSidebarButton"))
+      // Narrowing the window auto-collapses the sidebar without the user
+      // activating the collapse button.
+      const setWindowWidth = (width: number): void => {
+        act(() => {
+          Object.defineProperty(window, "innerWidth", {
+            value: width,
+            writable: true,
+            configurable: true,
+          })
+          window.dispatchEvent(new Event("resize"))
+        })
+      }
+      setWindowWidth(500)
 
-      expect(screen.getByTestId("stSidebar")).toHaveAttribute(
-        "data-collapsed",
-        "false"
-      )
-      expect(
-        screen.queryByRole("button", { name: "Expand sidebar" })
-      ).not.toBeInTheDocument()
+      try {
+        expect(screen.getByTestId("stSidebar")).toHaveAttribute(
+          "data-collapsed",
+          "true"
+        )
+        expect(
+          screen.getByRole("button", { name: "Expand sidebar" })
+        ).not.toHaveFocus()
+      } finally {
+        // Restore the default test viewport width.
+        setWindowWidth(1024)
+      }
     })
   })
 })

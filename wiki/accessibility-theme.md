@@ -208,10 +208,10 @@ Expand/collapse chrome and collapsed-state behavior only. Author widgets rendere
 
 | Criterion | Level | Status | Notes |
 | --------- | ----- | ------ | ----- |
-| 2.1.1 Keyboard | A | Library meets | Above the `md` breakpoint, **Collapse** is transparent (`opacity: 0`) until pointer hover or keyboard focus inside the sidebar, so it stays in the tab order (`StyledCollapseSidebarButton` / `showSidebarCollapse`); at or below `md`, where the sidebar is an overlay, it is always visible. Collapsing moves focus to **Expand** in the header. There is no keyboard shortcut to collapse. |
-| 2.4.3 Focus Order | A | Library gap | A collapsed sidebar is `inert`, so its descendants leave the tab order and the accessibility tree (`Sidebar`). Gap: an open overlay sidebar (at or below `md`) does not take focus when opened, and the page behind it stays focusable and does not close on Escape. |
+| 2.1.1 Keyboard | A | Library meets | Above the `md` breakpoint, **Collapse** is transparent (`opacity: 0`) until pointer hover over the sidebar header or keyboard focus on the button, so it stays in the tab order (`StyledCollapseSidebarButton`); at or below `md`, where the sidebar is an overlay, and on touch-only devices (`hover: none`), it is always visible. Collapsing moves focus to **Expand** in the header. There is no keyboard shortcut to collapse. |
+| 2.4.3 Focus Order | A | Library gap | A collapsed sidebar is `inert`, so its descendants leave the tab order and the accessibility tree (`Sidebar`). Gap: an open overlay sidebar (at or below `md`) does not take focus when opened or close on Escape, and the page behind it stays focusable. |
 | 4.1.2 Name, Role, Value | A | Library meets | Sidebar `aria-label="Sidebar"`; collapse `aria-label="Collapse sidebar"` with `aria-expanded` / `aria-controls`; expand `aria-label="Expand sidebar"`. |
-| 2.4.7 Focus Visible | AA | Library meets | When the collapse control is shown, soft muted focus is drawn; contrast fails **1.4.11** — see [1.4.11](#1411-non-text-contrast). Hover-gated reachability is scored under **2.1.1**, not here. |
+| 2.4.7 Focus Visible | AA | Library meets | When the collapse control is shown, soft muted focus is drawn; contrast fails **1.4.11** — see [1.4.11](#1411-non-text-contrast). Keyboard focus reveals the control (scored under **2.1.1**). |
 | 2.5.8 Target Size | AA | Library meets | Collapse / expand share `headerItemHeight` sizing at the default root. |
 
 ### Page navigation
