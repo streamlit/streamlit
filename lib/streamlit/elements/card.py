@@ -122,7 +122,7 @@ class CardMixin:
         Use ``label_visibility="collapsed"`` for labeled widgets there, and
         move extra controls into an ``st.popover`` when the card is narrow.
         The slot is content-width, so a control with ``width="stretch"`` still
-        sizes to its content.
+        sizes to its content, usually with a minimum width of ``8rem``.
 
         Parameters
         ----------

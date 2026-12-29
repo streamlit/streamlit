@@ -117,3 +117,25 @@ def test_horizontal_no_wrap_container_keeps_stretch_elements_usable(app: Page):
     expect(container).to_have_css("flex-wrap", "wrap")
     wait_until(app, lambda: not overflows(fixed_height_container))
     expect(fixed_height_container).to_have_css("flex-wrap", "nowrap")
+
+
+def test_horizontal_no_wrap_container_fits_its_blocks(app: Page):
+    """A content-width container with wrap=False is as wide as its blocks, and
+    tabs aren't wider than a narrow container.
+    """
+    content_width_container = get_element_by_key(
+        app, "container-horizontal-no-wrap-content-width"
+    )
+    narrow_container = get_element_by_key(app, "container-horizontal-no-wrap-tabs")
+    for container in (content_width_container, narrow_container):
+        expect(container.get_by_test_id("stTabs")).to_be_visible()
+
+        def fits(locator: Locator = container) -> bool:
+            return bool(locator.evaluate("el => el.scrollWidth <= el.clientWidth + 1"))
+
+        wait_until(app, fits)
+
+    # Two boxes with an 8rem minimum, tabs with a 14rem minimum, and the gaps.
+    box = content_width_container.bounding_box()
+    assert box is not None
+    assert box["width"] >= 2 * 128 + 224

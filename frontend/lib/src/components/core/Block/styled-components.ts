@@ -793,6 +793,7 @@ export const StyledFlexContainerBlock =
 
 interface StyledLayoutWrapperProps {
   width?: React.CSSProperties["width"]
+  minWidth?: React.CSSProperties["minWidth"]
   height?: React.CSSProperties["height"]
   flex?: React.CSSProperties["flex"]
   alignSelf?: React.CSSProperties["alignSelf"]
@@ -822,6 +823,7 @@ export const StyledDialogContentEndPad = styled.div(({ theme }) => ({
 export const StyledLayoutWrapper = styled.div<StyledLayoutWrapperProps>(
   ({
     width,
+    minWidth = "1rem",
     height,
     flex,
     alignSelf,
@@ -835,7 +837,7 @@ export const StyledLayoutWrapper = styled.div<StyledLayoutWrapperProps>(
     flexDirection: "column",
     width,
     maxWidth: "100%",
-    minWidth: "1rem",
+    minWidth,
     height,
     flex,
     alignSelf,

@@ -148,3 +148,26 @@ with st.container(
     for i in range(4):
         with st.container(border=True, height="stretch"):
             st.write(f"Box {i}")
+
+# Content-width no-wrap container: it is wide enough for the minimum widths of its
+# blocks, although their content is narrower.
+with st.container(
+    horizontal=True,
+    wrap=False,
+    width="content",
+    key="container-horizontal-no-wrap-content-width",
+):
+    for i in range(2):
+        with st.container(border=True, key=f"no-wrap-content-width-box-{i}"):
+            st.write("A")
+    with st.tabs(["A", "B"])[0]:
+        st.write("A")
+
+# No-wrap container that is narrower than the minimum width of the tabs.
+with (
+    st.container(
+        horizontal=True, wrap=False, width=180, key="container-horizontal-no-wrap-tabs"
+    ),
+    st.tabs(["First tab", "Second tab", "Third tab"])[0],
+):
+    st.write("Tab content")
