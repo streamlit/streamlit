@@ -534,9 +534,12 @@ def test_sidebar_can_be_collapsed_and_expanded_with_keyboard(app: Page):
     collapse_button = collapse_container.get_by_role("button", name="Collapse sidebar")
     expect(collapse_container).to_have_css("opacity", "0")
 
-    # Tab: skip link, then the collapse button, which is revealed by focus.
-    app.keyboard.press("Tab")
-    app.keyboard.press("Tab")
+    # Tab past the skip link to the collapse button, which focus reveals. Firefox
+    # also stops on the sidebar's scrollable area first, so don't assume a count.
+    for _ in range(4):
+        app.keyboard.press("Tab")
+        if collapse_button.evaluate("el => el === document.activeElement"):
+            break
     expect(collapse_button).to_be_focused()
     expect(collapse_container).to_have_css("opacity", "1")
 
