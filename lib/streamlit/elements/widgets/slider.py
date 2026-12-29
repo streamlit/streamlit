@@ -312,20 +312,21 @@ class SliderSerde:
     def format_for_url(self, wire_value: list[float]) -> list[str]:
         """Format date, time, or datetime wire values as ISO strings for the URL.
 
-        Matches ``microsToIsoString`` in the frontend: ``YYYY-MM-DD``, ``HH:MM``,
-        or ``YYYY-MM-DDTHH:MM``, with ``:SS`` only for non-zero seconds and
-        without fractional seconds. URL seeding parses these back.
+        Only date, time, and datetime sliders register this formatter; numeric
+        sliders write their numbers as text. Matches ``microsToIsoString`` in
+        the frontend: ``YYYY-MM-DD``, ``HH:MM``, or ``YYYY-MM-DDTHH:MM``, with
+        ``:SS`` only for non-zero seconds and without fractional seconds. URL
+        seeding parses these back.
         """
         formatted: list[str] = []
         for micros in wire_value:
             dt = _micros_to_datetime(int(micros), None)
-            timespec = "minutes" if dt.second == 0 else "seconds"
             if self.data_type == SliderProto.DATE:
                 formatted.append(dt.date().isoformat())
-            elif self.data_type == SliderProto.TIME:
-                formatted.append(dt.time().isoformat(timespec=timespec))
             else:
-                formatted.append(dt.isoformat(timespec=timespec))
+                timespec = "minutes" if dt.second == 0 else "seconds"
+                moment = dt.time() if self.data_type == SliderProto.TIME else dt
+                formatted.append(moment.isoformat(timespec=timespec))
         return formatted
 
 

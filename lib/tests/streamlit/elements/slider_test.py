@@ -1128,6 +1128,13 @@ def test_slider_serde_deserialize_passes_through_in_range_value() -> None:
             datetime(2024, 3, 1, 12, 30, 15, 250000),
             "2024-03-01T12:30:15",
         ),
+        # The slider shows a timezone-aware value's wall-clock time, and the
+        # frontend writes it without an offset.
+        (
+            SliderProto.DATETIME,
+            datetime(2024, 3, 1, 12, 30, tzinfo=ZoneInfo("Asia/Kolkata")),
+            "2024-03-01T12:30",
+        ),
     ],
     ids=[
         "date",
@@ -1136,6 +1143,7 @@ def test_slider_serde_deserialize_passes_through_in_range_value() -> None:
         "time_with_seconds",
         "datetime",
         "datetime_with_seconds",
+        "datetime_with_timezone",
     ],
 )
 def test_slider_serde_format_for_url_writes_frontend_iso(
@@ -1146,7 +1154,7 @@ def test_slider_serde_format_for_url_writes_frontend_iso(
         value=[0],
         data_type=data_type,
         single_value=True,
-        orig_tz=None,
+        orig_tz=getattr(value, "tzinfo", None),
         min_value=0,
         max_value=0,
     )
@@ -1197,31 +1205,44 @@ def test_apptest_bound_slider_writes_session_state_value_to_url(
 
 
 @pytest.mark.parametrize(
-    ("slider_args", "url_value", "expected_value", "expected_param"),
+    ("slider_args", "held_value", "url_value", "expected_value", "expected_param"),
     [
         (
             "date(2024, 1, 1), date(2024, 12, 31)",
+            None,
             "2024-02-01T06:00",
             date(2024, 2, 1),
             "2024-02-01",
         ),
-        ("0, 100", "5.5", 5, "5"),
+        ("0, 100", None, "5.5", 5, "5"),
+        # A disabled slider ignores the URL and keeps its session state value.
+        (
+            "date(2024, 1, 1), date(2024, 12, 31), disabled=True",
+            date(2024, 2, 1),
+            "2024-03-01",
+            date(2024, 2, 1),
+            "2024-02-01",
+        ),
     ],
-    ids=["date", "int"],
+    ids=["date", "int", "disabled_date"],
 )
 def test_apptest_bound_slider_corrects_url_value(
     slider_args: str,
+    held_value: date | None,
     url_value: str,
     expected_value: date | int,
     expected_param: str,
 ) -> None:
-    """The server rewrites a URL value the slider truncates as the frontend writes it."""
+    """The server rewrites a URL value the slider truncates or ignores in the
+    frontend's ISO format."""
     script = (
         "from datetime import date\n"
         "import streamlit as st\n"
         f'st.slider("Slider", {slider_args}, key="q", bind="query-params")\n'
     )
     at = AppTest.from_string(script)
+    if held_value is not None:
+        at.session_state["q"] = held_value
     at.query_params["q"] = url_value
     at.run()
 

@@ -1492,6 +1492,24 @@ class SetCorrectedValueTest(DeltaGeneratorTestCase):
             "key", [1.0, 2.0], "double_array_value"
         )
 
+    def test_one_value_url_param_matches_a_one_item_list_value(self) -> None:
+        """A one-value URL param, stored as a string, matches a list-valued
+        widget's one-item value, so the server sends no rewrite."""
+        self.query_params.populate_from_query_string("q=09%3A30&n=42")
+
+        assert self.query_params.stored_param_matches_corrected_value(
+            "q",
+            [34_200_000_000.0],
+            "double_array_value",
+            url_formatter=lambda _: ["09:30"],
+        )
+        assert self.query_params.stored_param_matches_corrected_value(
+            "n", [42.0], "double_array_value"
+        )
+        assert not self.query_params.stored_param_matches_corrected_value(
+            "n", [42.0, 50.0], "double_array_value"
+        )
+
 
 class PopulateFromQueryStringTest(DeltaGeneratorTestCase):
     """Tests for populate_from_query_string method."""

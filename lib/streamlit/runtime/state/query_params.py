@@ -787,7 +787,12 @@ class QueryParams(MutableMapping[str, str]):
         coerced = _coerce_value_for_query_url(
             value, value_type, url_formatter=url_formatter
         )
-        return coerced == self._query_params[param_key]
+        stored = self._query_params[param_key]
+        # A one-value parameter is stored as a string, which writes the same
+        # query string as a one-item list, so compare both as lists.
+        coerced_values = coerced if isinstance(coerced, list) else [coerced]
+        stored_values = stored if isinstance(stored, list) else [stored]
+        return coerced_values == stored_values
 
     def set_corrected_value(
         self,
