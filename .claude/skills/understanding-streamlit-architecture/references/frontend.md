@@ -147,7 +147,7 @@ Manages all widget state on the frontend.
 
 High-level orchestrator deciding between WebSocket vs static connection.
 
-A host that runs the app without a Streamlit server, such as Pyodide in a Web Worker, can replace it and the HTTP endpoints through the `createConnectionManager` and `createEndpoints` props of `ThemedApp` (`BackendOverrides` in `App.tsx`).
+A host that runs the app without a Streamlit server, such as Pyodide in a Web Worker, can replace it and the HTTP endpoints through the `createConnectionManager` and `createEndpoints` props of `ThemedApp` (`BackendOverrides` in `App.tsx`). A replacement connection manager must not report `CONNECTED` before `createConnectionManager` returns, or the app can't request its first run.
 
 ### WebsocketConnection (`WebsocketConnection.tsx`)
 
@@ -192,7 +192,7 @@ Any state -> DISCONNECTED_FOREVER (on fatal error)
 
 ### Scoped themes
 
-`st.container(theme=...)` sends a partial theme on `Block.theme`. `ScopedThemeProvider` (`frontend/lib/src/components/core/ScopedThemeProvider.tsx`) merges it into the nearest Emotion theme with `resolveThemeOverride` (`frontend/lib/src/theme/resolveThemeOverride.ts`) and provides the result to the container's contents. `ThemeContext` keeps the page theme, so components must read colors from `useEmotionTheme()` to follow a scope. The backend always sets `Block.theme` on `st.container`, even when empty, so adding or removing a theme on a rerun doesn't remount the contents.
+`st.container(theme=...)` sends a partial theme on `Block.theme`. `ScopedThemeProvider` (`frontend/lib/src/components/core/ScopedThemeProvider.tsx`) merges it into the nearest Emotion theme with `resolveThemeOverride` (`frontend/lib/src/theme/resolveThemeOverride.ts`) and provides the result to the container's contents. With an explicit `base`, it starts from the page (or sidebar) theme for that mode instead and keeps only the parent's typography. `ThemeContext` keeps the page theme, so components must read colors from `useEmotionTheme()` to follow a scope. The backend always sets `Block.theme` on `st.container`, even when empty, so adding or removing a theme on a rerun doesn't remount the contents.
 
 ## Key patterns
 

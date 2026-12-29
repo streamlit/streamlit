@@ -67,7 +67,7 @@ countries = st.multiselect(
 )
 ```
 
-Users can paste a list, such as a spreadsheet column or `USA, UK`, to select all matching options at once, so don't add a separate text box for bulk entry. Pasted values must match the option labels exactly, including case; with `accept_new_options=True`, unmatched values can become new options.
+Users can paste a list, such as a spreadsheet column or `USA, UK`, to select all matching options at once, so don't add a separate text box for bulk entry. Pasted values must match the option labels exactly, including case, and `max_selections` still applies. With `accept_new_options=True`, unmatched values become new options only when the pasted list is separated by newlines or tabs.
 
 ## Feedback (ratings)
 
