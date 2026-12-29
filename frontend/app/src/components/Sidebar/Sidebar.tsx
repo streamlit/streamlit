@@ -239,8 +239,8 @@ const Sidebar: React.FC<SidebarProps> = ({
     onToggleCollapse(!isCollapsed)
   }, [isCollapsed, onToggleCollapse])
 
-  // The collapse button unmounts with the sidebar, so focus would otherwise
-  // fall back to the page body.
+  // Return focus to the header's expand button: the collapse button unmounts
+  // on collapse, so focus would otherwise fall back to the page body.
   const handleCollapseButtonClick = useCallback(() => {
     onToggleCollapse(true, true, true)
   }, [onToggleCollapse])

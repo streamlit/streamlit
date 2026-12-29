@@ -136,7 +136,7 @@ export const StyledSidebarUserContent =
 
 interface StyledSidebarContentProps {
   scrollbarGutterSize: number
-  // Declared because `inert` is missing from this project's React types.
+  /** Declared here because @types/react omits the `inert` HTML attribute. */
   inert?: "" | undefined
 }
 
@@ -372,8 +372,8 @@ export const StyledCollapseSidebarButton = styled.div(({ theme }) => {
     // Hide with opacity, not visibility: a visibility:hidden button can't
     // take keyboard focus, so keyboard users could never reveal it.
     opacity: 0,
-    // Revealed while the pointer is over the sidebar or the button has
-    // keyboard focus.
+    // Reveal the button while the pointer is over the sidebar or the button has
+    // focus.
     [`${StyledSidebarContent}:hover &, &:focus-within`]: {
       opacity: 1,
     },

@@ -114,5 +114,6 @@ with st.sidebar:
     if popover_result and popover_result.get("selected"):
         st.write(f"Selected: {popover_result['selected']}")
 
-# Main-area selectbox: React Aria ariaHideOutside must not strip sidebar inert.
+# Main-area selectbox for testing that closing its dropdown leaves a collapsed
+# sidebar inert.
 st.selectbox("Main select", ["a", "b", "c"])

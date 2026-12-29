@@ -196,7 +196,7 @@ describe("Sidebar Component", () => {
       ).not.toBeInTheDocument()
     })
 
-    it("should collapse when expanded on toggle", async () => {
+    it("requests a persisted collapse and focus handoff when Collapse sidebar is clicked", async () => {
       const mockOnToggleCollapse = vi.fn()
       const user = userEvent.setup()
 
@@ -222,27 +222,26 @@ describe("Sidebar Component", () => {
     })
 
     it.each([
-      { isCollapsed: true, expectInert: true },
-      { isCollapsed: false, expectInert: false },
+      { isCollapsed: true, expectInert: true, expectedLabel: undefined },
+      { isCollapsed: false, expectInert: false, expectedLabel: "Sidebar" },
     ])(
       "makes the sidebar content inert and drops the landmark name only when collapsed (isCollapsed=$isCollapsed)",
-      ({ isCollapsed, expectInert }) => {
+      ({ isCollapsed, expectInert, expectedLabel }) => {
         renderSidebar({ isCollapsed })
 
         // inert lives on the content, not the outer section, because React
         // Aria popups clear `inert` from the section when they close.
         const sidebar = screen.getByTestId("stSidebar")
-        expect(sidebar.hasAttribute("inert")).toBe(false)
-        expect(
-          screen.getByTestId("stSidebarContent").hasAttribute("inert")
-        ).toBe(expectInert)
-        expect(sidebar.hasAttribute("aria-label")).toBe(!expectInert)
+        const content = screen.getByTestId("stSidebarContent")
+        expect(sidebar).not.toHaveAttribute("inert")
+        expect(content.hasAttribute("inert")).toBe(expectInert)
+        expect(sidebar.getAttribute("aria-label")).toBe(expectedLabel ?? null)
       }
     )
   })
 
   describe("Collapse Button Visibility", () => {
-    it("hides the collapse button until hover or keyboard focus", () => {
+    it("hides the collapse button with opacity by default", () => {
       renderSidebar({}, { navigationContext: { appPages: SAMPLE_PAGES } })
 
       // The hover and focus reveals are CSS (:hover, :focus-within), which jsdom
