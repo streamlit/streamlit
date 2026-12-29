@@ -494,8 +494,8 @@ class HashTest(unittest.TestCase):
 
         assert get_hash(series4) == get_hash(series5)
 
-    @pytest.mark.require_integration
     @parameterized.expand(prepare_polars_data(), skip_on_empty=True)
+    @pytest.mark.require_integration
     def test_polars_dataframe(self, df1, df2, expected):
         result = get_hash(df1) == get_hash(df2)
         assert result == expected
@@ -510,6 +510,24 @@ class HashTest(unittest.TestCase):
 
         assert get_hash(df1) == get_hash(df3)
         assert get_hash(df1) != get_hash(df2)
+
+    @parameterized.expand(["series", "dataframe"])
+    @pytest.mark.require_integration
+    def test_polars_hash_covers_middle_rows(self, kind: str):
+        """Every row affects the hash, not only those at the start and end (#18641)."""
+        import polars as pl
+
+        def make(values: list[int]) -> Any:
+            series = pl.Series("x", values)
+            return series if kind == "series" else series.to_frame()
+
+        base = list(range(100))
+        changed = [*base[:50], -1, *base[51:]]
+        swapped = [*base[:50], 51, 50, *base[52:]]
+
+        assert get_hash(make(base)) == get_hash(make(base))
+        assert get_hash(make(base)) != get_hash(make(changed))
+        assert get_hash(make(base)) != get_hash(make(swapped))
 
     @pytest.mark.usefixtures("benchmark")
     def test_polars_large_dataframe_performance(self):
@@ -1456,16 +1474,10 @@ def test_cache_hash_seed_moves_off_a_real_collision() -> None:
 
 
 class _FakePolarsHashResult:
-    """Chainable stand-in for Polars ``hash`` / ``hash_rows`` Arrow output."""
+    """Stand-in for the row hashes returned by Polars ``hash`` / ``hash_rows``."""
 
-    def hash(self, seed: int = 0) -> _FakePolarsHashResult:
-        return self
-
-    def to_arrow(self) -> _FakePolarsHashResult:
-        return self
-
-    def to_string(self) -> str:
-        return "polars-hash"
+    def to_numpy(self) -> np.ndarray[Any, Any]:
+        return np.array([1, 2, 3], dtype=np.uint64)
 
 
 class _FakePolarsSeries:
