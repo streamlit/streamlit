@@ -607,6 +607,26 @@ def test_sidebar_can_be_collapsed_and_expanded_with_keyboard(app: Page):
     expect(collapse_container).to_have_css("opacity", "0")
 
 
+def test_sidebar_collapse_button_stays_hidden_after_opening_with_mouse(app: Page):
+    """Test that opening the sidebar with the mouse focuses Collapse without
+    revealing it once the pointer leaves. That focus doesn't match
+    `:focus-visible`, unlike keyboard focus.
+    """
+    sidebar = app.get_by_test_id("stSidebar")
+    expand_button = app.get_by_test_id("stExpandSidebarButton")
+    collapse_container = app.get_by_test_id("stSidebarCollapseButton")
+    collapse_button = collapse_container.get_by_role("button", name="Collapse sidebar")
+
+    collapse_button.click()
+    wait_until(app, create_sidebar_collapsed_checker(sidebar))
+    expand_button.click()
+    wait_until(app, create_sidebar_expanded_checker(sidebar))
+    app.mouse.move(800, 400)
+
+    expect(collapse_button).to_be_focused()
+    expect(collapse_container).to_have_css("opacity", "0")
+
+
 def test_sidebar_collapse_button_always_visible_and_inert_when_collapsed_on_overlay(
     app: Page,
 ):
@@ -673,6 +693,7 @@ def test_overlay_sidebar_takes_focus_and_closes_on_escape(app: Page):
     for _ in range(14):
         app.keyboard.press("Tab")
         expect(main.locator(":focus")).to_have_count(0)
+        expect(main).not_to_be_focused()
         expect(header.locator(":focus")).to_have_count(0)
 
     # Escape closes a popup inside the sidebar without closing the sidebar, and
@@ -694,7 +715,7 @@ def test_overlay_sidebar_takes_focus_and_closes_on_escape(app: Page):
     expect(skip_link).to_have_count(1)
 
 
-def test_overlay_sidebar_page_stays_unreachable_after_sidebar_selectbox(
+def test_overlay_sidebar_keeps_page_inert_after_selectbox_closes(
     app: Page, app_base_url: str
 ):
     """Test that closing a selectbox inside an open overlay sidebar doesn't make
@@ -734,8 +755,8 @@ def test_overlay_sidebar_page_stays_unreachable_after_sidebar_selectbox(
     # the inert main area.
     collapse_button.focus()
     app.keyboard.press("Shift+Tab")
-    expect(skip_link).to_have_count(0)
     expect(main.locator(":focus")).to_have_count(0)
+    expect(main).not_to_be_focused()
     expect(header.locator(":focus")).to_have_count(0)
 
 

@@ -389,11 +389,11 @@ function AppView(props: AppViewProps): ReactElement {
   }, [setSidebarCollapsedWithOptionalPersistence, isSidebarCollapsed])
 
   // An open overlay sidebar covers the page, so keep the page out of the Tab
-  // order and the accessibility tree. `inert` goes on the header and main
-  // elements rather than their parent, because React Aria popups clear it from
-  // the elements they hide. The skip link is a sibling of the sidebar, which
-  // React Aria hides directly, so it is unmounted instead. Toasts and the
-  // skills nudge stack above the overlay, so they stay reachable.
+  // order and the accessibility tree. React Aria popups clear `inert` from the
+  // sidebar's siblings when they close, so set it on the header and main
+  // elements inside their wrapper, and unmount the skip link, which is itself a
+  // sibling. Toasts and the skills nudge stack above the overlay, so they stay
+  // reachable.
   const isOverlaySidebarOpen =
     showSidebar && isMobileViewport && !isSidebarCollapsed
   const pageInert = isOverlaySidebarOpen ? "" : undefined

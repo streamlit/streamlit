@@ -1909,7 +1909,7 @@ describe("AppView element", () => {
         expect(screen.getByTestId("stHeader").hasAttribute("inert")).toBe(
           false
         )
-        expect(screen.getByTestId("stSkipToContent")).toBeInTheDocument()
+        expect(screen.getByTestId("stSkipToContent")).toBeVisible()
       })
 
       it("makes the scroll-to-bottom main container inert in apps with a pinned chat input", async () => {

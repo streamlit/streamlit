@@ -230,11 +230,19 @@ const Sidebar: React.FC<SidebarProps> = ({
     appRootRef,
   ])
 
-  // An overlay sidebar covers the page like a modal drawer, so Escape closes
-  // it. Escape that a popup inside the sidebar (selectbox, date picker) already
-  // handled has `defaultPrevented` set and only closes that popup. Element
-  // fullscreen and a non-dismissible `st.dialog` let Escape through without
-  // setting it, so check their state instead.
+  // Start at the top on open: AppView focuses the Collapse button there without
+  // the browser's scroll, so a sidebar scrolled before it closed would reopen
+  // with the focused button off-screen. This runs before AppView's focus effect.
+  useLayoutEffect(() => {
+    if (!isCollapsed && sidebarRef.current) {
+      sidebarRef.current.scrollTop = 0
+    }
+  }, [isCollapsed])
+
+  // Escape closes an overlay sidebar, which covers the page like a modal
+  // drawer. Skip it when something else owns the key: popups inside the sidebar
+  // (selectbox, date picker) set `defaultPrevented`, but element fullscreen and
+  // a non-dismissible `st.dialog` don't, so check their state.
   const { isFullScreen } = useContext(ViewStateContext)
   const isOverlayOpen = isMobileViewport && !isCollapsed
   useEffect(() => {
@@ -362,17 +370,7 @@ const Sidebar: React.FC<SidebarProps> = ({
           {/* The sidebar stays mounted when collapsed; the header renders
               Expand in place of Collapse. */}
           {(!isSidebarLocked || isMobileViewport) && !isCollapsed && (
-            <StyledCollapseSidebarButton
-              data-testid="stSidebarCollapseButton"
-              // The button sits at the top of the scrolling content. AppView
-              // focuses it without the browser's scroll, so a sidebar that was
-              // scrolled before it closed would reopen with it off-screen.
-              onFocus={() => {
-                if (sidebarRef.current) {
-                  sidebarRef.current.scrollTop = 0
-                }
-              }}
-            >
+            <StyledCollapseSidebarButton data-testid="stSidebarCollapseButton">
               <BaseButton
                 ref={collapseButtonRef}
                 kind={BaseButtonKind.HEADER_NO_PADDING}
