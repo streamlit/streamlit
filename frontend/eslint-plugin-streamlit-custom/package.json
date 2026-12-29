@@ -21,7 +21,7 @@
   "devDependencies": {
     "@typescript-eslint/utils": "^8.77.0",
     "eslint": "^10.17.0",
-    "typescript": "^6.0.3",
+    "typescript": "^7.1.2",
     "typescript-v7": "npm:typescript@7.1.2",
     "typesync": "^0.15.0",
     "vite": "^8.4.6",
