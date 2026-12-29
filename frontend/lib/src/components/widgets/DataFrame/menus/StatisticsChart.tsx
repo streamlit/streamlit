@@ -283,7 +283,12 @@ function StatisticsChart({
         renderer: "svg",
         ast: true,
         expr: expressionInterpreter,
-        tooltip: { theme: "custom" },
+        // Keep vega-embed and vega-tooltip from adopting their default CSS.
+        // Adopted stylesheets apply after the page's own styles, so their
+        // equal-specificity rules would override Streamlit's styles on Vega
+        // charts and the shared tooltip.
+        defaultStyle: false,
+        tooltip: { disableDefaultStyle: true, theme: "custom" },
       })
 
       // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- cleanup sets cancelled during the await

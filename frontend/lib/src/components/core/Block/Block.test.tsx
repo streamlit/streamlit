@@ -26,6 +26,7 @@ import {
   Element,
   ForwardMsgMetadata,
   streamlit,
+  type ThemeOverride,
 } from "@streamlit/protobuf"
 
 import {
@@ -38,6 +39,8 @@ import {
 import { FlexContext } from "~lib/components/core/Layout/FlexContext"
 import { STEP_BLOCK_ATTRIBUTE } from "~lib/components/core/Layout/stepConnector"
 import { PRINT_FIXED_HEIGHT_ATTRIBUTE } from "~lib/components/shared/printPageBreak"
+import { ToolbarBesideBoundaryContext } from "~lib/components/shared/Toolbar/BesideToolbar"
+import { ToolbarBesideContext } from "~lib/components/shared/Toolbar/Toolbar"
 import { mockEndpoints } from "~lib/mocks/mocks"
 import {
   forwardMsgMetadata,
@@ -49,6 +52,7 @@ import {
 } from "~lib/render-tree/test-utils"
 import { ScriptRunState } from "~lib/ScriptRunState"
 import { mockEllipsizedLabels, renderWithContexts } from "~lib/test_util"
+import { darkTheme, lightTheme } from "~lib/theme/themeConfigs"
 import { WidgetStateManager } from "~lib/WidgetStateManager"
 
 import { BlockNodeRenderer, FlexBoxContainer, VerticalBlock } from "./Block"
@@ -267,6 +271,144 @@ describe("FlexBoxContainer Block Component", () => {
       const verticalBlock = screen.getByTestId("stVerticalBlock")
       expect(verticalBlock).toBeVisible()
     })
+  })
+})
+
+describe("element toolbar placement", () => {
+  function makeBlockNodeComponent(node: BlockNode): ReactElement {
+    return (
+      <BlockNodeRenderer
+        node={node}
+        scriptRunId=""
+        scriptRunState={ScriptRunState.NOT_RUNNING}
+        widgetsDisabled={false}
+        widgetMgr={
+          new WidgetStateManager({
+            sendRerunBackMsg: vi.fn(),
+            formsDataChanged: vi.fn(),
+          })
+        }
+        // @ts-expect-error - uploadClient is required
+        uploadClient={undefined}
+      />
+    )
+  }
+
+  const ToolbarProbe = (): ReactElement => {
+    const isBeside = useContext(ToolbarBesideContext)
+    const boundary = useContext(ToolbarBesideBoundaryContext)
+    return (
+      <div data-testid="toolbarProbe">
+        {`${isBeside}|${boundary?.getAttribute("data-testid") ?? "none"}`}
+      </div>
+    )
+  }
+
+  const renderProbeIn = (
+    node: BlockNode
+  ): ReturnType<typeof renderWithContexts> => {
+    // The innermost block has no children, so only it renders the probe.
+    const collectReactElements =
+      RenderNodeVisitor.collectReactElements.bind(RenderNodeVisitor)
+    vi.spyOn(RenderNodeVisitor, "collectReactElements").mockImplementation(
+      props =>
+        props.node.children.length === 0
+          ? [<ToolbarProbe key="probe" />]
+          : collectReactElements(props)
+    )
+    return renderWithContexts(makeBlockNodeComponent(node))
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  const pixelHeight = { heightConfig: { pixelHeight: 100 } }
+  const flexContainer = {}
+  const tab = (): BlockNode => makeVerticalBlock([], { tab: { label: "A" } })
+  const form = { type: "form", form: { formId: "form" } } as const
+
+  it.each([
+    [
+      "fixed-height container",
+      () => makeVerticalBlock([], { flexContainer, ...pixelHeight }),
+      "stVerticalBlock",
+    ],
+    [
+      "fixed-height form",
+      () => makeVerticalBlock([], { ...form, ...pixelHeight }),
+      "stForm",
+    ],
+    [
+      "fixed-height tab panel",
+      () => makeVerticalBlock([tab()], { tabContainer: {}, ...pixelHeight }),
+      "stTabPanel",
+    ],
+    [
+      "stretch-height tab panel",
+      () =>
+        makeVerticalBlock([tab()], {
+          tabContainer: {},
+          heightConfig: { useStretch: true },
+        }),
+      "stTabPanel",
+    ],
+    [
+      "content-height container nested in a fixed-height one",
+      () =>
+        makeVerticalBlock([makeVerticalBlock([], { flexContainer })], {
+          flexContainer,
+          ...pixelHeight,
+        }),
+      "stVerticalBlock",
+    ],
+  ])(
+    "puts toolbars beside elements within a %s",
+    (_name, makeNode, boundary) => {
+      renderProbeIn(makeNode())
+
+      expect(screen.getByTestId("toolbarProbe")).toHaveTextContent(
+        `true|${boundary}`
+      )
+    }
+  )
+
+  it.each([
+    ["container", () => makeVerticalBlock([], { flexContainer })],
+    [
+      "stretch-height container",
+      () =>
+        makeVerticalBlock([], {
+          flexContainer,
+          heightConfig: { useStretch: true },
+        }),
+    ],
+    ["form", () => makeVerticalBlock([], form)],
+    ["tab panel", () => makeVerticalBlock([tab()], { tabContainer: {} })],
+  ])(
+    "keeps toolbars above elements in a %s that does not scroll",
+    (_name, makeNode) => {
+      renderProbeIn(makeNode())
+
+      expect(screen.getByTestId("toolbarProbe")).toHaveTextContent(
+        "false|none"
+      )
+    }
+  )
+
+  it("updates the placement when a rerun changes the container's height", () => {
+    const fixed = makeVerticalBlock([], { flexContainer, ...pixelHeight })
+    const { rerender } = renderProbeIn(fixed)
+    const probe = screen.getByTestId("toolbarProbe")
+    expect(probe).toHaveTextContent("true|stVerticalBlock")
+
+    rerender(makeBlockNodeComponent(makeVerticalBlock([], { flexContainer })))
+    expect(probe).toHaveTextContent("false|none")
+
+    rerender(makeBlockNodeComponent(fixed))
+    expect(probe).toHaveTextContent("true|stVerticalBlock")
+    // The content was not remounted.
+    expect(screen.getByTestId("toolbarProbe")).toBe(probe)
   })
 })
 
@@ -1010,8 +1152,95 @@ describe("BlockNodeRenderer card blocks", () => {
     const cardWrapper = screen
       .getAllByTestId("stLayoutWrapper")
       .find(wrapper => wrapper.classList.contains("st-key-row_card"))
-    expect(cardWrapper).toHaveStyle({ flex: "1 1 12.5rem" })
+    expect(cardWrapper).toHaveStyle({ flex: "1 0 12.5rem" })
   })
+
+  it.each([
+    [false, "1 0 8rem"],
+    [true, "1 1 fit-content"],
+  ])("sizes a stretching form in a row with wrap=%s", (wrap, flex) => {
+    const form = new BlockNode(
+      FAKE_SCRIPT_HASH,
+      [text("form child")],
+      new BlockProto({
+        id: "$$ID-abc123-row_form",
+        allowEmpty: true,
+        form: { formId: "row_form", border: true },
+        widthConfig: { useStretch: true },
+      })
+    )
+    const row = new BlockNode(
+      FAKE_SCRIPT_HASH,
+      [form],
+      new BlockProto({
+        allowEmpty: true,
+        flexContainer: {
+          direction: BlockProto.FlexContainer.Direction.HORIZONTAL,
+          wrap,
+        },
+        widthConfig: { useStretch: true },
+      })
+    )
+    renderWithContexts(makeBlockNodeComponent(row))
+
+    const formWrapper = screen
+      .getAllByTestId("stLayoutWrapper")
+      .find(
+        wrapper =>
+          wrapper.contains(screen.getByTestId("stForm")) &&
+          !wrapper.contains(screen.getByTestId("stHorizontalBlock"))
+      )
+    expect(formWrapper).toHaveStyle({ flex })
+  })
+
+  it.each([
+    { wrap: false, cardMinWidth: "12.5rem", tabsMinWidth: "14rem" },
+    // Wrapping rows keep the default minimum of the layout wrapper.
+    { wrap: true, cardMinWidth: "1rem", tabsMinWidth: "" },
+  ])(
+    "sets the minimum width of blocks in a content-width row with wrap=$wrap",
+    ({ wrap, cardMinWidth, tabsMinWidth }) => {
+      const tabs = new BlockNode(
+        FAKE_SCRIPT_HASH,
+        [
+          new BlockNode(
+            FAKE_SCRIPT_HASH,
+            [text("tab child")],
+            new BlockProto({ allowEmpty: true, tab: { label: "Tab" } })
+          ),
+        ],
+        new BlockProto({
+          allowEmpty: true,
+          tabContainer: {},
+          widthConfig: { useStretch: true },
+        })
+      )
+      const row = new BlockNode(
+        FAKE_SCRIPT_HASH,
+        [makeCard({}, {}, { id: "$$ID-abc123-row_card" }), tabs],
+        new BlockProto({
+          allowEmpty: true,
+          flexContainer: {
+            direction: BlockProto.FlexContainer.Direction.HORIZONTAL,
+            wrap,
+          },
+          widthConfig: { useContent: true },
+        })
+      )
+      renderWithContexts(makeBlockNodeComponent(row))
+
+      const cardWrapper = screen
+        .getAllByTestId("stLayoutWrapper")
+        .find(wrapper => wrapper.classList.contains("st-key-row_card"))
+      expect(cardWrapper).toBeDefined()
+      expect(getComputedStyle(cardWrapper as HTMLElement).minWidth).toBe(
+        cardMinWidth
+      )
+      const tabsStyle = getComputedStyle(screen.getByTestId("stTabs"))
+      expect(tabsStyle.minWidth).toBe(tabsMinWidth)
+      expect(tabsStyle.maxWidth).toBe("100%")
+    }
+  )
 
   it("places st-key-* on the layout wrapper", () => {
     renderWithContexts(
@@ -3529,5 +3758,86 @@ describe("element retention", () => {
 
     expect(screen.getByText("replacement")).toBeVisible()
     expect(screen.queryByRole("textbox", { name: "Name" })).toBeNull()
+  })
+})
+
+describe("themed st.container", () => {
+  const scopedThemeContext = {
+    activeTheme: lightTheme,
+    availableThemes: [lightTheme, darkTheme],
+  }
+  const widgetMgr = new WidgetStateManager({
+    sendRerunBackMsg: vi.fn(),
+    formsDataChanged: vi.fn(),
+  })
+
+  const makeText = (body: string): ElementNode =>
+    new ElementNode(
+      { type: "text", text: { body } } as unknown as Element,
+      ForwardMsgMetadata.create(),
+      "",
+      "hash"
+    )
+
+  const makeContainer = (theme?: ThemeOverride.$Properties): BlockNode =>
+    new BlockNode(
+      "hash",
+      [makeText("inside")],
+      new BlockProto({
+        allowEmpty: true,
+        flexContainer: {},
+        ...(theme === undefined ? {} : { theme }),
+      })
+    )
+
+  const renderContainer = (node: BlockNode): ReactElement => (
+    <BlockNodeRenderer
+      node={node}
+      scriptRunId=""
+      scriptRunState={ScriptRunState.NOT_RUNNING}
+      widgetsDisabled={false}
+      widgetMgr={widgetMgr}
+      // @ts-expect-error - uploadClient is required
+      uploadClient={undefined}
+    />
+  )
+
+  it.each([
+    [
+      "the background and text of a scope that sets them",
+      { backgroundColor: "#101010", textColor: "#eeeeee" },
+      { backgroundColor: "rgb(16, 16, 16)", color: "rgb(238, 238, 238)" },
+    ],
+    [
+      "nothing for a primary-only scope",
+      { primaryColor: "#ff0000" },
+      { backgroundColor: "rgba(0, 0, 0, 0)" },
+    ],
+  ])("paints %s", (_, values, expected) => {
+    renderWithContexts(renderContainer(makeContainer({ values })), {
+      themeContext: scopedThemeContext,
+    })
+
+    expect(
+      getComputedStyle(screen.getByTestId("stVerticalBlock"))
+    ).toMatchObject(expected)
+  })
+
+  it("keeps its contents mounted when a theme is added and removed", () => {
+    const { rerenderWithContexts } = renderWithContexts(
+      renderContainer(makeContainer({})),
+      { themeContext: scopedThemeContext }
+    )
+    const text = screen.getByText("inside")
+
+    rerenderWithContexts(
+      renderContainer(
+        makeContainer({ values: { backgroundColor: "#101010" } })
+      )
+    )
+    expect(screen.getByText("inside")).toBe(text)
+
+    rerenderWithContexts(renderContainer(makeContainer({})))
+    expect(screen.getByText("inside")).toBe(text)
   })
 })

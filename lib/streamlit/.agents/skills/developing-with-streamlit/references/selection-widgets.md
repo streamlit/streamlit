@@ -67,6 +67,8 @@ countries = st.multiselect(
 )
 ```
 
+Users can paste a list, such as a spreadsheet column or `USA, UK`, to select all matching options at once, so don't add a separate text box for bulk entry. Pasted values must match the option labels exactly, including case; with `accept_new_options=True`, unmatched values can become new options.
+
 ## Feedback (ratings)
 
 Use `st.feedback` for thumbs, faces, or star ratings instead of building one from buttons or `st.segmented_control`. It returns an integer while an option is selected (including a `default` before any click) and `None` otherwise. Higher is more positive:

@@ -86,7 +86,7 @@ dependencies = [
   # See https://github.com/streamlit/streamlit/issues/17422.
   # PyArrow 25.0.0 can segfault when first imported from a short-lived worker thread.
   # See https://github.com/apache/arrow/issues/50471.
-  "pyarrow>=12.0.0,!=25.0.0,<27",
+  "pyarrow>=12.0.0,!=25.0.0,<28",
   "requests>=2.27,<3",
   # Starlette requires typing-extensions >= 4.10.
   "typing-extensions>=4.10.0,<5",
@@ -224,6 +224,9 @@ filterwarnings = [
   # Informational warnings from Streamlit code - expected behavior
   # DataFrame.attrs serialization fails for non-JSON-serializable objects
   "ignore:Could not serialize pd.DataFrame.attrs:UserWarning:",
+  # Tests that cover deprecated Streamlit APIs. Matches the message because naming the
+  # category would import Streamlit before conftest.py patches the config.
+  "ignore:`[^`]+` is deprecated and will be removed in a future release:DeprecationWarning:",
 ]
 addopts = "--cov=streamlit --cov-report=html --cov-config=lib/pyproject.toml"
 

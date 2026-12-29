@@ -14,14 +14,24 @@
 
 from __future__ import annotations
 
+import contextlib
 import functools
+import linecache
+import logging
+import os
+import sys
+import warnings
 from collections.abc import Callable
-from typing import Any, Final, TypeVar, cast
+from typing import TYPE_CHECKING, Any, Final, TypeVar, cast
 
 import streamlit
 from streamlit import config
+from streamlit.errors import StreamlitDeprecationWarning
 from streamlit.logger import get_logger
 from streamlit.util import calc_hash
+
+if TYPE_CHECKING:
+    from types import FrameType
 
 _LOGGER: Final = get_logger(__name__)
 
@@ -31,6 +41,113 @@ TObj = TypeVar("TObj", bound=object)
 # Set to track which deprecation warnings have been shown (by message hash)
 # when show_once=True is used
 _shown_warnings: set[str] = set()
+
+# Call sites this server already reported, as (filename, line, message). ``None``
+# outside a server, where Python's own ``warnings`` behavior applies.
+_reported_call_sites: set[tuple[str, int, str]] | None = None
+
+# The filter this server added to Python's warning filters, if any.
+_server_filter: tuple[Any, ...] | None = None
+
+
+def _active_warning_filters() -> list[tuple[Any, ...]]:
+    """Return the list of warning filters that applies to the current context."""
+    # Python 3.14+ can keep filters per context, and `warnings.filters` then only has
+    # the global ones.
+    get_filters = getattr(warnings, "_get_filters", lambda: warnings.filters)
+    return cast("list[tuple[Any, ...]]", get_filters())
+
+
+def configure_server_deprecation_warnings() -> None:
+    """Set up how a Streamlit server reports deprecation warnings.
+
+    Python hides ``DeprecationWarning`` outside of the main script by default. A
+    server shows Streamlit's own deprecations for all app modules, unless the user
+    configured warnings with ``-W`` or ``PYTHONWARNINGS``, or raised
+    ``logger.level`` above "warning".
+
+    A server also reports each call site only once. Python's own deduplication
+    can't do this: every rerun executes the script in a new module, and libraries
+    such as pandas reset it whenever they use ``warnings.catch_warnings``.
+
+    Filters that code installs before the server starts are overridden. Use ``-W``,
+    ``PYTHONWARNINGS``, or a filter in the app script instead.
+
+    Deprecations never raise on a server, even with an "error" filter. See
+    ``_warn_at_caller``.
+    """
+    global _reported_call_sites, _server_filter  # noqa: PLW0603
+    _reported_call_sites = set()
+
+    if not sys.warnoptions:
+        warnings.filterwarnings(
+            "default" if _LOGGER.isEnabledFor(logging.WARNING) else "ignore",
+            category=StreamlitDeprecationWarning,
+        )
+        _server_filter = _active_warning_filters()[0]
+
+
+def reset_server_deprecation_warnings() -> None:
+    """Return to the behavior outside a server once an in-process server stops.
+
+    Without this, a test that starts ``st.App`` would hide deprecations from later
+    tests in the same process.
+    """
+    global _reported_call_sites, _server_filter  # noqa: PLW0603
+    _reported_call_sites = None
+
+    if _server_filter is not None:
+        # Python has no public API to remove a single filter.
+        with contextlib.suppress(ValueError):
+            _active_warning_filters().remove(_server_filter)
+        _server_filter = None
+        # Makes Python apply its filters again to lines it already reported.
+        with warnings.catch_warnings():
+            pass
+
+
+def _warn_at_caller(message: str) -> None:
+    """Emit a ``StreamlitDeprecationWarning`` that points at the code calling Streamlit.
+
+    On a server, report each call site once, and log the message instead of raising it
+    under an "error" filter.
+    """
+    # `warnings.warn(skip_file_prefixes=...)` does this too, but needs Python 3.12.
+    frame: FrameType = sys._getframe()
+    # Use the code object's path instead of `__file__`. In a precompiled wheel, as used
+    # by stlite, code objects keep the relative path from build time.
+    streamlit_dir = os.path.dirname(frame.f_code.co_filename) + os.sep
+    while frame.f_back and frame.f_code.co_filename.startswith(streamlit_dir):
+        frame = frame.f_back
+
+    filename = frame.f_code.co_filename
+    lineno = frame.f_lineno or 0
+    call_site = (filename, lineno, message)
+    if _reported_call_sites is not None and call_site in _reported_call_sites:
+        return
+
+    # The warning prints the source line, which is outdated if the app was edited.
+    linecache.checkcache(filename)
+    try:
+        warnings.warn_explicit(
+            message,
+            StreamlitDeprecationWarning,
+            filename,
+            lineno,
+            # Python drops the warning if this is None. `warnings.warn` has the same default.
+            module=frame.f_globals.get("__name__") or "<string>",
+            registry=frame.f_globals.setdefault("__warningregistry__", {}),
+        )
+    except StreamlitDeprecationWarning:
+        if _reported_call_sites is None:
+            raise
+        # Except on free-threaded Python 3.14+, all threads share warning filters by
+        # default. An "error" filter that one session sets temporarily must not break
+        # other sessions.
+        _LOGGER.warning("%s:%s: %s", filename, lineno, message)
+
+    if _reported_call_sites is not None:
+        _reported_call_sites.add(call_site)
 
 
 def _error_details_in_browser_enabled() -> bool:
@@ -52,6 +169,9 @@ def show_deprecation_warning(
 ) -> None:
     """Show a deprecation warning message.
 
+    This emits a ``StreamlitDeprecationWarning`` that points at the code calling
+    Streamlit. A server prints it to the terminal once per call site.
+
     Parameters
     ----------
     message : str
@@ -61,7 +181,7 @@ def show_deprecation_warning(
         we will show the deprecation warning in the browser only if the user has
         set `client.showErrorDetails` to "full" or the legacy True value. All
         other values ("stacktrace", "type", "none", False) will hide deprecation
-        warnings in the browser (but still log them to the console).
+        warnings in the browser (but still emit the Python warning).
     show_once : bool, default=False
         If True, the warning will only be shown once per unique message (based on
         message hash). Subsequent calls with the same message will be skipped.
@@ -77,14 +197,12 @@ def show_deprecation_warning(
     if _error_details_in_browser_enabled() and show_in_browser:
         streamlit.warning(message)
 
-    # We always log deprecation warnings
-    _LOGGER.warning(message)
+    _warn_at_caller(message)
 
 
 def make_deprecated_name_warning(
     old_name: str,
     new_name: str,
-    removal_date: str,
     extra_message: str | None = None,
     include_st_prefix: bool = True,
 ) -> str:
@@ -93,16 +211,39 @@ def make_deprecated_name_warning(
         new_name = f"st.{new_name}"
 
     return (
-        f"Please replace `{old_name}` with `{new_name}`.\n\n"
-        f"`{old_name}` will be removed after {removal_date}."
-        + (f"\n\n{extra_message}" if extra_message else "")
+        f"`{old_name}` is deprecated and will be removed in a future release. "
+        f"Use `{new_name}` instead." + (f" {extra_message}" if extra_message else "")
+    )
+
+
+def make_use_container_width_warning(
+    use_container_width: bool, *, false_keeps_width: bool = False
+) -> str:
+    """Create the deprecation message for the ``use_container_width`` parameter.
+
+    Parameters
+    ----------
+    use_container_width : bool
+        The value passed by the user, which determines the suggested replacement.
+    false_keeps_width : bool, default=False
+        Whether ``use_container_width=False`` leaves ``width`` unchanged for this
+        call instead of switching it to ``"content"``.
+    """
+    if use_container_width:
+        fix = 'Use `width="stretch"` instead of `use_container_width=True`.'
+    elif false_keeps_width:
+        fix = "Remove `use_container_width=False`, which has no effect here."
+    else:
+        fix = 'Use `width="content"` instead of `use_container_width=False`.'
+    return (
+        "`use_container_width` is deprecated and will be removed in a future "
+        f"release. {fix}"
     )
 
 
 def deprecate_func_name(
     func: TFunc,
     old_name: str,
-    removal_date: str,
     extra_message: str | None = None,
     name_override: str | None = None,
     include_st_prefix: bool = True,
@@ -111,10 +252,8 @@ def deprecate_func_name(
 ) -> TFunc:
     """Wrap an `st` function whose name has changed.
 
-    Wrapped functions will run as normal, but will also show an st.warning
-    saying that the old name will be removed after removal_date.
-
-    (We generally set `removal_date` to 3 months from the deprecation date.)
+    Wrapped functions will run as normal, but will also emit a deprecation warning
+    saying that the old name will be removed in a future release.
 
     Parameters
     ----------
@@ -123,10 +262,6 @@ def deprecate_func_name(
 
     old_name
         The function's deprecated name within __init__.py.
-
-    removal_date
-        A date like "2020-01-01", indicating the last day we'll guarantee
-        support for the deprecated name.
 
     extra_message
         An optional extra message to show in the deprecation warning.
@@ -140,8 +275,8 @@ def deprecate_func_name(
 
     show_in_browser
         Whether to show the deprecation warning in the browser. Defaults to True.
-        Set to False for less intrusive deprecation warnings that only log to
-        the console.
+        Set to False for less intrusive deprecation warnings that only show in
+        the terminal.
 
     show_once
         If True, the warning will only be shown once per unique message.
@@ -156,7 +291,6 @@ def deprecate_func_name(
                 old_name,
                 name_override
                 or (str(func.__name__) if hasattr(func, "__name__") else "unknown"),
-                removal_date,
                 extra_message,
                 include_st_prefix=include_st_prefix,
             ),
@@ -175,15 +309,12 @@ def deprecate_obj_name(
     obj: TObj,
     old_name: str,
     new_name: str,
-    removal_date: str,
     include_st_prefix: bool = True,
 ) -> TObj:
     """Wrap an `st` object whose name has changed.
 
-    Wrapped objects will behave as normal, but will also show an st.warning
-    saying that the old name will be removed after `removal_date`.
-
-    (We generally set `removal_date` to 3 months from the deprecation date.)
+    Wrapped objects will behave as normal, but will also emit a deprecation warning
+    saying that the old name will be removed in a future release.
 
     Parameters
     ----------
@@ -196,10 +327,6 @@ def deprecate_obj_name(
     new_name
         The object's new name within __init__.py.
 
-    removal_date
-        A date like "2020-01-01", indicating the last day we'll guarantee
-        support for the deprecated name.
-
     include_st_prefix
         If False, does not prefix each of the object names in the deprecation
         message with `st.*`. Defaults to True.
@@ -209,7 +336,7 @@ def deprecate_obj_name(
         obj,
         lambda: show_deprecation_warning(
             make_deprecated_name_warning(
-                old_name, new_name, removal_date, include_st_prefix=include_st_prefix
+                old_name, new_name, include_st_prefix=include_st_prefix
             )
         ),
     )

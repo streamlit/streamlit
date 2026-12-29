@@ -5362,7 +5362,7 @@ class RegisterWidgetUrlSyncTest(DeltaGeneratorTestCase):
         ) as mock_set_corrected:
             self.session_state.register_widget(metadata, user_key="my_widget")
             mock_set_corrected.assert_called_once_with(
-                "my_widget", "programmatic_value", "string_value"
+                "my_widget", "programmatic_value", "string_value", url_formatter=None
             )
 
     @patch(

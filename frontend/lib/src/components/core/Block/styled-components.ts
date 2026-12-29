@@ -39,6 +39,7 @@ import { getBareEmbedOverlayToolbarPadding } from "~lib/components/shared/Toolba
 import { ISOLATED_COMPONENT_HOST_CLASS } from "~lib/components/widgets/BidiComponent/classNames"
 import { DATAFRAME_PRINT_TABLE_CLASS } from "~lib/components/widgets/DataFrame/printClassNames"
 import { STALE_STYLES } from "~lib/theme/consts"
+import { hasLightBackgroundColor } from "~lib/theme/getColors"
 import type { EmotionTheme } from "~lib/theme/types"
 import { assertNever } from "~lib/util/assertNever"
 
@@ -132,6 +133,8 @@ interface StyledElementContainerProps {
   overflow: React.CSSProperties["overflow"]
   flex?: React.CSSProperties["flex"]
   minWidth?: React.CSSProperties["minWidth"]
+  /** Defaults to the container's width. */
+  maxWidth?: React.CSSProperties["maxWidth"]
   textAlign?: React.CSSProperties["textAlign"]
   alignSelf?: React.CSSProperties["alignSelf"]
   minHeight?: React.CSSProperties["minHeight"]
@@ -187,6 +190,7 @@ export const StyledElementContainer = styled.div<StyledElementContainerProps>(
     overflow,
     flex,
     minWidth,
+    maxWidth = "100%",
     textAlign,
     alignSelf,
     minHeight,
@@ -201,7 +205,7 @@ export const StyledElementContainer = styled.div<StyledElementContainerProps>(
     maxHeight,
     ...(contain !== undefined ? { contain } : {}),
     textAlign,
-    maxWidth: "100%",
+    maxWidth,
     // Important so that individual elements don't take up too much space
     // in horizontal layouts. Particularly when an element uses the full screen wrapper.
     // Some components support zero width (e.g. iframe).
@@ -468,6 +472,10 @@ export interface StyledFlexContainerBlockProps {
    * (from `overflow`) instead of the `overflow` shorthand.
    */
   overflowX?: React.CSSProperties["overflowX"]
+  /** Paint bgColor and color-scheme when the scope sets a background or `base`. */
+  $applyBackgroundColor?: boolean
+  /** Paint bodyText when the scope sets text, a background, or `base`. */
+  $applyTextColor?: boolean
   minHeight?: React.CSSProperties["minHeight"]
   /**
    * Replaces the proto justify when a `grid.cell()` block fills a
@@ -540,6 +548,8 @@ export const StyledFlexContainerBlock =
       justify,
       overflow,
       overflowX,
+      $applyBackgroundColor,
+      $applyTextColor,
       minHeight,
       $fillJustify,
       hasDefiniteHeight,
@@ -570,9 +580,9 @@ export const StyledFlexContainerBlock =
       const keepsPrintFlexForAlignment =
         direction === Direction.VERTICAL &&
         (crossAxis === "center" || crossAxis === "end")
+      const isHeightDefinite = hasDefiniteHeight ?? isFixedLengthHeight(height)
       const keepsPrintFlexForHeight =
-        direction === Direction.VERTICAL &&
-        (hasDefiniteHeight ?? isFixedLengthHeight(height))
+        direction === Direction.VERTICAL && isHeightDefinite
       const keepsPrintFlex =
         keepsPrintFlexForAlignment || keepsPrintFlexForHeight
       // Print cannot scroll, so a definite-height block without the fixed-height
@@ -602,6 +612,17 @@ export const StyledFlexContainerBlock =
       const printRules: CSSObject = {
         ...(direction === Direction.HORIZONTAL
           ? {
+              // Print cannot scroll, so a single-line row wraps instead of
+              // cutting off elements that don't fit. A definite-height row, or
+              // one inside a fixed-height vertical container, has no space for
+              // more lines, so its elements only shrink.
+              ...(!$wrap && {
+                "&:not(:has(> .stColumn)) > *": { flexShrink: 1, minWidth: 0 },
+                ...(!isHeightDefinite && {
+                  [`&:not([${PRINT_FIXED_HEIGHT_ATTRIBUTE}] *):not(:has(> .stColumn))`]:
+                    { flexWrap: "wrap" },
+                }),
+              }),
               // A row of bordered cards that stays side by side prints like
               // one card, so a page break does not cut every card at once.
               [PRINT_KEEP_TOGETHER_BORDERED_COLUMNS]: printKeepTogetherRules,
@@ -691,6 +712,11 @@ export const StyledFlexContainerBlock =
         minHeight,
         flexWrap: $wrap ? "wrap" : "nowrap",
         ...($canShowOverlay && { position: "relative" }),
+        ...($applyBackgroundColor === true && {
+          backgroundColor: theme.colors.bgColor,
+          colorScheme: hasLightBackgroundColor(theme) ? "light" : "dark",
+        }),
+        ...($applyTextColor === true && { color: theme.colors.bodyText }),
         ...($showsInlineSkeleton && {
           [`& > :not(${StyledLoadingBlockSkeleton})`]: { display: "none" },
         }),
@@ -744,15 +770,30 @@ export const StyledFlexContainerBlock =
       }
     },
     // Unknown `safe` must not drop the fallback alignment.
-    ({ $fillJustify }) =>
-      $fillJustify?.safe &&
-      css`
-        justify-content: ${$fillJustify.safe};
-      `
+    ({ $fillJustify, $wrap, direction, justify }) => {
+      const { JUSTIFY_CENTER, JUSTIFY_END } = BlockProto.FlexContainer.Justify
+      // Without `safe`, a centered or end-aligned row that overflows can't
+      // scroll to its first elements.
+      const isAlignedSingleLineRow =
+        direction === Direction.HORIZONTAL &&
+        $wrap !== true &&
+        (justify === JUSTIFY_CENTER || justify === JUSTIFY_END)
+      const safeJustify =
+        $fillJustify?.safe ??
+        (isAlignedSingleLineRow
+          ? `safe ${getJustifyContent(justify)}`
+          : undefined)
+      return safeJustify === undefined
+        ? undefined
+        : css`
+            justify-content: ${safeJustify};
+          `
+    }
   )
 
 interface StyledLayoutWrapperProps {
   width?: React.CSSProperties["width"]
+  minWidth?: React.CSSProperties["minWidth"]
   height?: React.CSSProperties["height"]
   flex?: React.CSSProperties["flex"]
   alignSelf?: React.CSSProperties["alignSelf"]
@@ -782,6 +823,7 @@ export const StyledDialogContentEndPad = styled.div(({ theme }) => ({
 export const StyledLayoutWrapper = styled.div<StyledLayoutWrapperProps>(
   ({
     width,
+    minWidth = "1rem",
     height,
     flex,
     alignSelf,
@@ -795,7 +837,7 @@ export const StyledLayoutWrapper = styled.div<StyledLayoutWrapperProps>(
     flexDirection: "column",
     width,
     maxWidth: "100%",
-    minWidth: "1rem",
+    minWidth,
     height,
     flex,
     alignSelf,

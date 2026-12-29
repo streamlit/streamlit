@@ -27,7 +27,6 @@ _IFRAME_SCROLLING_NOTE = (
 html = deprecate_func_name(
     streamlit._main._html,
     "components.v1.html",
-    "2026-06-01",
     extra_message=(
         f"{_IFRAME_SCROLLING_NOTE} To render static HTML directly in the app "
         "instead, use `st.html`, which sizes to its content and has no `height`."
@@ -41,7 +40,6 @@ html = deprecate_func_name(
 iframe = deprecate_func_name(
     streamlit._main._iframe,
     "components.v1.iframe",
-    "2026-06-01",
     extra_message=_IFRAME_SCROLLING_NOTE,
     name_override="iframe",
     include_st_prefix=True,

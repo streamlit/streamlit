@@ -59,7 +59,9 @@ import { StyledApp } from "@streamlit/app/src/styled-components"
 import getBrowserInfo from "@streamlit/app/src/util/getBrowserInfo"
 import {
   type AppConfig,
+  type AppConnectionManager,
   ConnectionManager,
+  type ConnectionManagerProps,
   ConnectionState,
   DefaultStreamlitEndpoints,
   type ErrorDetails,
@@ -69,6 +71,7 @@ import {
   parseUriIntoBaseParts,
   type ReceivedMessageSize,
   type StreamlitEndpoints,
+  type StreamlitEndpointsProps,
 } from "@streamlit/connection"
 import {
   AppRoot,
@@ -186,7 +189,23 @@ declare const PACKAGE_METADATA: {
   version: string
 }
 
-export interface Props {
+/**
+ * Lets a host that runs the app without a Streamlit server, such as Pyodide in
+ * a Web Worker, replace how the app talks to its backend. The app calls each
+ * function in place of the matching default constructor, and calls
+ * `createConnectionManager` again when the host restarts the connection.
+ *
+ * The connection manager must not report `CONNECTED` before
+ * `createConnectionManager` returns, or the app can't request its first run.
+ */
+export interface BackendOverrides {
+  createConnectionManager?: (
+    props: ConnectionManagerProps
+  ) => AppConnectionManager
+  createEndpoints?: (props: StreamlitEndpointsProps) => StreamlitEndpoints
+}
+
+export interface Props extends BackendOverrides {
   screenCast: ScreenCastHOC
   theme: ThemeManager
   streamlitExecutionStartedAt: number
@@ -357,7 +376,7 @@ export class App extends PureComponent<Props, State> {
 
   private readonly sessionEventDispatcher = new SessionEventDispatcher()
 
-  private connectionManager: ConnectionManager | null
+  private connectionManager: AppConnectionManager | null
 
   private readonly widgetMgr: WidgetStateManager
 
@@ -388,6 +407,17 @@ export class App extends PureComponent<Props, State> {
   private readonly appNavigation: AppNavigation
 
   private isInitializingConnectionManager: boolean = true
+
+  /** The path the page was loaded with, before any in-app navigation. */
+  private readonly initialPathname: string = window.location.pathname
+
+  /**
+   * The query string last written to `state.queryParams`. A bound widget's
+   * change writes the URL and sends its rerun from a timer, which can fire
+   * before React applies the matching state update (as in WebKit), so reruns
+   * read this field instead.
+   */
+  private latestQueryParams = normalizeQueryString(window.location.search)
 
   /**
    * Best-effort signal for attributing runs to a history navigation: whether a
@@ -623,7 +653,7 @@ export class App extends PureComponent<Props, State> {
       pageLinkBaseUrl: "",
       // Initialize from URL so bound widget params from shared links are
       // preserved on first page navigation (before handlePageInfoChanged fires).
-      queryParams: normalizeQueryString(window.location.search),
+      queryParams: this.latestQueryParams,
       deployedAppMetadata: {},
       libConfig: {},
       appConfig: {},
@@ -695,6 +725,7 @@ export class App extends PureComponent<Props, State> {
         this.setState({ pageLinkBaseUrl })
       },
       queryParamsChanged: queryParams => {
+        this.latestQueryParams = queryParams
         this.setState({ queryParams })
       },
       deployedAppMetadataChanged: deployedAppMetadata => {
@@ -715,7 +746,7 @@ export class App extends PureComponent<Props, State> {
       printApp: this.printCallback,
     })
 
-    this.endpoints = new DefaultStreamlitEndpoints({
+    const endpointsProps: StreamlitEndpointsProps = {
       getServerUri: this.getBaseUriParts,
       csrfEnabled: true,
       sendClientError: (
@@ -734,7 +765,10 @@ export class App extends PureComponent<Props, State> {
           customComponentName,
         })
       },
-    })
+    }
+    this.endpoints =
+      props.createEndpoints?.(endpointsProps) ??
+      new DefaultStreamlitEndpoints(endpointsProps)
 
     this.uploadClient = new FileUploadClient({
       sessionInfo: this.sessionInfo,
@@ -847,7 +881,7 @@ export class App extends PureComponent<Props, State> {
 
     this.applyInitialHostConfig()
 
-    this.connectionManager = new ConnectionManager({
+    const connectionManagerProps: ConnectionManagerProps = {
       getLastSessionId: () => this.sessionInfo.last?.sessionId,
       endpoints: this.endpoints,
       onMessage: this.handleMessage,
@@ -924,7 +958,10 @@ export class App extends PureComponent<Props, State> {
         // Set the streamlit-lib specific config settings in LibConfigContext:
         this.setLibConfig(libConfig)
       },
-    })
+    }
+    this.connectionManager =
+      this.props.createConnectionManager?.(connectionManagerProps) ??
+      new ConnectionManager(connectionManagerProps)
 
     this.isInitializingConnectionManager = false
   }
@@ -1477,6 +1514,7 @@ export class App extends PureComponent<Props, State> {
 
   /** Update local query-param state and notify the host. */
   syncQueryParams = (queryString: string): void => {
+    this.latestQueryParams = queryString
     this.setState({ queryParams: queryString })
 
     this.hostCommunicationMgr.sendMessageToHost({
@@ -1744,8 +1782,12 @@ export class App extends PureComponent<Props, State> {
         const qs = queryString ? `?${queryString}` : ""
 
         const basePathPrefix = pathname === "/" ? "" : pathname
-        const pageSeparator =
-          pagePath === "" && HTML_FILE_PATH_RE.test(basePathPrefix) ? "" : "/"
+        // A host may serve the app at "/foo" but not at "/foo/". Keep the main
+        // page at the exact path if the page was loaded from there.
+        const isBasePathExact =
+          HTML_FILE_PATH_RE.test(basePathPrefix) ||
+          this.initialPathname === basePathPrefix
+        const pageSeparator = pagePath === "" && isBasePathExact ? "" : "/"
 
         const pageUrl = `${basePathPrefix}${pageSeparator}${pagePath}${qs}`
 
@@ -2625,9 +2667,12 @@ export class App extends PureComponent<Props, State> {
     }
 
     // It's not a problem that we're mucking around with private fields since
-    // this is a test-only method anyway.
+    // this is a test-only method anyway. A host's own connection manager may
+    // not have them.
+    const connectionManager =
+      this.connectionManager as ConnectionManager | null
     // @ts-expect-error - test-only access to the private websocket message cache
-    this.connectionManager?.websocketConnection?.cache.messages.clear()
+    connectionManager?.websocketConnection?.cache.messages.clear()
   }
 
   /**
@@ -2940,8 +2985,7 @@ export class App extends PureComponent<Props, State> {
       return
     }
 
-    const { currentPageScriptHash, pendingPageScriptHash, queryParams } =
-      this.state
+    const { currentPageScriptHash, pendingPageScriptHash } = this.state
     let queryString = queryStringOverride ?? this.getQueryString()
     let pageName = ""
 
@@ -2989,7 +3033,7 @@ export class App extends PureComponent<Props, State> {
         pendingPageScriptHash !== null &&
         queryStringOverride === undefined
       ) {
-        queryString = normalizeQueryString(queryParams)
+        queryString = normalizeQueryString(this.latestQueryParams)
       }
     } else {
       let pathname
@@ -3236,7 +3280,7 @@ export class App extends PureComponent<Props, State> {
   printCallback = (): void => {
     const { scriptRunState } = this.state
     if (scriptRunState !== ScriptRunState.NOT_RUNNING) {
-      // eslint-disable-next-line no-restricted-globals -- Class component callback polling cannot use React hooks.
+      // eslint-disable-next-line eslint-core/no-restricted-globals -- Class component callback polling cannot use React hooks.
       setTimeout(this.printCallback, 500)
       return
     }
@@ -3306,7 +3350,7 @@ export class App extends PureComponent<Props, State> {
       : undefined
 
   getQueryString = (): string => {
-    const { queryParams } = this.state
+    const queryParams = this.latestQueryParams
 
     const queryString =
       queryParams && queryParams.length > 0

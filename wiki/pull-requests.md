@@ -75,7 +75,7 @@ Keep it to 2-4 bullets. No meta-commentary ("This PR...", "I added...") — stat
 > Adds `height` parameter to `st.plotly_chart()` using `Height` type system.
 >
 > - Added `height` parameter with default `"stretch"`
-> - Deprecates `use_container_height` (removed after 2025-12-31)
+> - Deprecates `use_container_height` (removed in a future release)
 
 **Bad:**
 

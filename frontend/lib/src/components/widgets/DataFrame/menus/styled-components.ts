@@ -336,6 +336,9 @@ const STATISTICS_CHART_HEIGHT = "4rem"
  * Container for the statistics chart.
  */
 export const StyledStatisticsChart = styled.div(({ theme }) => ({
+  // Keeps subpixel antialiasing for the panel's text in the dark theme.
+  // Chromium switches to grayscale when this container isn't positioned.
+  position: "relative",
   width: "100%",
   height: STATISTICS_CHART_HEIGHT,
   display: "flex",

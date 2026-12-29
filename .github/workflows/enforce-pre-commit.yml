@@ -57,5 +57,10 @@ jobs:
         shell: bash
       - name: Install frontend dependencies
         run: cd frontend && yarn install
+      - name: Prepare frontend files for lint
+        run: |
+          make protobuf-frontend
+          cd frontend
+          yarn workspace @streamlit/utils run build:types
       - name: Run pre-commit hooks
         run: PRE_COMMIT_NO_CONCURRENCY=true pre-commit run --show-diff-on-failure --color=always --all-files

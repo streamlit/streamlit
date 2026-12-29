@@ -80,7 +80,7 @@ Common triggers for bundled skill updates:
 
 | Tool | Config file |
 |------|-------------|
-| TypeScript, React, Vite, Vitest, ESLint, oxfmt, Emotion | `frontend/package.json` |
+| TypeScript, React, Vite, Vitest, Oxlint, Oxfmt, Emotion | `frontend/package.json` |
 | Yarn | `frontend/package.json` (`packageManager` field) |
 | Python, Ruff, mypy, pytest | `pyproject.toml` |
 | Node.js | `.nvmrc` |
@@ -127,7 +127,7 @@ Found {N} issues across {M} files:
    Actual:   File does not exist
 
 4. [REDUNDANT] frontend/AGENTS.md:20
-   Current:  Documents a specific oxlint/eslint/ruff rule (e.g. type-only imports)
+   Current:  Documents a specific Oxlint or Ruff rule (e.g. type-only imports)
    Actual:   Already enforced by lint/CI; omit from docs
 
 Which issues should I fix?
@@ -140,7 +140,7 @@ Options: "1" | "1,2,3" | "all" | "skip 3"
 - **Verify before proposing**: Always check the codebase before suggesting a fix
 - **Minimal changes**: Only change what's actually wrong
 - **Keep all documentation selective and brief**: Not every codebase detail needs to be documented. Add information only when it is relevant to developer decisions, correct usage, maintenance, or preventing likely mistakes; do not expand docs with minor details merely for completeness.
-- **Do not document conventions already enforced by CI or linting**: If a formatter, linter (ruff, oxlint, eslint), type checker, Knip, or other CI check already fails or auto-fixes a convention, do not add it and remove it if it is already documented. Confirm the named rule exists and is enabled before treating a convention as redundant. Agents and developers will see the tool error anyway. Document only judgment calls, exceptions, and "what to use instead" that the tool message does not explain. How to *run* those tools (make targets, when to use them) remains useful.
+- **Do not document conventions already enforced by CI or linting**: If a formatter, linter (Ruff or Oxlint), type checker, Knip, or other CI check already fails or auto-fixes a convention, do not add it and remove it if it is already documented. Confirm the named rule exists and is enabled before treating a convention as redundant. Document only judgment calls, exceptions, and "what to use instead" that the tool message does not explain. Document how and when to run those tools.
 - **Prefer durable, high-level descriptions**: Describe make commands and workflows briefly in terms of their purpose, trigger, and when to use them. Avoid documenting individual implementation steps, options, or mechanics unless they are important for correct use or maintenance.
 - **Test commands**: Run commands before documenting them
 - **Keep style consistent**: Match existing documentation style

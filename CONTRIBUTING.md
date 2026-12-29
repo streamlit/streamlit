@@ -125,7 +125,7 @@ This repository includes skills and subagents in `.claude/` usable with Claude C
 | `fixing-flaky-e2e-tests` | When E2E tests fail intermittently, show timeout errors, have snapshot mismatches, or exhibit browser-specific failures |
 | `fixing-develop-ci` | When push CI fails on a commit merged into `develop`: reruns transient failures, fixes real breakages in a PR, or reports what needs a maintainer |
 | `fixing-nightly` | When a nightly build fails: reruns transient failures, fixes real breakages in a PR, or reports what needs a maintainer |
-| `fixing-ci-annotations` | When passing unit-test jobs on `develop` leave warnings, deprecations, or tool notices as check-run annotations that should be fixed |
+| `fixing-ci-annotations` | When passing CI jobs on `develop` report warnings, deprecations, or tool notices as check-run annotations |
 | `implementing-feature` | When you have a spec folder, URL, or GitHub issue to implement end-to-end, or want the next papercut enhancement selected automatically |
 | `implementing-bug-fix` | When you have a GitHub bug issue to reproduce and fix end-to-end, or want the next feasible confirmed P0-P3 bug selected automatically |
 | `understanding-streamlit-architecture` | When debugging cross-layer issues, understanding how features work end-to-end, or onboarding to the codebase |
@@ -159,7 +159,7 @@ Streamlit ships user-facing skills with the library under `lib/streamlit/.agents
 
 ## Style Guide
 
-Check out [Streamlit's style guide](./wiki/code-style-guide.md). We use [oxfmt](https://oxc.rs/docs/guide/usage/formatter), [oxlint](https://oxc.rs/docs/guide/usage/linter), [ESLint](https://eslint.org/), and [Ruff](https://github.com/astral-sh/ruff) to format and lint code, but some things go beyond what auto-formatters and linters can do. So please take a look!
+We use [Oxfmt](https://oxc.rs/docs/guide/usage/formatter), [Oxlint](https://oxc.rs/docs/guide/usage/linter), and [Ruff](https://github.com/astral-sh/ruff) to format and lint code. For other conventions, read [Streamlit's style guide](./wiki/code-style-guide.md).
 
 ## How to build Streamlit
 
@@ -446,9 +446,9 @@ For type-checking, run:
 make python-types
 ```
 
-### Javascript / Typescript
+### JavaScript / TypeScript
 
-For Javascript/Typescript, we utilize oxfmt, oxlint, ESLint, and Knip.
+For JavaScript and TypeScript, use Oxfmt, Oxlint, and Knip.
 
 #### Formatting
 
@@ -483,7 +483,7 @@ To check for unused exports and unused `dependencies` / `devDependencies`, run:
 make frontend-knip
 ```
 
-Knip also fails on undeclared (`unlisted`) imports: every direct import must be listed in that workspace's `package.json`. See [`frontend/AGENTS.md`](./frontend/AGENTS.md).
+Knip also fails on undeclared (`unlisted`) imports: every direct import must be listed in that workspace's `package.json`.
 
 ### VS-Code / Cursor Setup
 
@@ -500,7 +500,9 @@ Please review the changes after lint has failed and commit them again,
 the second commit should pass,
 because the files were linted after trying to do the first commit.
 
-But you can run pre-commit hooks manually as needed.
+`make all-dev` builds the frontend type declarations that Oxlint needs. After you change an export in `frontend/utils`, run `yarn workspace @streamlit/utils run build:types` from `frontend/` to refresh them.
+
+You can run pre-commit hooks manually.
 
 - Run all checks on your staged files by using:
 

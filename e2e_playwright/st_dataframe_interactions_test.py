@@ -687,6 +687,18 @@ def test_statistics_menu_for_numeric_column(
     # Take a snapshot of the statistics panel
     assert_snapshot(statistics_menu, name="st_dataframe-statistics_numeric_column")
 
+    # The histogram tooltip must stack above the column menu portal.
+    statistics_chart.locator(".mark-rect.role-mark path").first.hover()
+    tooltip = themed_app.locator("#vg-tooltip-element")
+    expect(tooltip).to_be_visible()
+    expect(tooltip).to_contain_text("Range")
+    expect(tooltip).to_contain_text("Count")
+    tooltip_z_index, portal_z_index = (
+        int(locator.evaluate("element => getComputedStyle(element).zIndex"))
+        for locator in (tooltip, themed_app.get_by_test_id("portal"))
+    )
+    assert tooltip_z_index > portal_z_index
+
 
 def test_statistics_menu_for_categorical_columns(
     themed_app: Page, assert_snapshot: ImageCompareFunction
@@ -761,3 +773,18 @@ def test_statistics_menu_for_categorical_columns(
     ).not_to_be_visible()
 
     assert_snapshot(statistics_menu, name="st_dataframe-statistics_boolean_column")
+
+
+def test_statistics_menu_applies_decimal_scale(app: Page):
+    """Test that the statistics of a decimal column use its scaled values."""
+    df = get_element_by_key(app, "decimal-statistics-test").get_by_test_id(
+        "stDataFrame"
+    )
+    expect_canvas_to_be_visible(df)
+
+    open_column_menu(df, 1, "small")
+    app.get_by_test_id("stDataFrameColumnMenu").get_by_text("Statistics").hover()
+
+    # The sum of 1.50, 2.50 and 3.50:
+    statistics_content = app.get_by_test_id("stDataFrameStatisticsContent")
+    expect(statistics_content.get_by_text("7.5", exact=True)).to_be_visible()

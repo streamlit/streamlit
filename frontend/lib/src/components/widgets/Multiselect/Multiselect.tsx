@@ -79,6 +79,7 @@ import {
 } from "~lib/util/utils"
 import type { WidgetStateManager } from "~lib/WidgetStateManager"
 
+import { parsePastedValues } from "./parsePastedValues"
 import {
   StyledClearButton,
   StyledEmptyState,
@@ -264,8 +265,16 @@ const Multiselect: FC<Props> = props => {
   const inputValueRef = useRef("")
   inputValueRef.current = inputValue
 
-  // Clear stale filter when value changes externally (rerun, session state, etc.)
-  useExecuteWhenChanged(() => setInputValue(""), [value])
+  // Pasted values that could not be added. Held here until the pasted selection
+  // updates the value, then moved into the filter by the reset below.
+  const [pasteRemainder, setPasteRemainder] = useState("")
+
+  // Reset the filter when the value changes (selection, rerun, session state,
+  // etc.). After a paste, the values that were not added become the filter.
+  useExecuteWhenChanged(() => {
+    setInputValue(pasteRemainder)
+    setPasteRemainder("")
+  }, [value])
 
   const isOpenRef = useRef(false)
   const openDropdownRef = useRef<
@@ -349,6 +358,15 @@ const Multiselect: FC<Props> = props => {
   )
 
   const disabled = props.disabled || placeholderDisable
+
+  // Only use readOnly for mobile small-list case. Never for isFilterNone —
+  // readOnly breaks RAC keyboard navigation (Arrow/Enter). isFilterNone uses
+  // inputMode="none" + character blocking in the capture handler instead.
+  const inputReadOnly =
+    !isFilterNone &&
+    isMobile() &&
+    element.options.length <= 10 &&
+    !(element.acceptNewOptions ?? false)
 
   // Resolve the tri-state wrap proto field: true = chips wrap onto multiple
   // rows (grows vertically), false = chips stay in a single, horizontally
@@ -537,6 +555,48 @@ const Multiselect: FC<Props> = props => {
       openDropdownRef.current?.()
     }
   }, [])
+
+  const handlePaste = useCallback(
+    (e: React.ClipboardEvent<HTMLInputElement>): void => {
+      if (disabled || inputReadOnly) return
+
+      // Read the clipboard instead of the input text: a single-line input
+      // drops the newlines that separate the values.
+      const pasted = parsePastedValues({
+        text: e.clipboardData.getData("text/plain"),
+        options: element.options,
+        selectedValues: value,
+        acceptNewOptions: element.acceptNewOptions ?? false,
+        maxSelections: element.maxSelections,
+      })
+      if (!pasted) return
+
+      e.preventDefault()
+      const { valuesToAdd, remainingValues } = pasted
+      const remainder = remainingValues.join(", ")
+      if (valuesToAdd.length > 0) {
+        setPasteRemainder(remainder)
+        setValueWithSource({
+          value: [...value, ...valuesToAdd],
+          fromUser: true,
+        })
+      } else {
+        setInputValue(remainder)
+      }
+      if (remainder !== "" && !isOpenRef.current) {
+        openDropdownRef.current?.()
+      }
+    },
+    [
+      disabled,
+      element.acceptNewOptions,
+      element.maxSelections,
+      element.options,
+      inputReadOnly,
+      setValueWithSource,
+      value,
+    ]
+  )
 
   const handleOpenChange = useCallback((open: boolean): void => {
     isOpenRef.current = open
@@ -850,15 +910,6 @@ const Multiselect: FC<Props> = props => {
 
   const selectedKeysArray = useMemo(() => [...selectedKeys], [selectedKeys])
 
-  // Only use readOnly for mobile small-list case. Never for isFilterNone —
-  // readOnly breaks RAC keyboard navigation (Arrow/Enter). isFilterNone uses
-  // inputMode="none" + character blocking in the capture handler instead.
-  const inputReadOnly =
-    !isFilterNone &&
-    isMobile() &&
-    element.options.length <= 10 &&
-    !(element.acceptNewOptions ?? false)
-
   // Derive clamped tag index for render — don't mutate ref during render
   const clampedTagIndex = Math.min(
     focusedTagIndexRef.current,
@@ -956,7 +1007,7 @@ const Multiselect: FC<Props> = props => {
                 $hasValues={value.length > 0}
                 onPointerDown={handleInputPointerDown}
                 onKeyDownCapture={handleInputKeyDownCapture}
-                onPaste={isFilterNone ? preventInputEvent : undefined}
+                onPaste={isFilterNone ? preventInputEvent : handlePaste}
                 onCompositionStart={
                   isFilterNone ? preventInputEvent : undefined
                 }

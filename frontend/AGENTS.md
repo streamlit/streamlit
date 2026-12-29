@@ -1,7 +1,9 @@
 # TypeScript Development Guide
 
-- TypeScript: v7 for type-checking (native `tsc`, run via the `typescript-v7` alias); v6 stays for `.d.ts` emit (vite-plugin-dts) and typed linting (typescript-eslint), which need the v6 compiler API
-- Linters: oxlint v1 + eslint v10
+- TypeScript 7 checks types and builds declarations. In VS Code, install the recommended TypeScript extension and select the workspace TypeScript version.
+- Oxlint runs frontend lint checks. It uses the native TypeScript backend and loads JavaScript plugins for rules it does not provide.
+  - Use the plugin alias from `frontend/.oxlintrc.json` in disable directives. Examples include `react-hooks-js/exhaustive-deps`, `import-x-js/order`, and `eslint-core/no-restricted-imports`.
+  - Type-aware rules read generated protobufs and `@streamlit/utils` declarations. Run `make all-dev` to generate them. After a `utils` export changes, run `yarn workspace @streamlit/utils run build:types` from `frontend/`.
 - Formatter: oxfmt v0.x
 - Framework: React v18
 - Styling: @emotion/styled v11
@@ -55,6 +57,8 @@ Changes to these high-fan-out internals can affect every message, delta, element
 ## Theming and Styling
 
 - **Use theme properties**: Always strongly prefer theme properties from `useEmotionTheme()` instead of hardcoded values so components respond correctly to Streamlit's configurable theme options: `theme.colors`, `theme.spacing`, `theme.sizes`, `theme.radii`, `theme.fontSizes`, `theme.fontWeights`, `theme.fonts`, `theme.lineHeights`, `theme.shadows`, `theme.iconSizes`, `theme.breakpoints`, `theme.zIndices`. See `frontend/lib/src/theme/` to find out more about theming.
+  - Don't read colors from `ThemeContext`: it holds the page theme, so it ignores the sidebar theme and `st.container(theme=...)`.
+  - Set an explicit text color on portaled overlays (`theme.colors.bodyText`, or `getPopoverContainerStyle()`). They render outside the surface that opened them, so they otherwise inherit the page's text color.
 - **Avoid inline `style` props**: Prefer `@emotion/styled` components over inline `style` attributes. Move styled components to `styled-components.ts` when possible.
 - Leverage object style notation in Emotion.
 - **Avoid complex/deeply nested CSS selectors**: Prefer flat, simple selectors in styled components. Deeply nested selectors (e.g., `& > div > span > button`) are fragile, hard to maintain, and often indicate a need to refactor into smaller styled components.
@@ -143,7 +147,7 @@ function getAlignment(config: AlignmentConfig) {
   - `component-lib` - Library for building Streamlit custom components v1.
   - `component-v2-lib` - Support library for Streamlit Components v2.
   - `connection` - WebSocket handling
-  - `eslint-plugin-streamlit-custom` - ESLint plugin with custom rules.
+  - `eslint-plugin-streamlit-custom` - Streamlit lint rules for Oxlint.
   - `lib` - Shared UI components.
   - `protobuf` - Generated Protocol definitions.
   - `typescript-config` - Configuration for TypeScript.
@@ -156,7 +160,7 @@ Run from the repo root (requires Node major version from `.nvmrc`):
 
 - `make frontend-fast`: Build the frontend (vite).
 - `make frontend-dev`: Start the frontend development server (hot-reload).
-- `make frontend-lint`: Lint and check formatting of frontend files (oxlint + eslint).
+- `make frontend-lint`: Lint and check formatting of frontend files (Oxlint and Oxfmt).
 - `make frontend-knip`: Run Knip unused-export and unused-dependency analysis.
 - `make frontend-types`: Run the TypeScript type checker (tsc).
 - `make frontend-format`: Format frontend files (oxfmt).

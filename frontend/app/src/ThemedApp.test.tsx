@@ -16,6 +16,12 @@
 
 import { render, screen } from "@testing-library/react"
 
+import {
+  ConnectionManager,
+  type ConnectionManagerProps,
+  DefaultStreamlitEndpoints,
+  type StreamlitEndpointsProps,
+} from "@streamlit/connection"
 import { baseTheme, ThemeContext } from "@streamlit/lib"
 
 import ThemedApp from "./ThemedApp"
@@ -75,5 +81,27 @@ describe("ThemedApp", () => {
     )
     const portalElement = screen.getByTestId("portal")
     expect(portalElement).toBeInTheDocument()
+  })
+
+  it("passes the backend overrides to the app", () => {
+    const createConnectionManager = vi.fn(
+      (props: ConnectionManagerProps) => new ConnectionManager(props)
+    )
+    const createEndpoints = vi.fn(
+      (props: StreamlitEndpointsProps) => new DefaultStreamlitEndpoints(props)
+    )
+
+    render(
+      <ThemeContext.Provider value={themeContextValue}>
+        <ThemedApp
+          streamlitExecutionStartedAt={Date.now()}
+          createConnectionManager={createConnectionManager}
+          createEndpoints={createEndpoints}
+        />
+      </ThemeContext.Provider>
+    )
+
+    expect(createConnectionManager).toHaveBeenCalledTimes(1)
+    expect(createEndpoints).toHaveBeenCalledTimes(1)
   })
 })

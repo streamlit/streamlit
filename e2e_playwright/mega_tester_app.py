@@ -72,6 +72,14 @@ def _dialog_supports_position() -> bool:
     return "position" in inspect.signature(st.dialog).parameters
 
 
+def _container_supports_theme() -> bool:
+    return "theme" in inspect.signature(st.container).parameters
+
+
+def _card_supports_theme() -> bool:
+    return hasattr(st, "card") and "theme" in inspect.signature(st.card).parameters
+
+
 def _module_available(module_name: str) -> bool:
     try:
         return importlib.util.find_spec(module_name) is not None
@@ -1067,6 +1075,30 @@ def _render_blocks(minor_version: int, help_text: str | None, disabled: bool) ->
     if minor_version >= 52:
         with st.container(width="content"):
             st.write("Content-width container")
+
+    if _container_supports_theme():
+        with st.container(
+            theme={
+                "light": {"background_color": "#ffe4e6", "text_color": "#111111"},
+                "dark": {"background_color": "#4c0519", "text_color": "#eeeeee"},
+            },
+            key="scoped_theme_mode_aware",
+        ):
+            st.write("Scoped theme: mode-aware")
+        if _card_supports_theme():
+            with st.card(
+                "Scoped card theme",
+                theme={
+                    "light": {"background_color": "#ffe4e6", "text_color": "#111111"},
+                    "dark": {"background_color": "#4c0519", "text_color": "#eeeeee"},
+                },
+                key="scoped_theme_card_mode_aware",
+            ):
+                st.write("Scoped card theme: mode-aware")
+        else:
+            st.caption("Scoped card themes are not supported.")
+    else:
+        st.caption("Scoped container themes are not supported.")
 
 
 def _render_navigation(minor_version: int) -> None:

@@ -146,7 +146,7 @@ Component deltas are transported over protobuf, but frontend assets are served o
 
 ## Block types
 
-`proto/streamlit/proto/Block.proto` defines layout containers (`st.container`, `st.expander`, `st.form`, `st.tabs`, `st.columns`, `st.chat_message`, `st.popover`, `st.dialog`). Modern column/container layouts use `FlexContainer`.
+`proto/streamlit/proto/Block.proto` defines layout containers (`st.container`, `st.card`, `st.grid`, `st.expander`, `st.form`, `st.tabs`, `st.columns`, `st.chat_message`, `st.popover`, `st.dialog`). Modern column/container layouts use `FlexContainer`. `Block.theme` carries the partial theme of `st.container(theme=...)`; see [frontend.md](frontend.md#scoped-themes).
 
 ## WidgetStates
 

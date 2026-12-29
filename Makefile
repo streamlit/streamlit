@@ -54,8 +54,9 @@ help:
 all: init frontend
 
 .PHONY: all-dev
-# Install all dependencies and editable Streamlit, but do not build the frontend.
+# Install all dependencies, editable Streamlit, and the type declarations for lint, but do not build the frontend.
 all-dev: init
+	cd frontend && yarn workspace @streamlit/utils run build:types
 	uv run pre-commit install
 	@# Clone wiki repo for agent artifacts if not present
 	@if [ ! -d "agent-wiki" ]; then \
@@ -479,13 +480,13 @@ debug:
 .PHONY: frontend-lint
 # Lint and check formatting of frontend files.
 frontend-lint:
-	cd frontend/ ; yarn formatCheck
-	cd frontend/ ; yarn lint
+	cd frontend && yarn run format-and-lint:check
 
 .PHONY: frontend-types
 # Run the frontend type checker.
 frontend-types:
-	cd frontend/ ; yarn workspaces foreach --all --parallel run typecheck
+	@# The root config lists only some workspaces.
+	cd frontend && yarn exec tsc --build --noEmit */tsconfig.json
 
 .PHONY: frontend-format
 # Format frontend files.
@@ -699,11 +700,7 @@ check:
 			cd .. && \
 			echo "" && \
 			echo "=== Frontend: lint (oxlint) ===" && \
-			cd frontend && yarn exec oxlint --config ./.oxlintrc.json --fix --deny-warnings $$FE_FILES && \
-			cd .. && \
-			echo "" && \
-			echo "=== Frontend: lint (eslint) ===" && \
-			cd frontend && yarn exec eslint --fix $$FE_FILES && \
+			cd frontend && yarn exec oxlint --config ./.oxlintrc.json --fix --deny-warnings --no-error-on-unmatched-pattern $$FE_FILES && \
 			cd .. && \
 			echo ""; \
 		else \

@@ -43,6 +43,7 @@ from typing import (
 from streamlit import dataframe_util, util
 from streamlit.elements.heading import HeadingProtoTag
 from streamlit.elements.lib.layout_utils import SIZE_TO_REM_MAPPING, SpaceSize
+from streamlit.elements.lib.theme_utils import ThemeConfig, theme_override_to_mapping
 from streamlit.elements.widgets.button_group import _sent_label
 from streamlit.elements.widgets.slider import SliderSerde, SliderStep
 from streamlit.elements.widgets.time_widgets import (
@@ -103,6 +104,7 @@ if TYPE_CHECKING:
     from streamlit.proto.MenuButton_pb2 import MenuButton as MenuButtonProto
     from streamlit.proto.Metric_pb2 import Metric as MetricProto
     from streamlit.proto.MultiSelect_pb2 import MultiSelect as MultiSelectProto
+    from streamlit.proto.NewSession_pb2 import ThemeOverride
     from streamlit.proto.NumberInput_pb2 import NumberInput as NumberInputProto
     from streamlit.proto.PageLink_pb2 import PageLink as PageLinkProto
     from streamlit.proto.Pagination_pb2 import Pagination as PaginationProto
@@ -3462,6 +3464,23 @@ class Block:
             return cast("str", proto.form.form_id)
         return None
 
+    @property
+    def theme(self) -> ThemeConfig | None:
+        """The ``theme`` mapping passed to ``st.container`` or ``st.card``.
+
+        Returns chart palettes as lists. Returns ``None`` when ``theme`` was
+        omitted or empty.
+        """
+        from streamlit.proto.Block_pb2 import Block as BlockProto
+
+        proto = self.proto
+        # Specialized blocks (columns, expanders, ...) hold a Block sub-message
+        # instead of the Block itself and never carry a theme. `Card` overrides
+        # this property, because it takes a theme.
+        if not isinstance(proto, BlockProto) or not proto.HasField("theme"):
+            return None
+        return theme_override_to_mapping(proto.theme)
+
     def get_by_key(self, key: str) -> Node:
         """Return the unique current node with this user key.
 
@@ -4122,6 +4141,21 @@ class Card(Block):
         # Width and height live on the parent block, same as the block id.
         self.width = _public_width(None if block is None else block.width_config)
         self.height = _public_height(None if block is None else block.height_config)
+        # Like width and height, the theme lives on the parent block.
+        self._block_theme: ThemeOverride | None = (
+            block.theme if block is not None and block.HasField("theme") else None
+        )
+
+    @property
+    def theme(self) -> ThemeConfig | None:
+        """The ``theme`` mapping passed to ``st.card``.
+
+        Returns chart palettes as lists. Returns ``None`` when ``theme`` was
+        omitted or empty.
+        """
+        if self._block_theme is None:
+            return None
+        return theme_override_to_mapping(self._block_theme)
 
     @property
     def header_extras(self) -> Block:

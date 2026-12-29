@@ -73,6 +73,7 @@ import {
 import type { ElementNode } from "~lib/AppNode"
 // Load (non-lazy) elements.
 import { FlexContext } from "~lib/components/core/Layout/FlexContext"
+import { SINGLE_LINE_ROW_MIN_WIDTH } from "~lib/components/core/Layout/useLayoutStyles"
 import Maybe from "~lib/components/core/Maybe/Maybe"
 import { ScriptRunContext } from "~lib/components/core/ScriptRunContext"
 import AlertElement from "~lib/components/elements/AlertElement/AlertElement"
@@ -223,6 +224,49 @@ const CHART_CONFIG = ElementContainerConfig.LARGE_OVERFLOW_VISIBLE.with({
   printLayout: PrintLayout.GRAPHIC,
 })
 
+// Keep overflow visible so an integer `height` (which otherwise sets
+// `overflow: auto` on the element container) doesn't clip the drop shadow.
+const ELEVATED_METRIC_CONFIG = ElementContainerConfig.DEFAULT.with({
+  styleOverrides: { overflow: "visible" },
+})
+const ELEVATED_FIT_CONTENT_METRIC_CONFIG =
+  ElementContainerConfig.FIT_CONTENT_ELEMENT.with({
+    styleOverrides: { overflow: "visible" },
+  })
+
+const CONTENT_WIDTH_MARKDOWN_CONFIG = new ElementContainerConfig({
+  styleOverrides: { width: "fit-content" },
+})
+// Text in a single-line row starts at 8rem, or at its content width if that is
+// narrower, because its siblings don't shrink to make room. The large grow
+// factor gives it nearly all free space until its text fits.
+const SINGLE_LINE_ROW_MARKDOWN_CONFIG = CONTENT_WIDTH_MARKDOWN_CONFIG.with({
+  styleOverrides: { flex: "9999 0 8rem", maxWidth: "fit-content" },
+})
+
+// Custom components v1 have no width config, so `useLayoutStyles` sets no
+// minimum width for them.
+const SINGLE_LINE_ROW_COMPONENT_CONFIG =
+  ElementContainerConfig.FULL_WIDTH.with({
+    styleOverrides: { minWidth: SINGLE_LINE_ROW_MIN_WIDTH },
+  })
+
+/** Returns the container config for a metric without a chart. */
+function getChartlessMetricConfig(
+  elevated: boolean,
+  isInSingleLineRow: boolean
+): ElementContainerConfig {
+  // In a single-line row, metrics keep their content width so the row scrolls.
+  // Elsewhere, fit-content would let a long value overflow a content-width
+  // container.
+  if (isInSingleLineRow) {
+    return elevated
+      ? ELEVATED_FIT_CONTENT_METRIC_CONFIG
+      : ElementContainerConfig.FIT_CONTENT_ELEMENT
+  }
+  return elevated ? ELEVATED_METRIC_CONFIG : ElementContainerConfig.DEFAULT
+}
+
 export interface ElementNodeRendererProps extends BaseBlockProps {
   node: ElementNode
   /**
@@ -248,7 +292,10 @@ const RawElementNodeRenderer = (
   props: RawElementNodeRendererProps
 ): ReactElement | null => {
   const { node, isStale } = props
-  const { isInRoot, isInHorizontalLayout } = useRequiredContext(FlexContext)
+  const { isInRoot, isInHorizontalLayout, wrap } =
+    useRequiredContext(FlexContext)
+
+  const isInSingleLineRow = isInHorizontalLayout && wrap === false
 
   const elementProps = {
     disableFullscreenMode: props.disableFullscreenMode,
@@ -494,11 +541,11 @@ const RawElementNodeRenderer = (
       // - In vertical layouts: stretch (100%)
       const config = node.element.widthConfig
         ? ElementContainerConfig.DEFAULT
-        : isInHorizontalLayout
-          ? new ElementContainerConfig({
-              styleOverrides: { width: "fit-content" },
-            })
-          : ElementContainerConfig.FULL_WIDTH
+        : isInSingleLineRow
+          ? SINGLE_LINE_ROW_MARKDOWN_CONFIG
+          : isInHorizontalLayout
+            ? CONTENT_WIDTH_MARKDOWN_CONFIG
+            : ElementContainerConfig.FULL_WIDTH
 
       return (
         <ElementContainer node={node} config={config} isStale={isStale}>
@@ -513,16 +560,19 @@ const RawElementNodeRenderer = (
     case "metric": {
       const metricProto = node.element.metric as MetricProto
       const hasChart = metricProto.chartData.length > 0
+      let metricConfig: ElementContainerConfig
+      if (hasChart) {
+        metricConfig = metricProto.elevated
+          ? ElementContainerConfig.LARGE_OVERFLOW_VISIBLE
+          : ElementContainerConfig.LARGE_ELEMENT
+      } else {
+        metricConfig = getChartlessMetricConfig(
+          metricProto.elevated,
+          isInSingleLineRow
+        )
+      }
       return (
-        <ElementContainer
-          node={node}
-          config={
-            hasChart
-              ? ElementContainerConfig.LARGE_ELEMENT
-              : ElementContainerConfig.DEFAULT
-          }
-          isStale={isStale}
-        >
+        <ElementContainer node={node} config={metricConfig} isStale={isStale}>
           <Metric element={metricProto} {...elementProps} />
         </ElementContainer>
       )
@@ -999,7 +1049,11 @@ const RawElementNodeRenderer = (
       return (
         <ElementContainer
           node={node}
-          config={ElementContainerConfig.FULL_WIDTH}
+          config={
+            isInSingleLineRow
+              ? SINGLE_LINE_ROW_COMPONENT_CONFIG
+              : ElementContainerConfig.FULL_WIDTH
+          }
           isStale={isStale}
         >
           <ComponentInstance
@@ -1264,7 +1318,14 @@ const RawElementNodeRenderer = (
       return (
         <ElementContainer
           node={node}
-          config={ElementContainerConfig.DEFAULT}
+          // In a single-line row, the 8rem of other inputs would cut off the
+          // date and time. Elsewhere, fit-content would let the input overflow
+          // a narrow content-width container.
+          config={
+            isInSingleLineRow
+              ? ElementContainerConfig.FIT_CONTENT_ELEMENT
+              : ElementContainerConfig.DEFAULT
+          }
           isStale={isStale}
         >
           <DateTimeInput
