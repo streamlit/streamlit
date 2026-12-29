@@ -278,7 +278,7 @@ def test_surfaces(app: Page):
 
 
 def _surface(card: Locator) -> dict[str, str]:
-    return card.evaluate(
+    surface: dict[str, str] = card.evaluate(
         """el => {
             const style = getComputedStyle(el)
             return {
@@ -290,6 +290,7 @@ def _surface(card: Locator) -> dict[str, str]:
             }
         }"""
     )
+    return surface
 
 
 def test_themed_card_paints_the_scoped_surface(app: Page):
