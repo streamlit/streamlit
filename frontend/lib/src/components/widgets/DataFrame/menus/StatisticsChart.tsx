@@ -283,9 +283,10 @@ function StatisticsChart({
         renderer: "svg",
         ast: true,
         expr: expressionInterpreter,
-        // Disable the default CSS of vega-embed and vega-tooltip. They add it
-        // as adopted stylesheets, which override Streamlit's styles on every
-        // Vega chart and on the shared tooltip.
+        // Keep vega-embed and vega-tooltip from adopting their default CSS.
+        // Adopted stylesheets apply after the page's own styles, so their
+        // equal-specificity rules would override Streamlit's styles on Vega
+        // charts and the shared tooltip.
         defaultStyle: false,
         tooltip: { disableDefaultStyle: true, theme: "custom" },
       })
