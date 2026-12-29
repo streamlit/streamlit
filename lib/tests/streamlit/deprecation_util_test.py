@@ -381,10 +381,10 @@ class DeprecationUtilTest(unittest.TestCase):
 
 
 @pytest.fixture
-def server_warnings(
+def recorded_warnings(
     monkeypatch: pytest.MonkeyPatch,
 ) -> Iterator[list[warnings.WarningMessage]]:
-    """Record warnings under Python's default filters, with server state restored."""
+    """Record warnings under Python's default filters and undo filter changes."""
     monkeypatch.setattr("sys.warnoptions", [])
     with warnings.catch_warnings(record=True) as recorded:
         warnings.resetwarnings()
@@ -414,21 +414,21 @@ def test_warning_points_at_the_calling_line() -> None:
 
 
 def test_warnings_repeat_outside_a_server(
-    server_warnings: list[warnings.WarningMessage],
+    recorded_warnings: list[warnings.WarningMessage],
 ) -> None:
     """Without a server, a second test running the same app still sees the warning."""
     _run_app(_APP)
     _run_app(_APP)
 
-    assert len(server_warnings) == 2
+    assert len(recorded_warnings) == 2
 
 
 def test_server_shows_helper_module_warnings_once_per_call_site(
-    server_warnings: list[warnings.WarningMessage],
+    recorded_warnings: list[warnings.WarningMessage],
 ) -> None:
     """A server covers helper modules, and reruns don't repeat a warning."""
     _run_app(_APP, module_name="helpers")
-    assert server_warnings == []
+    assert recorded_warnings == []
 
     configure_server_deprecation_warnings()
     for _ in range(3):
@@ -436,14 +436,14 @@ def test_server_shows_helper_module_warnings_once_per_call_site(
         # Resets the deduplication of Python's own warning registry.
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-    assert [w.lineno for w in server_warnings] == [2]
+    assert [w.lineno for w in recorded_warnings] == [2]
 
     _run_app("\n" + _APP, module_name="helpers")
-    assert [w.lineno for w in server_warnings] == [2, 3]
+    assert [w.lineno for w in recorded_warnings] == [2, 3]
 
 
 def test_server_raises_on_every_rerun_with_error_filter(
-    server_warnings: list[warnings.WarningMessage],
+    recorded_warnings: list[warnings.WarningMessage],
 ) -> None:
     """An "error" filter fails every rerun, not only the first one."""
     configure_server_deprecation_warnings()
@@ -452,11 +452,11 @@ def test_server_raises_on_every_rerun_with_error_filter(
     for _ in range(2):
         with pytest.raises(StreamlitDeprecationWarning):
             _run_app(_APP)
-    assert server_warnings == []
+    assert recorded_warnings == []
 
 
 def test_server_keeps_user_warning_options(
-    server_warnings: list[warnings.WarningMessage], monkeypatch: pytest.MonkeyPatch
+    recorded_warnings: list[warnings.WarningMessage], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Filters from ``-W`` or ``PYTHONWARNINGS`` are not overridden."""
     monkeypatch.setattr("sys.warnoptions", ["ignore"])
@@ -465,23 +465,19 @@ def test_server_keeps_user_warning_options(
     configure_server_deprecation_warnings()
     _run_app(_APP)
 
-    assert server_warnings == []
+    assert recorded_warnings == []
 
 
 def test_server_respects_logger_level(
-    server_warnings: list[warnings.WarningMessage],
+    recorded_warnings: list[warnings.WarningMessage], caplog: pytest.LogCaptureFixture
 ) -> None:
     """A ``logger.level`` above "warning" silences deprecation warnings."""
-    logger = deprecation_util._LOGGER
-    previous_level = logger.level
-    logger.setLevel(logging.ERROR)
-    try:
-        configure_server_deprecation_warnings()
-    finally:
-        logger.setLevel(previous_level)
+    caplog.set_level(logging.ERROR, logger=deprecation_util._LOGGER.name)
+
+    configure_server_deprecation_warnings()
     _run_app(_APP)
 
-    assert server_warnings == []
+    assert recorded_warnings == []
 
 
 @pytest.mark.parametrize(
@@ -490,12 +486,9 @@ def test_server_respects_logger_level(
         (True, False, 'Replace `use_container_width=True` with `width="stretch"`.'),
         (True, True, 'Replace `use_container_width=True` with `width="stretch"`.'),
         (False, False, 'Replace `use_container_width=False` with `width="content"`.'),
-        (
-            False,
-            True,
-            "Remove `use_container_width=False`, which has no effect here.",
-        ),
+        (False, True, "Remove `use_container_width=False`, which has no effect here."),
     ],
+    ids=["true", "true_keeps_width", "false", "false_keeps_width"],
 )
 def test_make_use_container_width_warning(
     use_container_width: bool, false_keeps_width: bool, expected_fix: str

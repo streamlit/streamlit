@@ -224,8 +224,8 @@ filterwarnings = [
   # Informational warnings from Streamlit code - expected behavior
   # DataFrame.attrs serialization fails for non-JSON-serializable objects
   "ignore:Could not serialize pd.DataFrame.attrs:UserWarning:",
-  # Tests that cover deprecated Streamlit APIs. Matches the message because using
-  # StreamlitDeprecationWarning would import Streamlit before conftest.py runs.
+  # Tests that cover deprecated Streamlit APIs. Matches the message because naming the
+  # category would import Streamlit before conftest.py patches the config.
   "ignore:`[^`]+` is deprecated and will be removed in a future release:DeprecationWarning:",
 ]
 addopts = "--cov=streamlit --cov-report=html --cov-config=lib/pyproject.toml"

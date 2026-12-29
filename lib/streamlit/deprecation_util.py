@@ -92,8 +92,8 @@ def _warn_at_caller(message: str) -> None:
         registry=frame.f_globals.setdefault("__warningregistry__", {}),
     )
 
-    # With an "error" filter, the call above raises. Not recording the call site in
-    # that case makes every rerun fail, not just the first one.
+    # Record the call site last: with an "error" filter, the call above raises, and
+    # every rerun should fail, not just the first one.
     if _reported_call_sites is not None:
         _reported_call_sites.add(call_site)
 
@@ -117,8 +117,8 @@ def show_deprecation_warning(
 ) -> None:
     """Show a deprecation warning message.
 
-    This always emits a ``StreamlitDeprecationWarning`` that points at the calling
-    code. In a running app, it is printed to the terminal once per call site.
+    This emits a ``StreamlitDeprecationWarning`` that points at the code calling
+    Streamlit. A server prints it to the terminal once per call site.
 
     Parameters
     ----------
