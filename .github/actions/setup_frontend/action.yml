@@ -1,6 +1,11 @@
 name: Setup frontend
 description: Install locked frontend dependencies, generate frontend protobufs, and build the workspace packages that tests and static checks need.
 
+inputs:
+  build_test_dependencies:
+    description: Generate protobufs and build the frontend test dependencies.
+    default: "true"
+
 runs:
   using: composite
   steps:
@@ -17,6 +22,7 @@ runs:
       run: make frontend-init
       shell: bash
     - name: Generate frontend protobufs
+      if: inputs.build_test_dependencies == 'true'
       run: make protobuf-frontend
       shell: bash
     # Some workspaces read other workspaces from `dist`. For example, `connection`
@@ -24,6 +30,7 @@ runs:
     # `app` reads it from source. Exclude `@streamlit/protobuf` because the previous
     # step generates it.
     - name: Build frontend test dependencies
+      if: inputs.build_test_dependencies == 'true'
       working-directory: frontend
       run: >-
         yarn workspaces foreach --recursive --topological --from @streamlit/lib

@@ -20,7 +20,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  js-unit-tests:
+  js-static-checks:
     runs-on: ubuntu-latest
     env:
       KNIP_REPORT_PATH: work-tmp/knip-report.json
@@ -80,8 +80,83 @@ jobs:
           else
             echo "NOTICES is up to date."
           fi
-      - name: Run frontend tests
-        run: make frontend-tests
+
+  js-test-shards:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout Streamlit code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+          submodules: "recursive"
+          fetch-depth: 2
+      - name: Set up frontend
+        uses: ./.github/actions/setup_frontend
+      - name: Run frontend test shard
+        working-directory: frontend
+        env:
+          VITEST_SHARD: ${{ matrix.shard }}
+          VITEST_SHARD_TOTAL: ${{ strategy.job-total }}
+        run: |
+          mkdir -p ../work-tmp/vitest-reports
+          # Generate HTML and Cobertura reports in the merge job.
+          yarn testCoverage --shard="$VITEST_SHARD/$VITEST_SHARD_TOTAL" \
+            --reporter=default --reporter=github-actions --reporter=blob \
+            --coverage.reporter=json-summary \
+            --outputFile="../work-tmp/vitest-reports/shard-$VITEST_SHARD.json"
+      - name: Upload Vitest shard report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vitest-report-${{ matrix.shard }}
+          path: work-tmp/vitest-reports/shard-${{ matrix.shard }}.json
+          if-no-files-found: error
+          # Keep reports available when GitHub reruns only failed jobs.
+          retention-days: 30
+
+  js-unit-tests:
+    needs: [js-static-checks, js-test-shards]
+    # Report a failed check when any prerequisite fails.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check frontend results
+        if: needs.js-static-checks.result != 'success' || needs.js-test-shards.result != 'success'
+        run: |
+          echo "::error::A frontend check or test shard did not pass."
+          exit 1
+      - name: Checkout Streamlit code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+          submodules: "recursive"
+          fetch-depth: 2
+      - name: Set up frontend
+        uses: ./.github/actions/setup_frontend
+        with:
+          build_test_dependencies: "false"
+      - name: Download Vitest shard reports
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: vitest-report-*
+          path: work-tmp/vitest-reports
+          merge-multiple: true
+      - name: Merge frontend test reports and coverage
+        working-directory: frontend
+        run: yarn exec vitest run --merge-reports=../work-tmp/vitest-reports --coverage
       - name: Upload coverage json-summary
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
