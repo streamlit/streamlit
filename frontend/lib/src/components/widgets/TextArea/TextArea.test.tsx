@@ -285,6 +285,37 @@ describe("TextArea widget", () => {
     }
   )
 
+  it("measures the default height when a fixed field switches to content height", () => {
+    const offsetHeightSpy = vi
+      .spyOn(HTMLElement.prototype, "offsetHeight", "get")
+      .mockReturnValue(200)
+    const scrollHeightSpy = vi
+      .spyOn(HTMLElement.prototype, "scrollHeight", "get")
+      .mockReturnValue(40)
+    const props = getProps(
+      {},
+      {
+        outerElement: new Element({ heightConfig: { pixelHeight: 200 } }),
+      }
+    )
+
+    try {
+      const { rerender } = render(<TextArea {...props} />)
+      offsetHeightSpy.mockReturnValue(40)
+      rerender(
+        <TextArea
+          {...props}
+          outerElement={new Element({ heightConfig: { useContent: true } })}
+        />
+      )
+
+      expect(screen.getByRole("textbox")).toHaveStyle({ height: "2.5rem" })
+    } finally {
+      scrollHeightSpy.mockRestore()
+      offsetHeightSpy.mockRestore()
+    }
+  })
+
   it("initializes auto-expand height once width is available", () => {
     const resizeObserverSpy = vi
       .spyOn(UseResizeObserver, "useResizeObserver")
@@ -359,6 +390,110 @@ describe("TextArea widget", () => {
       props.element.default,
       { formId: props.element.formId, fragmentId: undefined, fromUser: true }
     )
+  })
+
+  it("submits a silent fill on Cmd+Enter and clears the field", async () => {
+    const user = userEvent.setup()
+    const sendRerunBackMsg = vi.fn()
+    const widgetMgr = new WidgetStateManager({
+      sendRerunBackMsg,
+      formsDataChanged: vi.fn(),
+    })
+    widgetMgr.setFormSubmitBehaviors("form", true)
+    vi.spyOn(widgetMgr, "allowFormEnterToSubmit").mockReturnValue(true)
+    const props = getProps({ formId: "form" }, { widgetMgr })
+    render(<TextArea {...props} />)
+    const field = screen.getByRole<HTMLTextAreaElement>("textbox")
+    await user.click(field)
+    field.value = "filled text"
+
+    await user.keyboard("{Meta>}{Enter}{/Meta}")
+
+    expect(sendRerunBackMsg).toHaveBeenCalledTimes(1)
+    expect(sendRerunBackMsg).toHaveBeenCalledWith(
+      expect.objectContaining({
+        widgets: [
+          expect.objectContaining({
+            id: props.element.id,
+            stringValue: "filled text",
+          }),
+        ],
+      }),
+      undefined,
+      undefined,
+      undefined
+    )
+    expect(field).toHaveValue("")
+  })
+
+  it("keeps a value from Python after a form clears", async () => {
+    const user = userEvent.setup()
+    const sendRerunBackMsg = vi.fn()
+    const widgetMgr = new WidgetStateManager({
+      sendRerunBackMsg,
+      formsDataChanged: vi.fn(),
+    })
+    widgetMgr.setFormSubmitBehaviors("form", true)
+    const props = getProps({ formId: "form" }, { widgetMgr })
+    const { rerender } = render(<TextArea {...props} />)
+    const field = screen.getByRole("textbox")
+    await user.type(field, "first value")
+    act(() => {
+      widgetMgr.submitForm("form", undefined)
+    })
+    expect(field).toHaveValue("")
+
+    rerender(
+      <TextArea
+        {...props}
+        element={TextAreaProto.create({
+          ...props.element,
+          setValue: true,
+          value: "refill from Python",
+        })}
+      />
+    )
+    expect(field).toHaveValue("refill from Python")
+
+    act(() => {
+      widgetMgr.submitForm("form", undefined)
+    })
+    expect(sendRerunBackMsg).toHaveBeenCalledTimes(2)
+    expect(sendRerunBackMsg).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        widgets: [
+          expect.objectContaining({
+            id: props.element.id,
+            stringValue: "refill from Python",
+          }),
+        ],
+      }),
+      undefined,
+      undefined,
+      undefined
+    )
+  })
+
+  it.each([
+    ["Tab", "{Tab}"],
+    ["Ctrl+Enter", "{Control>}{Enter}{/Control}"],
+  ])("commits a silent fill on %s outside a form", async (_label, keys) => {
+    const user = userEvent.setup()
+    const sendRerunBackMsg = vi.fn()
+    const widgetMgr = new WidgetStateManager({
+      sendRerunBackMsg,
+      formsDataChanged: vi.fn(),
+    })
+    const props = getProps({}, { widgetMgr })
+    render(<TextArea {...props} />)
+    const field = screen.getByRole<HTMLTextAreaElement>("textbox")
+    await user.click(field)
+    field.value = "filled text"
+
+    await user.keyboard(keys)
+
+    expect(widgetMgr.getStringValue(props.element)).toBe("filled text")
+    expect(sendRerunBackMsg).toHaveBeenCalledTimes(1)
   })
 
   it("shows Input Instructions on dirty state when not in form (by default)", async () => {
@@ -1227,6 +1362,44 @@ describe("TextArea required", () => {
     expectNoRequiredError(textArea)
   })
 
+  it("keeps and submits a form draft when Python sets a value", async () => {
+    const user = userEvent.setup()
+    const { sendRerunBackMsg, widgetMgr } = createWidgetMgr()
+    const props = getProps({ formId: "form" }, { widgetMgr })
+    const { rerender } = render(<TextArea {...props} />)
+    const field = screen.getByRole("textbox")
+    await user.type(field, "draft")
+
+    rerender(
+      <TextArea
+        {...props}
+        element={TextAreaProto.create({
+          ...props.element,
+          setValue: true,
+          value: "value from Python",
+        })}
+      />
+    )
+    expect(field).toHaveValue("draft")
+
+    act(() => {
+      widgetMgr.submitForm("form", undefined)
+    })
+    expect(sendRerunBackMsg).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        widgets: [
+          expect.objectContaining({
+            id: props.element.id,
+            stringValue: "draft",
+          }),
+        ],
+      }),
+      undefined,
+      undefined,
+      undefined
+    )
+  })
+
   it("does not gate a form submit when required is false", () => {
     const { sendRerunBackMsg, widgetMgr } = createWidgetMgr()
     const props = getProps({ formId: "form", required: false }, { widgetMgr })
@@ -1600,6 +1773,26 @@ describe("TextArea no-op interactions", () => {
     setStringValueSpy.mockClear()
     return { sendRerunBackMsg, setStringValueSpy, props }
   }
+
+  it("preserves the original line endings of an unchanged value", async () => {
+    const sendRerunBackMsg = vi.fn()
+    const widgetMgr = new WidgetStateManager({
+      sendRerunBackMsg,
+      formsDataChanged: vi.fn(),
+    })
+    const props = getProps({ default: "first\r\nsecond" }, { widgetMgr })
+    render(<TextArea {...props} />)
+
+    const field = screen.getByRole("textbox")
+    expect(field).toHaveValue("first\nsecond")
+    act(() => {
+      field.focus()
+      field.blur()
+    })
+    expect(widgetMgr.getStringValue(props.element)).toBe("first\r\nsecond")
+    await flushScheduledRerun()
+    expect(sendRerunBackMsg).not.toHaveBeenCalled()
+  })
 
   it.each([
     ["blur", "{Tab}"],

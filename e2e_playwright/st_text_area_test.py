@@ -246,6 +246,23 @@ def test_text_area_has_correct_value_on_click_outside(app: Page):
     expect_markdown(app, "value 1: hello world")
 
 
+def test_text_area_form_submits_a_silent_fill(app: Page):
+    """Test that a form submits text written to the field without an input event."""
+    field = get_element_by_key(app, "text_area_15").get_by_role("textbox")
+    value = "form fill"
+    field.evaluate("(field, value) => { field.value = value }", value)
+    expect(field).to_have_value(value)
+    expect(field).not_to_be_focused()
+    form = app.get_by_test_id("stForm").filter(has=field)
+    form.get_by_role("button", name="submit", exact=True).click()
+    wait_for_app_run(app)
+
+    expect_prefixed_markdown(
+        app, "text area 15 (value from form) - value:", value, exact_match=True
+    )
+    expect_markdown(app, "Runs: 2")
+
+
 def test_empty_text_area_behaves_correctly(app: Page):
     """Test that st.text_area behaves correctly when empty."""
     # Should return None as value:

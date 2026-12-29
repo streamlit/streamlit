@@ -48,6 +48,7 @@ import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
 import useOnInputChange from "~lib/hooks/useOnInputChange"
 import useSubmitFormViaEnterKey from "~lib/hooks/useSubmitFormViaEnterKey"
 import { useTextInputAutoExpand } from "~lib/hooks/useTextInputAutoExpand"
+import { useTextInputDomValue } from "~lib/hooks/useTextInputDomValue"
 import useUpdateUiValue from "~lib/hooks/useUpdateUiValue"
 import { convertRemToPx } from "~lib/theme/utils"
 import { isInForm, labelVisibilityProtoValueToEnum } from "~lib/util/utils"
@@ -166,8 +167,8 @@ const TextArea: FC<Props> = ({
   // that determine the height of the overall element so that resizing works.
   const inputHeight = getTextAreaHeight(outerElement, element)
 
-  // Create ref for auto-expansion
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const emptyTextareaRef = useRef<HTMLTextAreaElement>(null)
 
   /**
    * The value specified by the user via the UI. If the user didn't touch this
@@ -182,11 +183,28 @@ const TextArea: FC<Props> = ({
     return getStateFromWidgetMgr(widgetMgr, element) ?? null
   })
 
+  // A form can submit before React renders the value read from the field.
+  const dirtyRef = useRef(dirty)
+  dirtyRef.current = dirty
+  const uiValueRef = useRef(uiValue)
+  uiValueRef.current = uiValue
+
+  const setDirtyAndRef = useCallback((nextDirty: boolean): void => {
+    dirtyRef.current = nextDirty
+    setDirty(nextDirty)
+  }, [])
+
+  const setUiValueAndRef = useCallback((nextValue: string | null): void => {
+    uiValueRef.current = nextValue
+    setUiValue(nextValue)
+  }, [])
+
   const onFormCleared = useCallback(() => {
-    setUiValue(element.default ?? null)
-    setDirty(true)
+    setUiValueAndRef(element.default ?? null)
+    // Let the next value from Python replace the reset value.
+    setDirtyAndRef(false)
     setHasRequiredError(false)
-  }, [element])
+  }, [element.default, setDirtyAndRef, setUiValueAndRef])
 
   const queryParamBinding = !isNullOrEmptyString(element.queryParamKey)
     ? {
@@ -224,9 +242,9 @@ const TextArea: FC<Props> = ({
   //   submit sends the value the field shows.
   if (element.setValue && dirty && hasRequiredError) {
     const incomingValue = getCurrStateFromProto(element)
-    setUiValue(incomingValue)
+    setUiValueAndRef(incomingValue)
     setValueWithSource({ value: incomingValue, fromUser: inForm })
-    setDirty(false)
+    setDirtyAndRef(false)
     setHasRequiredError(false)
   }
 
@@ -271,7 +289,9 @@ const TextArea: FC<Props> = ({
     maxHeight: autoExpandMaxHeight,
     updateScrollHeight,
   } = useTextInputAutoExpand({
-    textareaRef,
+    // The empty ref skips measurement outside content-height mode.
+    // Changing refs makes the hook measure again when content height returns.
+    textareaRef: isAutoHeight ? textareaRef : emptyTextareaRef,
     // Recalculate height when placeholder or displayed value changes.
     // When isAutoHeight is true, use uiValue to ensure height updates during typing and after blur.
     // When isAutoHeight is false, the effect only needs to run when value changes (less frequent).
@@ -296,51 +316,38 @@ const TextArea: FC<Props> = ({
   }, [isAutoHeight, width, updateScrollHeight])
 
   const commitWidgetValue = useCallback((): void => {
-    setDirty(false)
-    // An edit reverted to the committed value is not a change, so skip the
-    // commit (and its rerun).
-    if (uiValue === value) return
-    setValueWithSource({ value: uiValue, fromUser: true })
-  }, [uiValue, value, setValueWithSource])
+    const nextValueWithSource = { value: uiValueRef.current, fromUser: true }
+    setDirtyAndRef(false)
+
+    if (inForm) {
+      // Store the value before the submit handler copies the form state.
+      updateWidgetMgrState(element, widgetMgr, nextValueWithSource, fragmentId)
+      setValueWithSource({ ...nextValueWithSource, alreadyStored: true })
+    } else if (nextValueWithSource.value !== value) {
+      // An edit that returns to the committed value needs no rerun.
+      setValueWithSource(nextValueWithSource)
+    }
+  }, [
+    element,
+    fragmentId,
+    inForm,
+    setDirtyAndRef,
+    setValueWithSource,
+    value,
+    widgetMgr,
+  ])
 
   /**
    * Returns whether the current value may be committed or submitted, and
    * shows the required error when `required` blocks an empty value.
    */
   const validateBeforeCommit = useCallback((): boolean => {
-    if (element.required && isRequiredEmptyText(uiValue)) {
+    if (element.required && isRequiredEmptyText(uiValueRef.current)) {
       setHasRequiredError(true)
       return false
     }
     return true
-  }, [element.required, uiValue])
-
-  /**
-   * Commits outside a form unless `required` blocks an empty value. A blocked
-   * commit keeps `dirty`, so the last accepted value (or an unflushed
-   * `on_change="ignore"` value) stays in WidgetStateManager and nothing is
-   * written to the URL. Callers only invoke it while `dirty`.
-   */
-  const tryCommitOutsideForm = useCallback((): void => {
-    if (validateBeforeCommit()) {
-      commitWidgetValue()
-    }
-  }, [commitWidgetValue, validateBeforeCommit])
-
-  // Inside a form, blur and Ctrl/Cmd+Enter only stage the value; the form
-  // submit validator below enforces `required`.
-  const commitOrStageValue = inForm ? commitWidgetValue : tryCommitOutsideForm
-
-  const onBlur = useCallback(() => {
-    if (dirty) {
-      commitOrStageValue()
-    }
-    setFocused(false)
-  }, [dirty, commitOrStageValue])
-
-  const onFocus = useCallback(() => {
-    setFocused(true)
-  }, [])
+  }, [element.required])
 
   const additionalAction = useCallback(() => {
     // Editing hides a leftover required error until the next commit or submit.
@@ -353,40 +360,89 @@ const TextArea: FC<Props> = ({
   const onChange = useOnInputChange({
     formId: element.formId,
     maxChars: element.maxChars,
-    setDirty,
-    setUiValue,
+    setDirty: setDirtyAndRef,
+    setUiValue: setUiValueAndRef,
     setValueWithSource,
     additionalAction,
   })
 
+  const readChangedValue = useTextInputDomValue({
+    inputRef: textareaRef,
+    uiValueRef,
+    disabled,
+    maxChars: element.maxChars,
+    onChange,
+  })
+
+  const reconcileInputValue = useCallback((): void => {
+    const changedValue = readChangedValue()
+    if (changedValue !== undefined) {
+      onChange({ target: { value: changedValue } })
+    }
+  }, [onChange, readChangedValue])
+
+  const commitOrStageValue = useCallback((): void => {
+    if (disabled) {
+      return
+    }
+    reconcileInputValue()
+    // A form checks required fields when the user submits it.
+    if (dirtyRef.current && (inForm || validateBeforeCommit())) {
+      commitWidgetValue()
+    }
+  }, [
+    commitWidgetValue,
+    disabled,
+    inForm,
+    reconcileInputValue,
+    validateBeforeCommit,
+  ])
+
+  const handleBlur = useCallback((): void => {
+    commitOrStageValue()
+    setFocused(false)
+  }, [commitOrStageValue])
+
+  const handleFocus = useCallback((): void => {
+    reconcileInputValue()
+    setFocused(true)
+  }, [reconcileInputValue])
+
   const onKeyDown = useSubmitFormViaEnterKey(
     element.formId,
     commitOrStageValue,
-    dirty,
+    // Read the field even if a fill has not marked it dirty.
+    true,
     widgetMgr,
     fragmentId,
     true
   )
 
-  // Keystrokes already stage the value into the form (useOnInputChange), so
-  // the submit validator only needs the required check. It reads the latest
-  // render's value: every submit (button click, Ctrl/Cmd+Enter, or another
-  // widget's Enter) runs in an event after that render.
-  const formSubmitValidatorRef = useRef(validateBeforeCommit)
-  formSubmitValidatorRef.current = validateBeforeCommit
+  const formSubmitValidatorRef = useRef<() => boolean>(() => true)
+  formSubmitValidatorRef.current = () => {
+    reconcileInputValue()
+    if (!validateBeforeCommit()) {
+      return false
+    }
+    if (!disabled && dirtyRef.current) {
+      commitWidgetValue()
+    }
+    return true
+  }
 
   useEffect(() => {
-    if (!inForm || !element.required) {
+    if (!inForm) {
       return undefined
     }
 
+    // Read each form text area before the submit handler copies the form state.
     const validator = (): boolean => formSubmitValidatorRef.current()
     widgetMgr.addFormSubmitValidator(formId, element.id, validator)
 
     return () => {
       widgetMgr.removeFormSubmitValidator(formId, element.id)
     }
-  }, [element.id, element.required, formId, inForm, widgetMgr])
+  }, [element.id, formId, inForm, widgetMgr])
 
   // Show "Please enter" instructions if in a form & allowed, or not in form and state is dirty.
   const allowEnterToSubmit = inForm
@@ -423,12 +479,13 @@ const TextArea: FC<Props> = ({
         $hasError={hasError}
       >
         <StyledTextAreaInput
-          ref={isAutoHeight ? textareaRef : undefined}
+          ref={textareaRef}
           value={uiValue ?? ""}
           placeholder={placeholder}
-          onBlur={onBlur}
-          onFocus={onFocus}
-          onChange={onChange}
+          onBlur={handleBlur}
+          onFocus={handleFocus}
+          // The native listeners read changes first. React expects onChange.
+          onChange={reconcileInputValue}
           onKeyDown={onKeyDown}
           aria-label={element.label}
           aria-required={element.required ? true : undefined}
