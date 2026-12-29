@@ -20,12 +20,102 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-playwright
   cancel-in-progress: true
 
+env:
+  PLAYWRIGHT_SHARD_COUNT: "3"
+  # Update this profile when the runner, worker settings, or browsers change.
+  PLAYWRIGHT_TIMING_PROFILE: ubuntu-latest-64-cores/xdist-auto/chromium-firefox-webkit
+
 jobs:
-  # snapshot-autofix.yml treats a failure of this job as the Playwright failure.
-  # It matches the job display name, which stays this id only when `name:` is unset.
-  playwright-e2e-tests:
+  plan-playwright-shards:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      revision: ${{ steps.plan.outputs.revision }}
+      shards: ${{ steps.plan.outputs.shards }}
+
+    steps:
+      - name: Checkout Streamlit code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - name: Restore shard plan for this run
+        id: restore
+        if: github.run_attempt != '1'
+        continue-on-error: true
+        uses: ./.github/actions/download_workflow_artifact
+        with:
+          name: playwright-shard-plan
+          path: ${{ runner.temp }}/playwright-plan
+      - name: Check whether the previous plan is available
+        if: steps.restore.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Recreate the plan only when GitHub confirms that this run has no plan.
+          plans=$(timeout 15s gh api \
+            "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=playwright-shard-plan" \
+            --jq '[.artifacts[] | select(.name == "playwright-shard-plan" and (.expired | not))] | length')
+          if [[ "$plans" != "0" ]]; then
+            echo "::error::GitHub has the saved Playwright plan, but the download failed. Rerun the failed jobs to use that plan."
+            exit 1
+          fi
+      - name: Set Python version vars
+        if: steps.restore.outcome != 'success'
+        uses: ./.github/actions/build_info
+      - name: Setup virtual env
+        if: steps.restore.outcome != 'success'
+        uses: ./.github/actions/make_init
+        with:
+          python_version: ${{ env.PYTHON_MAX_VERSION }}
+          setup_frontend: false
+      - name: Collect test IDs and plan shards
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          plan_dir="$RUNNER_TEMP/playwright-plan"
+          if [[ ! -f "$plan_dir/plan.json" ]]; then
+            make playwright-tests E2E_TEST_ARGS="--collect-only -q -o addopts= --no-stats" \
+              > "$RUNNER_TEMP/playwright-test-ids.txt" || {
+              cat "$RUNNER_TEMP/playwright-test-ids.txt"
+              exit 1
+            }
+            uv run --no-sync python scripts/playwright_shards.py plan \
+              --collection "$RUNNER_TEMP/playwright-test-ids.txt" \
+              --output "$plan_dir" --revision "$(git rev-parse HEAD)" \
+              --profile "$PLAYWRIGHT_TIMING_PROFILE" --shards "$PLAYWRIGHT_SHARD_COUNT"
+          fi
+          revision=$(jq -er '.revision' "$plan_dir/plan.json")
+          shards=$(jq -ec '.shards | keys' "$plan_dir/plan.json")
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+          echo "shards=$shards" >> "$GITHUB_OUTPUT"
+      - name: Save shard plan
+        if: steps.restore.outcome != 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-shard-plan
+          path: ${{ runner.temp }}/playwright-plan
+          if-no-files-found: error
+          overwrite: true
+
+  playwright-shard:
+    needs: plan-playwright-shards
     runs-on: ubuntu-latest-64-cores
     timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan-playwright-shards.outputs.shards) }}
 
     defaults:
       run:
@@ -35,10 +125,15 @@ jobs:
       - name: Checkout Streamlit code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ needs.plan-playwright-shards.outputs.revision }}
           persist-credentials: false
           submodules: "recursive"
           fetch-depth: 2
+      - name: Download shard plan
+        uses: ./.github/actions/download_workflow_artifact
+        with:
+          name: playwright-shard-plan
+          path: ${{ runner.temp }}/playwright-plan
       - name: Set Python version vars
         uses: ./.github/actions/build_info
       - name: Setup virtual env
@@ -49,33 +144,137 @@ jobs:
         uses: ./.github/actions/playwright_install
       - name: Build frontend
         run: make frontend-with-profiler
-      - name: Get short SHA
-        id: short_sha
-        run: |
-          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
-            echo "sha_short=$(echo ${{ github.event.pull_request.head.sha }} | cut -c1-6)" >> $GITHUB_OUTPUT
-          else
-            echo "sha_short=$(echo ${{ github.sha }} | cut -c1-6)" >> $GITHUB_OUTPUT
-          fi
       - name: Run playwright tests
-        # With psutil installed, pytest-xdist's `-n auto` uses physical cores (32 on 64-core runner)
+        env:
+          SHARD: ${{ matrix.shard }}
         run: |
           rm -rf e2e_playwright/test-results
-          make playwright-tests E2E_TEST_ARGS="-n auto --reruns 1"
+          shard_files="$RUNNER_TEMP/playwright-plan/shard-$SHARD.txt"
+          make playwright-tests E2E_TEST_ARGS="-n auto --reruns 1 @\"$shard_files\""
+      - name: Record shard attempt
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p e2e_playwright/test-results
+          echo "$GITHUB_RUN_ATTEMPT" > e2e_playwright/test-results/run-attempt.txt
+      - name: Upload shard results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-shard-${{ matrix.shard }}
+          path: e2e_playwright/test-results
+          if-no-files-found: error
+          overwrite: true
+
+  # Branch protection and snapshot autofix match this job by its display name.
+  playwright-e2e-tests:
+    needs: [plan-playwright-shards, playwright-shard]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout Streamlit code
+        if: needs.plan-playwright-shards.result == 'success'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan-playwright-shards.outputs.revision }}
+          persist-credentials: false
+      - name: Set up Python
+        if: needs.plan-playwright-shards.result == 'success'
+        uses: ./.github/actions/setup_automation
+      - name: Download shard plan
+        if: needs.plan-playwright-shards.result == 'success'
+        uses: ./.github/actions/download_workflow_artifact
+        with:
+          name: playwright-shard-plan
+          path: ${{ runner.temp }}/playwright-plan
+      - name: Download shard 1 results
+        if: needs.plan-playwright-shards.result == 'success'
+        continue-on-error: true
+        uses: ./.github/actions/download_workflow_artifact
+        with:
+          name: playwright-shard-1
+          path: ${{ runner.temp }}/playwright-shards/playwright-shard-1
+      - name: Download shard 2 results
+        if: needs.plan-playwright-shards.result == 'success'
+        continue-on-error: true
+        uses: ./.github/actions/download_workflow_artifact
+        with:
+          name: playwright-shard-2
+          path: ${{ runner.temp }}/playwright-shards/playwright-shard-2
+      - name: Download shard 3 results
+        if: >-
+          needs.plan-playwright-shards.result == 'success'
+          && contains(fromJSON(needs.plan-playwright-shards.outputs.shards), '3')
+        continue-on-error: true
+        uses: ./.github/actions/download_workflow_artifact
+        with:
+          name: playwright-shard-3
+          path: ${{ runner.temp }}/playwright-shards/playwright-shard-3
+      - name: Get short SHA
+        id: short_sha
+        env:
+          RESULT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          echo "sha_short=${RESULT_SHA:0:6}" >> "$GITHUB_OUTPUT"
+      - name: Combine shard results
+        id: combine
+        if: needs.plan-playwright-shards.result == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHARD_RESULT: ${{ needs.playwright-shard.result }}
+        run: |
+          jobs="$RUNNER_TEMP/playwright-jobs.json"
+          # Reusable workflows add the caller name to the job name.
+          for delay in 0 2 5; do
+            sleep "$delay"
+            if timeout 10s gh api --paginate \
+              "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=all&per_page=100" \
+              --jq '.jobs[] | {name: (.name | split(" / ") | last), created_at, started_at, run_attempt}' \
+              | jq -s . > "$jobs"; then
+              break
+            fi
+            echo '[]' > "$jobs"
+          done
+          uv run --no-sync python scripts/playwright_shards.py combine \
+            --plan "$RUNNER_TEMP/playwright-plan/plan.json" \
+            --inputs "$RUNNER_TEMP/playwright-shards" \
+            --output "$RUNNER_TEMP/playwright-combined" --jobs "$jobs"
       - name: Upload test statistics
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
+        if: ${{ !cancelled() && needs.plan-playwright-shards.result == 'success' }}
+        continue-on-error: true
         with:
           name: playwright_test_stats
-          path: e2e_playwright/test-results/test-stats.json
+          path: ${{ runner.temp }}/playwright-combined/test-stats.json
           if-no-files-found: ignore
+          overwrite: true
       - name: Upload failed test results
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
+        if: ${{ !cancelled() && needs.plan-playwright-shards.result == 'success' }}
+        continue-on-error: ${{ steps.combine.outcome == 'success' && needs.playwright-shard.result == 'success' }}
         with:
-          # snapshot-autofix.yml downloads this by "<prefix><first 6 of the PR head SHA>".
+          # Snapshot autofix reads snapshot-updates/ from this artifact.
           name: playwright_test_results_${{ steps.short_sha.outputs.sha_short }}
-          path: e2e_playwright/test-results
+          path: ${{ runner.temp }}/playwright-combined/test-results
+          if-no-files-found: ignore
+          overwrite: true
+      - name: Check plan and shard status
+        if: ${{ !cancelled() }}
+        env:
+          PLAN_RESULT: ${{ needs.plan-playwright-shards.result }}
+          SHARD_RESULT: ${{ needs.playwright-shard.result }}
+        run: |
+          if [[ "$PLAN_RESULT" != "success" || "$SHARD_RESULT" != "success" ]]; then
+            echo "::error::Playwright plan: $PLAN_RESULT. Playwright shards: $SHARD_RESULT."
+            exit 1
+          fi
 
   # Reports how many E2E test cases a PR adds, by collecting test IDs on the PR
   # and on its base branch. This deliberately does not compare against the test

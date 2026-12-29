@@ -94,9 +94,12 @@ def artifact_name_for_commit(commit_sha: str) -> str:
 
 
 def select_snapshot_artifact(
-    artifacts: list[dict[str, Any]], commit_sha: str
+    artifacts: list[dict[str, Any]],
+    commit_sha: str,
+    *,
+    job_window: tuple[str, str] | None = None,
 ) -> dict[str, Any] | None:
-    """Pick the newest Playwright result artifact for this commit."""
+    """Pick the newest result artifact for this commit and job window."""
     expected_name = artifact_name_for_commit(commit_sha)
     matches = [artifact for artifact in artifacts if artifact["name"] == expected_name]
     if not matches:
@@ -105,6 +108,17 @@ def select_snapshot_artifact(
             f"Available artifacts: {[artifact['name'] for artifact in artifacts]}"
         )
         return None
+    if job_window is not None:
+        started_at, completed_at = job_window
+        # GitHub returns each timestamp in UTC with the same precision.
+        matches = [
+            artifact
+            for artifact in matches
+            if started_at <= (artifact.get("created_at") or "") <= completed_at
+        ]
+        if not matches:
+            print(f"No artifact '{expected_name}' from the latest Playwright job.")
+            return None
     # A re-run can leave more than one artifact with the same name.
     matches.sort(key=lambda artifact: artifact.get("created_at") or "", reverse=True)
     return matches[0]
@@ -178,6 +192,36 @@ def get_artifacts(
         )
     data = response.json()
     return cast("list[dict[str, Any]]", data.get("artifacts", []))
+
+
+def get_failed_playwright_job_window(
+    owner: str, repo: str, run_id: int, token: str
+) -> tuple[str, str]:
+    """Return the time range of the required check from the latest attempt."""
+    url = f"https://api.github.com/repos/{owner}/{repo}/actions/runs/{run_id}/jobs"
+    response = requests.get(
+        url,
+        headers={
+            "Accept": "application/vnd.github.v3+json",
+            "Authorization": f"token {token}",
+        },
+        params={"filter": "latest", "per_page": "100"},
+        timeout=15,
+    )
+    response.raise_for_status()
+    for job in response.json()["jobs"]:
+        if job["name"] == "playwright-e2e-tests" and job["conclusion"] == "failure":
+            started_at = job.get("started_at")
+            completed_at = job.get("completed_at")
+            if (
+                isinstance(started_at, str)
+                and isinstance(completed_at, str)
+                and started_at <= completed_at
+            ):
+                return started_at, completed_at
+    raise ValueError(
+        f"No completed Playwright failure in the latest attempt of run {run_id}."
+    )
 
 
 def download_artifact(artifact_url: str, token: str, download_path: str) -> None:
@@ -327,15 +371,25 @@ def main() -> None:
         artifacts = get_artifacts(GITHUB_OWNER, GITHUB_REPO, run_id, token)
         if not artifacts:
             print(f"No artifacts found for workflow run with ID {run_id}")
-        artifact = (
-            select_snapshot_artifact(artifacts, commit_sha) if artifacts else None
-        )
+        artifact = None
+        if artifacts:
+            # The full suite reuses artifact names across attempts. Verify the
+            # latest job after listing artifacts so older results cannot be reused.
+            job_window = (
+                None
+                if args.changed
+                else get_failed_playwright_job_window(
+                    GITHUB_OWNER, GITHUB_REPO, run_id, token
+                )
+            )
+            artifact = select_snapshot_artifact(
+                artifacts, commit_sha, job_window=job_window
+            )
         if artifact is None:
             # CI passes --run-id. A missing results artifact means Playwright
-            # failed before it could upload snapshots. Exit 10 so the workflow
-            # leaves the label in place instead of posting a failure comment.
-            # API errors raise above and stay real failures. Local runs still
-            # exit 1.
+            # failed before it could upload snapshots for this attempt. Exit 10
+            # so the workflow handles the run as one with no snapshot updates.
+            # API errors and local runs still exit 1.
             if args.run_id is not None:
                 print("SNAPSHOT_RESULT=no-snapshot-updates")
                 sys.exit(10)

@@ -23,7 +23,7 @@ Usage:
     - Use --stats-output=PATH to specify a custom output file path
     - Use --no-stats to disable statistics collection entirely
 
-The output JSON file (schema_version "1.1") can be uploaded as a CI artifact
+The output JSON file can be uploaded as a CI artifact
 for historical performance tracking and analysis.
 
 Schema version history:
@@ -31,6 +31,7 @@ Schema version history:
     - 1.1: Added fixture statistics (setup/teardown durations, slowest_setup,
            slowest_teardown lists)
     - 1.2: Added snapshot statistics (total_snapshots count)
+    - 1.3: Added collected test IDs and fixture duration per test file
 """
 
 from __future__ import annotations
@@ -48,6 +49,8 @@ import psutil
 import pytest
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from _pytest.config import Config
     from _pytest.reports import TestReport
 
@@ -134,12 +137,26 @@ class StatsReporterPlugin:
     def __init__(self, output_path: Path) -> None:
         self.output_path = output_path
         self.collector = StatsCollector()
+        self.collected_test_ids: list[str] = []
 
     def pytest_sessionstart(self, session: pytest.Session) -> None:  # noqa: ARG002
         """Called at the start of the test session."""
         # Use perf_counter for elapsed time measurement (monotonic, not affected by
         # system clock adjustments like NTP or VM clock drift)
         self.collector.session_start_time = time.perf_counter()
+
+    def pytest_collection_finish(self, session: pytest.Session) -> None:
+        """Record the test IDs when pytest runs without xdist."""
+        self.collected_test_ids = [item.nodeid for item in session.items]
+
+    @pytest.hookimpl(optionalhook=True)
+    def pytest_xdist_node_collection_finished(
+        self,
+        node: object,  # noqa: ARG002
+        ids: Sequence[str],
+    ) -> None:
+        """Record the collection from xdist. Each worker collects the same IDs."""
+        self.collected_test_ids = list(ids)
 
     def pytest_runtest_logreport(self, report: TestReport) -> None:
         """Called after each test phase (setup, call, teardown)."""
@@ -377,9 +394,11 @@ class StatsReporterPlugin:
                 continue
             module = r.nodeid.split("::")[0]
             data = module_durations.setdefault(
-                module, {"total_duration": 0.0, "test_count": 0}
+                module,
+                {"total_duration": 0.0, "fixture_duration": 0.0, "test_count": 0},
             )
             data["total_duration"] += r.duration
+            data["fixture_duration"] += r.setup_duration + r.teardown_duration
             data["test_count"] += 1
 
         test_modules = sorted(
@@ -387,6 +406,7 @@ class StatsReporterPlugin:
                 {
                     "module": mod,
                     "total_duration_seconds": data["total_duration"],
+                    "total_fixture_duration_seconds": data["fixture_duration"],
                     "test_count": data["test_count"],
                     "avg_duration_seconds": data["total_duration"] / data["test_count"],
                 }
@@ -423,7 +443,7 @@ class StatsReporterPlugin:
         xdist_stats = self._compute_worker_stats()
 
         return {
-            "schema_version": "1.2",
+            "schema_version": "1.3",
             "summary": {
                 "total_tests": total_tests,
                 "passed": passed,
@@ -443,6 +463,7 @@ class StatsReporterPlugin:
             "slowest_setup": slowest_setup,
             "slowest_teardown": slowest_teardown,
             "test_modules": test_modules,
+            "collected_test_ids": self.collected_test_ids,
             "rerun_details": rerun_tests,
             "environment": env_info,
             "xdist_workers": xdist_stats,

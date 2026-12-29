@@ -91,6 +91,7 @@ Reusable composite actions in `.github/actions/` encapsulate common setup steps.
 | `apt_mirror_fix` | Fixes slow Azure apt mirrors on Ubuntu runners. Called automatically by `playwright_install`. |
 | `preview_branch` | Sets `PREVIEW_BRANCH` and `BRANCH` env vars for PR preview deployments. Uses action inputs to mitigate script injection. |
 | `find_latest_workflow_artifact` | Selects the newest unexpired artifact from a successful branch push. Avoids GitHub REST run filters, which can return stale results. |
+| `download_workflow_artifact` | Downloads an artifact from the current run. Retries through the GitHub API if the first download fails. Grant `actions: read` for the retry. |
 | `request_bot_pr` | Uploads the commits on HEAD as a git bundle, plus the PR title, body, and labels, so `publish-bot-prs.yml` opens the PR. See [Bot PRs](#bot-prs). |
 
 ### Typical Usage Pattern
@@ -120,7 +121,7 @@ runner's system Python.
 | `python-tests.yml` | Push/PR to `develop` | Python unit tests, linting, type checking across all supported Python versions |
 | `js-tests.yml` | Push/PR to `develop` | Frontend TypeScript linting, type checking, Knip unused-export and unused-dependency analysis (PR-blocking), and Vitest unit tests with coverage |
 | `js-unit-tests.yml` | `workflow_call` | Reusable JS unit test workflow (called by other workflows) |
-| `playwright.yml` | Push/PR to `develop` | Runs the full E2E suite across WebKit, Chromium, and Firefox with `make playwright-tests`. |
+| `playwright.yml` | Push/PR to `develop`, nightly, release | Assigns whole test files to three shards using timing artifacts from successful `develop` runs. Runs Chromium, Firefox, and WebKit on each shard. Combines results in the required `playwright-e2e-tests` check. |
 | `playwright-changed-files.yml` | PR | Runs E2E tests only for changed test files (faster feedback) |
 | `playwright-custom-components.yml` | Push/PR to `develop` | E2E tests specifically for custom components |
 | `cli-regression.yml` | Push/PR to `develop` | CLI regression tests (builds package and runs CLI tests) |
