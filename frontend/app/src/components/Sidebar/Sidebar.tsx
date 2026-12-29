@@ -72,7 +72,17 @@ export interface SidebarProps {
   children?: ReactElement
   hasElements: boolean
   isCollapsed: boolean
-  onToggleCollapse: (collapsed: boolean, shouldPersist?: boolean) => void
+  /**
+   * @param collapsed The new collapsed state.
+   * @param shouldPersist Whether to save the state for the next visit.
+   * @param shouldReturnFocus Whether to move focus to the header's expand
+   *   button once the sidebar has collapsed.
+   */
+  onToggleCollapse: (
+    collapsed: boolean,
+    shouldPersist?: boolean,
+    shouldReturnFocus?: boolean
+  ) => void
   widgetsDisabled: boolean
 }
 
@@ -131,18 +141,6 @@ const Sidebar: React.FC<SidebarProps> = ({
   })
 
   const lastInnerWidthRef = useRef(innerWidth)
-
-  // When hovering sidebar header
-  const [showSidebarCollapse, setShowSidebarCollapse] =
-    useState<boolean>(false)
-
-  const onMouseOver = useCallback(() => {
-    setShowSidebarCollapse(true)
-  }, [])
-
-  const onMouseOut = useCallback(() => {
-    setShowSidebarCollapse(false)
-  }, [])
 
   const initializeSidebarWidth = useCallback(
     (width: number): void => {
@@ -241,6 +239,12 @@ const Sidebar: React.FC<SidebarProps> = ({
     onToggleCollapse(!isCollapsed)
   }, [isCollapsed, onToggleCollapse])
 
+  // Return focus to the header's expand button: the collapse button unmounts
+  // on collapse, so focus would otherwise fall back to the page body.
+  const handleCollapseButtonClick = useCallback(() => {
+    onToggleCollapse(true, true, true)
+  }, [onToggleCollapse])
+
   // Render logo or spacer - using shared LogoComponent
   const renderLogoContent = (): ReactElement | undefined => {
     if (!appLogo) {
@@ -267,7 +271,9 @@ const Sidebar: React.FC<SidebarProps> = ({
     <Resizable
       className="stSidebar"
       data-testid="stSidebar"
-      aria-label="Sidebar"
+      // Unnamed while collapsed, so the empty section isn't announced as a
+      // Sidebar landmark (its content is inert, see below).
+      aria-label={isCollapsed ? undefined : "Sidebar"}
       data-collapsed={isCollapsed ? "true" : "false"}
       enable={{
         top: false,
@@ -304,29 +310,30 @@ const Sidebar: React.FC<SidebarProps> = ({
       sidebarWidth={sidebarWidth}
       windowInnerWidth={innerWidth}
     >
+      {/* A collapsed sidebar is only moved off-screen, so `inert` keeps its
+          content out of the Tab order and the accessibility tree. It goes on
+          the content, not the section: React Aria popups (selectbox,
+          multiselect) hide the section while open and clear `inert` from it
+          on close, but leave its descendants alone. Pass `inert=""` rather
+          than `true`: React 18 drops an unknown boolean prop. */}
       <StyledSidebarContent
         data-testid="stSidebarContent"
         ref={sidebarRef}
-        onMouseOver={onMouseOver}
-        onMouseOut={onMouseOut}
         scrollbarGutterSize={scrollbarGutterSize}
+        inert={isCollapsed ? "" : undefined}
       >
         <StyledSidebarHeaderContainer
           hasPageNavAbove={hasPageNavAbove}
           data-testid="stSidebarHeader"
         >
           {renderLogoContent()}
-          {/* Unmount while collapsed. The sidebar stays mounted offscreen, so on
-              small viewports (where this button stays visible) it would be a
-              focusable duplicate of the header expand button. */}
+          {/* The sidebar stays mounted when collapsed; the header renders
+              Expand in place of Collapse. */}
           {(!isSidebarLocked || isMobileViewport) && !isCollapsed && (
-            <StyledCollapseSidebarButton
-              showSidebarCollapse={showSidebarCollapse}
-              data-testid="stSidebarCollapseButton"
-            >
+            <StyledCollapseSidebarButton data-testid="stSidebarCollapseButton">
               <BaseButton
                 kind={BaseButtonKind.HEADER_NO_PADDING}
-                onClick={toggleCollapse}
+                onClick={handleCollapseButtonClick}
                 aria-label="Collapse sidebar"
                 aria-expanded={!isCollapsed}
                 aria-controls={SIDEBAR_ELEMENT_ID}

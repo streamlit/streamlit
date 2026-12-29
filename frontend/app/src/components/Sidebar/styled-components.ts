@@ -136,6 +136,8 @@ export const StyledSidebarUserContent =
 
 interface StyledSidebarContentProps {
   scrollbarGutterSize: number
+  /** Declared here because @types/react omits the `inert` HTML attribute. */
+  inert?: "" | undefined
 }
 
 export const StyledSidebarContent = styled.div<StyledSidebarContentProps>(
@@ -363,34 +365,36 @@ export const StyledNoLogoSpacer = styled.div(({ theme }) => ({
   height: theme.sizes.largeLogoHeight,
 }))
 
-interface StyledCollapseSidebarButtonProps {
-  showSidebarCollapse: boolean
-}
+export const StyledCollapseSidebarButton = styled.div(({ theme }) => {
+  return {
+    display: "inline",
+    flexShrink: 0,
+    // Hide with opacity, not visibility: a visibility:hidden button can't
+    // take keyboard focus, so keyboard users could never reveal it.
+    opacity: 0,
+    // Reveal the button while the pointer is over the sidebar or the button has
+    // focus.
+    [`${StyledSidebarContent}:hover &, &:focus-within`]: {
+      opacity: 1,
+    },
+    marginLeft: theme.spacing.sm,
+    transition: "left 300ms",
+    transitionDelay: "left 300ms",
+    color: hasLightBackgroundColor(theme)
+      ? theme.colors.fadedText60
+      : theme.colors.bodyText,
+    lineHeight: "0",
 
-export const StyledCollapseSidebarButton =
-  styled.div<StyledCollapseSidebarButtonProps>(
-    ({ showSidebarCollapse, theme }) => {
-      return {
-        display: "inline",
-        flexShrink: 0,
-        visibility: showSidebarCollapse ? "visible" : "hidden",
-        marginLeft: theme.spacing.sm,
-        transition: "left 300ms",
-        transitionDelay: "left 300ms",
-        color: hasLightBackgroundColor(theme)
-          ? theme.colors.fadedText60
-          : theme.colors.bodyText,
-        lineHeight: "0",
+    [`@media print`]: {
+      // Always hide the collapse button on print:
+      visibility: "hidden",
+    },
 
-        [`@media print`]: {
-          // Always hide the collapse button on print:
-          visibility: "hidden",
-        },
-
-        [`@media (max-width: ${theme.breakpoints.sm})`]: {
-          // Always show the collapse button on small screens:
-          visibility: "visible",
-        },
-      }
-    }
-  )
+    [`@media (max-width: ${theme.breakpoints.md}), (hover: none)`]: {
+      // Always show the collapse button where the sidebar is an overlay
+      // (the same breakpoint Sidebar.tsx uses) and on touch-only devices,
+      // which can't hover. A transparent button would still take taps.
+      opacity: 1,
+    },
+  }
+})
