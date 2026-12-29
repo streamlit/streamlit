@@ -75,6 +75,7 @@ export function parsePastedValues({
       ? parts.every(isKnown)
       : parts.some(isKnown)
     // Fewer than two parts means that the line only has extra commas ("apple,").
+    // Drop them, also for new options: copied lists often end lines with one.
     return isList || parts.length < 2 ? parts : [line]
   })
   if (pastedValues.length < 2) {
