@@ -14,8 +14,15 @@
  * limitations under the License.
  */
 
-import { memo, type ReactElement, type ReactNode, useEffect } from "react"
+import {
+  memo,
+  type ReactElement,
+  type ReactNode,
+  useEffect,
+  useRef,
+} from "react"
 
+import { ToolbarScrollBoundary } from "~lib/components/shared/Toolbar/ToolbarScrollBoundary"
 import type { WidgetStateManager } from "~lib/WidgetStateManager"
 
 import { StyledForm } from "./styled-components"
@@ -52,15 +59,23 @@ function Form(props: Props): ReactElement {
     widgetMgr.setFormSubmitBehaviors(formId, clearOnSubmit, enterToSubmit)
   }, [widgetMgr, formId, clearOnSubmit, enterToSubmit])
 
+  const formRef = useRef<HTMLDivElement>(null)
+
   return (
     <StyledForm
+      ref={formRef}
       className="stForm"
       data-testid="stForm"
       border={border}
       overflow={overflow}
       isStretchHeight={isStretchHeight}
     >
-      {children}
+      <ToolbarScrollBoundary
+        isScrollable={overflow === "auto"}
+        scrollContainerRef={formRef}
+      >
+        {children}
+      </ToolbarScrollBoundary>
     </StyledForm>
   )
 }

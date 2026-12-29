@@ -15,9 +15,11 @@
  */
 
 import {
+  type ComponentProps,
   type JSX,
   memo,
   type ReactElement,
+  type ReactNode,
   useCallback,
   useContext,
   useEffect,
@@ -42,6 +44,7 @@ import { ScriptRunContext } from "~lib/components/core/ScriptRunContext"
 import Icon from "~lib/components/shared/Icon/Icon"
 import { PRINT_INACTIVE_ATTRIBUTE } from "~lib/components/shared/printPageBreak"
 import StreamlitMarkdown from "~lib/components/shared/StreamlitMarkdown/StreamlitMarkdown"
+import { ToolbarScrollBoundary } from "~lib/components/shared/Toolbar/ToolbarScrollBoundary"
 import { useHorizontalScrollOverflow } from "~lib/hooks/useHorizontalScrollOverflow"
 import { useQueryParamBinding } from "~lib/hooks/useQueryParamBinding"
 import type { WidgetStateManager } from "~lib/WidgetStateManager"
@@ -87,6 +90,29 @@ export interface TabProps extends BlockPropsWithoutWidth {
   minHeight?: React.CSSProperties["minHeight"]
   maxHeight?: React.CSSProperties["maxHeight"]
   fragmentId?: string
+}
+
+type ScrollableTabPanelProps = Omit<
+  ComponentProps<typeof StyledTabPanel>,
+  "children" | "ref"
+> & { children: ReactNode }
+
+/** Tab panel that scrolls its content when `$constrainedHeight` is set. */
+function ScrollableTabPanel({
+  children,
+  ...panelProps
+}: ScrollableTabPanelProps): ReactElement {
+  const panelRef = useRef<HTMLDivElement>(null)
+  return (
+    <StyledTabPanel ref={panelRef} {...panelProps}>
+      <ToolbarScrollBoundary
+        isScrollable={panelProps.$constrainedHeight === true}
+        scrollContainerRef={panelRef}
+      >
+        {children}
+      </ToolbarScrollBoundary>
+    </StyledTabPanel>
+  )
 }
 
 function Tabs(props: Readonly<TabProps>): ReactElement {
@@ -402,7 +428,7 @@ function Tabs(props: Readonly<TabProps>): ReactElement {
               node: node.children[index] as BlockNode,
             }
             return (
-              <StyledTabPanel
+              <ScrollableTabPanel
                 // TODO: Update to match React best practices
                 // eslint-disable-next-line @eslint-react/no-array-index-key
                 key={index}
@@ -419,7 +445,7 @@ function Tabs(props: Readonly<TabProps>): ReactElement {
                 $constrainedHeight={hasConstrainedHeight}
               >
                 {props.renderTabContent(childProps)}
-              </StyledTabPanel>
+              </ScrollableTabPanel>
             )
           }
         )}

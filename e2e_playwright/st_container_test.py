@@ -24,6 +24,8 @@ from e2e_playwright.shared.app_utils import (
     reset_focus,
     reset_hovering,
 )
+from e2e_playwright.shared.dataframe_utils import expect_canvas_to_be_visible
+from e2e_playwright.shared.toolbar_utils import get_element_toolbar
 
 
 def test_permits_multiple_out_of_order_elements(app: Page):
@@ -384,3 +386,35 @@ def test_scoped_and_unscoped_containers_render_side_by_side(
         name="st_container-scoped_theme_side_by_side",
         image_threshold=0.01,
     )
+
+
+def test_fixed_height_container_does_not_clip_element_toolbar(app: Page):
+    """The toolbar of the first element is usable and follows the scroll position."""
+    container = get_element_by_key(app, "container_with_toolbars")
+    dataframe = container.get_by_test_id("stDataFrame")
+    expect_canvas_to_be_visible(dataframe)
+    dataframe.scroll_into_view_if_needed()
+
+    dataframe.hover()
+    toolbar = get_element_toolbar(app, dataframe)
+    dataframe_box = dataframe.bounding_box()
+    toolbar_box = toolbar.bounding_box()
+    assert dataframe_box is not None
+    assert toolbar_box is not None
+    assert toolbar_box["x"] >= dataframe_box["x"] + dataframe_box["width"]
+
+    # A click fails if the container clips or covers the button.
+    toolbar.get_by_role("button", name="Fullscreen").click()
+    frame = container.get_by_test_id("stFullScreenFrame")
+    expect(frame).to_have_css("position", "fixed")
+    get_element_toolbar(app, dataframe).get_by_role(
+        "button", name="Close fullscreen"
+    ).click()
+    expect(frame).not_to_have_css("position", "fixed")
+
+    # Hovering the bar keeps it open while its element scrolls out of view.
+    dataframe.hover()
+    toolbar.hover()
+    expect(toolbar).to_have_css("visibility", "visible")
+    container.evaluate("el => { el.scrollTop = el.scrollHeight }")
+    expect(toolbar).to_have_css("visibility", "hidden")

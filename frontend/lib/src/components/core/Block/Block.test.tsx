@@ -39,6 +39,8 @@ import {
 import { FlexContext } from "~lib/components/core/Layout/FlexContext"
 import { STEP_BLOCK_ATTRIBUTE } from "~lib/components/core/Layout/stepConnector"
 import { PRINT_FIXED_HEIGHT_ATTRIBUTE } from "~lib/components/shared/printPageBreak"
+import { ToolbarBesideBoundaryContext } from "~lib/components/shared/Toolbar/BesideToolbar"
+import { ToolbarBesideContext } from "~lib/components/shared/Toolbar/Toolbar"
 import { mockEndpoints } from "~lib/mocks/mocks"
 import {
   forwardMsgMetadata,
@@ -270,6 +272,118 @@ describe("FlexBoxContainer Block Component", () => {
       expect(verticalBlock).toBeVisible()
     })
   })
+})
+
+describe("element toolbar placement", () => {
+  function makeBlockNodeComponent(node: BlockNode): ReactElement {
+    return (
+      <BlockNodeRenderer
+        node={node}
+        scriptRunId=""
+        scriptRunState={ScriptRunState.NOT_RUNNING}
+        widgetsDisabled={false}
+        widgetMgr={
+          new WidgetStateManager({
+            sendRerunBackMsg: vi.fn(),
+            formsDataChanged: vi.fn(),
+          })
+        }
+        // @ts-expect-error - uploadClient is required
+        uploadClient={undefined}
+      />
+    )
+  }
+
+  const ToolbarProbe = (): ReactElement => {
+    const isBeside = useContext(ToolbarBesideContext)
+    const boundary = useContext(ToolbarBesideBoundaryContext)
+    return (
+      <div data-testid="toolbarProbe">
+        {`${isBeside}|${boundary?.getAttribute("data-testid") ?? "none"}`}
+      </div>
+    )
+  }
+
+  const renderProbeIn = (node: BlockNode): void => {
+    // The innermost block has no children, so only it renders the probe.
+    const collectReactElements =
+      RenderNodeVisitor.collectReactElements.bind(RenderNodeVisitor)
+    vi.spyOn(RenderNodeVisitor, "collectReactElements").mockImplementation(
+      props =>
+        props.node.children.length === 0
+          ? [<ToolbarProbe key="probe" />]
+          : collectReactElements(props)
+    )
+    renderWithContexts(makeBlockNodeComponent(node))
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  const pixelHeight = { heightConfig: { pixelHeight: 100 } }
+  const flexContainer = {}
+  const tab = (): BlockNode => makeVerticalBlock([], { tab: { label: "A" } })
+  const form = { type: "form", form: { formId: "form" } } as const
+
+  it.each([
+    [
+      "container",
+      () => makeVerticalBlock([], { flexContainer, ...pixelHeight }),
+      "stVerticalBlock",
+    ],
+    [
+      "form",
+      () => makeVerticalBlock([], { ...form, ...pixelHeight }),
+      "stForm",
+    ],
+    [
+      "tab panel",
+      () => makeVerticalBlock([tab()], { tabContainer: {}, ...pixelHeight }),
+      "stTabPanel",
+    ],
+    [
+      "content-height container nested in a fixed-height one",
+      () =>
+        makeVerticalBlock([makeVerticalBlock([], { flexContainer })], {
+          flexContainer,
+          ...pixelHeight,
+        }),
+      "stVerticalBlock",
+    ],
+  ])(
+    "puts toolbars beside elements within a fixed-height %s",
+    (_name, makeNode, boundary) => {
+      renderProbeIn(makeNode())
+
+      expect(screen.getByTestId("toolbarProbe")).toHaveTextContent(
+        `true|${boundary}`
+      )
+    }
+  )
+
+  it.each([
+    ["container", () => makeVerticalBlock([], { flexContainer })],
+    [
+      "stretch-height container",
+      () =>
+        makeVerticalBlock([], {
+          flexContainer,
+          heightConfig: { useStretch: true },
+        }),
+    ],
+    ["form", () => makeVerticalBlock([], form)],
+    ["tab panel", () => makeVerticalBlock([tab()], { tabContainer: {} })],
+  ])(
+    "keeps toolbars above elements in a %s that does not scroll",
+    (_name, makeNode) => {
+      renderProbeIn(makeNode())
+
+      expect(screen.getByTestId("toolbarProbe")).toHaveTextContent(
+        "false|none"
+      )
+    }
+  )
 })
 
 describe("FlexBoxContainer layout props", () => {

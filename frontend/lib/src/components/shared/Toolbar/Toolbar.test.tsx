@@ -451,6 +451,47 @@ describe("Toolbar beside an element", () => {
     }
   )
 
+  it("stays in the viewport when neither side of the element has room", async () => {
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(
+      toolbarRect.height
+    )
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(
+      toolbarRect.width
+    )
+    const fullWidthRect = {
+      ...hostRect,
+      left: 0,
+      x: 0,
+      right: VIEWPORT.width,
+      width: VIEWPORT.width,
+    }
+    vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(
+      function mockRect(this: HTMLElement) {
+        return this.getAttribute("data-testid") === "stElementToolbar"
+          ? toolbarRect
+          : fullWidthRect
+      }
+    )
+
+    render(
+      <ToolbarBesideContext.Provider value={true}>
+        <div data-testid="toolbar-host">
+          <Toolbar {...getToolbarProps({ locked: true })} />
+        </div>
+      </ToolbarBesideContext.Provider>
+    )
+
+    const toolbar = await screen.findByTestId("stElementToolbar")
+    await flushFloatingUi()
+    const [, barLeft] = /translate\(([\d.-]+)px/.exec(
+      toolbar.style.transform
+    ) ?? [null, "NaN"]
+    expect(Number(barLeft)).toBeGreaterThanOrEqual(0)
+    expect(Number(barLeft) + toolbarRect.width).toBeLessThanOrEqual(
+      VIEWPORT.width
+    )
+  })
+
   it.each([
     // Pass `inert=""` rather than `true`: React 18 drops an unknown boolean prop.
     { attribute: "aria-hidden", value: "true" },

@@ -15,9 +15,10 @@
  */
 
 /**
- * Element toolbar rendered beside its element, used for `st.card` bodies.
+ * Element toolbar rendered beside its element, used for `st.card` bodies and
+ * inside scroll containers such as fixed-height `st.container`.
  *
- * The bar lives in the shared overlay portal so it is never clipped by the card
+ * The bar lives in the shared overlay portal so it is never clipped by the container
  * and never covers the element's own controls, and no permanent gutter is
  * reserved for it. One visually hidden entry tab stop stays in the element's
  * place in the tab order. The portaled buttons are not tabbable until focus
@@ -34,10 +35,11 @@
  * - Focusing a bar button scrolls the element into view only for keyboard
  *   focus. A mouse press must not move the fixed bar before the click ends.
  * - A bar without actions renders only the in-tree anchor.
- * - Placement: the bar never covers its own element. It flips to the opposite
- *   side before overlapping it and shifts only along its alignment axis. The
- *   bar shifts vertically toward the visible area. A card can provide its
- *   scroll body as the vertical limit; if the bar is taller than that area, it
+ * - Placement: the bar avoids covering its own element. It flips to the opposite
+ *   side before overlapping it, and overlaps its edge only if neither side has
+ *   room in the viewport. Otherwise it shifts only along its alignment axis. The
+ *   bar shifts vertically toward the visible area. A scroll container can
+ *   provide itself as the vertical limit; if the bar is taller than that area, it
  *   can extend past it.
  *   Main-page bars without a custom boundary also stay below the app header.
  *   The bar may briefly overlap neighboring content such as a card header.
@@ -101,7 +103,7 @@ BesideToolbarTooltipContext.displayName = "BesideToolbarTooltipContext"
 /**
  * Scroll container that limits where a beside bar may sit vertically and when
  * it hides. `null` keeps the default clipping ancestors and the viewport.
- * Fixed-height cards provide their scroll body.
+ * `ToolbarScrollBoundary` provides it.
  */
 export const ToolbarBesideBoundaryContext = createContext<Element | null>(null)
 ToolbarBesideBoundaryContext.displayName = "ToolbarBesideBoundaryContext"
@@ -324,11 +326,18 @@ export function BesideToolbar({
             : ["left-start"],
           padding: visibleAreaPadding,
         }),
-        // Shift only on the alignment axis. crossAxis would pull the bar over
-        // the reference when space is tight. limitShift keeps the bar within
+        // Shift only on the alignment axis, because crossAxis would pull the bar
+        // into the boundary and over the reference. limitShift keeps the bar within
         // one bar length of its element instead of pinning it beside other
         // content once the element is mostly scrolled out of view.
         shift({ ...overflowOptions, limiter: limitShift() }),
+        // When neither side has room, such as for a full-width element on a
+        // phone, overlap the element's edge instead of leaving the viewport.
+        shift({
+          mainAxis: false,
+          crossAxis: !isInExpandedFullscreen,
+          padding: visibleAreaPadding,
+        }),
         hide({ strategy: "referenceHidden", ...overflowOptions }),
       ],
     })

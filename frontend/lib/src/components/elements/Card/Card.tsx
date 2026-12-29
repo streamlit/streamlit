@@ -21,7 +21,7 @@ import {
   useContext,
   useId,
   useMemo,
-  useState,
+  useRef,
 } from "react"
 
 import type { Block as BlockProto } from "@streamlit/protobuf"
@@ -36,8 +36,8 @@ import ThemeProvider from "~lib/components/core/ThemeProvider"
 import { DefaultButtonSizeContext } from "~lib/components/shared/BaseButton/DefaultButtonSizeContext"
 import { DynamicIcon } from "~lib/components/shared/Icon/DynamicIcon"
 import StreamlitMarkdown from "~lib/components/shared/StreamlitMarkdown/StreamlitMarkdown"
-import { ToolbarBesideBoundaryContext } from "~lib/components/shared/Toolbar/BesideToolbar"
 import { ToolbarBesideContext } from "~lib/components/shared/Toolbar/Toolbar"
+import { ToolbarScrollBoundary } from "~lib/components/shared/Toolbar/ToolbarScrollBoundary"
 import { Placement } from "~lib/components/shared/Tooltip/Tooltip"
 import TooltipIcon, {
   getHelpTooltipAriaLabel,
@@ -110,21 +110,17 @@ const Card = ({
   const { titleRef: captionRef, labelTextRef: captionTextRef } =
     useLabelTitleTooltip(hasCaption, caption)
 
-  // Body toolbars sit beside their element so they can't cover the header. A
-  // fixed-height card limits them to its scroll body, so a bar hides once its
-  // element scrolls out. Other cards pass an outer card's limit through.
-  const parentBoundary = useContext(ToolbarBesideBoundaryContext)
-  const [scrollBoundary, setScrollBoundary] = useState<HTMLElement | null>(
-    null
-  )
+  const scrollBodyRef = useRef<HTMLDivElement>(null)
 
   const bodyContent = (
     // Clear any inherited compact default (for example a card nested in
     // another card's header_extras) so body widgets keep their normal size.
     <DefaultButtonSizeContext.Provider value={undefined}>
+      {/* Body toolbars sit beside their element so they can't cover the header. */}
       <ToolbarBesideContext.Provider value={true}>
-        <ToolbarBesideBoundaryContext.Provider
-          value={hasFixedHeight ? scrollBoundary : parentBoundary}
+        <ToolbarScrollBoundary
+          isScrollable={hasFixedHeight}
+          scrollContainerRef={scrollBodyRef}
         >
           <FlexContextProvider
             direction={Direction.VERTICAL}
@@ -137,7 +133,7 @@ const Card = ({
           >
             {body}
           </FlexContextProvider>
-        </ToolbarBesideBoundaryContext.Provider>
+        </ToolbarScrollBoundary>
       </ToolbarBesideContext.Provider>
     </DefaultButtonSizeContext.Provider>
   )
@@ -225,7 +221,7 @@ const Card = ({
         {headerContent}
         {hasFixedHeight ? (
           <StyledCardScrollBody
-            ref={setScrollBoundary}
+            ref={scrollBodyRef}
             data-testid="stCardScrollBody"
           >
             {bodyContent}
