@@ -96,4 +96,54 @@ describe("getElevatedSurfaceTheme", () => {
       surroundings.colors.bgColor
     )
   })
+
+  it("keeps the secondary and code backgrounds listed as kept", () => {
+    const authored = {
+      ...darkTheme.emotion,
+      colors: {
+        ...darkTheme.emotion.colors,
+        secondaryBg: "#4a1d6b",
+        codeBackgroundColor: "#6b3a1d",
+      },
+    }
+    const surfaceTheme = getElevatedSurfaceTheme(authored, true, {
+      secondaryBg: true,
+      codeBackgroundColor: true,
+    })
+
+    expect(surfaceTheme.colors.bgColor).toBe(
+      lighten(authored.colors.bgColor, 0.05)
+    )
+    expect(surfaceTheme.colors.secondaryBg).toBe("#4a1d6b")
+    expect(surfaceTheme.colors.codeBackgroundColor).toBe("#6b3a1d")
+  })
+
+  it("adapts each color that is not listed as kept, independently", () => {
+    const authored = {
+      ...darkTheme.emotion,
+      colors: {
+        ...darkTheme.emotion.colors,
+        secondaryBg: "#4a1d6b",
+        // Lighter than the background, with enough contrast for the
+        // surrounding bgColor to take over.
+        codeBackgroundColor: lighten(darkTheme.emotion.colors.bgColor, 0.1),
+      },
+    }
+
+    const keptSecondary = getElevatedSurfaceTheme(authored, true, {
+      secondaryBg: true,
+    })
+    expect(keptSecondary.colors.secondaryBg).toBe("#4a1d6b")
+    expect(keptSecondary.colors.codeBackgroundColor).toBe(
+      authored.colors.bgColor
+    )
+
+    const keptCode = getElevatedSurfaceTheme(authored, true, {
+      codeBackgroundColor: true,
+    })
+    expect(keptCode.colors.codeBackgroundColor).toBe(
+      authored.colors.codeBackgroundColor
+    )
+    expect(keptCode.colors.secondaryBg).toBe(authored.colors.bgColor)
+  })
 })

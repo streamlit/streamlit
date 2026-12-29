@@ -23,6 +23,16 @@ import type { EmotionTheme } from "./types"
 const ELEVATED_DARK_LIGHTEN_AMOUNT = 0.05
 
 /**
+ * Surface colors an elevated surface keeps as the author set them. A translucent
+ * `secondaryBg` was already blended with the pre-elevation background; a
+ * translucent `codeBackgroundColor` stays translucent.
+ */
+export interface ElevatedSurfaceKeptColors {
+  secondaryBg?: boolean
+  codeBackgroundColor?: boolean
+}
+
+/**
  * Dark-theme surface colors for an elevated surface and its contents.
  *
  * The surface paints the lightened `bgColor`, and charts inside adapt to it.
@@ -33,21 +43,29 @@ const ELEVATED_DARK_LIGHTEN_AMOUNT = 0.05
  *   so they stay distinct, keeping their current fill if switching would leave
  *   `codeTextColor` below 4.5:1 contrast.
  * - The dataframe header background is unchanged.
+ *
+ * A color listed in `kept` is left as the author set it instead of derived.
  */
-function createElevatedDarkTheme(theme: EmotionTheme): EmotionTheme {
+function createElevatedDarkTheme(
+  theme: EmotionTheme,
+  kept: ElevatedSurfaceKeptColors
+): EmotionTheme {
   const { colors } = theme
   const isCodeBackgroundDarker =
     getLuminance(colors.codeBackgroundColor) < getLuminance(colors.bgColor)
   const canUseSurroundingForCode =
     getContrast(colors.codeTextColor, colors.bgColor) >= 4.5
   const codeBackgroundColor =
-    isCodeBackgroundDarker || !canUseSurroundingForCode
+    kept.codeBackgroundColor === true ||
+    isCodeBackgroundDarker ||
+    !canUseSurroundingForCode
       ? colors.codeBackgroundColor
       : colors.bgColor
   const surfaceColors = {
     ...colors,
     bgColor: lighten(colors.bgColor, ELEVATED_DARK_LIGHTEN_AMOUNT),
-    secondaryBg: colors.bgColor,
+    secondaryBg:
+      kept.secondaryBg === true ? colors.secondaryBg : colors.bgColor,
     codeBackgroundColor,
   }
   return {
@@ -62,9 +80,10 @@ function createElevatedDarkTheme(theme: EmotionTheme): EmotionTheme {
  */
 export function getElevatedSurfaceTheme(
   theme: EmotionTheme,
-  elevated: boolean
+  elevated: boolean,
+  kept: ElevatedSurfaceKeptColors = {}
 ): EmotionTheme {
   return elevated && !hasLightBackgroundColor(theme)
-    ? createElevatedDarkTheme(theme)
+    ? createElevatedDarkTheme(theme, kept)
     : theme
 }

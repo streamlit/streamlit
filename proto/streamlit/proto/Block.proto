@@ -55,8 +55,8 @@ message Block {
   optional Loading loading = 20;
 
   // Partial theme for this block and its descendants. Absent or empty means no
-  // override. `st.container` always sets it, even when empty, so adding or
-  // removing a theme on a rerun doesn't remount the container's contents.
+  // override. `st.container` and `st.card` always set it, even when empty, so
+  // adding or removing a theme on a rerun doesn't remount the contents.
   ThemeOverride theme = 22;
 
   message Vertical {

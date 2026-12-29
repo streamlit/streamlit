@@ -98,13 +98,27 @@ const ACCENT_TOKEN_PATTERN =
 const isPaletteKey = (key: string): boolean =>
   PALETTE_KEYS.some(paletteKey => paletteKey === key)
 
-/**
- * Which of the scoped theme's surface styles a themed container paints: its
- * background (with color-scheme) and its text color.
- */
+/** What the scope paints, and which surface colors it sets itself. */
 export interface ThemeOverrideSurfaceFlags {
+  /** Whether the scope's container paints its background, with color-scheme. */
   applyBackgroundColor: boolean
+  /** Whether the scope's container paints its text color. */
   applyTextColor: boolean
+  /**
+   * True when the active values include a `backgroundColor`. Setting only
+   * `base` doesn't count, though it paints the base background.
+   */
+  setsBackgroundColor: boolean
+  /**
+   * True when the active values include a `secondaryBackgroundColor`. An
+   * elevated card keeps it instead of deriving its own.
+   */
+  setsSecondaryBackgroundColor: boolean
+  /**
+   * True when the active values include a `codeBackgroundColor`. An elevated
+   * card keeps it instead of deriving its own.
+   */
+  setsCodeBackgroundColor: boolean
 }
 
 /** Active and available page themes for an explicit `base` and for light/dark flips. */
@@ -122,6 +136,9 @@ export interface ScopedTheme {
 const NO_SURFACE: ThemeOverrideSurfaceFlags = {
   applyBackgroundColor: false,
   applyTextColor: false,
+  setsBackgroundColor: false,
+  setsSecondaryBackgroundColor: false,
+  setsCodeBackgroundColor: false,
 }
 
 /**
@@ -587,6 +604,11 @@ export function resolveThemeOverride(
     surface: {
       applyBackgroundColor: paintsBackground,
       applyTextColor: paintsBackground || notNullOrUndefined(values.textColor),
+      setsBackgroundColor: notNullOrUndefined(values.backgroundColor),
+      setsSecondaryBackgroundColor: notNullOrUndefined(
+        values.secondaryBackgroundColor
+      ),
+      setsCodeBackgroundColor: notNullOrUndefined(values.codeBackgroundColor),
     },
   }
 }

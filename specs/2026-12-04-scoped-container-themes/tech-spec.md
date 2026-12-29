@@ -761,15 +761,17 @@ takes a different resolution path (see step 3).
 
 ## Extending to other containers
 
-The v1 scope is `st.container` only (product decision 7). The pieces are reusable:
+`st.container` and `st.card` take `theme=` (product decision 7). The pieces are reusable:
 `ThemeOverride`, the serializer, `resolveThemeOverride`, and `ScopedThemeProvider` do not
 depend on the command. The field is already on `Block.theme`, so a follow-up command only
 needs to accept `theme=`, serialize into that field, and — for commands that render through
 their own component (`st.card`, `st.expander`, `st.tabs`) — ensure `BlockNodeRenderer` (or
 that component) still wraps when the field is set.
 
-Until those commands take `theme=`, wrapping already works: a themed container around a card,
-a tab set, or an expander themes its header and content, and a card inside a themed container
+`st.card` serializes `theme` into `Block.theme` and `Card.tsx` wraps its content in
+`ScopedThemeProvider`, using the surface flags to paint its own background and text. Until the
+other commands take `theme=`, wrapping already works: a themed container around a tab set or
+an expander themes its header and content, and a card inside a themed container
 keeps stretch height and grid placement (spike item 5). A themed wrapper around each card in a
 grid needs `height="stretch"`, because the wrapper becomes the grid cell and defaults to
 content height. Surfaces that wrapping cannot reach are the sidebar itself and page-wide
@@ -815,4 +817,4 @@ The implementation follows these recommendations; the alternatives are recorded 
 | 2 | **AppTest.** Does the container node expose the override? | Yes, as a `theme` attribute on the generic container `Block` (only `Grid` and `Card` expose `border` today), so tests can assert on a container's theme. | Build themed containers without exposing the value. |
 | 3 | **Vega-Lite tooltip theme.** How does a chart's tooltip get its own colors when the tooltip is one shared element? | Keep every chart's rule mounted, and re-insert the hovered chart's rule last by bumping its `Global`'s `key` on `pointerenter`. It keeps `#vg-tooltip-element`, which E2E tests use, adds no dependency, never unmounts a rule, and was verified for a page and a scoped chart. | Mount the theme rule only while the pointer is inside the chart: unmounting on leave can drop the colors of a tap-shown tooltip or flash a hiding one unstyled. One tooltip element per theme (vega-tooltip `id` option): changes the id the page uses today. Set inline styles when the tooltip shows through a custom handler: needs `vega-tooltip` as a direct dependency. |
 | 4 | **Sharing patched themes between identical scopes.** | No cache in v1: about 0.1 ms per container on mount, nothing on reruns (spike item 13). | A cache keyed on the parent theme and the override, if the production build shows a cost. |
-| 5 | **Field location.** `FlexContainer.theme` or `Block.theme`? | `Block.theme` (field 22, the next free ID on `develop`). `st.card` and other containers are likely fast follows, so one field now avoids a later move and alias. Only commands that take `theme=` emit it; v1 is still `st.container` only. | `FlexContainer.theme = 9`: no `Block` field ID spent in v1, but a proto migration and one-release alias as soon as a second command adopts `theme`. |
+| 5 | **Field location.** `FlexContainer.theme` or `Block.theme`? | `Block.theme` (field 22, the next free ID on `develop`). `st.card` and other containers are likely fast follows, so one field now avoids a later move and alias. Only commands that take `theme=` emit it: `st.container`, then `st.card`. | `FlexContainer.theme = 9`: no `Block` field ID spent in v1, but a proto migration and one-release alias as soon as a second command adopts `theme`. |

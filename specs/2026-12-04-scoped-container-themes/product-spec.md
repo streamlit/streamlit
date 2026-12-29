@@ -7,9 +7,9 @@ created: 2026-12-04
 
 ## Summary
 
-Add a typed `theme` mapping to `st.container`. The mapping overrides Streamlit's semantic
-theme tokens, such as colors and radii, for that container and everything inside it, and
-nothing outside it. In this spec, a **scope** is a themed container and the descendants that
+Add a typed `theme` mapping to `st.container`, and to `st.card` for a single titled panel.
+The mapping overrides Streamlit's semantic theme tokens, such as colors and radii, for that
+container or card and everything inside it, and nothing outside it. In this spec, a **scope** is a themed container and the descendants that
 inherit its override. This supports a green "Approve" button next to a red "Delete" button,
 a status card with its own accent, and a group of charts with a different palette, without
 CSS selectors against Streamlit's DOM.
@@ -39,7 +39,7 @@ trade-offs.
 | 4 | **Surface painting.** When does a themed container paint its own background and text? | When the scope sets `background_color`, it paints the background and the text color together, because text such as markdown inherits its CSS color and would otherwise keep the surrounding color on the new surface. A scope that sets only `text_color` paints text only. An explicit `base` always paints both. | Always paint the effective colors; never paint (descendants only). |
 | 5 | **Derived colors.** When a scope sets `primary_color`, `background_color`, or `secondary_background_color`, do related colors (borders, code and dataframe-header fills) follow? | **Yes for borders and fills, as `config.toml` does.** A scope that sets a surface or primary color replaces configured border, code, and dataframe-header fills unless it sets them. Inline code text is not snapped to green. See [What a scope can and cannot change](#what-a-scope-can-and-cannot-change). | Derive only when a surface changes. Keep the parent's resolved chrome always. Also snap unset inline code to green, matching today's `config.toml` custom themes exactly. |
 | 6 | **Contrast** ($49). What does v1 do about unreadable combinations? | Document it, and derive muted text and borders from the scope's own colors. No automatic enforcement. A flat `background_color` is readable in both modes because unset text and fills follow the flip (decision 5). Two failures remain likely: a flat `text_color` alone is unreadable for a viewer whose mode puts the scope on a surface of the same appearance, and a `link_color` or chart palette configured on the page is kept on a flipped surface, where it can be hard to read. The docs show a full `light` and `dark` pair, and `link_color` in the scope, for these cases. | A development-time warning for a failing pair set in one scope. |
-| 7 | **Scope of the parameter.** Which commands get `theme=`? | `st.container` only. Everything else composes by wrapping. | Also `st.card`, `st.grid`, `st.expander`, `st.tabs` ($46: one spelling per capability). |
+| 7 | **Scope of the parameter.** Which commands get `theme=`? | `st.container`, then `st.card`. Everything else composes by wrapping. `st.card` was added after the container shipped: a card paints its own surface and is the grid cell, so a wrapper needs `height="stretch"` to keep cards aligned. | Also `st.grid`, `st.expander`, `st.tabs` ($46: one spelling per capability). |
 | 8 | **Unset mode.** For a scope without `base`, is the mode the page's mode or the enclosing surface's appearance? | The enclosing surface's appearance, from its background. Spike: a page-mode rule picks the section for the opposite appearance of the surface it lands on in four of five nested cases, including a dark sidebar on a light page. | The page's mode, carried through nested scopes. |
 | 9 | **`base` values.** Does `base` accept `"inherit"` as well as `"light"` and `"dark"`? | No. Omitting `base` is how a scope inherits ($46: one spelling per capability). Adding `"inherit"` later is compatible; removing it would not be. | Accept `"inherit"`, so code can pass a computed value such as `"dark" if dark_mode else "inherit"` instead of building the mapping conditionally. Or allow `None`. |
 | 10 | **Translucent surfaces.** What does a `background_color` or `secondary_background_color` with alpha mean for the mode, the flip, and derived colors? | The scope resolves the color over the surface it sits on, and reads the result as an opaque color. A light tint such as `rgba(220, 38, 38, 0.08)` on a white page is a light surface. Other colors (text, borders, palettes) keep their alpha. | Reject non-opaque surface colors in v1 (stricter and loosened later, but Python would have to parse alpha in every notation). Read the raw color's luminance: a light tint is then classified dark, and its text turns near-white on a near-white surface. |
@@ -67,7 +67,8 @@ Arbitrary CSS ([#9034](https://github.com/streamlit/streamlit/issues/9034)), lay
 positioning stay out of scope.
 
 The `st.card` spec defers per-card colors to "scoped themes, a follow-up". This is that
-follow-up for any container, including a card wrapped in one.
+follow-up. It ships on `st.container` and, because a card paints its own surface, on
+`st.card`.
 
 ## Proposal
 
@@ -231,7 +232,7 @@ from them (decision 5):
    `[theme.sidebar]` in the sidebar.
 3. The user's selection (Light, Dark, or Auto, which follows the operating system), or a
    theme pushed by an embedding host. Layers 1 to 3 are **the page's theme**.
-4. The nearest enclosing `st.container(theme=...)`, then each nested one, innermost last.
+4. The nearest enclosing `st.container(theme=...)` or `st.card(theme=...)`, then each nested one, innermost last.
 
 An inner scope inherits unspecified tokens from the nearest themed container:
 
@@ -430,13 +431,18 @@ Where a scope applies:
 | A nested `st.container(theme=...)` | Yes. It inherits from the enclosing scope, and an explicit `base` starts from the page's theme for that mode instead. |
 | `st.container(theme=...)` inside `st.sidebar` | Yes. It inherits from the sidebar's theme. An explicit `base` starts from the sidebar's theme for that mode, when it has that appearance. |
 | `@st.dialog` content, `st.toast`, `st.balloons`, `st.snow` | No. They render at the root. |
-| `st.columns`, `st.tabs`, `st.expander`, `st.popover`, `st.card`, `st.grid`, `st.form`, `st.chat_message` | They have no `theme` parameter. Wrap them in a themed container. Decision 7. |
+| `st.card` | It takes `theme=` and applies it to its header and body. Decision 7. |
+| `st.columns`, `st.tabs`, `st.expander`, `st.popover`, `st.grid`, `st.form`, `st.chat_message` | They have no `theme` parameter. Wrap them in a themed container. Decision 7. |
 
 ### Relationship to `st.card` and container backgrounds
 
 `st.card(elevated=True)` paints the surrounding theme's background color. Inside a themed
-container, that paint uses the scoped colors. This gives per-card colors without a `theme`
-parameter on `st.card`:
+container, that paint uses the scoped colors. `st.card(theme=...)` takes the same options
+and themes that card directly. A `background_color` you pass is painted as is, with no
+elevation lightening, and a card that paints a background gets the padding and rounded
+corners of an outlined card. On an elevated card in a dark theme, a
+`secondary_background_color` or `code_background_color` you set is kept, because an explicit
+value wins over a derived one. Wrapping also still works:
 
 ```python
 with st.container(theme={"background_color": "#DCFCE7"}, border=True):
@@ -447,9 +453,10 @@ with st.container(theme={"background_color": "#DCFCE7"}, border=True):
 A container that sets `background_color` paints that color itself. A scoped theme changes
 which colors an elevated card paints, not what `elevated` means.
 
-For per-card colors in `st.grid`, wrap each card in its own themed container with
-`height="stretch"`. The wrapper is the grid cell, and without that setting it takes its
-content's height, so cards of different lengths stop lining up.
+Use `st.card(theme=...)` to theme one cell of an `st.grid`. If you wrap a card in
+`st.container(theme=...)` instead, give the wrapper `height="stretch"`. The wrapper is the
+grid cell, and without that setting it takes its content's height, so cards of different
+lengths stop lining up.
 
 ## Behavioral contract
 
@@ -468,8 +475,8 @@ content's height, so cards of different lengths stop lining up.
   Focus rings, links, and widget states follow the scope's tokens. Apps are responsible for
   sufficient contrast between the colors they set. Decision 6.
 - **Data exposure.** Theme values the author wrote are sent to the browser. Telemetry records
-  that `theme` was used on `st.container`, never the values.
-- **Cost.** A small deviation from $52: every `st.container` carries an empty `theme` message
+  that `theme` was used on `st.container` or `st.card`, never the values.
+- **Cost.** A small deviation from $52: every `st.container` and `st.card` carries an empty `theme` message
   and a pass-through provider, including containers Streamlit creates internally, so adding or
   removing `theme` on a rerun does not remount its contents. The spike measured about 5 µs
   per container in a development build; a production build was not measured. See the tech
@@ -507,6 +514,9 @@ Nothing in this spec depends on those answers.
 - One typed mapping, reusable by a later page-level command.
 - Adds one parameter, not a styling parameter on every element.
 - Stays on semantic tokens, not DOM or CSS.
+- Also applies to `st.card` (decision 7). A card paints its own surface and is the grid
+  cell, so a wrapping container needs `height="stretch"` to keep cards aligned. That makes
+  wrapping awkward for the main per-card use case, which is the exception Option 5 allows.
 
 **Option 2: `with st.theme(primary_color="#16A34A"):`**
 
@@ -526,12 +536,12 @@ Nothing in this spec depends on those answers.
 - Global, depends on DOM structure, cannot be validated, and is the workaround this spec
   replaces ($53).
 
-**Option 5: `theme=` on `st.card`, `st.grid`, `st.expander`, and other containers**
+**Option 5: `theme=` on `st.grid`, `st.expander`, `st.tabs`, and other containers**
 
 - Fewer nesting levels at the call site.
 - Several spellings for one capability ($46), and a larger matrix of behavior to specify and
-  test. Wrapping in a themed container already works, and a parameter can be added to a
-  specific command later if wrapping proves awkward.
+  test. Wrapping in a themed container already works for these commands, and a parameter can
+  be added to one later if wrapping proves awkward, as it did for `st.card` (see Option 1).
 
 ## Out of scope
 
@@ -555,6 +565,6 @@ Nothing in this spec depends on those answers.
 | Works on SiS, Cloud, etc? | ✅ Uses the existing render tree and frontend theme system. |
 | No breaking API changes | ✅ One optional, keyword-only parameter. |
 | No new dependencies | ✅ |
-| Metrics collected | `st.container` `theme` usage only; never theme values. |
+| Metrics collected | `st.container` and `st.card` `theme` usage only; never theme values. |
 | Any security/legal impact? | No raw CSS, selectors, fonts, or remote resources cross the protocol. Values are validated colors, radii, and palettes. |
-| Any docs changes needed? | `st.container` docstring and a theming guide section: precedence, the v1 color grammar (and that it is narrower than `config.toml`), light and dark, `base`, the border/fill chrome a scope re-derives (and that inline code is not snapped to green), the `theme=None` difference from charts, and a note that apps are responsible for contrast. Update the `streamlit.typing` module docstring (it says its types are not constructed directly), and the embedded Streamlit skill's `api-reference.md` (public annotation types) and `theme.md`. |
+| Any docs changes needed? | `st.container` and `st.card` docstrings and a theming guide section: precedence, the v1 color grammar (and that it is narrower than `config.toml`), light and dark, `base`, the border/fill chrome a scope re-derives (and that inline code is not snapped to green), the `theme=None` difference from charts, and a note that apps are responsible for contrast. Update the `streamlit.typing` module docstring (it says its types are not constructed directly), and the embedded Streamlit skill's `api-reference.md` (public annotation types) and `theme.md`. |

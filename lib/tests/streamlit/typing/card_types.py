@@ -62,3 +62,18 @@ if TYPE_CHECKING:
     assert_type(card("Revenue", width="stretch", height="stretch"), CardContainer)
     assert_type(card("Revenue", width="content", height="content"), CardContainer)
     assert_type(card("Revenue", width=400, height=300), CardContainer)
+
+    # theme accepts a ThemeConfig or None
+    assert_type(card("Revenue", theme=None), CardContainer)
+    assert_type(card("Revenue", theme={"primary_color": "#15803D"}), CardContainer)
+    assert_type(
+        card(
+            "Revenue",
+            elevated=True,
+            theme={
+                "base": "dark",
+                "dark": {"chart_categorical_colors": ["#15803D", "#F59E0B"]},
+            },
+        ),
+        CardContainer,
+    )

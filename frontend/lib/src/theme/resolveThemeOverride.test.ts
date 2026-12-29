@@ -95,7 +95,13 @@ describe("resolveThemeOverride", () => {
 
     expect(resolve({}, parent)).toEqual({
       theme: parent,
-      surface: { applyBackgroundColor: false, applyTextColor: false },
+      surface: {
+        applyBackgroundColor: false,
+        applyTextColor: false,
+        setsBackgroundColor: false,
+        setsSecondaryBackgroundColor: false,
+        setsCodeBackgroundColor: false,
+      },
     })
     expect(resolve({}, parent).theme).toBe(parent)
   })
@@ -396,7 +402,13 @@ describe("resolveThemeOverride", () => {
     it("paints no surface for a palette-only scope", () => {
       expect(
         resolve({ values: { chartCategoricalColors: categorical } }).surface
-      ).toEqual({ applyBackgroundColor: false, applyTextColor: false })
+      ).toEqual({
+        applyBackgroundColor: false,
+        applyTextColor: false,
+        setsBackgroundColor: false,
+        setsSecondaryBackgroundColor: false,
+        setsCodeBackgroundColor: false,
+      })
     })
 
     it("ignores a palette with a color it cannot paint, with a warning", () => {
@@ -1018,10 +1030,66 @@ describe("resolveThemeOverride", () => {
         false,
       ],
     ])("paints for %s", (_, override, background, text) => {
-      expect(resolve(override).surface).toEqual({
+      expect(resolve(override).surface).toMatchObject({
         applyBackgroundColor: background,
         applyTextColor: text,
       })
+    })
+
+    it.each([
+      ["a background", { values: { backgroundColor: "#101010" } }, true],
+      ["an explicit base", { base: LIGHT }, false],
+      [
+        "a background and an explicit base",
+        { base: LIGHT, values: { backgroundColor: "#f0f0f0" } },
+        true,
+      ],
+      [
+        "a background in the active section",
+        { values: { light: { backgroundColor: "#f0f0f0" } } },
+        true,
+      ],
+      ["a text color", { values: { textColor: "#222222" } }, false],
+    ])(
+      "reports that %s sets the background color: %s",
+      (_, override, sets) => {
+        expect(resolve(override).surface.setsBackgroundColor).toBe(sets)
+      }
+    )
+
+    it.each([
+      [
+        "a secondary background",
+        { values: { secondaryBackgroundColor: "#252b3a" } },
+        { secondary: true, code: false },
+      ],
+      [
+        "a code background",
+        { values: { codeBackgroundColor: "#30364a" } },
+        { secondary: false, code: true },
+      ],
+      [
+        "both, in the active section",
+        {
+          values: {
+            light: {
+              secondaryBackgroundColor: "#f0f0f0",
+              codeBackgroundColor: "#e0e0e0",
+            },
+          },
+        },
+        { secondary: true, code: true },
+      ],
+      [
+        "neither, with only a background",
+        { values: { backgroundColor: "#101010" } },
+        { secondary: false, code: false },
+      ],
+    ])("reports which fills %s sets", (_, override, expected) => {
+      const { surface } = resolve(override)
+
+      expect(surface.setsSecondaryBackgroundColor).toBe(expected.secondary)
+      expect(surface.setsCodeBackgroundColor).toBe(expected.code)
     })
 
     it("reads a background from the active section", () => {
