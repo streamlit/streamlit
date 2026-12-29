@@ -74,6 +74,16 @@ def configure_server_deprecation_warnings() -> None:
         )
 
 
+def reset_server_deprecation_warnings() -> None:
+    """Return to the behavior outside a server once an in-process server stops.
+
+    Without this, a test that starts ``st.App`` would hide deprecations from later
+    tests in the same process.
+    """
+    global _reported_call_sites  # noqa: PLW0603
+    _reported_call_sites = None
+
+
 def _warn_at_caller(message: str) -> None:
     """Emit a ``StreamlitDeprecationWarning`` that points at the code calling Streamlit.
 

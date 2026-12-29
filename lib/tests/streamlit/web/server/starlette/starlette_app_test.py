@@ -29,6 +29,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import warnings
 from contextlib import asynccontextmanager
 from http import HTTPStatus
 from pathlib import Path
@@ -44,7 +45,12 @@ from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from streamlit import config, file_util
-from streamlit.errors import StreamlitAPIException, StreamlitInvalidParameterTypeError
+from streamlit.deprecation_util import show_deprecation_warning
+from streamlit.errors import (
+    StreamlitAPIException,
+    StreamlitDeprecationWarning,
+    StreamlitInvalidParameterTypeError,
+)
 from streamlit.proto.BackMsg_pb2 import BackMsg
 from streamlit.proto.openmetrics_data_model_pb2 import COUNTER, HISTOGRAM
 from streamlit.proto.openmetrics_data_model_pb2 import MetricSet as MetricSetProto
@@ -3329,6 +3335,22 @@ async def test_combined_lifespan_requires_created_runtime(simple_script: Path) -
     with pytest.raises(RuntimeError, match="Runtime not initialized"):
         async with app._combined_lifespan(Starlette()):
             pass
+
+
+def test_stopped_app_does_not_hide_deprecations_from_later_tests(
+    simple_script: Path,
+) -> None:
+    """After an in-process server stops, an "error" filter raises again."""
+    with (
+        pytest.warns(StreamlitDeprecationWarning, match="old"),
+        TestClient(App(simple_script)),
+    ):
+        show_deprecation_warning("old", show_in_browser=False)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", StreamlitDeprecationWarning)
+        with pytest.raises(StreamlitDeprecationWarning, match="old"):
+            show_deprecation_warning("old", show_in_browser=False)
 
 
 @pytest.mark.anyio
