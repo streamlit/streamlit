@@ -126,23 +126,23 @@ def prepare_polars_data():
             ),
             # Different headers
             (
-                pd.DataFrame(data={"A": [1, 2, 3], "C": [2, 3, 4]}),
-                pd.DataFrame(data={"A": [1, 2, 3], "B": [2, 3, 4]}),
+                pl.DataFrame(data={"A": [1, 2, 3], "C": [2, 3, 4]}),
+                pl.DataFrame(data={"A": [1, 2, 3], "B": [2, 3, 4]}),
                 False,
             ),
             # Reordered columns
             (
-                pd.DataFrame(data={"A": [1, 2, 3], "C": [2, 3, 4]}),
-                pd.DataFrame(data={"C": [2, 3, 4], "A": [1, 2, 3]}),
+                pl.DataFrame(data={"A": [1, 2, 3], "C": [2, 3, 4]}),
+                pl.DataFrame(data={"C": [2, 3, 4], "A": [1, 2, 3]}),
                 False,
             ),
             # Slightly different dtypes
             (
-                pd.DataFrame(
-                    data={"A": [1, 2, 3], "C": pd.array([1, 2, 3], dtype="UInt64")}
+                pl.DataFrame(
+                    data={"A": [1, 2, 3], "C": pl.Series([1, 2, 3], dtype=pl.UInt64)}
                 ),
-                pd.DataFrame(
-                    data={"A": [1, 2, 3], "C": pd.array([1, 2, 3], dtype="Int64")}
+                pl.DataFrame(
+                    data={"A": [1, 2, 3], "C": pl.Series([1, 2, 3], dtype=pl.Int64)}
                 ),
                 False,
             ),
@@ -513,8 +513,8 @@ class HashTest(unittest.TestCase):
 
     @parameterized.expand(["series", "dataframe"])
     @pytest.mark.require_integration
-    def test_polars_hash_covers_middle_rows(self, kind: str):
-        """Every row affects the hash, not only those at the start and end (#18641)."""
+    def test_polars_hash_covers_middle_rows(self, kind: str) -> None:
+        """Middle rows of an unsampled Polars input affect the hash (#18641)."""
         import polars as pl
 
         def make(values: list[int]) -> Any:
