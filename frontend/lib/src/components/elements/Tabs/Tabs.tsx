@@ -86,6 +86,7 @@ export interface TabProps extends BlockPropsWithoutWidth {
   width: React.CSSProperties["width"]
   height?: React.CSSProperties["height"]
   flex: React.CSSProperties["flex"]
+  minWidth?: React.CSSProperties["minWidth"]
   alignSelf?: React.CSSProperties["alignSelf"]
   minHeight?: React.CSSProperties["minHeight"]
   maxHeight?: React.CSSProperties["maxHeight"]
@@ -123,6 +124,7 @@ function Tabs(props: Readonly<TabProps>): ReactElement {
     width,
     height,
     flex,
+    minWidth,
     alignSelf,
     minHeight,
     maxHeight,
@@ -381,6 +383,7 @@ function Tabs(props: Readonly<TabProps>): ReactElement {
       width={width}
       height={height}
       flex={flex}
+      minWidth={minWidth}
       alignSelf={alignSelf}
       minHeight={minHeight}
       maxHeight={maxHeight}

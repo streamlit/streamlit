@@ -80,10 +80,22 @@ export const extractLayoutSubElement = (
   return subElement
 }
 
+/**
+ * Minimum width in a single-line row for elements without their own minimum.
+ * The row's width caps it, so a single element never overflows a narrow row.
+ */
+export const SINGLE_LINE_ROW_MIN_WIDTH = "min(8rem, 100%)"
+
 type StyleOverrides = Partial<
   Pick<
     UseLayoutStylesShape,
-    "height" | "width" | "overflow" | "flex" | "textAlign"
+    | "height"
+    | "width"
+    | "overflow"
+    | "flex"
+    | "minWidth"
+    | "maxWidth"
+    | "textAlign"
   >
 >
 
@@ -220,7 +232,8 @@ const getFlex = (
   widthConfig: LayoutDimensionConfig,
   heightConfig: LayoutDimensionConfig,
   direction: Direction | undefined,
-  minStretchBehavior?: MinFlexElementWidth
+  minStretchBehavior: MinFlexElementWidth,
+  wrap: boolean | undefined
 ): string | undefined => {
   if (direction === Direction.HORIZONTAL) {
     switch (widthConfig.type) {
@@ -231,6 +244,13 @@ const getFlex = (
       case DimensionType.CONTENT:
         return "0 0 fit-content"
       case DimensionType.STRETCH:
+        // A single-line row scrolls when its elements don't fit, so elements
+        // must not shrink below their minimum width. Elements without one,
+        // such as text, shrink to wrap or truncate, down to the `minWidth`
+        // set in `useLayoutStyles`.
+        if (wrap === false && minStretchBehavior !== undefined) {
+          return `1 0 ${minStretchBehavior}`
+        }
         return `1 1 ${minStretchBehavior ?? "fit-content"}`
       case DimensionType.AUTO:
         return undefined
@@ -299,6 +319,7 @@ export type UseLayoutStylesShape = {
   overflow: React.CSSProperties["overflow"]
   flex?: React.CSSProperties["flex"]
   minWidth?: React.CSSProperties["minWidth"]
+  maxWidth?: React.CSSProperties["maxWidth"]
   textAlign?: React.CSSProperties["textAlign"]
   alignSelf?: React.CSSProperties["alignSelf"]
   minHeight?: React.CSSProperties["minHeight"]
@@ -353,6 +374,19 @@ export const useLayoutStyles = ({
         minStretchBehavior,
         flexContext.parentWidth
       )
+    } else if (
+      flexContext?.wrap === false &&
+      direction === Direction.HORIZONTAL &&
+      widthConfig.type === DimensionType.STRETCH &&
+      minStretchBehavior === undefined
+    ) {
+      // Keep elements without their own minimum readable. Their siblings don't
+      // shrink in a single-line row, so these elements would otherwise do all
+      // the shrinking. A content-width container ignores the percentage in the
+      // capped minimum when it sizes to its elements, so it would be too narrow.
+      minWidth = flexContext.isInContentWidthContainer
+        ? "8rem"
+        : SINGLE_LINE_ROW_MIN_WIDTH
     }
 
     const heightConfig = getHeight(element, subElement)
@@ -407,7 +441,8 @@ export const useLayoutStyles = ({
       widthConfig,
       heightConfig,
       direction,
-      minStretchBehavior
+      minStretchBehavior,
+      flexContext?.wrap
     )
 
     // A pixel `row_height` cell is a definite-height column. Stretch

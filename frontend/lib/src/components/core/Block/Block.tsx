@@ -493,12 +493,25 @@ export const BlockNodeRenderer = (
       minStretchBehavior = "8rem"
     }
   }
+  // Blocks in a single-line row need a minimum width, so the row scrolls
+  // instead of collapsing them.
+  const isInSingleLineRow =
+    flexContext?.direction === Direction.HORIZONTAL &&
+    flexContext.wrap === false
+  if (isInSingleLineRow) {
+    minStretchBehavior ??= "8rem"
+  }
 
   const styles = useLayoutStyles({
     element: node.deltaBlock,
     subElement: extractLayoutSubElement(node.deltaBlock),
     minStretchBehavior,
   })
+
+  // Firefox and WebKit ignore the flex basis when a content-width row sizes to
+  // its blocks, so the row would be too narrow without a `min-width`. Blocks in
+  // other content-width containers keep sizing to their content.
+  const blockMinWidth = isInSingleLineRow ? styles.minWidth : undefined
 
   const fillGridCell = shouldFillGridCell(node.deltaBlock, flexContext)
 
@@ -791,6 +804,7 @@ export const BlockNodeRenderer = (
       width: styles.width,
       height: hasConstrainingHeight ? styles.height : undefined,
       flex: styles.flex,
+      minWidth: blockMinWidth,
       alignSelf: styles.alignSelf,
       minHeight: styles.minHeight,
       maxHeight: styles.maxHeight,
@@ -808,6 +822,7 @@ export const BlockNodeRenderer = (
           keyClassOnWrapper ? userKey : undefined
         )}
         {...layoutWrapperStyles}
+        minWidth={blockMinWidth}
         hasDefiniteHeight={
           isStretchHeight && flexContext?.hasDefiniteHeight === true
         }

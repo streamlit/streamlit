@@ -1152,8 +1152,95 @@ describe("BlockNodeRenderer card blocks", () => {
     const cardWrapper = screen
       .getAllByTestId("stLayoutWrapper")
       .find(wrapper => wrapper.classList.contains("st-key-row_card"))
-    expect(cardWrapper).toHaveStyle({ flex: "1 1 12.5rem" })
+    expect(cardWrapper).toHaveStyle({ flex: "1 0 12.5rem" })
   })
+
+  it.each([
+    [false, "1 0 8rem"],
+    [true, "1 1 fit-content"],
+  ])("sizes a stretching form in a row with wrap=%s", (wrap, flex) => {
+    const form = new BlockNode(
+      FAKE_SCRIPT_HASH,
+      [text("form child")],
+      new BlockProto({
+        id: "$$ID-abc123-row_form",
+        allowEmpty: true,
+        form: { formId: "row_form", border: true },
+        widthConfig: { useStretch: true },
+      })
+    )
+    const row = new BlockNode(
+      FAKE_SCRIPT_HASH,
+      [form],
+      new BlockProto({
+        allowEmpty: true,
+        flexContainer: {
+          direction: BlockProto.FlexContainer.Direction.HORIZONTAL,
+          wrap,
+        },
+        widthConfig: { useStretch: true },
+      })
+    )
+    renderWithContexts(makeBlockNodeComponent(row))
+
+    const formWrapper = screen
+      .getAllByTestId("stLayoutWrapper")
+      .find(
+        wrapper =>
+          wrapper.contains(screen.getByTestId("stForm")) &&
+          !wrapper.contains(screen.getByTestId("stHorizontalBlock"))
+      )
+    expect(formWrapper).toHaveStyle({ flex })
+  })
+
+  it.each([
+    { wrap: false, cardMinWidth: "12.5rem", tabsMinWidth: "14rem" },
+    // Wrapping rows keep the default minimum of the layout wrapper.
+    { wrap: true, cardMinWidth: "1rem", tabsMinWidth: "" },
+  ])(
+    "sets the minimum width of blocks in a content-width row with wrap=$wrap",
+    ({ wrap, cardMinWidth, tabsMinWidth }) => {
+      const tabs = new BlockNode(
+        FAKE_SCRIPT_HASH,
+        [
+          new BlockNode(
+            FAKE_SCRIPT_HASH,
+            [text("tab child")],
+            new BlockProto({ allowEmpty: true, tab: { label: "Tab" } })
+          ),
+        ],
+        new BlockProto({
+          allowEmpty: true,
+          tabContainer: {},
+          widthConfig: { useStretch: true },
+        })
+      )
+      const row = new BlockNode(
+        FAKE_SCRIPT_HASH,
+        [makeCard({}, {}, { id: "$$ID-abc123-row_card" }), tabs],
+        new BlockProto({
+          allowEmpty: true,
+          flexContainer: {
+            direction: BlockProto.FlexContainer.Direction.HORIZONTAL,
+            wrap,
+          },
+          widthConfig: { useContent: true },
+        })
+      )
+      renderWithContexts(makeBlockNodeComponent(row))
+
+      const cardWrapper = screen
+        .getAllByTestId("stLayoutWrapper")
+        .find(wrapper => wrapper.classList.contains("st-key-row_card"))
+      expect(cardWrapper).toBeDefined()
+      expect(getComputedStyle(cardWrapper as HTMLElement).minWidth).toBe(
+        cardMinWidth
+      )
+      const tabsStyle = getComputedStyle(screen.getByTestId("stTabs"))
+      expect(tabsStyle.minWidth).toBe(tabsMinWidth)
+      expect(tabsStyle.maxWidth).toBe("100%")
+    }
+  )
 
   it("places st-key-* on the layout wrapper", () => {
     renderWithContexts(
