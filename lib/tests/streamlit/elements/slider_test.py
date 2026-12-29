@@ -1233,8 +1233,7 @@ def test_apptest_bound_slider_corrects_url_value(
     expected_value: date | int,
     expected_param: str,
 ) -> None:
-    """The server rewrites a URL value the slider truncates or ignores in the
-    frontend's ISO format."""
+    """The server rewrites truncated or ignored URL values in the slider's format."""
     script = (
         "from datetime import date\n"
         "import streamlit as st\n"

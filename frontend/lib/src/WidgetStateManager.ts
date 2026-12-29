@@ -161,7 +161,9 @@ export type DateType = "date" | "time" | "datetime"
 /**
  * Convert a microsecond timestamp (as used by date/time sliders) to an ISO
  * string suitable for URL query parameters. The format matches the ISO
- * conventions used by st.date_input and st.time_input.
+ * conventions used by st.date_input and st.time_input. The server writes the
+ * same strings with `SliderSerde.format_for_url` in
+ * `lib/streamlit/elements/widgets/slider.py`, so keep the two in sync.
  *
  * Python datetime microseconds → JS milliseconds → Date UTC → ISO substring.
  */

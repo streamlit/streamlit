@@ -1493,8 +1493,7 @@ class SetCorrectedValueTest(DeltaGeneratorTestCase):
         )
 
     def test_one_value_url_param_matches_a_one_item_list_value(self) -> None:
-        """A one-value URL param, stored as a string, matches a list-valued
-        widget's one-item value, so the server sends no rewrite."""
+        """A one-value URL param stored as a string matches a one-item list value."""
         self.query_params.populate_from_query_string("q=09%3A30&n=42")
 
         assert self.query_params.stored_param_matches_corrected_value(
