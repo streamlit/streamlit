@@ -3337,20 +3337,26 @@ async def test_combined_lifespan_requires_created_runtime(simple_script: Path) -
             pass
 
 
-def test_stopped_app_does_not_hide_deprecations_from_later_tests(
-    simple_script: Path,
-) -> None:
-    """After an in-process server stops, an "error" filter raises again."""
-    with (
-        pytest.warns(StreamlitDeprecationWarning, match="old"),
-        TestClient(App(simple_script)),
-    ):
+@pytest.mark.usefixtures("reset_runtime")
+def test_stopped_app_restores_earlier_warning_filters(simple_script: Path) -> None:
+    """After an in-process server stops, an "error" filter set before it raises again."""
+
+    def use_deprecated_command() -> None:
         show_deprecation_warning("old", show_in_browser=False)
 
-    with warnings.catch_warnings():
+    with warnings.catch_warnings(record=True) as recorded:
         warnings.simplefilter("error", StreamlitDeprecationWarning)
+        with TestClient(App(simple_script)):
+            warnings.filterwarnings("ignore", message="added while running")
+            use_deprecated_command()
+
+        # The same line raises, although the server already reported it.
         with pytest.raises(StreamlitDeprecationWarning, match="old"):
-            show_deprecation_warning("old", show_in_browser=False)
+            use_deprecated_command()
+        # Filters added while the server ran are kept.
+        warnings.warn("added while running", UserWarning, stacklevel=1)
+
+    assert [str(w.message) for w in recorded] == ["old"]
 
 
 @pytest.mark.anyio

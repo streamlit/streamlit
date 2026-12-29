@@ -51,6 +51,7 @@ if TYPE_CHECKING:
 def _isolate_from_other_tests(monkeypatch: pytest.MonkeyPatch) -> None:
     """Drop server state and a script run context that other tests left behind."""
     monkeypatch.setattr(deprecation_util, "_reported_call_sites", None)
+    monkeypatch.setattr(deprecation_util, "_server_filter", None)
     monkeypatch.delattr(
         threading.current_thread(), SCRIPT_RUN_CONTEXT_ATTR_NAME, raising=False
     )

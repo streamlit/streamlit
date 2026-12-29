@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import linecache
 import logging
@@ -45,6 +46,17 @@ _shown_warnings: set[str] = set()
 # outside a server, where Python's own ``warnings`` behavior applies.
 _reported_call_sites: set[tuple[str, int, str]] | None = None
 
+# The filter this server added to Python's warning filters, if any.
+_server_filter: tuple[Any, ...] | None = None
+
+
+def _active_warning_filters() -> list[tuple[Any, ...]]:
+    """Return the list of warning filters that applies to the current context."""
+    # Python 3.14+ can keep filters per context, and `warnings.filters` then only has
+    # the global ones.
+    get_filters = getattr(warnings, "_get_filters", lambda: warnings.filters)
+    return cast("list[tuple[Any, ...]]", get_filters())
+
 
 def configure_server_deprecation_warnings() -> None:
     """Set up how a Streamlit server reports deprecation warnings.
@@ -64,7 +76,7 @@ def configure_server_deprecation_warnings() -> None:
     Deprecations never raise on a server, even with an "error" filter. See
     ``_warn_at_caller``.
     """
-    global _reported_call_sites  # noqa: PLW0603
+    global _reported_call_sites, _server_filter  # noqa: PLW0603
     _reported_call_sites = set()
 
     if not sys.warnoptions:
@@ -72,6 +84,7 @@ def configure_server_deprecation_warnings() -> None:
             "default" if _LOGGER.isEnabledFor(logging.WARNING) else "ignore",
             category=StreamlitDeprecationWarning,
         )
+        _server_filter = _active_warning_filters()[0]
 
 
 def reset_server_deprecation_warnings() -> None:
@@ -80,8 +93,17 @@ def reset_server_deprecation_warnings() -> None:
     Without this, a test that starts ``st.App`` would hide deprecations from later
     tests in the same process.
     """
-    global _reported_call_sites  # noqa: PLW0603
+    global _reported_call_sites, _server_filter  # noqa: PLW0603
     _reported_call_sites = None
+
+    if _server_filter is not None:
+        # Python has no public API to remove a single filter.
+        with contextlib.suppress(ValueError):
+            _active_warning_filters().remove(_server_filter)
+        _server_filter = None
+        # Makes Python apply its filters again to lines it already reported.
+        with warnings.catch_warnings():
+            pass
 
 
 def _warn_at_caller(message: str) -> None:
