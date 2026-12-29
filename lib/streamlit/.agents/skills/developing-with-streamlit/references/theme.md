@@ -407,7 +407,10 @@ with st.container(theme=accent, horizontal=True):
 with st.card(
     "Healthy",
     elevated=True,
-    theme={"primary_color": "#15803D", "chart_categorical_colors": ["#15803D", "#F59E0B"]},
+    theme={
+        "primary_color": "#15803D",
+        "chart_categorical_colors": ["#15803D", "#F59E0B"],
+    },
 ):
     st.metric("Uptime", "99.9%", elevated=True)
 ```
