@@ -694,6 +694,7 @@ describe("Toolbar beside an element", () => {
       name: "hides a bar whose element is outside the boundary",
       wrapper: Fragment,
       isHidden: true,
+      isOverlay: false,
     },
     {
       name: "hides a bar in a dialog when its element is outside the boundary",
@@ -703,6 +704,7 @@ describe("Toolbar beside an element", () => {
         </IsDialogContext.Provider>
       ),
       isHidden: true,
+      isOverlay: false,
     },
     {
       name: "ignores the boundary for an overlay portaled out of it",
@@ -712,8 +714,9 @@ describe("Toolbar beside an element", () => {
           document.body
         ),
       isHidden: false,
+      isOverlay: true,
     },
-  ])("$name", async ({ wrapper: Wrapper, isHidden }) => {
+  ])("$name", async ({ wrapper: Wrapper, isHidden, isOverlay }) => {
     render(
       <BoundaryHost>
         <Wrapper>
@@ -730,20 +733,37 @@ describe("Toolbar beside an element", () => {
 
     const toolbar = await screen.findByTestId("stElementToolbar")
     await flushFloatingUi()
-    // Opacity 1 confirms the focus opened the bar, so `visibility` reflects
-    // clip-hiding rather than a bar that never showed.
+    // Opacity 1 confirms the bar is shown, so `visibility` reflects clip-hiding
+    // rather than a hidden bar.
     expect(toolbar).toHaveStyle({
       opacity: "1",
       visibility: isHidden ? "hidden" : "visible",
     })
+    // Only an overlay's own bar counts as part of an overlay, so using another
+    // bar still dismisses an open popover.
+    expect(toolbar).toHaveAttribute("data-st-overlay-root", String(isOverlay))
   })
 
   it.each([
-    { name: "the element", focusTarget: "host", isHidden: true },
-    { name: "the bar", focusTarget: "bar", isHidden: false },
+    {
+      name: "the element",
+      focusTarget: "host",
+      // Opacity 1 confirms that the focus opened the bar.
+      expectedStyle: { opacity: "1", visibility: "hidden" },
+    },
+    {
+      // `visibility: hidden` would drop the focus.
+      name: "the bar",
+      focusTarget: "bar",
+      expectedStyle: {
+        opacity: "0",
+        pointerEvents: "none",
+        visibility: "visible",
+      },
+    },
   ])(
-    "clip-hides a bar only when focus is not in the bar ($name focused)",
-    async ({ focusTarget, isHidden }) => {
+    "hides a clipped bar while focus is in $name",
+    async ({ focusTarget, expectedStyle }) => {
       const matches = Element.prototype.matches
       vi.spyOn(Element.prototype, "matches").mockImplementation(function (
         this: Element,
@@ -779,12 +799,7 @@ describe("Toolbar beside an element", () => {
       })
       await flushFloatingUi()
 
-      // Opacity 1 confirms the focus opened the bar, so `visibility` reflects
-      // clip-hiding rather than a bar that never showed.
-      expect(toolbar).toHaveStyle({
-        opacity: "1",
-        visibility: isHidden ? "hidden" : "visible",
-      })
+      expect(toolbar).toHaveStyle(expectedStyle)
     }
   )
 
@@ -897,7 +912,7 @@ describe("Toolbar beside an element", () => {
     })
     expect(fullscreen).toHaveFocus()
     expect(toolbar).toHaveStyle({ opacity: "1" })
-    // Focused bars stay visible even if hide middleware still reports clipped.
+    // A focused bar never uses `visibility: hidden`, which would drop the focus.
     expect(toolbar).toHaveStyle({ visibility: "visible" })
     await flushFloatingUi()
   })

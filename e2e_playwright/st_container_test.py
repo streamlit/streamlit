@@ -421,6 +421,15 @@ def test_fixed_height_container_does_not_clip_element_toolbar(app: Page):
     app.keyboard.press("Escape")
     expect(menu).not_to_be_visible()
     expect(menu_button).to_be_focused()
+
+    # A focused bar hides while its element is scrolled out of view, and keeps
+    # the focus.
+    expect(toolbar).to_have_css("opacity", "1")
+    container.evaluate("el => { el.scrollTop = el.scrollHeight }")
+    expect(toolbar).to_have_css("opacity", "0")
+    expect(menu_button).to_be_focused()
+    container.evaluate("el => { el.scrollTop = 0 }")
+    expect(toolbar).to_have_css("opacity", "1")
     menu_button.blur()
 
     # Hover the bar so it would stay open, then check that it still hides once

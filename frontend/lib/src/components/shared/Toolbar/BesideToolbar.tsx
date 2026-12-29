@@ -99,9 +99,9 @@ export const BesideToolbarTooltipContext =
 BesideToolbarTooltipContext.displayName = "BesideToolbarTooltipContext"
 
 /**
- * Scroll container that limits where a beside bar may sit vertically and when
- * it hides. `null` keeps the default clipping ancestors and the viewport.
- * `ToolbarScrollBoundary` provides it.
+ * Nearest scroll container declared by `ToolbarScrollBoundary`. While it holds
+ * the element in the DOM, the bar follows the element's visible part. `null`
+ * means no declared container.
  */
 export const ToolbarBesideBoundaryContext = createContext<Element | null>(null)
 ToolbarBesideBoundaryContext.displayName = "ToolbarBesideBoundaryContext"
@@ -246,11 +246,13 @@ export function BesideToolbar({
   // then stacks at `popup` and sits at the top-end as a horizontal bar.
   const [isInExpandedFullscreen, setIsInExpandedFullscreen] = useState(false)
   // Mirror the reference's inert/aria-hidden ancestors onto the portaled bar so
-  // background card toolbars drop out of the a11y tree while `st.dialog` is open.
+  // background toolbars drop out of the a11y tree while `st.dialog` is open.
   const [isReferenceInert, setIsReferenceInert] = useState(false)
   const [isReferenceAriaHidden, setIsReferenceAriaHidden] = useState(false)
   // Scrollable main area that holds the element, if any.
   const [mainArea, setMainArea] = useState<HTMLElement | null>(null)
+  // True when the boundary holds the element in the DOM, not only in the React
+  // tree. A popover opened inside the container is portaled out of it.
   const [isInBoundary, setIsInBoundary] = useState(false)
   // Floating UI's `hide` middleware doesn't flag a zero-size reference (an
   // inactive tab or collapsed expander), so unmount the bar in that case.
@@ -269,9 +271,7 @@ export function BesideToolbar({
   // Dialogs, popovers, and expanded fullscreen stack above the app chrome.
   const isAboveAppChrome =
     isInDialog || isInOverlayRoot || isInExpandedFullscreen
-  // The boundary comes from React context, which also reaches portaled overlays
-  // such as a popover opened inside the container. It only applies to elements
-  // that the container holds in the DOM, and not to fullscreen frames.
+  // The boundary doesn't apply to fullscreen frames, which cover the page.
   const activeBoundary =
     isInBoundary && !isInExpandedFullscreen ? clippingBoundary : null
   const isInMainPage = !isAboveAppChrome && !isInSidebar
@@ -488,7 +488,7 @@ export function BesideToolbar({
     }
   }, [refs.floating])
 
-  const referenceHidden = middlewareData.hide?.referenceHidden === true
+  const isClipped = isShown && middlewareData.hide?.referenceHidden === true
   useEffect(() => {
     const element = elementRef.current
     if (!element) {
@@ -740,8 +740,15 @@ export function BesideToolbar({
               className="stElementToolbar"
               data-testid="stElementToolbar"
               data-st-toolbar-id={toolbarId}
+              // The shared portal counts as an overlay, but this bar belongs to
+              // its element: using a page element's bar must dismiss an open
+              // `st.popover`, like any other click on the page.
+              data-st-overlay-root={String(isInOverlayRoot)}
               isBeside
-              isShown={isShown}
+              // Hide a bar whose element is clipped. While focus is in the bar,
+              // hide it through its opacity instead of `visibility`, which would
+              // drop the focus.
+              isShown={isShown && !(isClipped && isKeyboardInToolbar)}
               onKeyDown={handleToolbarKeyDown}
               // Keep the focused bar exposed even if hover/lock would hide it. A
               // hidden bar is not inert: when a menu opened from it closes, the
@@ -756,15 +763,8 @@ export function BesideToolbar({
               style={{
                 ...floatingStyles,
                 zIndex: shownZIndex,
-                // Hide a shown bar whose element is clipped, unless focus is in
-                // the bar. Hiding a focused bar drops keyboard focus
-                // (`referenceHidden` can stay true until autoUpdate runs).
-                // Focus on the element alone, such as a selected dataframe
-                // cell, doesn't keep a clipped bar visible.
                 visibility:
-                  isShown && referenceHidden && !isKeyboardInToolbar
-                    ? "hidden"
-                    : "visible",
+                  isClipped && !isKeyboardInToolbar ? "hidden" : "visible",
               }}
             >
               <BesideToolbarTooltipContext.Provider value={tooltipSide}>

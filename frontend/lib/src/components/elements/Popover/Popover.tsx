@@ -381,7 +381,9 @@ const Popover: React.FC<React.PropsWithChildren<PopoverProps>> = ({
     // Do not dismiss when the click target belongs to this popover, its trigger,
     // or any Streamlit overlay (dropdowns, calendars, dataframe portals, and —
     // via `data-st-overlay-root` on the popover body — nested popovers). This
-    // matches the modal dialog contract (see Modal's shouldCloseOnInteractOutside).
+    // matches the modal dialog contract (see Modal's shouldCloseOnInteractOutside),
+    // except that the closest marker decides: the toolbar of a page element sets
+    // it to "false" because it sits in an overlay portal but isn't an overlay.
     const isInsidePopoverOrOverlay = (target: Node | null): boolean => {
       if (!target) return false
       const targetElement =
@@ -389,7 +391,9 @@ const Popover: React.FC<React.PropsWithChildren<PopoverProps>> = ({
       return Boolean(
         triggerRef.current?.contains(target) === true ||
         popoverBodyRef.current?.contains(target) === true ||
-        targetElement?.closest('[data-st-overlay-root="true"]')
+        targetElement
+          ?.closest("[data-st-overlay-root]")
+          ?.matches('[data-st-overlay-root="true"]')
       )
     }
 

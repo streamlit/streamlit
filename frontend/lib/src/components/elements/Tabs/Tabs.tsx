@@ -97,7 +97,7 @@ type ScrollableTabPanelProps = Omit<
   "children" | "ref"
 > & { children: ReactNode }
 
-/** Tab panel that scrolls its content when `$constrainedHeight` is set. */
+/** Tab panel that is a toolbar scroll boundary when `$constrainedHeight` is set. */
 function ScrollableTabPanel({
   children,
   ...panelProps

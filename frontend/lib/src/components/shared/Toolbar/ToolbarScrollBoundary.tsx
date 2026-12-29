@@ -40,7 +40,7 @@ export interface ToolbarScrollBoundaryProps {
  * Wraps the content of a container that can scroll vertically. While it is
  * scrollable, element toolbars inside sit beside their element, because the
  * container would clip a toolbar floating above its first element. The toolbars
- * stay within the container's height and hide when their element scrolls out.
+ * follow the visible part of their element and hide when it scrolls out.
  *
  * Otherwise, the placement and boundary of an outer container apply.
  */
