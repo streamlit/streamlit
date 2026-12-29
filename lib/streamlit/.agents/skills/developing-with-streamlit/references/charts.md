@@ -57,7 +57,7 @@ Prefer one charting library per page, and ideally across the app. Libraries diff
 - The built-in charts and `st.altair_chart` are both Vega-based and share one look, so mixing those two is fine.
 - In an existing app with Vega-based charts, a small change can stay in that engine. Move the page to `st.echarts_chart` when you rework its charts.
 - Sparklines in `st.metric` and dataframe chart columns are fine next to either engine.
-- Keep the default `theme="streamlit"` so every chart uses the app's fonts and chart colors. Set the palette with `theme.chartCategoricalColors`, `theme.chartSequentialColors`, and `theme.chartDivergingColors` in `config.toml` (see [theme.md](theme.md)), not per chart.
+- Keep the default `theme="streamlit"` so every chart uses the app's fonts and chart colors. Set page palettes with `theme.chartCategoricalColors`, `theme.chartSequentialColors`, and `theme.chartDivergingColors` in `config.toml` (see [theme.md](theme.md)). Don't hard-code brand hex into chart options. For one region's palette, pass `chart_categorical_colors` / `chart_sequential_colors` / `chart_diverging_colors` on `st.container(theme=...)` or `st.card(theme=...)` ([Scoped themes](theme.md#scoped-themes)); leave the chart's `theme="streamlit"`.
 
 ## Accessible names (`alt`)
 
