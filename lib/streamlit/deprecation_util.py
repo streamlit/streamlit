@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import functools
+import linecache
 import logging
 import os
 import sys
@@ -40,11 +41,8 @@ TObj = TypeVar("TObj", bound=object)
 # when show_once=True is used
 _shown_warnings: set[str] = set()
 
-_STREAMLIT_DIR: Final = os.path.dirname(os.path.abspath(__file__)) + os.sep
-
-# (filename, line, message) of the warnings this server already reported. ``None``
-# outside a server, where Python's own ``warnings`` behavior applies unchanged so
-# that every test sees the warnings it triggers.
+# Call sites this server already reported, as (filename, line, message). ``None``
+# outside a server, where Python's own ``warnings`` behavior applies.
 _reported_call_sites: set[tuple[str, int, str]] | None = None
 
 
@@ -59,6 +57,9 @@ def configure_server_deprecation_warnings() -> None:
     A server also reports each call site only once. Python's own deduplication
     can't do this: every rerun executes the script in a new module, and libraries
     such as pandas reset it whenever they use ``warnings.catch_warnings``.
+
+    Deprecations never raise on a server, even with an "error" filter. See
+    ``_warn_at_caller``.
     """
     global _reported_call_sites  # noqa: PLW0603
     _reported_call_sites = set()
@@ -73,8 +74,11 @@ def configure_server_deprecation_warnings() -> None:
 def _warn_at_caller(message: str) -> None:
     """Emit a ``StreamlitDeprecationWarning`` that points at the code calling Streamlit."""
     # `warnings.warn(skip_file_prefixes=...)` does this too, but needs Python 3.12.
-    frame: FrameType = sys._getframe(1)
-    while frame.f_back and frame.f_code.co_filename.startswith(_STREAMLIT_DIR):
+    frame: FrameType = sys._getframe()
+    # Not based on `__file__`: in a precompiled wheel, as used by stlite, code
+    # objects keep the relative path from build time.
+    streamlit_dir = os.path.dirname(frame.f_code.co_filename) + os.sep
+    while frame.f_back and frame.f_code.co_filename.startswith(streamlit_dir):
         frame = frame.f_back
 
     filename = frame.f_code.co_filename
@@ -83,17 +87,25 @@ def _warn_at_caller(message: str) -> None:
     if _reported_call_sites is not None and call_site in _reported_call_sites:
         return
 
-    warnings.warn_explicit(
-        message,
-        StreamlitDeprecationWarning,
-        filename,
-        lineno,
-        module=frame.f_globals.get("__name__"),
-        registry=frame.f_globals.setdefault("__warningregistry__", {}),
-    )
+    # The warning prints the source line, which is outdated if the app was edited.
+    linecache.checkcache(filename)
+    try:
+        warnings.warn_explicit(
+            message,
+            StreamlitDeprecationWarning,
+            filename,
+            lineno,
+            # Python drops the warning if this is None. `warnings.warn` has the same default.
+            module=frame.f_globals.get("__name__") or "<string>",
+            registry=frame.f_globals.setdefault("__warningregistry__", {}),
+        )
+    except StreamlitDeprecationWarning:
+        if _reported_call_sites is None:
+            raise
+        # Before Python 3.14, warning filters are shared by all threads. An "error"
+        # filter that one session sets temporarily must not break other sessions.
+        _LOGGER.warning("%s:%s: %s", filename, lineno, message)
 
-    # Record the call site last: with an "error" filter, the call above raises, and
-    # every rerun should fail, not just the first one.
     if _reported_call_sites is not None:
         _reported_call_sites.add(call_site)
 
@@ -200,7 +212,7 @@ def deprecate_func_name(
 ) -> TFunc:
     """Wrap an `st` function whose name has changed.
 
-    Wrapped functions will run as normal, but will also show an st.warning
+    Wrapped functions will run as normal, but will also emit a deprecation warning
     saying that the old name will be removed in a future release.
 
     Parameters
@@ -261,7 +273,7 @@ def deprecate_obj_name(
 ) -> TObj:
     """Wrap an `st` object whose name has changed.
 
-    Wrapped objects will behave as normal, but will also show an st.warning
+    Wrapped objects will behave as normal, but will also emit a deprecation warning
     saying that the old name will be removed in a future release.
 
     Parameters

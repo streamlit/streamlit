@@ -671,6 +671,16 @@ def test_prepare_streamlit_environment_rejects_invalid_env_var(
     initialize_mimetypes.assert_not_called()
 
 
+def test_prepare_streamlit_environment_configures_deprecation_warnings() -> None:
+    """Both ``streamlit run`` and ``st.App`` rely on this to report deprecations."""
+    with patch.object(
+        bootstrap, "configure_server_deprecation_warnings"
+    ) as configure_warnings:
+        bootstrap.prepare_streamlit_environment("app.py")
+
+    configure_warnings.assert_called_once_with()
+
+
 @pytest.mark.parametrize("click_loaded", [True, False])
 def test_prepare_streamlit_environment_reraises_other_validation_errors(
     click_loaded: bool,

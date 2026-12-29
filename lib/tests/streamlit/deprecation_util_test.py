@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import linecache
 import logging
 import threading
 import unittest
@@ -43,6 +44,7 @@ from tests.testutil import patch_config_options
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+    from pathlib import Path
 
 
 @pytest.fixture(autouse=True)
@@ -442,17 +444,41 @@ def test_server_shows_helper_module_warnings_once_per_call_site(
     assert [w.lineno for w in recorded_warnings] == [2, 3]
 
 
-def test_server_raises_on_every_rerun_with_error_filter(
+def test_error_filter_raises_only_outside_a_server(
     recorded_warnings: list[warnings.WarningMessage],
 ) -> None:
-    """An "error" filter fails every rerun, not only the first one."""
+    """An "error" filter fails tests, but a server logs the warning instead."""
+    warnings.filterwarnings("error", category=StreamlitDeprecationWarning)
+    with pytest.raises(StreamlitDeprecationWarning):
+        _run_app(_APP)
+
     configure_server_deprecation_warnings()
     warnings.filterwarnings("error", category=StreamlitDeprecationWarning)
+    with patch.object(deprecation_util._LOGGER, "warning") as mock_log:
+        _run_app(_APP)
+        _run_app(_APP)
 
-    for _ in range(2):
-        with pytest.raises(StreamlitDeprecationWarning):
-            _run_app(_APP)
+    mock_log.assert_called_once()
+    assert mock_log.call_args.args[1:3] == ("/app/my_app.py", 2)
     assert recorded_warnings == []
+
+
+def test_warning_shows_the_current_source_line(tmp_path: Path) -> None:
+    """The printed source line is up to date after the app file was edited."""
+    script = tmp_path / "app.py"
+    script.write_text("x = 1\n")
+    assert linecache.getline(str(script), 1) == "x = 1\n"
+
+    script.write_text("st.button('Hello', use_container_width=True)\n")
+    with pytest.warns(StreamlitDeprecationWarning) as recorded:
+        exec(compile(script.read_text(), str(script), "exec"), {"st": st})
+
+    assert "st.button('Hello'" in warnings.formatwarning(
+        recorded[0].message,
+        recorded[0].category,
+        recorded[0].filename,
+        recorded[0].lineno,
+    )
 
 
 def test_server_keeps_user_warning_options(
