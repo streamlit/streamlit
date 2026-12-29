@@ -1,6 +1,6 @@
 # Streamlit App Templates
 
-This directory contains ready-to-use data app templates for Streamlit: forecasting apps, workflow apps, chat and agent apps, and dashboards. Each template demonstrates best practices with modern UI patterns, and draws its charts with `st.echarts_chart`, the recommended chart command. Templates keep bordered metrics/cards by default; for raised surfaces use `elevated=True` on cards and matching metrics, and for regional color use `theme=` on `st.container` / `st.card` (see the skill's [Scoped themes](../../references/theme.md#scoped-themes)).
+This directory contains ready-to-use data app templates for Streamlit: forecasting apps, workflow apps, chat and agent apps, and dashboards. Each template demonstrates best practices with modern UI patterns, and draws its charts with `st.echarts_chart`, the recommended chart command. Templates keep bordered metrics/cards by default; for raised surfaces use `elevated=True` on cards and matching metrics, and for regional color use `theme=` on `st.container` / `st.card` (see the skill's [Scoped themes](../../../references/theme.md#scoped-themes)).
 
 For full project scaffolding (`pyproject.toml` with `uv`, Ruff, `ty`, `pytest`, `.gitignore`, and `AGENTS.md`), start from `../project-starter/` (works for both multipage and single-page apps) and drop in any app template here plus a theme from `../themes/configs/`. See `../README.md` for details.
 
