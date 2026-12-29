@@ -44,6 +44,18 @@ describe("parsePastedValues", () => {
       "Washington, DC\nNew York",
       ["Washington, DC", "New York"],
     ],
+    [
+      "comma-separated lines (multiselect cells)",
+      "apple,banana\nkiwi\nbanana,New York",
+      ["apple", "banana", "kiwi", "New York"],
+    ],
+    [
+      "labels with commas next to comma-separated lines",
+      "Washington, DC\napple,kiwi",
+      ["Washington, DC", "apple", "kiwi"],
+    ],
+    ["trailing commas on lines", "apple,\nbanana,\n", ["apple", "banana"]],
+    ["comma-only lines", "apple\n,\nbanana", ["apple", "banana"]],
   ])("selects the values of a list with %s", (_name, text, expected) => {
     expect(parse(text)).toEqual({ valuesToAdd: expected, remainingValues: [] })
   })
@@ -65,6 +77,13 @@ describe("parsePastedValues", () => {
     expect(parse("apple, foo, kiwi, bar")).toEqual({
       valuesToAdd: ["apple", "kiwi"],
       remainingValues: ["foo", "bar"],
+    })
+  })
+
+  it("keeps a line without any match whole", () => {
+    expect(parse("Smith, John\napple,foo\nkiwi")).toEqual({
+      valuesToAdd: ["apple", "kiwi"],
+      remainingValues: ["Smith, John", "foo"],
     })
   })
 
@@ -97,6 +116,15 @@ describe("parsePastedValues", () => {
         parse("apple\nSmith, John\nfoo", { acceptNewOptions: true })
       ).toEqual({
         valuesToAdd: ["apple", "Smith, John", "foo"],
+        remainingValues: [],
+      })
+    })
+
+    it("splits a line only when all of its parts are known", () => {
+      expect(
+        parse("apple,banana\nkiwi,foo\nbar,", { acceptNewOptions: true })
+      ).toEqual({
+        valuesToAdd: ["apple", "banana", "kiwi,foo", "bar"],
         remainingValues: [],
       })
     })

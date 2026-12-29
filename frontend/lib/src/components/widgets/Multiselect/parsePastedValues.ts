@@ -35,12 +35,19 @@ interface PastedValues {
 
 const LINE_OR_CELL_SEPARATOR = /[\r\n\t]+/
 
+const splitAndTrim = (text: string, separator: string | RegExp): string[] =>
+  text
+    .split(separator)
+    .map(value => value.trim())
+    .filter(value => value !== "")
+
 /**
  * Splits a pasted list, such as a spreadsheet column or "a, b, c", into values
  * to select. Returns null if the text should be pasted as plain filter text.
  *
- * Newlines and tabs take precedence over commas, so a spreadsheet column keeps
- * the commas inside its values.
+ * Every line or spreadsheet cell is one value if it is a known label
+ * ("Washington, DC"). Otherwise, it is split on commas if that yields known
+ * labels, because a multiselect cell of a dataframe is copied as "a,b".
  */
 export function parsePastedValues({
   text,
@@ -49,34 +56,36 @@ export function parsePastedValues({
   acceptNewOptions,
   maxSelections,
 }: ParsePastedValuesArgs): PastedValues | null {
-  const trimmedText = text.trim()
-  const hasLinesOrCells = LINE_OR_CELL_SEPARATOR.test(trimmedText)
-  const pastedValues = trimmedText
-    .split(hasLinesOrCells ? LINE_OR_CELL_SEPARATOR : ",")
-    .map(value => value.trim())
-    .filter(value => value !== "")
-
-  if (pastedValues.length < 2) {
+  const lines = splitAndTrim(text, LINE_OR_CELL_SEPARATOR)
+  if (lines.length < 2 && !text.includes(",")) {
     return null
   }
 
   const known = new Set([...options, ...selectedValues])
-  // One label that contains commas ("Washington, DC").
-  if (known.has(trimmedText)) {
+  const isKnown = (value: string): boolean => known.has(value)
+
+  const pastedValues = lines.flatMap(line => {
+    if (isKnown(line)) {
+      return [line]
+    }
+    const parts = splitAndTrim(line, ",")
+    // With new options allowed, an unknown part means that the line may be one
+    // new option ("Smith, John"), so keep it whole.
+    const isList = acceptNewOptions
+      ? parts.every(isKnown)
+      : parts.some(isKnown)
+    // Fewer than two parts means that the line only has extra commas ("apple,").
+    return isList || parts.length < 2 ? parts : [line]
+  })
+  if (pastedValues.length < 2) {
     return null
   }
 
   const uniqueValues = [...new Set(pastedValues)]
-  // A comma can be part of a new option ("Smith, John"), so only lines and
-  // cells create new options.
-  const canCreate = acceptNewOptions && hasLinesOrCells
-  const acceptedValues = canCreate
+  const acceptedValues = acceptNewOptions
     ? uniqueValues
-    : uniqueValues.filter(value => known.has(value))
-  const hasUnknownValues = acceptedValues.length < uniqueValues.length
-  // With new options allowed, an unknown value in a comma list means the whole
-  // text may be one new option, so leave it for the user to add.
-  if (acceptedValues.length === 0 || (acceptNewOptions && hasUnknownValues)) {
+    : uniqueValues.filter(isKnown)
+  if (acceptedValues.length === 0) {
     return null
   }
 

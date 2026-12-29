@@ -1263,9 +1263,10 @@ def test_multiselect_paste_list(app: Page, browser_name: str):
     input_elem.press("Escape")
     _close_dropdown(app)
 
-    # New options are created from lines and keep their commas.
-    paste("select_all custom chips", "two\nSmith, John")
-    expect_text(app, "select_all custom chips: ['two', 'Smith, John']")
+    # Lines are split on commas only if all parts are options. Other lines are
+    # added as new options and keep their commas.
+    paste("select_all custom chips", "two,one\nSmith, John")
+    expect_text(app, "select_all custom chips: ['two', 'one', 'Smith, John']")
     _close_dropdown(app)
 
     # Pasting onto a disabled multiselect is ignored and does not open the dropdown.

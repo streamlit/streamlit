@@ -482,8 +482,8 @@ class MultiSelectMixin:
 
             Users can add several new items at once by pasting a list
             separated by newlines or tabs. A comma can be part of a new item,
-            so a comma-separated list is only split if every entry is an
-            existing label or already selected.
+            so a line is only split on commas if every entry is an existing
+            label or already selected.
 
         filter_mode : "fuzzy", "contains", "prefix", or None
             The matching mode used to filter options while the user types.
