@@ -320,7 +320,7 @@ case "textArea": {
 
 These categories control the minimum flex-basis in horizontal layouts to prevent elements from shrinking too small when sharing space. They also provide min-width protection when elements are inside content-width containers.
 
-In a `wrap=False` row, stretch elements never shrink below their category's width, so the row scrolls. Elements without a category can shrink to 8rem, and blocks without one use 8rem.
+On screen, stretch elements in a `wrap=False` row don't shrink below their category's width unless the row itself is narrower, so the row scrolls. Elements without a category can shrink to 8rem, and blocks without one use 8rem.
 
 **Pre-defined Configurations:**
 

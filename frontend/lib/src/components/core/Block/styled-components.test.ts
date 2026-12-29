@@ -55,6 +55,30 @@ const cssOf = ({ container }: RenderResult): string => {
 /** A print `display:block` on the component's own class, not a nested rule. */
 const OWN_PRINT_BLOCK = /@media print\{\.[\w-]+\{[^}]*display:block/
 
+describe("StyledFlexContainerBlock alignment", () => {
+  it.each([
+    [false, BlockProto.FlexContainer.Justify.JUSTIFY_CENTER, "safe center"],
+    [false, BlockProto.FlexContainer.Justify.JUSTIFY_END, "safe end"],
+    [false, BlockProto.FlexContainer.Justify.JUSTIFY_START, undefined],
+    [true, BlockProto.FlexContainer.Justify.JUSTIFY_END, undefined],
+  ])(
+    "keeps the start of an aligned single-line row reachable (wrap=%s, justify=%s)",
+    ($wrap, justify, expected) => {
+      const css = cssOf(
+        render(
+          createElement(StyledFlexContainerBlock, {
+            direction: Direction.HORIZONTAL,
+            border: false,
+            $wrap,
+            justify,
+          })
+        )
+      )
+      expect(css.match(/justify-content:(safe [\w-]+)/)?.[1]).toBe(expected)
+    }
+  )
+})
+
 describe("StyledFlexContainerBlock print layout", () => {
   it("only stacks a column row that holds a dataframe, table, or chart", () => {
     const css = cssOf(
@@ -204,28 +228,6 @@ describe("StyledFlexContainerBlock print layout", () => {
     expect(wrapRule.test(css)).toBe(wraps)
     expect(shrinkRule.test(css)).toBe(shrinks)
   })
-
-  it.each([
-    [false, BlockProto.FlexContainer.Justify.JUSTIFY_CENTER, "safe center"],
-    [false, BlockProto.FlexContainer.Justify.JUSTIFY_END, "safe end"],
-    [false, BlockProto.FlexContainer.Justify.JUSTIFY_START, undefined],
-    [true, BlockProto.FlexContainer.Justify.JUSTIFY_END, undefined],
-  ])(
-    "keeps the start of an aligned single-line row reachable (wrap=%s, justify=%s)",
-    ($wrap, justify, expected) => {
-      const css = cssOf(
-        render(
-          createElement(StyledFlexContainerBlock, {
-            direction: Direction.HORIZONTAL,
-            border: false,
-            $wrap,
-            justify,
-          })
-        )
-      )
-      expect(css.match(/justify-content:(safe [\w-]+)/)?.[1]).toBe(expected)
-    }
-  )
 
   it("keeps a bordered chart card on one page", () => {
     const css = cssOf(

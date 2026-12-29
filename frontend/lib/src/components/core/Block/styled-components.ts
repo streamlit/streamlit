@@ -614,8 +614,8 @@ export const StyledFlexContainerBlock =
           ? {
               // Print cannot scroll, so a single-line row wraps instead of
               // cutting off elements that don't fit. A definite-height row, or
-              // one inside a fixed-height container, has no space for more
-              // lines, so its elements only shrink.
+              // one inside a fixed-height vertical container, has no space for
+              // more lines, so its elements only shrink.
               ...(!$wrap && {
                 "&:not(:has(> .stColumn)) > *": { flexShrink: 1, minWidth: 0 },
                 ...(!isHeightDefinite && {

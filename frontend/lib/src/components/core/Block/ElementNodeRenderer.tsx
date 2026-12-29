@@ -73,6 +73,7 @@ import {
 import type { ElementNode } from "~lib/AppNode"
 // Load (non-lazy) elements.
 import { FlexContext } from "~lib/components/core/Layout/FlexContext"
+import { SINGLE_LINE_ROW_MIN_WIDTH } from "~lib/components/core/Layout/useLayoutStyles"
 import Maybe from "~lib/components/core/Maybe/Maybe"
 import { ScriptRunContext } from "~lib/components/core/ScriptRunContext"
 import AlertElement from "~lib/components/elements/AlertElement/AlertElement"
@@ -236,12 +237,19 @@ const ELEVATED_FIT_CONTENT_METRIC_CONFIG =
 const CONTENT_WIDTH_MARKDOWN_CONFIG = new ElementContainerConfig({
   styleOverrides: { width: "fit-content" },
 })
-// Siblings don't shrink in a single-line row, so text needs its own minimum:
-// 8rem, or its content width if that is narrower. From there, the text takes
-// free space before stretch siblings do, up to its content width.
+// Text in a single-line row starts at 8rem, or at its content width if that is
+// narrower, because its siblings don't shrink to make room. The large grow
+// factor gives it nearly all free space until its text fits.
 const SINGLE_LINE_ROW_MARKDOWN_CONFIG = CONTENT_WIDTH_MARKDOWN_CONFIG.with({
   styleOverrides: { flex: "9999 0 8rem", maxWidth: "fit-content" },
 })
+
+// Custom components v1 have no width config, so `useLayoutStyles` sets no
+// minimum width for them.
+const SINGLE_LINE_ROW_COMPONENT_CONFIG =
+  ElementContainerConfig.FULL_WIDTH.with({
+    styleOverrides: { minWidth: SINGLE_LINE_ROW_MIN_WIDTH },
+  })
 
 /** Returns the container config for a metric without a chart. */
 function getChartlessMetricConfig(
@@ -1041,7 +1049,11 @@ const RawElementNodeRenderer = (
       return (
         <ElementContainer
           node={node}
-          config={ElementContainerConfig.FULL_WIDTH}
+          config={
+            isInSingleLineRow
+              ? SINGLE_LINE_ROW_COMPONENT_CONFIG
+              : ElementContainerConfig.FULL_WIDTH
+          }
           isStale={isStale}
         >
           <ComponentInstance

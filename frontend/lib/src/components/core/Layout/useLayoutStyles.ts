@@ -80,10 +80,22 @@ export const extractLayoutSubElement = (
   return subElement
 }
 
+/**
+ * Minimum width in a single-line row for elements without their own minimum.
+ * The row's width caps it, so a single element never overflows a narrow row.
+ */
+export const SINGLE_LINE_ROW_MIN_WIDTH = "min(8rem, 100%)"
+
 type StyleOverrides = Partial<
   Pick<
     UseLayoutStylesShape,
-    "height" | "width" | "overflow" | "flex" | "textAlign"
+    | "height"
+    | "width"
+    | "overflow"
+    | "flex"
+    | "minWidth"
+    | "maxWidth"
+    | "textAlign"
   >
 >
 
@@ -307,6 +319,7 @@ export type UseLayoutStylesShape = {
   overflow: React.CSSProperties["overflow"]
   flex?: React.CSSProperties["flex"]
   minWidth?: React.CSSProperties["minWidth"]
+  maxWidth?: React.CSSProperties["maxWidth"]
   textAlign?: React.CSSProperties["textAlign"]
   alignSelf?: React.CSSProperties["alignSelf"]
   minHeight?: React.CSSProperties["minHeight"]
@@ -367,9 +380,10 @@ export const useLayoutStyles = ({
       widthConfig.type === DimensionType.STRETCH &&
       minStretchBehavior === undefined
     ) {
-      // Siblings with their own minimum don't shrink in a single-line row, so
-      // without a floor, this element would absorb the whole deficit.
-      minWidth = "8rem"
+      // Keep elements without their own minimum readable. Their siblings don't
+      // shrink in a single-line row, so these elements would otherwise do all
+      // the shrinking.
+      minWidth = SINGLE_LINE_ROW_MIN_WIDTH
     }
 
     const heightConfig = getHeight(element, subElement)

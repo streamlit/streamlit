@@ -972,6 +972,29 @@ describe("ElementNodeRenderer Block Component", () => {
     )
 
     it.each([
+      [true, { width: "100%" }],
+      [false, { width: "100%", minWidth: "min(8rem, 100%)" }],
+    ])(
+      "sets a minimum width for custom components v1 only with wrap=false (wrap=%s)",
+      async (wrap, styleOverrides) => {
+        const config = await renderAndGetContainerConfig(
+          "componentInstance",
+          {},
+          {},
+          {
+            direction: Direction.HORIZONTAL,
+            isInHorizontalLayout: true,
+            isDirectlyInColumn: false,
+            isInRoot: false,
+            isInContentWidthContainer: false,
+            wrap,
+          }
+        )
+        expect(config?.styleOverrides).toEqual(styleOverrides)
+      }
+    )
+
+    it.each([
       [
         "table",
         {},
