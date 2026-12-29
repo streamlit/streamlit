@@ -238,8 +238,8 @@ function Slider({
   // React Aria stops on `min + n * step`. Extend the track only when `max` is
   // just past the last step, and commit that end position as `max`.
   // React Aria's rounding can put a thumb just past a bound or reverse a
-  // range's ends, which the server refuses, so the values are clamped to the
-  // bounds and put in order.
+  // range's ends, which the server refuses, so clamp the values to the bounds
+  // and sort a range's ends ascending.
   const trackMax = sliderTrackMax(element.min, element.max, element.step)
   const trackToSliderValue = useCallback(
     (trackValue: number | number[]): number[] =>

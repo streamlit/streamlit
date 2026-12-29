@@ -298,3 +298,15 @@ shared_label_range = st.select_slider(
     key="shared_label_range",
 )
 st.write("Shared label range:", shared_label_range)
+
+# --- Range select slider with reordered options ---
+reordered_options = ["low", "medium", "high", "max"]
+if st.toggle("Reverse range options"):
+    reordered_options.reverse()
+reordered_range = st.select_slider(
+    "Reordered range",
+    options=reordered_options,
+    value=("low", "medium"),
+    key="reordered_range",
+)
+st.write("Reordered range:", reordered_range)

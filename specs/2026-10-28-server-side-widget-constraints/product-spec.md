@@ -210,7 +210,9 @@ value from a client satisfies all of the following:
   - A label several options share may appear as often as they share it, as the
     multiselect's "Select all" sends it. It resolves as before: to the first such option
     in `st.multiselect` and `st.tabs`, and to the last elsewhere. The lower end of an
-    `st.select_slider` range takes the first, so a range reads in order.
+    `st.select_slider` range takes the first, so a range reads in order. A default
+    range that starts on a later option with a shared label therefore changes to the
+    first one on the next rerun, which runs `on_change` once.
   - A multi-select widget may repeat an option as often as its `default` does, such as
     `default=["a", "a"]`, which a form that clears on submit restores.
   - `st.multiselect` may repeat an option as often as the value it holds does, which the
@@ -589,7 +591,7 @@ apart from one case in the last bullet. The other changes affect only forged val
 
 | Item | ✅ or comment |
 | --- | --- |
-| Works on SiS, Cloud, etc? | ✅ Server-side, apart from two Phase 1 frontend fixes (a form keeps its staged values when it remounts, and a color picker keeps its color when the user types `transparent`), item 7's browser submit gate for a required `st.pills` or `st.segmented_control`, and the browser re-syncing to values it already accepts through `set_value`. No platform change. Widgets with no such channel keep showing a refused change (see [The contract](#the-contract)); a frontend re-sync for them is a follow-up. A browser that reconnects to a new session, after a restart or a move to another replica, behaves as the last bullet of [Behavior changes](#behavior-changes) describes. |
+| Works on SiS, Cloud, etc? | ✅ Server-side, apart from two Phase 1 frontend fixes (a form keeps its staged values when it remounts, and a color picker keeps its color when the user types `transparent`), item 4's slider clamp, which commits values within the bounds and in order, item 7's browser submit gate for a required `st.pills` or `st.segmented_control`, and the browser re-syncing to values it already accepts through `set_value`. No platform change. Widgets with no such channel keep showing a refused change (see [The contract](#the-contract)); a frontend re-sync for them is a follow-up. A browser that reconnects to a new session, after a restart or a move to another replica, behaves as the last bullet of [Behavior changes](#behavior-changes) describes. |
 | No breaking API changes | ⚠️ Public signatures and configuration are unchanged. [Behavior changes](#behavior-changes) lists the behavior changes and names the ones a correct browser or app code can see. `AppTest` values that violate constraints are now dropped. |
 | No new dependencies | ✅ |
 | Metrics collected | No. Phase 1 only logs rejections. A rejection counter is a possible follow-up, alongside the agent spec's operations follow-up (see [Out of scope](#out-of-scope)). |

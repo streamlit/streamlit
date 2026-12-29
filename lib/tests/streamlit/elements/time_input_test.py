@@ -540,7 +540,7 @@ class TestTimeInputSerdeDeserialization:
     def test_deserialize_invalid_format_raises(self) -> None:
         """Unparseable text raises, which URL seeding catches and clears."""
         serde = TimeInputSerde(value=time(8, 45))
-        with pytest.raises(ValueError, match="does not match format"):
+        with pytest.raises(ValueError, match=r"^Unable to parse the time\.$"):
             serde.deserialize("not-a-time")
 
     @pytest.mark.parametrize(

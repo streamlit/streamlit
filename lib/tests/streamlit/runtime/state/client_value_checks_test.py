@@ -815,6 +815,100 @@ def test_swapped_unique_range_labels_resync_on_format_func_change(
     assert list(at.select_slider[0].proto.raw_value) == ["C", "A"]
 
 
+def _reordered_range_app() -> None:
+    import streamlit as st
+
+    def on_change() -> None:
+        st.session_state.calls = st.session_state.get("calls", 0) + 1
+
+    options = ["a", "b", "c", "d"]
+    if st.toggle("Reverse", key="reverse"):
+        options.reverse()
+    st.select_slider("Range", options, value=("a", "d"), key="rng", on_change=on_change)
+    st.text(st.session_state.rng)
+
+
+def test_reordered_options_reorder_a_held_range(refusal_logs: list[str]) -> None:
+    """Reversed options swap a held range's ends once, without a refusal or callback."""
+    at = AppTest.from_function(_reordered_range_app).run()
+    at.select_slider[0].set_range("b", "c").run()
+
+    with patch_config_options({"global.e2eTest": True}):
+        at.toggle(key="reverse").set_value(True).run()
+        assert at.select_slider[0].value == ("c", "b")
+        assert at.text[0].value == "('c', 'b')"
+        assert at.select_slider[0].proto.set_value is True
+        assert list(at.select_slider[0].proto.raw_value) == ["c", "b"]
+
+        # An unrelated rerun sends the corrected range back unchanged.
+        at.run()
+
+    assert not at.exception
+    assert refusal_logs == []
+    assert at.select_slider[0].value == ("c", "b")
+    assert at.select_slider[0].proto.set_value is False
+    assert at.session_state.calls == 1
+
+
+def _session_state_range_app() -> None:
+    import streamlit as st
+
+    if "rng" not in st.session_state:
+        st.session_state.rng = ("a", "b")
+    st.select_slider("Range", ["a", "b", "c", "d"], key="rng")
+
+
+def test_a_range_from_session_state_accepts_a_drag(refusal_logs: list[str]) -> None:
+    """A select_slider without a `value` takes its range shape from session state."""
+    at = AppTest.from_function(_session_state_range_app).run()
+    assert at.select_slider[0].value == ("a", "b")
+
+    with patch_config_options({"global.e2eTest": True}):
+        at.select_slider[0].set_range("b", "d").run()
+
+    assert not at.exception
+    assert refusal_logs == []
+    assert at.select_slider[0].value == ("b", "d")
+
+
+def _switched_shape_app() -> None:
+    import streamlit as st
+
+    is_range = st.toggle("Range", key="is_range")
+    st.slider("Number", 0, 100, (20, 80) if is_range else 50, key="number")
+    st.select_slider(
+        "Option", ["a", "b", "c"], value=("a", "c") if is_range else "b", key="option"
+    )
+
+
+def test_a_slider_that_switches_shape_resets_to_its_default(
+    refusal_logs: list[str],
+) -> None:
+    """A keyed slider drops a held value of the other shape, in both directions."""
+    at = AppTest.from_function(_switched_shape_app).run()
+
+    with patch_config_options({"global.e2eTest": True}):
+        at.toggle(key="is_range").set_value(True).run()
+        assert at.session_state.number == (20, 80)
+        assert at.session_state.option == ("a", "c")
+        assert at.slider[0].proto.set_value is True
+        assert at.select_slider[0].proto.set_value is True
+
+        at.slider[0].set_range(30, 60)
+        at.select_slider[0].set_range("b", "c")
+        at.run()
+        assert at.session_state.number == (30, 60)
+        assert at.session_state.option == ("b", "c")
+
+        at.toggle(key="is_range").set_value(False).run()
+        at.run()
+
+    assert not at.exception
+    assert refusal_logs == []
+    assert at.session_state.number == 50
+    assert at.session_state.option == "b"
+
+
 def test_a_new_session_keeps_a_shared_label() -> None:
     """A browser map with shared labels, resent to a new session, keeps them."""
     first = AppTest.from_function(_shared_label_app).run()
@@ -1195,7 +1289,7 @@ _LEGAL_BOUNDED: dict[str, dict[str, Any]] = {
     [
         ("count", {"double_value": 11.0}),
         ("count", {"double_value": -1.0}),
-        # A number input takes either numeric field, but not a fraction.
+        # An integer input's value arrives as a double, but not as a fraction.
         ("count", {"double_value": 8.5}),
         ("count", {"double_value": 1e9}),
         ("ratio", {"double_value": math.nan}),
@@ -1210,8 +1304,8 @@ _LEGAL_BOUNDED: dict[str, dict[str, Any]] = {
         ("span", {"double_array_value": _numbers(10.0, 20.0, 30.0)}),
         ("page", {"int_value": 0}),
         ("page", {"int_value": 6}),
-        # Only a number input takes both numeric fields, as its frontend sends
-        # both. A page is never a double, even a whole one.
+        # A number input takes only a double, and a page only an int, so even a
+        # whole double is refused.
         ("page", {"double_value": 2.5}),
         ("page", {"double_value": 3.0}),
         ("level", {"int_array_value": {"data": [30]}}),

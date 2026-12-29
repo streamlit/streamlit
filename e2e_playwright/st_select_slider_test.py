@@ -35,7 +35,7 @@ from e2e_playwright.shared.app_utils import (
     reset_hovering,
 )
 
-NUM_SELECT_SLIDERS = 22
+NUM_SELECT_SLIDERS = 23
 
 
 def test_select_slider_rendering(
@@ -514,3 +514,25 @@ def test_select_slider_shared_label_range_survives_rerun(app: Page) -> None:
     expect(thumbs.nth(1)).to_have_value("2")
     expect(thumb_values.nth(0)).to_have_text("jan")
     expect(thumb_values.nth(1)).to_have_text("mar")
+
+
+def test_select_slider_range_follows_reordered_options(app: Page) -> None:
+    """Reversing the options swaps a held range's ends, and the slider stays usable."""
+    slider = get_element_by_key(app, "reordered_range")
+    thumbs = slider.get_by_role("slider")
+    expect_prefixed_markdown(app, "Reordered range:", "('low', 'medium')")
+
+    click_toggle(app, "Reverse range options")
+    expect_prefixed_markdown(app, "Reordered range:", "('medium', 'low')")
+    expect(thumbs.nth(0)).to_have_value("2")
+    expect(thumbs.nth(1)).to_have_value("3")
+
+    # An unrelated rerun sends the held range back. The test fails if the
+    # server refuses it.
+    app.get_by_role("button", name="Apply ignore select slider", exact=True).click()
+    wait_for_app_run(app)
+    expect_prefixed_markdown(app, "Reordered range:", "('medium', 'low')")
+
+    thumbs.nth(0).press("ArrowLeft")
+    wait_for_app_run(app)
+    expect_prefixed_markdown(app, "Reordered range:", "('high', 'low')")

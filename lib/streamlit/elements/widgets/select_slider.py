@@ -64,6 +64,7 @@ from streamlit.runtime.state import (
     WidgetArgs,
     WidgetCallback,
     WidgetKwargs,
+    get_session_state,
     register_widget,
     validate_on_change_mode,
     widget_checks,
@@ -120,16 +121,18 @@ class SelectSliderSerde(Generic[T]):
         return Counter(self.formatted_options)
 
     @cached_property
-    def _label_indexes(self) -> dict[str, list[int]]:
-        # The positions of the options that show each label, built lazily like
-        # the counts.
-        indexes: dict[str, list[int]] = {}
+    def _first_indexes(self) -> dict[str, int]:
+        # The first option that shows each label. `formatted_option_to_index`
+        # holds the last one, which is the same unless options share a label.
+        if len(self.formatted_option_to_index) == len(self.formatted_options):
+            return self.formatted_option_to_index
+        indexes: dict[str, int] = {}
         for index, label in enumerate(self.formatted_options):
-            indexes.setdefault(label, []).append(index)
+            indexes.setdefault(label, index)
         return indexes
 
     @property
-    def _is_range(self) -> bool:
+    def is_range(self) -> bool:
         return len(self.default_indices) >= 2
 
     def validate(
@@ -143,21 +146,29 @@ class SelectSliderSerde(Generic[T]):
         if ui_value is None:
             return None
         violation = widget_checks.item_count(
-            ui_value, allowed=(2,) if self._is_range else (1,)
+            ui_value, allowed=(2,) if self.is_range else (1,)
         )
         if violation is not None:
             return violation
         violation = widget_checks.items_of(self._label_counts, ui_value, unique=False)
-        if widget_checks.browser_refuses(violation) or not self._is_range:
+        if widget_checks.browser_refuses(violation) or not self.is_range:
             return violation
         # Every label names an option here. The browser sends the labels of
         # the two options it holds, so a label several options share can stand
         # for any of them: the range is ordered if some choice of options is.
         low, high = ui_value
         order = widget_checks.ordered(
-            [min(self._label_indexes[low]), max(self._label_indexes[high])]
+            [self._first_indexes[low], self.formatted_option_to_index[high]]
         )
         return order or violation
+
+    def is_reversed(self, range_value: tuple[T, T]) -> bool:
+        """Whether a range of current options lists its upper end first.
+
+        This applies the order rule ``validate`` does.
+        """
+        low, high = self.serialize(range_value)
+        return self._first_indexes[low] > self.formatted_option_to_index[high]
 
     def repair(self, wire: list[str], violation: Violation) -> list[str] | None:
         """Replace a link's labels that name no option with the default's.
@@ -191,7 +202,7 @@ class SelectSliderSerde(Generic[T]):
         if isinstance(v, (tuple, list)):
             # A range slider always serializes a sequence element-wise, as does
             # any sequence containing an _UnknownLabel from deserialize().
-            if not self._is_range and not any(isinstance(x, _UnknownLabel) for x in v):
+            if not self.is_range and not any(isinstance(x, _UnknownLabel) for x in v):
                 # An option can itself be a tuple or list, such as ("Med", 2).
                 # Match it by label so deep-copied objects without __eq__ still
                 # match, and require the same sequence type so a tuple range
@@ -228,7 +239,7 @@ class SelectSliderSerde(Generic[T]):
         wrong number of labels as a tuple, so neither reads as the stored
         value: ``validate`` refuses both.
         """
-        is_range = self._is_range
+        is_range = self.is_range
 
         if ui_value is None:
             return self._get_default(is_range=is_range)
@@ -241,7 +252,7 @@ class SelectSliderSerde(Generic[T]):
         for position, s in enumerate(ui_value):
             idx = self.formatted_option_to_index.get(s)
             if idx is not None and is_range and position == 0:
-                idx = self.formatted_options.index(s)
+                idx = self._first_indexes[s]
             if idx is not None and idx < len(self.options):
                 results.append((idx, self.options[idx]))
             else:
@@ -644,6 +655,13 @@ class SelectSliderMixin:
             width=width,
         )
 
+        if value is None and isinstance(
+            get_session_state().get_filtered_value(key), tuple
+        ):
+            # Session state holds a range, so this is a range slider. The ID is
+            # already computed, so this does not change it.
+            slider_value = [0, len(opt) - 1]
+
         slider_proto = SliderProto()
         slider_proto.id = element_id
         slider_proto.type = SliderProto.Type.SELECT_SLIDER
@@ -714,8 +732,18 @@ class SelectSliderMixin:
         # Determine if we're dealing with a range value based on the actual
         # widget state value, not just the value parameter (range can come from
         # session state even when value param is None).
+        current_value: T | tuple[T, T]
         actual_is_range = isinstance(widget_state.value, tuple)
-        if actual_is_range:
+        if value is not None and actual_is_range != serde.is_range:
+            # `value` switched between one option and a range, which keeps a
+            # keyed slider's ID. The held value has the old shape, which the
+            # validator would refuse on every rerun, so reset it.
+            actual_is_range = serde.is_range
+            current_value = cast("T | tuple[T, T]", serde.deserialize(None))
+            value_needs_reset = True
+            if key is not None:
+                get_session_state().reset_state_value(key, current_value)
+        elif actual_is_range:
             # Range value: validate using range-specific function.
             range_value = cast("tuple[T, T]", widget_state.value)
             validated_range, value_needs_reset = (
@@ -727,7 +755,18 @@ class SelectSliderMixin:
                     format_func,
                 )
             )
-            current_value: T | tuple[T, T] = validated_range
+            if (
+                serde.is_range
+                and not value_needs_reset
+                and serde.is_reversed(validated_range)
+            ):
+                # Reordered options can reverse a held range, which the
+                # validator would refuse when the browser sends it back.
+                validated_range = (validated_range[1], validated_range[0])
+                value_needs_reset = True
+                if key is not None:
+                    get_session_state().reset_state_value(key, validated_range)
+            current_value = validated_range
         else:
             # Single value: use the standard validation function.
             validated_single, value_needs_reset = validate_and_sync_value_with_options(

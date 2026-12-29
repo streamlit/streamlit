@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from numbers import Integral, Real
 from types import MappingProxyType
@@ -290,8 +290,8 @@ class SliderSerde:
             if violation is not None:
                 return violation
             if widget_checks.within(item, self.min_value, self.max_value) is not None:
-                # Dates and times are microseconds on the wire, so the bounds
-                # are reported in the slider's own type.
+                # Dates and times travel as microseconds, so convert the bounds
+                # to the slider's Python type for the violation.
                 return widget_checks.Violation(
                     "out_of_range",
                     MappingProxyType(
@@ -1340,6 +1340,17 @@ class SliderMixin:
             clearable=False,
             url_formatter=serde.format_for_url if data_type in TIMELIKE_TYPES else None,
         )
+
+        if isinstance(widget_state.value, (list, tuple)) == single_value:
+            # `value` switched between one value and a range, which keeps a
+            # keyed slider's ID. The held value has the old shape, which the
+            # validator would refuse on every rerun, so reset it.
+            default_value = serde.deserialize(None)
+            if key is not None:
+                get_session_state().reset_state_value(key, default_value)
+            widget_state = replace(
+                widget_state, value=default_value, value_changed=True
+            )
 
         if widget_state.value_changed:
             # Min/Max bounds checks when the value is updated.

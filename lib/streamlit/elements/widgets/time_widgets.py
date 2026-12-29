@@ -1189,7 +1189,6 @@ class TimeInputSerde:
         if ui_value is None:
             return self.value
         # Try HH:MM:SS first (sub-minute step), fall back to HH:MM for backward compat.
-        # Text in neither layout raises a ValueError.
         # TODO(query-params): URL values that don't align to the step
         # (e.g., ?time=14:37 with step=900) are accepted as-is.
         # Consider snapping to the nearest valid step for consistency
@@ -1197,7 +1196,11 @@ class TimeInputSerde:
         try:
             parsed = datetime.strptime(ui_value, "%H:%M:%S").time()
         except ValueError:
-            parsed = datetime.strptime(ui_value, "%H:%M").time()
+            try:
+                parsed = datetime.strptime(ui_value, "%H:%M").time()
+            except ValueError:
+                # Leave the value out of the message, which a log line may quote.
+                raise ValueError("Unable to parse the time.") from None
         # Strip seconds when step is minute-granular so the returned value is
         # consistent regardless of how the value arrived (query-param, session state).
         if not _step_includes_seconds(self.step):

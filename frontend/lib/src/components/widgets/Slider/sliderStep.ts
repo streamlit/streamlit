@@ -144,11 +144,12 @@ export function fromTrackValue(
 }
 
 /**
- * Values to commit for the thumbs' values: each within `[min, max]`, and a
- * range lowest first. React Aria rounds a thumb to the step's precision, which
- * can land just past a bound (`min` 0.123 with step 0.1 gives 0.12), and it
- * snaps each thumb relative to the other, which float error or an off-grid
- * value can leave reversed.
+ * Clamp thumb values to `[min, max]` and sort a range's ends ascending.
+ *
+ * React Aria rounds a thumb to the step's precision, which can land just past
+ * a bound (`min` 0.123 with step 0.1 gives 0.12), and it snaps each thumb
+ * relative to the other, which float error or an off-grid value can leave
+ * reversed.
  */
 export function clampToBounds(
   values: number[],

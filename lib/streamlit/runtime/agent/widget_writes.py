@@ -263,9 +263,9 @@ def _ambiguous_option(violation: Violation, sent: _Sent) -> AgentRequestError:
 
 
 def _too_many_items(violation: Violation, sent: _Sent) -> AgentRequestError:
-    # Range ``maxItems`` is rejected earlier in ``_check_json_type``, and
-    # single-select widgets encode as one-item lists, so only
-    # ``st.multiselect`` reaches ``too_many_items`` here.
+    # Ranges report ``bad_shape`` from their own validators, and single-select
+    # widgets encode as one-item lists, so only ``st.multiselect`` reaches
+    # ``too_many_items`` here.
     max_items = violation.detail.get("max_items")
     return AgentRequestError(
         "invalid_value",
@@ -376,10 +376,8 @@ def _check_with_widget(
     stored value, so a write the widget would drop is refused before anything
     runs. The comparison is on the wire: a value counts as unchanged only if it
     equals the stored value serialized, so a value the deserializer would
-    convert onto the stored one still reaches the widget's validator. The
-    validator then checks the author's constraints as written, without the
-    allowance a browser needs for its rounding. Unlike a browser session, the
-    agent API also refuses a label several options share.
+    convert onto the stored one still reaches the widget's validator. Unlike a
+    browser session, the agent API also refuses a label several options share.
 
     Parameters
     ----------
