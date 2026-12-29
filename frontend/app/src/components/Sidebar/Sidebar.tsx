@@ -47,6 +47,7 @@ import {
   useEmotionTheme,
   useScrollbarGutterSize,
   useWindowDimensionsContext,
+  ViewStateContext,
 } from "@streamlit/lib"
 import { localStorageAvailable, notNullOrUndefined } from "@streamlit/utils"
 
@@ -231,10 +232,12 @@ const Sidebar: React.FC<SidebarProps> = ({
 
   // An overlay sidebar covers the page like a modal drawer, so Escape closes
   // it. Escape that a popup inside the sidebar (selectbox, date picker) already
-  // handled has `defaultPrevented` set and only closes that popup.
+  // handled has `defaultPrevented` set and only closes that popup. Element
+  // fullscreen closes on Escape without setting it, so check its state instead.
+  const { isFullScreen } = useContext(ViewStateContext)
   const isOverlayOpen = isMobileViewport && !isCollapsed
   useEffect(() => {
-    if (!isOverlayOpen) {
+    if (!isOverlayOpen || isFullScreen) {
       return
     }
     const handleKeyDown = (event: KeyboardEvent): void => {
@@ -246,7 +249,7 @@ const Sidebar: React.FC<SidebarProps> = ({
     return () => {
       document.removeEventListener("keydown", handleKeyDown)
     }
-  }, [isOverlayOpen, onToggleCollapse])
+  }, [isOverlayOpen, isFullScreen, onToggleCollapse])
 
   function resetSidebarWidth(): void {
     // Double clicking on the resize handle resets sidebar to initial width or default

@@ -30,7 +30,12 @@ export const MAIN_ELEMENT_ID = "stMain"
  * or fire `hashchange` (which AppView forwards to embedding hosts as
  * UPDATE_HASH).
  */
-function SkipToContentLink(): ReactElement {
+function SkipToContentLink({
+  inert,
+}: {
+  /** Takes the link out of the Tab order while an overlay covers the page. */
+  inert?: "" | undefined
+}): ReactElement {
   const handleClick = (event: MouseEvent<HTMLAnchorElement>): void => {
     event.preventDefault()
     document.getElementById(MAIN_ELEMENT_ID)?.focus({ preventScroll: true })
@@ -40,6 +45,7 @@ function SkipToContentLink(): ReactElement {
     <StyledSkipToContentLink
       href={`#${MAIN_ELEMENT_ID}`}
       data-testid="stSkipToContent"
+      inert={inert}
       onClick={handleClick}
     >
       Skip to main content

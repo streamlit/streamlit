@@ -1890,6 +1890,10 @@ describe("AppView element", () => {
         ).toHaveFocus()
         expect(screen.getByTestId("stMain").hasAttribute("inert")).toBe(true)
         expect(screen.getByTestId("stHeader").hasAttribute("inert")).toBe(true)
+        // The skip link targets the inert main area, so it leaves the Tab order too.
+        expect(
+          screen.getByTestId("stSkipToContent").hasAttribute("inert")
+        ).toBe(true)
 
         await user.keyboard("{Escape}")
 

@@ -22,6 +22,7 @@ import {
   mockTheme,
   type NavigationContextProps,
   type SidebarConfigContextProps,
+  type ViewStateContextProps,
 } from "@streamlit/lib"
 import {
   renderWithContexts,
@@ -78,6 +79,7 @@ function renderSidebar(
       appRootRef?: boolean
     }
     navigationContext?: Partial<NavigationContextProps>
+    viewStateContext?: Partial<ViewStateContextProps>
   }
 ): RenderWithContextsResult {
   const contextOptions: RenderWithContextsOptions = {
@@ -86,6 +88,7 @@ function renderSidebar(
       ...options?.sidebarConfigContext,
     },
     navigationContext: options?.navigationContext,
+    viewStateContext: options?.viewStateContext,
   }
 
   return renderWithContexts(
@@ -804,6 +807,19 @@ describe("Sidebar Component", () => {
       })
       event.preventDefault()
       document.dispatchEvent(event)
+
+      expect(mockOnToggleCollapse).not.toHaveBeenCalled()
+    })
+
+    it("ignores Escape while an element is fullscreen", async () => {
+      const user = userEvent.setup()
+      const mockOnToggleCollapse = vi.fn()
+      renderSidebar(
+        { isCollapsed: false, onToggleCollapse: mockOnToggleCollapse },
+        { viewStateContext: { isFullScreen: true } }
+      )
+
+      await user.keyboard("{Escape}")
 
       expect(mockOnToggleCollapse).not.toHaveBeenCalled()
     })
