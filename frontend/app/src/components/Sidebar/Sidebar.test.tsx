@@ -157,7 +157,6 @@ describe("Sidebar Component", () => {
 
         const sidebar = screen.getByTestId("stSidebar")
         expect(sidebar).toHaveAttribute("id", "stSidebar")
-        expect(sidebar).toHaveAttribute("aria-label", "Sidebar")
         expect(sidebar).toHaveAttribute("data-collapsed", expectedCollapsed)
         expect(sidebar).not.toHaveAttribute("aria-expanded")
       }
@@ -226,76 +225,28 @@ describe("Sidebar Component", () => {
       { isCollapsed: true, expectInert: true },
       { isCollapsed: false, expectInert: false },
     ])(
-      "sets inert on the sidebar content only when collapsed (isCollapsed=$isCollapsed)",
+      "makes the sidebar content inert and drops the landmark name only when collapsed (isCollapsed=$isCollapsed)",
       ({ isCollapsed, expectInert }) => {
         renderSidebar({ isCollapsed })
 
-        // inert lives on the content, not the outer section, so React Aria's
-        // ariaHideOutside cleanup cannot strip it (selectbox/multiselect).
-        expect(screen.getByTestId("stSidebar").hasAttribute("inert")).toBe(
-          false
-        )
+        // inert lives on the content, not the outer section, because React
+        // Aria popups clear `inert` from the section when they close.
+        const sidebar = screen.getByTestId("stSidebar")
+        expect(sidebar.hasAttribute("inert")).toBe(false)
         expect(
           screen.getByTestId("stSidebarContent").hasAttribute("inert")
         ).toBe(expectInert)
+        expect(sidebar.hasAttribute("aria-label")).toBe(!expectInert)
       }
     )
   })
 
   describe("Collapse Button Visibility", () => {
-    it("shows/hides the collapse arrow when hovering over top of sidebar", async () => {
-      const user = userEvent.setup()
+    it("hides the collapse button until hover or keyboard focus", () => {
       renderSidebar({}, { navigationContext: { appPages: SAMPLE_PAGES } })
 
-      const collapseButton = screen.getByTestId("stSidebarCollapseButton")
-
-      // Hidden when not hovering
-      expect(collapseButton).toHaveStyle("opacity: 0")
-
-      // Visible when hovering over header
-      await user.hover(screen.getByTestId("stSidebarHeader"))
-      expect(collapseButton).toHaveStyle("opacity: 1")
-
-      await user.unhover(screen.getByTestId("stSidebarHeader"))
-      expect(collapseButton).toHaveStyle("opacity: 0")
-    })
-
-    it("clears the hover reveal when the sidebar collapses", async () => {
-      const user = userEvent.setup()
-      const { rerenderWithContexts } = renderSidebar(
-        {},
-        { navigationContext: { appPages: SAMPLE_PAGES } }
-      )
-
-      await user.hover(screen.getByTestId("stSidebarHeader"))
-      expect(screen.getByTestId("stSidebarCollapseButton")).toHaveStyle(
-        "opacity: 1"
-      )
-
-      // Collapse without a mouseout (Firefox may skip it once the sidebar is
-      // inert), then expand again — hover reveal must not stick.
-      rerenderWithContexts(
-        <Sidebar
-          endpoints={mockEndpointProp}
-          hasElements
-          isCollapsed={true}
-          onToggleCollapse={vi.fn()}
-          widgetsDisabled={false}
-        />
-      )
-      expect(
-        screen.queryByTestId("stSidebarCollapseButton")
-      ).not.toBeInTheDocument()
-
-      rerenderWithContexts(
-        <Sidebar
-          endpoints={mockEndpointProp}
-          hasElements
-          isCollapsed={false}
-          onToggleCollapse={vi.fn()}
-          widgetsDisabled={false}
-        />
-      )
+      // The hover and focus reveals are CSS (:hover, :focus-within), which jsdom
+      // can't evaluate, so they're covered by the e2e tests.
       expect(screen.getByTestId("stSidebarCollapseButton")).toHaveStyle(
         "opacity: 0"
       )

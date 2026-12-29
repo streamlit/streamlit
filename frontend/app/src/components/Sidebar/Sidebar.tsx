@@ -142,26 +142,6 @@ const Sidebar: React.FC<SidebarProps> = ({
 
   const lastInnerWidthRef = useRef(innerWidth)
 
-  // When hovering sidebar header. Keyboard focus on the button reveals it in CSS.
-  const [showSidebarCollapse, setShowSidebarCollapse] =
-    useState<boolean>(false)
-
-  // Collapse can make the sidebar inert before mouseout fires (Firefox), so
-  // clear the hover reveal whenever the sidebar leaves the open state.
-  useEffect(() => {
-    if (isCollapsed) {
-      setShowSidebarCollapse(false)
-    }
-  }, [isCollapsed])
-
-  const onMouseOver = useCallback(() => {
-    setShowSidebarCollapse(true)
-  }, [])
-
-  const onMouseOut = useCallback(() => {
-    setShowSidebarCollapse(false)
-  }, [])
-
   const initializeSidebarWidth = useCallback(
     (width: number): void => {
       const clampedWidth = clampSidebarWidth(width, sidebarWidthLimits)
@@ -291,7 +271,9 @@ const Sidebar: React.FC<SidebarProps> = ({
     <Resizable
       className="stSidebar"
       data-testid="stSidebar"
-      aria-label="Sidebar"
+      // Unnamed while collapsed, so the empty section isn't announced as a
+      // Sidebar landmark (its content is inert, see below).
+      aria-label={isCollapsed ? undefined : "Sidebar"}
       data-collapsed={isCollapsed ? "true" : "false"}
       enable={{
         top: false,
@@ -328,15 +310,15 @@ const Sidebar: React.FC<SidebarProps> = ({
       sidebarWidth={sidebarWidth}
       windowInnerWidth={innerWidth}
     >
-      {/* Put `inert` on the content, not the outer section: React Aria's
-          ariaHideOutside (selectbox/multiselect) sets aria-hidden on the
-          section and clears `inert` there on close. An inner inert survives.
-          Pass `inert=""` rather than `true`: React 18 drops unknown booleans. */}
+      {/* A collapsed sidebar is only moved off-screen, so `inert` keeps its
+          content out of the Tab order and the accessibility tree. It goes on
+          the content, not the section: React Aria popups (selectbox,
+          multiselect) hide the section while open and clear `inert` from it
+          on close, but leave its descendants alone. Pass `inert=""` rather
+          than `true`: React 18 drops an unknown boolean prop. */}
       <StyledSidebarContent
         data-testid="stSidebarContent"
         ref={sidebarRef}
-        onMouseOver={onMouseOver}
-        onMouseOut={onMouseOut}
         scrollbarGutterSize={scrollbarGutterSize}
         inert={isCollapsed ? "" : undefined}
       >
@@ -348,10 +330,7 @@ const Sidebar: React.FC<SidebarProps> = ({
           {/* The sidebar stays mounted when collapsed; the header renders
               Expand in place of Collapse. */}
           {(!isSidebarLocked || isMobileViewport) && !isCollapsed && (
-            <StyledCollapseSidebarButton
-              showSidebarCollapse={showSidebarCollapse}
-              data-testid="stSidebarCollapseButton"
-            >
+            <StyledCollapseSidebarButton data-testid="stSidebarCollapseButton">
               <BaseButton
                 kind={BaseButtonKind.HEADER_NO_PADDING}
                 onClick={handleCollapseButtonClick}

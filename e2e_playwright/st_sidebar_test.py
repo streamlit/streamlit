@@ -548,6 +548,8 @@ def test_sidebar_can_be_collapsed_and_expanded_with_keyboard(app: Page):
     app.keyboard.press("Enter")
     wait_until(app, create_sidebar_collapsed_checker(sidebar))
     expect(sidebar_content).to_have_attribute("inert", "")
+    # The empty off-screen section isn't exposed as a Sidebar landmark.
+    expect(app.get_by_role("region", name="Sidebar")).to_have_count(0)
 
     # Focus moves to the expand button instead of falling back to the page body.
     expand_button = app.get_by_test_id("stExpandSidebarButton")
@@ -568,6 +570,7 @@ def test_sidebar_can_be_collapsed_and_expanded_with_keyboard(app: Page):
     app.keyboard.press("Enter")
     wait_until(app, create_sidebar_expanded_checker(sidebar))
     expect(sidebar_content).not_to_have_attribute("inert", "")
+    expect(app.get_by_role("region", name="Sidebar")).to_have_count(1)
 
     # Re-expanded with the keyboard, the collapse button hides again instead of
     # staying revealed from the earlier focus.
@@ -606,7 +609,7 @@ def test_sidebar_collapse_button_always_visible_and_inert_when_collapsed_on_over
 
 
 def test_collapse_button_hides_after_mouse_collapse_and_keyboard_expand(app: Page):
-    """Hover reveal must clear on collapse even if mouseout never fires (Firefox)."""
+    """Test that the hover reveal doesn't outlast the hover across a collapse."""
     sidebar = app.get_by_test_id("stSidebar")
     collapse_container = app.get_by_test_id("stSidebarCollapseButton")
 
@@ -626,11 +629,10 @@ def test_collapse_button_hides_after_mouse_collapse_and_keyboard_expand(app: Pag
 
 
 def test_collapsed_sidebar_stays_inert_after_main_selectbox(app: Page):
-    """React Aria ariaHideOutside must not strip inert from a collapsed sidebar.
+    """Test that closing a main-area selectbox leaves the collapsed sidebar inert.
 
-    selectbox/multiselect hide the rest of the page with aria-hidden and clear
-    `inert` on those same nodes when closing. Keeping inert on the inner content
-    (not the outer section) is what makes this hold.
+    React Aria popups hide the rest of the page while open and clear `inert` from
+    the nodes they hid when they close.
     """
     sidebar = app.get_by_test_id("stSidebar")
     sidebar_content = app.get_by_test_id("stSidebarContent")
