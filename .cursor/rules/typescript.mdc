@@ -8,7 +8,7 @@ alwaysApply: false
 
 # TypeScript Development Guide
 
-- TypeScript 7 checks types and builds declarations through the `typescript-v7` alias. In VS Code, install the recommended TypeScript extension and select the workspace TypeScript version.
+- TypeScript 7 checks types and builds declarations. In VS Code, install the recommended TypeScript extension and select the workspace TypeScript version.
 - Oxlint runs frontend lint checks. It uses the native TypeScript backend and loads JavaScript plugins for rules it does not provide.
   - Use the plugin alias from `frontend/.oxlintrc.json` in disable directives. Examples include `react-hooks-js/exhaustive-deps`, `import-x-js/order`, and `eslint-core/no-restricted-imports`.
   - Type-aware rules read generated protobufs and `@streamlit/utils` declarations. Run `make all-dev` to generate them. After a `utils` export changes, run `yarn workspace @streamlit/utils run build:types` from `frontend/`.

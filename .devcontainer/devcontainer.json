@@ -142,7 +142,7 @@
           }
         },
         "js/ts.experimental.useTsgo": true,
-        "js/ts.tsdk.path": "./frontend/node_modules/typescript-v7",
+        "js/ts.tsdk.path": "./frontend/node_modules/typescript",
         "git.branchProtection": ["develop"]
       }
     }
