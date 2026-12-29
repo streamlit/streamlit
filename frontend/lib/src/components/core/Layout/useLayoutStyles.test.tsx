@@ -1016,6 +1016,24 @@ describe("#useLayoutStyles", () => {
           expect(result.current.minWidth).toBe(minWidth)
         }
       )
+
+      it("doesn't cap the minimum width of a wrap=false row inside a content-width container", () => {
+        const element = new MockElement({
+          widthConfig: new streamlit.WidthConfig({ useStretch: true }),
+        })
+        const { result } = renderHook(() => useLayoutStyles({ element }), {
+          wrapper: ({ children }: { children: ReactNode }) => (
+            <FlexContextProvider
+              direction={Direction.HORIZONTAL}
+              wrap={false}
+              hasContentWidth={true}
+            >
+              {children}
+            </FlexContextProvider>
+          ),
+        })
+        expect(result.current.minWidth).toBe("8rem")
+      })
     })
 
     describe("that has remWidth in widthConfig", () => {

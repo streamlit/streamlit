@@ -382,8 +382,11 @@ export const useLayoutStyles = ({
     ) {
       // Keep elements without their own minimum readable. Their siblings don't
       // shrink in a single-line row, so these elements would otherwise do all
-      // the shrinking.
-      minWidth = SINGLE_LINE_ROW_MIN_WIDTH
+      // the shrinking. A content-width container ignores the percentage in the
+      // capped minimum when it sizes to its elements, so it would be too narrow.
+      minWidth = flexContext.isInContentWidthContainer
+        ? "8rem"
+        : SINGLE_LINE_ROW_MIN_WIDTH
     }
 
     const heightConfig = getHeight(element, subElement)
