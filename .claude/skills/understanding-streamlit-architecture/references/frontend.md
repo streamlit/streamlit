@@ -119,7 +119,7 @@ Maps protobuf element types to React components via a switch statement.
 
 ### BlockNodeRenderer
 
-Handles containers: forms, tabs, columns, chat messages, expanders, dialogs, popovers.
+Handles containers: forms, tabs, columns, grids, cards, chat messages, expanders, dialogs, popovers.
 
 ## WidgetStateManager (`frontend/lib/src/WidgetStateManager.ts`)
 
@@ -147,6 +147,8 @@ Manages all widget state on the frontend.
 
 High-level orchestrator deciding between WebSocket vs static connection.
 
+A host that runs the app without a Streamlit server, such as Pyodide in a Web Worker, can replace it and the HTTP endpoints through the `createConnectionManager` and `createEndpoints` props of `ThemedApp` (`BackendOverrides` in `App.tsx`).
+
 ### WebsocketConnection (`WebsocketConnection.tsx`)
 
 Sophisticated state machine managing WebSocket lifecycle.
@@ -171,7 +173,7 @@ Any state -> DISCONNECTED_FOREVER (on fatal error)
 
 ## React context architecture
 
-**StreamlitContextProvider** provides 8 contexts organized by stability:
+**StreamlitContextProvider** provides these contexts, organized by stability:
 
 **Layer 1: Static config**
 - `LibConfigContext`: Locale, Mapbox token, download behavior
@@ -186,6 +188,11 @@ Any state -> DISCONNECTED_FOREVER (on fatal error)
 - `ScriptRunContext`: Script run state/ID, fragment IDs (critical for staleness)
 - `FormsContext`: Forms data (in-progress uploads, registered submit buttons)
 - `BackendOperationContext`: Backend operation client for server-side operations without script rerun (deferred downloads, lazy dataframe loading, validation)
+- `SkillsInstallContext`: Install callout for the Streamlit agent skills, shown in `ExceptionElement`
+
+### Scoped themes
+
+`st.container(theme=...)` sends a partial theme on `Block.theme`. `ScopedThemeProvider` (`frontend/lib/src/components/core/ScopedThemeProvider.tsx`) merges it into the nearest Emotion theme with `resolveThemeOverride` (`frontend/lib/src/theme/resolveThemeOverride.ts`) and provides the result to the container's contents. `ThemeContext` keeps the page theme, so components must read colors from `useEmotionTheme()` to follow a scope. The backend always sets `Block.theme` on `st.container`, even when empty, so adding or removing a theme on a rerun doesn't remount the contents.
 
 ## Key patterns
 
