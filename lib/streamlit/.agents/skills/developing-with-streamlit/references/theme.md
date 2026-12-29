@@ -1,8 +1,8 @@
 # Creating Streamlit themes
 
-Configure themes in `.streamlit/config.toml`. When several apps share a brand, point each app's `theme.base` at one shared file (or URL) and override per app. Use CLI flags or env vars only for temporary overrides, and use CSS only when the user explicitly asks for it.
+Set the app-wide theme in `.streamlit/config.toml` (`st.set_option` rejects theme options at runtime). To restyle one region, pass `theme=` to `st.container` or `st.card` (see [Scoped themes](#scoped-themes)). When several apps share a brand, point each app's `theme.base` at one shared file (or URL) and override per app. Use CLI flags or env vars only for temporary overrides, and use CSS only when the user explicitly asks for it.
 
-Use `streamlit config show` for the full option list and descriptions. Do not invent option names. Theme options can't be changed from the script (`st.set_option` rejects them). Set them in TOML, flags, or env vars.
+Use `streamlit config show` for the full option list and descriptions. Do not invent option names. Set theme options in TOML, flags, or env vars.
 
 - TOML edits apply on the next rerun.
 - `fontFaces` additions and updates apply on the next rerun. After you remove the last `fontFaces` entry, refresh the page so old `@font-face` rules clear.
@@ -384,17 +384,17 @@ APIs: `st.container(theme=...)` and `st.card(theme=...)`. Annotate mappings with
 - Chart palettes: `chart_categorical_colors` (1+ colors; Plotly uses the first 10), `chart_sequential_colors` / `chart_diverging_colors` (exactly 10 each)
 - Root only: `base` (`"light"` / `"dark"`), nested `light` / `dark` (`ThemeVariantConfig`)
 
-**Color grammar** (narrower than `config.toml`): `#` hex or comma-form `rgb()` / `rgba()` / `hsl()` / `hsla()` (optional alpha). Rejected: CSS keywords (`"green"`), `oklch()`, space-separated `rgb()`.
+**Color grammar** (narrower than `config.toml`): `#` hex or comma-form `rgb()` / `rgba()` / `hsl()` / `hsla()`. Channels are integers `0–255` for `rgb`; `hsl` uses a unitless hue with `%` saturation/lightness; optional alpha is numeric `0–1` (not `%`). Rejected: CSS keywords (`"green"`), `oklch()`, space-separated `rgb()`, `deg` hues, percent alphas.
 
 **Behavior:**
 
-- Omitted keys inherit from the enclosing theme. `base="light"|"dark"` resets colors from that page theme (fonts stay from the page). Nested `light`/`dark` apply only in that mode; without `base`, the active mode follows the enclosing surface.
+- Omitted keys inherit from the enclosing theme. `base="light"|"dark"` starts over from the page theme for that mode (or its preset), dropping enclosing scope overrides except typography. Nested `light`/`dark` apply only in that mode; without `base`, the active mode follows the enclosing surface.
 - Setting `background_color`, `secondary_background_color`, or `primary_color` re-derives unset border/code/dataframe fills (same idea as page themes). Explicit fills win.
 - The surface paints a background when `background_color` or `base` is set (and on `st.card` when `elevated=True`). A container background does not add padding — use `border=True` for an inset look.
-- Charts keep `theme="streamlit"` so they pick up the scope. Do not confuse with chart `theme=None`, which turns Streamlit chart theming off. Container/card `theme=None` or `{}` means no override.
-- Raise if you pass fonts, font sizes/weights, `sidebar`, or padding keys. Dialogs and toasts are **not** scoped — theme their content separately if needed.
-- Apps own contrast. Prefer WCAG AA for body text and a `primary_color` that supports white button labels.
-- Theme a card with `st.card(..., theme=...)` — don't wrap it in `st.container(theme=...)` only for color (that can break stretch alignment). Match raised KPI tiles with `st.metric(..., elevated=True)` next to elevated cards.
+- Chart commands that take `theme=` keep `theme="streamlit"` so they pick up the scope; built-in charts inherit automatically. Do not confuse with chart `theme=None`, which turns Streamlit chart theming off. Container/card `theme=None` or `{}` means no override.
+- Passing fonts, font sizes/weights, semantic palette keys (`red_color`, `green_color`, …), `sidebar`, or padding keys raises an error. Dialogs and toasts do **not** inherit the caller's scope; to theme a dialog body, put a themed container inside it (`st.toast` has no scoped theme).
+- Apps own contrast. Prefer WCAG AA for body text and a `primary_color` that supports white button labels. Don't set a flat `text_color` alone — pair it with `background_color`, or put both in `light` and `dark` sections.
+- Theme a card with `st.card(..., theme=...)` — don't wrap it in `st.container(theme=...)` only for color (that can break stretch alignment). Match raised KPI tiles with `st.metric(..., elevated=True)` next to elevated cards (not nested inside them).
 
 ```python
 from streamlit.typing import ThemeConfig
@@ -412,7 +412,8 @@ with st.card(
         "chart_categorical_colors": ["#15803D", "#F59E0B"],
     },
 ):
-    st.metric("Uptime", "99.9%", elevated=True)
+    st.metric("Uptime", "99.9%")
+    st.bar_chart(region_df, alt="Incidents by region")
 ```
 
 ## IMPORTANT: No custom CSS unless explicitly requested

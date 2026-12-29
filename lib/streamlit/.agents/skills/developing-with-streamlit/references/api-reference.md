@@ -193,6 +193,7 @@ from streamlit.typing import DataframeState, UploadedFile
 | `EChartsState` | `st.echarts_chart` when selection events are enabled |
 | `DataEditorState` | Session State for a keyed `st.data_editor` |
 | `ButtonColumnClickState` | Session State for a keyed `st.column_config.ButtonColumn` click |
-| `ThemeConfig`, `ThemeVariantConfig` | Input mapping you build for `theme=` on `st.container` / `st.card` (`snake_case` keys; import from `streamlit.typing`). `ThemeVariantConfig` is the per-mode / nested `light`/`dark` shape |
+| `ThemeConfig` | Mapping you build for `theme=` on `st.container` / `st.card` (`snake_case` keys) |
+| `ThemeVariantConfig` | Per-mode values, including nested `light` / `dark` sections on `ThemeConfig` |
 
 Except for the theme types, these are the runtime classes returned by Streamlit, so they work in annotations and `isinstance` checks. Obtain their values from the corresponding command or Session State entry instead of constructing them directly.

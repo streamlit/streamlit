@@ -315,7 +315,7 @@ Without a pixel `row_height`, and in `st.columns`, only stacked metrics and text
 
 ## Bordered containers
 
-Use `border=True` on containers for visual grouping. For a titled panel, use `st.card("Title")` instead of a bordered container with a heading. A card label isn't a page heading, so keep `st.subheader` for section headings above a group of cards. Prefer `st.card(..., theme=...)` over wrapping a card in `st.container(theme=...)` just for color. Elevated shadows can clip inside scrolling `height=` parents — use an outlined card there. See `dashboards.md` for KPI patterns and [Scoped themes](theme.md#scoped-themes) for regional color.
+Use `border=True` on containers for visual grouping. For a titled panel, use `st.card("Title")` instead of a bordered container with a heading. A card label isn't a page heading, so keep `st.subheader` for section headings above a group of cards. For regional color and card `theme=`, see [Scoped themes](theme.md#scoped-themes); for elevated KPI/card chrome, see `dashboards.md`.
 
 ```python
 with st.container(border=True):
