@@ -184,7 +184,7 @@ class PyplotMixin:
 
             .. deprecated::
                 Passing ``savefig`` keyword arguments to ``st.pyplot`` is
-                deprecated and will be removed in a future version.
+                deprecated and will be removed in a future release.
                 ``st.pyplot`` already uses ``bbox_inches="tight"`` and
                 ``dpi=200`` by default. For other ``savefig`` options, save the
                 figure yourself and display it with ``st.image``.

@@ -435,9 +435,7 @@ class PydeckMixin:
             - ``None`` (default): Streamlit will use the chart's default behavior.
             - ``True``: Streamlit sets the width of the chart to match the
               width of the parent container.
-            - ``False``: Streamlit sets the width of the chart to fit its
-              contents according to the plotting library, up to the width of
-              the parent container.
+            - ``False``: Streamlit uses ``width`` unchanged.
 
             .. deprecated::
                ``use_container_width`` is deprecated and will be removed in a

@@ -58,6 +58,9 @@ def configure_server_deprecation_warnings() -> None:
     can't do this: every rerun executes the script in a new module, and libraries
     such as pandas reset it whenever they use ``warnings.catch_warnings``.
 
+    Filters that code installs before the server starts are overridden. Use ``-W``,
+    ``PYTHONWARNINGS``, or a filter in the app script instead.
+
     Deprecations never raise on a server, even with an "error" filter. See
     ``_warn_at_caller``.
     """
@@ -72,11 +75,15 @@ def configure_server_deprecation_warnings() -> None:
 
 
 def _warn_at_caller(message: str) -> None:
-    """Emit a ``StreamlitDeprecationWarning`` that points at the code calling Streamlit."""
+    """Emit a ``StreamlitDeprecationWarning`` that points at the code calling Streamlit.
+
+    On a server, report each call site once, and log the message instead of raising it
+    under an "error" filter.
+    """
     # `warnings.warn(skip_file_prefixes=...)` does this too, but needs Python 3.12.
     frame: FrameType = sys._getframe()
-    # Not based on `__file__`: in a precompiled wheel, as used by stlite, code
-    # objects keep the relative path from build time.
+    # Use the code object's path instead of `__file__`. In a precompiled wheel, as used
+    # by stlite, code objects keep the relative path from build time.
     streamlit_dir = os.path.dirname(frame.f_code.co_filename) + os.sep
     while frame.f_back and frame.f_code.co_filename.startswith(streamlit_dir):
         frame = frame.f_back
@@ -102,8 +109,9 @@ def _warn_at_caller(message: str) -> None:
     except StreamlitDeprecationWarning:
         if _reported_call_sites is None:
             raise
-        # Before Python 3.14, warning filters are shared by all threads. An "error"
-        # filter that one session sets temporarily must not break other sessions.
+        # Except on free-threaded Python 3.14+, all threads share warning filters by
+        # default. An "error" filter that one session sets temporarily must not break
+        # other sessions.
         _LOGGER.warning("%s:%s: %s", filename, lineno, message)
 
     if _reported_call_sites is not None:
@@ -190,11 +198,11 @@ def make_use_container_width_warning(
         call instead of switching it to ``"content"``.
     """
     if use_container_width:
-        fix = 'Replace `use_container_width=True` with `width="stretch"`.'
+        fix = 'Use `width="stretch"` instead of `use_container_width=True`.'
     elif false_keeps_width:
         fix = "Remove `use_container_width=False`, which has no effect here."
     else:
-        fix = 'Replace `use_container_width=False` with `width="content"`.'
+        fix = 'Use `width="content"` instead of `use_container_width=False`.'
     return (
         "`use_container_width` is deprecated and will be removed in a future "
         f"release. {fix}"

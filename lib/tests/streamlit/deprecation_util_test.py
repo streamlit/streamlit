@@ -435,7 +435,8 @@ def test_server_shows_helper_module_warnings_once_per_call_site(
     configure_server_deprecation_warnings()
     for _ in range(3):
         _run_app(_APP, module_name="helpers")
-        # Resets the deduplication of Python's own warning registry.
+        # Clears Python's warning registry, so that only the server's own
+        # deduplication is tested.
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
     assert [w.lineno for w in recorded_warnings] == [2]
@@ -509,9 +510,9 @@ def test_server_respects_logger_level(
 @pytest.mark.parametrize(
     ("use_container_width", "false_keeps_width", "expected_fix"),
     [
-        (True, False, 'Replace `use_container_width=True` with `width="stretch"`.'),
-        (True, True, 'Replace `use_container_width=True` with `width="stretch"`.'),
-        (False, False, 'Replace `use_container_width=False` with `width="content"`.'),
+        (True, False, 'Use `width="stretch"` instead of `use_container_width=True`.'),
+        (True, True, 'Use `width="stretch"` instead of `use_container_width=True`.'),
+        (False, False, 'Use `width="content"` instead of `use_container_width=False`.'),
         (False, True, "Remove `use_container_width=False`, which has no effect here."),
     ],
     ids=["true", "true_keeps_width", "false", "false_keeps_width"],
@@ -533,16 +534,16 @@ def test_make_use_container_width_warning(
 class UseContainerWidthDeprecationTest(DeltaGeneratorTestCase):
     @parameterized.expand(
         [
-            ("st.button('a', use_container_width=True)", "Replace"),
-            ("st.download_button('a', 'b', use_container_width=True)", "Replace"),
-            ("st.link_button('a', 'https://a.b', use_container_width=True)", "Replace"),
+            ("st.button('a', use_container_width=True)", "Use"),
+            ("st.download_button('a', 'b', use_container_width=True)", "Use"),
+            ("st.link_button('a', 'https://a.b', use_container_width=True)", "Use"),
             (
                 "st.page_link('https://a.b', label='a', use_container_width=True)",
-                "Replace",
+                "Use",
             ),
-            ("st.form('f').form_submit_button(use_container_width=True)", "Replace"),
-            ("st.popover('a', use_container_width=False)", "Replace"),
-            ("st.line_chart([1], use_container_width=False)", "Replace"),
+            ("st.form('f').form_submit_button(use_container_width=True)", "Use"),
+            ("st.popover('a', use_container_width=False)", "Use"),
+            ("st.line_chart([1], use_container_width=False)", "Use"),
             ("st.line_chart([1], width=200, use_container_width=False)", "Remove"),
             ("st.dataframe([1], width=200, use_container_width=False)", "Remove"),
             ("st.map(use_container_width=False)", "Remove"),
@@ -565,5 +566,5 @@ class UseContainerWidthDeprecationTest(DeltaGeneratorTestCase):
             if issubclass(w.category, StreamlitDeprecationWarning)
         ]
         assert len(messages) == 1
-        assert f"release. {expected_fix} `use_container_width=" in messages[0]
+        assert f"release. {expected_fix} `" in messages[0]
         mock_st_warning.assert_not_called()
