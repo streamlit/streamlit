@@ -113,3 +113,6 @@ with st.sidebar:
     popover_result = _POPOVER_CMP(key="sidebar_popover")
     if popover_result and popover_result.get("selected"):
         st.write(f"Selected: {popover_result['selected']}")
+
+# Main-area selectbox: React Aria ariaHideOutside must not strip sidebar inert.
+st.selectbox("Main select", ["a", "b", "c"])

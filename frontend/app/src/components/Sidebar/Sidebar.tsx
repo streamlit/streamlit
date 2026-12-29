@@ -146,6 +146,14 @@ const Sidebar: React.FC<SidebarProps> = ({
   const [showSidebarCollapse, setShowSidebarCollapse] =
     useState<boolean>(false)
 
+  // Collapse can make the sidebar inert before mouseout fires (Firefox), so
+  // clear the hover reveal whenever the sidebar leaves the open state.
+  useEffect(() => {
+    if (isCollapsed) {
+      setShowSidebarCollapse(false)
+    }
+  }, [isCollapsed])
+
   const onMouseOver = useCallback(() => {
     setShowSidebarCollapse(true)
   }, [])
@@ -319,17 +327,18 @@ const Sidebar: React.FC<SidebarProps> = ({
       isCollapsed={isCollapsed}
       sidebarWidth={sidebarWidth}
       windowInnerWidth={innerWidth}
-      // A collapsed sidebar is only moved off-screen, so `inert` keeps its
-      // content out of the Tab order and the accessibility tree. Pass
-      // `inert=""` rather than `true`: React 18 drops an unknown boolean prop.
-      {...(isCollapsed ? { inert: "" } : {})}
     >
+      {/* Put `inert` on the content, not the outer section: React Aria's
+          ariaHideOutside (selectbox/multiselect) sets aria-hidden on the
+          section and clears `inert` there on close. An inner inert survives.
+          Pass `inert=""` rather than `true`: React 18 drops unknown booleans. */}
       <StyledSidebarContent
         data-testid="stSidebarContent"
         ref={sidebarRef}
         onMouseOver={onMouseOver}
         onMouseOut={onMouseOut}
         scrollbarGutterSize={scrollbarGutterSize}
+        inert={isCollapsed ? "" : undefined}
       >
         <StyledSidebarHeaderContainer
           hasPageNavAbove={hasPageNavAbove}

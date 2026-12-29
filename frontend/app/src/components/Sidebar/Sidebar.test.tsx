@@ -226,13 +226,18 @@ describe("Sidebar Component", () => {
       { isCollapsed: true, expectInert: true },
       { isCollapsed: false, expectInert: false },
     ])(
-      "sets inert on the sidebar only when collapsed (isCollapsed=$isCollapsed)",
+      "sets inert on the sidebar content only when collapsed (isCollapsed=$isCollapsed)",
       ({ isCollapsed, expectInert }) => {
         renderSidebar({ isCollapsed })
 
+        // inert lives on the content, not the outer section, so React Aria's
+        // ariaHideOutside cleanup cannot strip it (selectbox/multiselect).
         expect(screen.getByTestId("stSidebar").hasAttribute("inert")).toBe(
-          expectInert
+          false
         )
+        expect(
+          screen.getByTestId("stSidebarContent").hasAttribute("inert")
+        ).toBe(expectInert)
       }
     )
   })
@@ -253,6 +258,47 @@ describe("Sidebar Component", () => {
 
       await user.unhover(screen.getByTestId("stSidebarHeader"))
       expect(collapseButton).toHaveStyle("opacity: 0")
+    })
+
+    it("clears the hover reveal when the sidebar collapses", async () => {
+      const user = userEvent.setup()
+      const { rerenderWithContexts } = renderSidebar(
+        {},
+        { navigationContext: { appPages: SAMPLE_PAGES } }
+      )
+
+      await user.hover(screen.getByTestId("stSidebarHeader"))
+      expect(screen.getByTestId("stSidebarCollapseButton")).toHaveStyle(
+        "opacity: 1"
+      )
+
+      // Collapse without a mouseout (Firefox may skip it once the sidebar is
+      // inert), then expand again — hover reveal must not stick.
+      rerenderWithContexts(
+        <Sidebar
+          endpoints={mockEndpointProp}
+          hasElements
+          isCollapsed={true}
+          onToggleCollapse={vi.fn()}
+          widgetsDisabled={false}
+        />
+      )
+      expect(
+        screen.queryByTestId("stSidebarCollapseButton")
+      ).not.toBeInTheDocument()
+
+      rerenderWithContexts(
+        <Sidebar
+          endpoints={mockEndpointProp}
+          hasElements
+          isCollapsed={false}
+          onToggleCollapse={vi.fn()}
+          widgetsDisabled={false}
+        />
+      )
+      expect(screen.getByTestId("stSidebarCollapseButton")).toHaveStyle(
+        "opacity: 0"
+      )
     })
 
     it("keeps the hidden collapse button reachable by keyboard", async () => {

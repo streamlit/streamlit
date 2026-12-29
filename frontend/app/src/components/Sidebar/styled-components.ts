@@ -136,6 +136,8 @@ export const StyledSidebarUserContent =
 
 interface StyledSidebarContentProps {
   scrollbarGutterSize: number
+  // Declared because `inert` is missing from this project's React types.
+  inert?: "" | undefined
 }
 
 export const StyledSidebarContent = styled.div<StyledSidebarContentProps>(
