@@ -17,7 +17,10 @@ import streamlit as st
 with st.expander("Various text elements", expanded=True):
     st.text("This text is awesome!")
     st.text("_This text is **awesome**!_")
-    st.text("Text with a help tooltip", help="This is a help tooltip!")
+    st.text(
+        "Text with a help tooltip\nSnapshot autofix check",
+        help="This is a help tooltip!",
+    )
     st.text("Lorem\n\n\n\nipsum\ndolor\nsit\namet")
     st.text("Lorem\\nipsum")
     st.text("Lorem      ipsum\tdolor\t\tsit amet")
