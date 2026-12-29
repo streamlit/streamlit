@@ -442,7 +442,7 @@ export const useDeckGl = (props: UseDeckGlProps): UseDeckGlShape => {
   const parsedPydeckJson = useMemo(() => {
     return Object.freeze(JSON5.parse<ParsedDeckGlConfig>(element.json))
     // Only parse JSON when transitioning to/from fullscreen, the json changes, or theme changes
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- TODO: Update to match React best practices
+    // eslint-disable-next-line react-hooks-js/exhaustive-deps -- TODO: Update to match React best practices
   }, [isFullScreen, isLightTheme, element.json])
 
   // Sanitize selection when spec changes to remove orphaned indices

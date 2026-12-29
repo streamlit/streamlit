@@ -16,7 +16,7 @@
   ],
   "workspaces": {
     ".": {
-      "entry": ["vitest.setup.ts", "vitest-jest-dom.d.ts"]
+      "entry": ["vitest.setup.ts", "vitest-jest-dom.d.ts", "lint-plugins/*.mjs"]
     },
     "typescript-config": {
       "entry": ["finalize-declarations.mjs"]

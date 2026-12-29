@@ -901,7 +901,7 @@ export function useEChartsSelections(
           // Expire at the end of this turn unless a deferred dblclick is
           // already waiting to pair with this brushEnd. setTimeout(0) keeps
           // that pairing FIFO with handleDoubleClick's deferred clear.
-          // eslint-disable-next-line no-restricted-globals -- Coalesce with zr dblclick; not a React render timer.
+          // eslint-disable-next-line eslint-core/no-restricted-globals -- Coalesce with zr dblclick; not a React render timer.
           setTimeout(() => {
             if (deferredClearTimer === undefined) {
               polygonJustCompleted = false
@@ -939,7 +939,7 @@ export function useEChartsSelections(
         }
         // Defer so a polygon-complete ``brushEnd`` on the same double-click is
         // recorded first, regardless of which zr listener runs first.
-        // eslint-disable-next-line no-restricted-globals -- Coalesce zr dblclick with ECharts polygon brushEnd; not a React render timer.
+        // eslint-disable-next-line eslint-core/no-restricted-globals -- Coalesce zr dblclick with ECharts polygon brushEnd; not a React render timer.
         deferredClearTimer = setTimeout(() => {
           deferredClearTimer = undefined
           // Ignore only the double-click that completed a polygon.

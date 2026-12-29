@@ -109,8 +109,8 @@ gh run view {RUN_ID} --log-failed 2>&1 | grep -B 5 -A 10 -iE "error|fail|excepti
 # Python tests - pytest summary
 gh run view {RUN_ID} --log-failed 2>&1 | grep -E -A 50 "FAILED|ERROR|short test summary"
 
-# TypeScript/ESLint errors
-gh run view {RUN_ID} --log-failed 2>&1 | grep -E -B 2 -A 5 "error TS|error  "
+# TypeScript and Oxlint errors
+gh run view {RUN_ID} --log-failed 2>&1 | grep -E -B 2 -A 5 "error TS[0-9]+|: (error|warning) |[×⚠]"
 
 # E2E snapshot mismatches
 gh run view {RUN_ID} --log-failed 2>&1 | grep -E -B 2 -A 5 "Missing snapshot for|Snapshot mismatch for"

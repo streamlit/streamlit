@@ -285,7 +285,7 @@ function Tabs(props: Readonly<TabProps>): ReactElement {
       setActiveTabKey(defaultTabIndex)
       activeTabNameRef.current = allTabLabels[defaultTabIndex]
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- TODO: Update to match React best practices
+    // eslint-disable-next-line react-hooks-js/exhaustive-deps -- TODO: Update to match React best practices
   }, [allTabLabels])
 
   // Scroll the active tab into view when the selection changes programmatically
@@ -328,7 +328,7 @@ function Tabs(props: Readonly<TabProps>): ReactElement {
       setActiveTabKey(defaultTabIndex)
       activeTabNameRef.current = allTabLabels[defaultTabIndex]
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional: only re-run when tab count changes; other deps are stable across renders
+    // eslint-disable-next-line react-hooks-js/exhaustive-deps -- intentional: only re-run when tab count changes; other deps are stable across renders
   }, [node.children.length])
 
   const handleSelectionChange = useCallback(
@@ -400,7 +400,7 @@ function Tabs(props: Readonly<TabProps>): ReactElement {
                   data-testid="stTab"
                   id={String(index)}
                   // TODO: Update to match React best practices
-                  // eslint-disable-next-line @eslint-react/no-array-index-key
+                  // eslint-disable-next-line react/no-array-index-key
                   key={index}
                   isDisabled={!isStale && isStaleTab}
                   $isStale={!isStale && isStaleTab}
@@ -430,7 +430,7 @@ function Tabs(props: Readonly<TabProps>): ReactElement {
             return (
               <ScrollableTabPanel
                 // TODO: Update to match React best practices
-                // eslint-disable-next-line @eslint-react/no-array-index-key
+                // eslint-disable-next-line react/no-array-index-key
                 key={index}
                 data-testid="stTabPanel"
                 id={String(index)}

@@ -59,7 +59,7 @@ export function ScopedThemeProvider({
         availableThemes,
       }),
     // `override` is covered by `overrideKey`.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks-js/exhaustive-deps
     [overrideKey, parentTheme, activeTheme, availableThemes]
   )
 

@@ -109,7 +109,7 @@ function SkillsNudgeToast({
     if (status !== "success") {
       return undefined
     }
-    // eslint-disable-next-line no-restricted-globals -- Timed auto-dismiss of a transient confirmation.
+    // eslint-disable-next-line eslint-core/no-restricted-globals -- Timed auto-dismiss of a transient confirmation.
     const timeoutId = setTimeout(onClose, SUCCESS_AUTO_DISMISS_MS)
     return () => clearTimeout(timeoutId)
   }, [status, onClose])

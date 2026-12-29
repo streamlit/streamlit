@@ -390,7 +390,7 @@ export const useVegaElementPreprocessor = (
   const selectionModeKey = JSON.stringify(inputSelectionMode)
   const selectionMode = useMemo(() => {
     return inputSelectionMode
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- deep comparison via serialized key
+    // eslint-disable-next-line react-hooks-js/exhaustive-deps -- deep comparison via serialized key
   }, [selectionModeKey])
 
   // Compare row counts by value so the spec regenerates only when a count
@@ -414,7 +414,7 @@ export const useVegaElementPreprocessor = (
           alias,
         ])
       ),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- deep comparison via serialized key
+    // eslint-disable-next-line react-hooks-js/exhaustive-deps -- deep comparison via serialized key
     [datasetNamesKey]
   )
 

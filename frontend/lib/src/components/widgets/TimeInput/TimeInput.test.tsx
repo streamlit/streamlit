@@ -2341,11 +2341,7 @@ describe("required", () => {
     const segments = screen.getAllByRole("spinbutton")
     expect(segments.length).toBeGreaterThan(0)
     for (const segment of segments) {
-      if (value === null) {
-        expect(segment).not.toHaveAttribute(name)
-      } else {
-        expect(segment).toHaveAttribute(name, value)
-      }
+      expect(segment.getAttribute(name)).toBe(value)
     }
     expect(screen.getByRole("group")).not.toHaveAttribute(name)
   }

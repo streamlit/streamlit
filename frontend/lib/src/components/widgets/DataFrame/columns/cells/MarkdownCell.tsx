@@ -190,7 +190,7 @@ const MarkdownCellEditor: ReturnType<ProvideEditorCallback<MarkdownCell>> = ({
     }
     // Only run on mount to sync the keyboard-seeded value to glide-data-grid;
     // re-running would clobber subsequent user edits.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks-js/exhaustive-deps
   }, [])
 
   const modifierLabel = isFromMac() ? "⌘" : "Ctrl"

@@ -330,7 +330,7 @@ function useColumnLoader(
 
   // Resync state whenever the parsed column config from the proto changes:
   useEffect(() => {
-    setColumnConfigMapping(parsedColumnConfig) // eslint-disable-line react-hooks/no-deriving-state-in-effects -- Syncs proto-derived config to local state
+    setColumnConfigMapping(parsedColumnConfig) // eslint-disable-line react/no-deriving-state-in-effects -- Syncs proto-derived config to local state
   }, [parsedColumnConfig])
 
   const shouldUseContainerWidthValue = useMemo(
