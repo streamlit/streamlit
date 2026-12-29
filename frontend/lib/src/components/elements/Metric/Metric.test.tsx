@@ -756,7 +756,9 @@ describe("Metric element", () => {
             actions: false,
             renderer: "svg",
             ast: true,
+            defaultStyle: false,
             tooltip: expect.objectContaining({
+              disableDefaultStyle: true,
               theme: "custom",
             }),
           })

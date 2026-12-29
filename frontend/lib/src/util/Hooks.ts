@@ -37,7 +37,7 @@ export const useIsOverflowing = (
   useEffect(() => {
     checkOverflowing()
     // TODO: Update to match React best practices
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks-js/exhaustive-deps
   }, [expanded, current?.clientHeight]) // eslint-disable-line streamlit-custom/no-force-reflow-access -- Existing usage
 
   // Window resizing can also affect the overflow state

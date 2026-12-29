@@ -315,10 +315,12 @@ case "textArea": {
 
 - **`MinStretchWidth.LARGE`** (14rem / 224px): Complex elements like `arrowDataFrame`, `plotlyChart`, `graphvizChart`, `video`, `fileUploader`, `audio`, `code`, `json`, `iframe`, etc.
 - **`MinStretchWidth.MEDIUM`** (8rem / 128px): Form inputs like `textInput`, `selectbox`, `slider`, `textArea`, `numberInput`, `dateInput`, `radio`, `progress`, `multiselect`, etc.
-- **`MinStretchWidth.FIT_CONTENT`**: Elements that should shrink to their content size (e.g., `feedback`)
+- **`MinStretchWidth.FIT_CONTENT`**: Elements that should shrink to their content size (e.g., `feedback`, `dateTimeInput`, and metrics without a chart in `wrap=False` rows)
 - **`MinStretchWidth.NONE`**: No minimum width constraint (default for most elements)
 
 These categories control the minimum flex-basis in horizontal layouts to prevent elements from shrinking too small when sharing space. They also provide min-width protection when elements are inside content-width containers.
+
+On screen, stretch elements in a `wrap=False` row don't shrink below their category's width unless the row itself is narrower, so the row scrolls. Elements without a category can shrink to 8rem, and blocks without one use 8rem.
 
 **Pre-defined Configurations:**
 
@@ -340,6 +342,7 @@ The `useLayoutStyles` hook (in `useLayoutStyles.ts`) converts proto config to CS
 | Proto Field                | Default CSS Properties                                                      | Context                                               |
 | -------------------------- | --------------------------------------------------------------------------- | ----------------------------------------------------- |
 | `widthConfig.useStretch`   | `width: "100%"` + `flex: "1 1 ${minWidth}"`                                 | Horizontal layouts apply flex with element categories |
+| `widthConfig.useStretch`   | `width: "100%"` + `flex: "1 0 ${minWidth}"`                                 | `wrap=False` rows, for elements with a category       |
 | `widthConfig.useContent`   | `width: "fit-content"`                                                      | Element shrinks to natural content size               |
 | `widthConfig.pixelWidth`   | `width: "${pixels}px"`                                                      | Fixed width in pixels                                 |
 | `heightConfig.useStretch`  | `height: "100%"`                                                            | Vertical layouts: fills the parent height             |

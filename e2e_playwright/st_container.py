@@ -223,3 +223,10 @@ with st.container(
 ):
     st.bar_chart(chart_df, height=150)
     st.plotly_chart(plotly_figure, height=250, key="container_theme_chart_rerun_plotly")
+
+# Toolbars of elements at the top of a scroll container must not be clipped.
+# Appended at the end so it does not shift the snapshotted containers above.
+with st.container(height=300, key="container_with_toolbars"):
+    st.dataframe(chart_df, key="container_toolbar_df")
+    for i in range(10):
+        st.markdown(f"Toolbar row {i}")

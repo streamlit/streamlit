@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Theme override mapping types and serialization for `st.container(theme=...)`."""
+"""Theme override mapping types and serialization for `theme=` on `st.container` and `st.card`."""
 
 from __future__ import annotations
 
@@ -109,7 +109,7 @@ def is_theme_api_color(value: object) -> bool:
 
 
 class ThemeVariantConfig(TypedDict, total=False):
-    """Theme tokens for ``st.container(theme=...)``.
+    """Theme tokens for ``theme=`` on ``st.container`` and ``st.card``.
 
     These keys can be set directly on a theme mapping or inside its ``light`` and
     ``dark`` sections, which apply only in that mode. Keys are the ``snake_case``
@@ -138,7 +138,7 @@ class ThemeVariantConfig(TypedDict, total=False):
 
 
 class ThemeConfig(ThemeVariantConfig, total=False):
-    """Theme mapping for ``st.container(theme=...)``.
+    """Theme mapping for ``theme=`` on ``st.container`` and ``st.card``.
 
     Annotate a theme stored in a variable with this type so type checkers accept
     it. In addition to the keys of ``ThemeVariantConfig``, ``base`` starts from

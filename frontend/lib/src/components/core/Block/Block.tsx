@@ -55,6 +55,7 @@ import Expander from "~lib/components/elements/Expander/Expander"
 import Popover from "~lib/components/elements/Popover/Popover"
 import Tabs, { type TabProps } from "~lib/components/elements/Tabs/Tabs"
 import { PRINT_FIXED_HEIGHT_ATTRIBUTE } from "~lib/components/shared/printPageBreak"
+import { ToolbarScrollBoundary } from "~lib/components/shared/Toolbar/ToolbarScrollBoundary"
 import Form from "~lib/components/widgets/Form/Form"
 import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
 import { useScrollToBottom } from "~lib/hooks/useScrollToBottom"
@@ -304,7 +305,9 @@ export const FlexBoxContainer = (
   const skeletonSlot = props.skeletonSlot ?? NO_SKELETON_SLOT
 
   const activateScrollToBottom = shouldActivateScrollToBottom(props.node)
-  const scrollContainerRef = useScrollToBottom(activateScrollToBottom)
+  const scrollContainerRef = useScrollToBottom<HTMLDivElement>(
+    activateScrollToBottom
+  )
 
   const layout_styles = useLayoutStyles({
     element: props.node.deltaBlock,
@@ -413,7 +416,7 @@ export const FlexBoxContainer = (
               : undefined,
         }}
         data-test-wrap={String(wrap)}
-        ref={scrollContainerRef as React.RefObject<HTMLDivElement>}
+        ref={scrollContainerRef}
         data-test-scroll-behavior={
           activateScrollToBottom ? "scroll-to-bottom" : "normal"
         }
@@ -426,7 +429,12 @@ export const FlexBoxContainer = (
         }
       >
         <SkeletonSlotContents slot={skeletonSlot}>
-          <ChildRenderer {...props} />
+          <ToolbarScrollBoundary
+            isScrollable={layout_styles.overflow === "auto"}
+            scrollContainerRef={scrollContainerRef}
+          >
+            <ChildRenderer {...props} />
+          </ToolbarScrollBoundary>
         </SkeletonSlotContents>
       </StyledFlexContainerBlock>
     </FlexContextProvider>
@@ -485,12 +493,25 @@ export const BlockNodeRenderer = (
       minStretchBehavior = "8rem"
     }
   }
+  // Blocks in a single-line row need a minimum width, so the row scrolls
+  // instead of collapsing them.
+  const isInSingleLineRow =
+    flexContext?.direction === Direction.HORIZONTAL &&
+    flexContext.wrap === false
+  if (isInSingleLineRow) {
+    minStretchBehavior ??= "8rem"
+  }
 
   const styles = useLayoutStyles({
     element: node.deltaBlock,
     subElement: extractLayoutSubElement(node.deltaBlock),
     minStretchBehavior,
   })
+
+  // Firefox and WebKit ignore the flex basis when a content-width row sizes to
+  // its blocks, so the row would be too narrow without a `min-width`. Blocks in
+  // other content-width containers keep sizing to their content.
+  const blockMinWidth = isInSingleLineRow ? styles.minWidth : undefined
 
   const fillGridCell = shouldFillGridCell(node.deltaBlock, flexContext)
 
@@ -673,6 +694,7 @@ export const BlockNodeRenderer = (
         isStale={isStale}
         headerExtras={renderCardSlot(BlockProto.Card.Child.HEADER_EXTRAS)}
         body={renderCardSlot(BlockProto.Card.Child.BODY)}
+        themeOverride={node.deltaBlock.theme}
       />
     )
   }
@@ -782,6 +804,7 @@ export const BlockNodeRenderer = (
       width: styles.width,
       height: hasConstrainingHeight ? styles.height : undefined,
       flex: styles.flex,
+      minWidth: blockMinWidth,
       alignSelf: styles.alignSelf,
       minHeight: styles.minHeight,
       maxHeight: styles.maxHeight,
@@ -799,6 +822,7 @@ export const BlockNodeRenderer = (
           keyClassOnWrapper ? userKey : undefined
         )}
         {...layoutWrapperStyles}
+        minWidth={blockMinWidth}
         hasDefiniteHeight={
           isStretchHeight && flexContext?.hasDefiniteHeight === true
         }

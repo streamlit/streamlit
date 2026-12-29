@@ -128,6 +128,9 @@ describe("ScopedThemeProvider", () => {
     expect(surfaces.at(-1)).toEqual({
       applyBackgroundColor: false,
       applyTextColor: true,
+      setsBackgroundColor: false,
+      setsSecondaryBackgroundColor: false,
+      setsCodeBackgroundColor: false,
     })
   })
 })

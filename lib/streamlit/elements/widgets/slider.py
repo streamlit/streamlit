@@ -345,6 +345,26 @@ class SliderSerde:
         # For numeric types, ensure they are floats if not already
         return [float(val) for val in processed_value]
 
+    def format_for_url(self, wire_value: list[float]) -> list[str]:
+        """Format date, time, or datetime wire values as ISO strings for the URL.
+
+        Only date, time, and datetime sliders register this formatter; numeric
+        sliders write their numbers as text. Matches ``microsToIsoString`` in
+        the frontend: ``YYYY-MM-DD``, ``HH:MM``, or ``YYYY-MM-DDTHH:MM``, with
+        ``:SS`` only for non-zero seconds and without fractional seconds. URL
+        seeding parses these back.
+        """
+        formatted: list[str] = []
+        for micros in wire_value:
+            dt = _micros_to_datetime(int(micros), None)
+            if self.data_type == SliderProto.DATE:
+                formatted.append(dt.date().isoformat())
+            else:
+                timespec = "minutes" if dt.second == 0 else "seconds"
+                moment = dt.time() if self.data_type == SliderProto.TIME else dt
+                formatted.append(moment.isoformat(timespec=timespec))
+        return formatted
+
 
 class SliderMixin:
     # No bounds or value, and step omitted or an int: return an int.
@@ -1318,6 +1338,7 @@ class SliderMixin:
             # Sliders always have a value (no empty/cleared state in the UI),
             # so disallow empty URL params (e.g., ?key=).
             clearable=False,
+            url_formatter=serde.format_for_url if data_type in TIMELIKE_TYPES else None,
         )
 
         if widget_state.value_changed:

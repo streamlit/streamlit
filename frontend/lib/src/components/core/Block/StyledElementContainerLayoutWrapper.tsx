@@ -34,6 +34,7 @@ export const StyledElementContainerLayoutWrapper: FC<
     | "height"
     | "overflow"
     | "minWidth"
+    | "maxWidth"
     | "flex"
     | "alignSelf"
     | "minHeight"

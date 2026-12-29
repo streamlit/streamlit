@@ -16,13 +16,14 @@
 
 from __future__ import annotations
 
+import sys
 from typing import TYPE_CHECKING, Any
 from unittest.mock import patch
 
 import click
 import pytest
 
-from streamlit import config
+from streamlit import config, env_util
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -275,3 +276,45 @@ def test_validate_env_vars_skips_overridden_options(
         options_from_flags={"server.maxUploadSize": 900, "server.runOnSave": True},
     )
     config._validate_env_vars()
+
+
+def test_env_var_is_skipped_with_a_warning_without_click_on_emscripten(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Config still loads, and only the env vars that need click are skipped."""
+    monkeypatch.setattr(env_util, "IS_EMSCRIPTEN", True)
+    monkeypatch.setitem(sys.modules, "click", None)
+    monkeypatch.setenv(_env_var("server.maxUploadSize"), "300")
+    monkeypatch.setenv(_env_var("server.cookieSecret"), "12345")
+
+    with patch.object(config, "_LOGGER") as logger:
+        config.get_config_options(force_reparse=True)
+
+    assert config.get_option("server.maxUploadSize") == 200
+    assert config.get_option("server.cookieSecret") == "12345"
+    logger.warning.assert_called_once()
+    assert "STREAMLIT_SERVER_MAX_UPLOAD_SIZE" in logger.warning.call_args.args
+
+
+def test_validate_env_vars_does_nothing_without_click_on_emscripten(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Startup doesn't fail on a variable that is skipped anyway."""
+    monkeypatch.setattr(env_util, "IS_EMSCRIPTEN", True)
+    monkeypatch.setitem(sys.modules, "click", None)
+    monkeypatch.setenv(_env_var("server.maxUploadSize"), "abc")
+
+    config._validate_env_vars()
+
+
+def test_env_var_without_click_raises_outside_emscripten(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A broken install fails instead of ignoring the user's settings."""
+    monkeypatch.setitem(sys.modules, "click", None)
+    monkeypatch.setenv(_env_var("server.maxUploadSize"), "300")
+
+    with pytest.raises(ImportError):
+        config.get_config_options(force_reparse=True)
+    with pytest.raises(ImportError):
+        config._validate_env_vars()

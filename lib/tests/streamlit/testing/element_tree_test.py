@@ -5094,6 +5094,36 @@ def test_container_theme_round_trips() -> None:
     }
 
 
+def test_card_theme_round_trips() -> None:
+    """``Card.theme`` returns the mapping passed to ``st.card``."""
+
+    def script() -> None:
+        import streamlit as st
+
+        with st.card("Plain", key="plain"):
+            st.text("plain")
+        with st.card("Empty", key="empty", theme={}):
+            st.text("empty")
+        with st.card(
+            "Themed",
+            key="themed",
+            elevated=True,
+            theme={
+                "primary_color": "#ff4b4b",
+                "dark": {"chart_sequential_colors": ["#000000"] * 10},
+            },
+        ):
+            st.text("themed")
+
+    at = AppTest.from_function(script).run()
+    assert at.get_by_key("plain").theme is None
+    assert at.get_by_key("empty").theme is None
+    assert at.get_by_key("themed").theme == {
+        "primary_color": "#ff4b4b",
+        "dark": {"chart_sequential_colors": ["#000000"] * 10},
+    }
+
+
 def test_theme_is_none_on_specialized_blocks() -> None:
     """``Block.theme`` is ``None`` on blocks that hold a Block sub-message."""
 

@@ -344,7 +344,7 @@ function ButtonGroup(props: Readonly<Props>): ReactElement {
     const dataVariant = isPills ? "pills" : "segmented_control"
     return options.map((option, index) => (
       <ButtonEl
-        // eslint-disable-next-line @eslint-react/no-array-index-key
+        // eslint-disable-next-line react/no-array-index-key
         key={`${getOptionBaseContent(option)}-${index}`}
         id={buttonId(index)}
         data-variant={dataVariant}

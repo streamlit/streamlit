@@ -30,6 +30,7 @@ interface StyledTabContainerProps {
   width: React.CSSProperties["width"]
   height?: React.CSSProperties["height"]
   flex: React.CSSProperties["flex"]
+  minWidth?: React.CSSProperties["minWidth"]
   alignSelf?: React.CSSProperties["alignSelf"]
   minHeight?: React.CSSProperties["minHeight"]
   maxHeight?: React.CSSProperties["maxHeight"]
@@ -41,12 +42,15 @@ export const StyledTabContainer = styled.div<StyledTabContainerProps>(
     width,
     height,
     flex,
+    minWidth,
     alignSelf,
     minHeight,
     maxHeight,
   }) => ({
     position: isOverflowing ? "relative" : undefined,
     width: width ?? undefined,
+    minWidth,
+    maxWidth: "100%",
     height: height ?? undefined,
     // When the container has a constrained height, lay out the tab list and
     // panel as a column so the active panel can grow and scroll internally,

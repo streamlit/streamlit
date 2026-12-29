@@ -30,7 +30,7 @@ Most re-exported objects are the same runtime classes returned by the correspond
 ``st.*`` commands, so ``isinstance`` checks and attribute/item access behave normally.
 Values are normally obtained from Streamlit commands rather than constructed directly.
 The exceptions are ``ThemeConfig`` and ``ThemeVariantConfig``, input mappings that
-you build and pass to ``st.container(theme=...)``.
+you build and pass to ``st.container(theme=...)`` or ``st.card(theme=...)``.
 """
 
 from __future__ import annotations

@@ -493,6 +493,40 @@ describe("Popover container", () => {
     }
   })
 
+  it("closes when clicking the portaled toolbar of a page element", async () => {
+    // The toolbar sits in the shared overlay host but marks itself as not being
+    // part of an overlay.
+    const user = userEvent.setup()
+    const overlayHost = document.createElement("div")
+    overlayHost.setAttribute("data-st-overlay-root", "true")
+    const toolbar = document.createElement("div")
+    toolbar.setAttribute("data-st-overlay-root", "false")
+    const toolbarButton = document.createElement("button")
+    toolbarButton.textContent = "Fullscreen"
+    toolbar.appendChild(toolbarButton)
+    overlayHost.appendChild(toolbar)
+    document.body.appendChild(overlayHost)
+
+    try {
+      render(
+        <Popover {...getProps()}>
+          <div>test</div>
+        </Popover>
+      )
+
+      await user.click(screen.getByText("label"))
+      expect(screen.getByText("test")).toBeVisible()
+      await waitForShortTimers()
+
+      await user.click(toolbarButton)
+      await waitFor(() => {
+        expect(screen.queryByText("test")).not.toBeInTheDocument()
+      })
+    } finally {
+      document.body.removeChild(overlayHost)
+    }
+  })
+
   it("stays open when a close-on-select overlay detaches the clicked node", async () => {
     // Some overlays (date picker calendar, single-select dropdown) close
     // synchronously on selection, detaching the clicked node before the

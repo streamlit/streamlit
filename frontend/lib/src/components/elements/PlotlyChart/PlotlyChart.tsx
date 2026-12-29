@@ -155,7 +155,7 @@ export function PlotlyChart({
     const spec: unknown = JSON.parse(element.spec)
     return migratePlotlyMapboxFigure(spec)
     // We want to reload the initialFigureSpec object whenever the element id changes
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- TODO: Update to match React best practices
+    // eslint-disable-next-line react-hooks-js/exhaustive-deps -- TODO: Update to match React best practices
   }, [element.id, element.spec])
 
   // Size-contain charts with stretch or pixel width and height so the
@@ -291,7 +291,7 @@ export function PlotlyChart({
     config.modeBarButtonsToRemove = modeBarButtonsToRemove
     return config
     // We want to reload the plotlyConfig object whenever the element id changes
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- TODO: Update to match React best practices
+    // eslint-disable-next-line react-hooks-js/exhaustive-deps -- TODO: Update to match React best practices
   }, [
     element.id,
     element.config,
@@ -396,7 +396,7 @@ export function PlotlyChart({
     })
     // We want to reload these options whenever the element id changes
     // or the selection modes change.
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- TODO: Update to match React best practices
+    // eslint-disable-next-line react-hooks-js/exhaustive-deps -- TODO: Update to match React best practices
   }, [
     element.id,
     isSelectionActivated,
@@ -463,7 +463,7 @@ export function PlotlyChart({
     },
     // Using element.id instead of element: the proto object gets a new reference
     // on each render, but element.id only changes when the element actually changes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks-js/exhaustive-deps
     [element.id, widgetMgr, fragmentId]
   )
 
@@ -476,7 +476,7 @@ export function PlotlyChart({
     },
     // Using element.id instead of element: the proto object gets a new reference
     // on each render, but element.id only changes when the element actually changes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks-js/exhaustive-deps
     [element.id, widgetMgr, fragmentId]
   )
 
@@ -523,7 +523,7 @@ export function PlotlyChart({
     },
     // Using element.id instead of element: the proto object gets a new reference
     // on each render, but element.id only changes when the element actually changes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- element intentionally omitted; use stable id.
+    // eslint-disable-next-line react-hooks-js/exhaustive-deps -- element intentionally omitted; use stable id.
     [element.id, widgetMgr, fragmentId, restartResetSelectionTimeout]
   )
 
@@ -586,7 +586,7 @@ export function PlotlyChart({
       })
     }
     // We only want to trigger this effect if the dragmode changes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- TODO: Update to match React best practices
+    // eslint-disable-next-line react-hooks-js/exhaustive-deps -- TODO: Update to match React best practices
   }, [plotlyFigure.layout.dragmode])
 
   // Only name the container when the author provided a non-blank alt.

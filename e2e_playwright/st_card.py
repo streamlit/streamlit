@@ -18,6 +18,7 @@ import numpy as np
 import pandas as pd
 
 import streamlit as st
+from streamlit.typing import ThemeConfig
 
 st.set_page_config(layout="wide")
 
@@ -225,6 +226,116 @@ with st.card(
     )
     for i in range(8):
         st.write(f"Table row {i}")
+
+# Scoped themes. They sit after the other snapshotted sections so they don't
+# shift those snapshots; `themed_cards` has its own snapshot.
+with st.container(key="themed_cards"):
+    themed_cols = st.columns(5)
+    themed_specs: list[tuple[str, bool, bool, ThemeConfig]] = [
+        (
+            "Outlined",
+            True,
+            False,
+            {
+                "background_color": "#fff7e6",
+                "text_color": "#3b2f1e",
+                "primary_color": "#c2410c",
+            },
+        ),
+        (
+            "Elevated",
+            True,
+            True,
+            {"background_color": "#1a1a2e", "text_color": "#e8e8ff"},
+        ),
+        (
+            "Borderless",
+            False,
+            False,
+            {"background_color": "#ecfdf5", "text_color": "#14532d"},
+        ),
+        ("Primary only", True, True, {"primary_color": "#15803d"}),
+        ("Base dark", True, True, {"base": "dark"}),
+    ]
+    for col, (name, border, elevated, theme) in zip(
+        themed_cols, themed_specs, strict=True
+    ):
+        with col:
+            key = f"themed_{name.lower().replace(' ', '_')}"
+            with st.card(
+                name,
+                key=key,
+                border=border,
+                elevated=elevated,
+                theme=theme,
+            ):
+                st.write("Card body text")
+                st.button("Primary", type="primary", key=f"{key}_button")
+                st.text_input("Input", "value", key=f"{key}_input")
+
+# Per-card themes in a grid: cards of different heights stay equally tall.
+with st.container(key="themed_grid"):
+    with st.grid(3):
+        with st.card(
+            "Healthy",
+            key="themed_grid_healthy",
+            elevated=True,
+            theme={"primary_color": "#15803d", "background_color": "#ecfdf5"},
+        ):
+            st.metric("Uptime", "99.9%")
+        with st.card(
+            "Degraded",
+            key="themed_grid_degraded",
+            elevated=True,
+            theme={"primary_color": "#c2410c", "background_color": "#fff7ed"},
+        ):
+            st.metric("Uptime", "97.2%")
+            st.write("Extra line one")
+            st.write("Extra line two")
+        with st.card(
+            "Down",
+            key="themed_grid_down",
+            elevated=True,
+            theme={"primary_color": "#b91c1c", "background_color": "#fef2f2"},
+        ):
+            st.metric("Uptime", "80%")
+
+# The header extras and the chart inside a themed card use the card's theme.
+with st.card(
+    "Themed extras",
+    key="themed_extras",
+    theme={
+        "primary_color": "#15803d",
+        "chart_categorical_colors": ["#7c3aed", "#0e7490"],
+    },
+) as extras_card:
+    extras_card.header_extras.button(
+        "Action", type="primary", key="themed_extras_button"
+    )
+    st.bar_chart(pd.DataFrame({"a": [1, 3, 2], "b": [2, 1, 3]}), height=150)
+
+# An elevated dark card keeps the input and code fills its scope sets.
+with st.card(
+    "Elevated dark fills",
+    key="themed_elevated_dark_fills",
+    elevated=True,
+    theme={
+        "base": "dark",
+        "secondary_background_color": "#4a1d6b",
+        "code_background_color": "#6b3a1d",
+    },
+):
+    st.text_input("Input", "value", key="themed_elevated_dark_input")
+    st.code("print('hello')", language="python")
+
+# A scope can be added on a rerun without remounting the card's contents.
+if st.toggle("Theme the card", key="themed_toggle"):
+    toggled_theme: ThemeConfig | None = {"background_color": "#fff7e6"}
+else:
+    toggled_theme = None
+with st.card("Toggled theme", key="themed_toggled", theme=toggled_theme):
+    st.button("Primary", type="primary", key="themed_toggled_button")
+    st.text_input("Kept input", key="themed_toggled_input")
 
 with st.sidebar:
     with st.container(key="sidebar_surfaces"):
