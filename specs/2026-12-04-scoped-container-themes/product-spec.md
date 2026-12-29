@@ -286,15 +286,24 @@ a light page:
 
 - The scope starts from the page's theme for that mode, not from the enclosing container,
   whose tokens belong to the enclosing mode (decision 3). The page's theme for a mode is the
-  first of:
-  1. the configured `[theme.light]` or `[theme.dark]` theme;
-  2. the single custom theme (including one pushed by an embedding host), if its appearance
-     matches the mode;
-  3. Streamlit's preset for that mode.
+  first of the following that has the mode's appearance:
+  1. the app's Custom Theme Light or Dark, which Streamlit builds whenever `[theme.light]` or
+     `[theme.dark]` is configured (a named theme built from shared light `[theme]` colors can
+     look light even when named Dark, so it is skipped for dark);
+  2. the single custom theme, or a full theme pushed by an embedding host, which replaces it
+     as it does on the page;
+  3. otherwise, the preset for that mode, including colors a host such as SiS injects into
+     it, with the single theme's radii, widget border, and link underline but none of its
+     colors, because a color chosen for one mode can be unreadable in the other (set
+     `primary_color` on the scope to keep a brand color).
+
+  The scope keeps the enclosing theme's fonts and typography, because fonts load for the
+  whole page.
 
   Inside `st.sidebar`, it is the sidebar's theme for that mode, including `[theme.sidebar]`
   settings, unless the configured sidebar has the opposite appearance (a dark sidebar on a
-  light page). Then it is the main area's theme for that mode.
+  light page) or unreadable text. Then it is the main area's theme for that mode. A theme whose
+  text is unreadable on its background is skipped in the list above too.
 - The scope paints that mode's background and text, so it is readable on top of the enclosing
   surface. Decision 4.
 - The mode stays fixed when the page switches mode.
@@ -423,22 +432,20 @@ Where a scope applies:
 | `@st.dialog` content, `st.toast`, `st.balloons`, `st.snow` | No. They render at the root. |
 | `st.columns`, `st.tabs`, `st.expander`, `st.popover`, `st.card`, `st.grid`, `st.form`, `st.chat_message` | They have no `theme` parameter. Wrap them in a themed container. Decision 7. |
 
-### Relationship to `st.card` and container `background`
+### Relationship to `st.card` and container backgrounds
 
-`st.card(background=True)` swaps the background and secondary background of the theme it
-sits in, and its children swap too. Inside a themed container, that swap uses the scoped
-colors. This gives per-card colors without a `theme` parameter on `st.card`:
+`st.card(elevated=True)` paints the surrounding theme's background color. Inside a themed
+container, that paint uses the scoped colors. This gives per-card colors without a `theme`
+parameter on `st.card`:
 
 ```python
-with st.container(theme={"secondary_background_color": "#DCFCE7"}):
-    with st.card("Healthy", background=True):
+with st.container(theme={"background_color": "#DCFCE7"}, border=True):
+    with st.card("Healthy", border=False):
         st.metric("Availability", "99.99%")
 ```
 
-A container that sets `background_color` paints that color itself. A future
-`st.container(background=...)` ([#14683](https://github.com/streamlit/streamlit/pull/14683))
-and `st.card(background=...)` keep the meaning they have today: swap the surrounding theme's
-colors. A scoped theme changes which colors are swapped, not what `background` means.
+A container that sets `background_color` paints that color itself. A scoped theme changes
+which colors an elevated card paints, not what `elevated` means.
 
 For per-card colors in `st.grid`, wrap each card in its own themed container with
 `height="stretch"`. The wrapper is the grid cell, and without that setting it takes its

@@ -41,6 +41,8 @@ graph LR;
   connection -->|depends on| protobuf
   connection -->|depends on| utils
 
+  utils -->|depends on| protobuf
+
   app -.->|tsconfig| typescript-config
   lib -.->|tsconfig| typescript-config
   connection -.->|tsconfig| typescript-config

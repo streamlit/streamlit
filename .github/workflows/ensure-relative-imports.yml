@@ -43,7 +43,8 @@ jobs:
           python_version: ${{ env.PYTHON_MAX_VERSION }}
       - name: Build frontend lib for production
         run: |
-          cd frontend/ ; yarn workspace @streamlit/lib build;
+          cd frontend
+          yarn workspaces foreach --recursive --topological --from @streamlit/lib run build
       - name: Ensure relative imports exist in @streamlit/lib
         # Ensure relative imports exist within the lib/dist folder
         run: |

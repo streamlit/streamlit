@@ -223,6 +223,12 @@ const CHART_CONFIG = ElementContainerConfig.LARGE_OVERFLOW_VISIBLE.with({
   printLayout: PrintLayout.GRAPHIC,
 })
 
+// Keep overflow visible so an integer `height` (which otherwise sets
+// `overflow: auto` on the element container) doesn't clip the drop shadow.
+const ELEVATED_METRIC_CONFIG = ElementContainerConfig.DEFAULT.with({
+  styleOverrides: { overflow: "visible" },
+})
+
 export interface ElementNodeRendererProps extends BaseBlockProps {
   node: ElementNode
   /**
@@ -513,16 +519,16 @@ const RawElementNodeRenderer = (
     case "metric": {
       const metricProto = node.element.metric as MetricProto
       const hasChart = metricProto.chartData.length > 0
+      let metricConfig = hasChart
+        ? ElementContainerConfig.LARGE_ELEMENT
+        : ElementContainerConfig.DEFAULT
+      if (metricProto.elevated) {
+        metricConfig = hasChart
+          ? ElementContainerConfig.LARGE_OVERFLOW_VISIBLE
+          : ELEVATED_METRIC_CONFIG
+      }
       return (
-        <ElementContainer
-          node={node}
-          config={
-            hasChart
-              ? ElementContainerConfig.LARGE_ELEMENT
-              : ElementContainerConfig.DEFAULT
-          }
-          isStale={isStale}
-        >
+        <ElementContainer node={node} config={metricConfig} isStale={isStale}>
           <Metric element={metricProto} {...elementProps} />
         </ElementContainer>
       )

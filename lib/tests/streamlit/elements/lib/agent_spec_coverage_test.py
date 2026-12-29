@@ -119,7 +119,11 @@ _OMITTED: dict[str, dict[str, str]] = {
     "code": {"wrap_lines": _PRESENTATION},
     "color_picker": {"value": _STARTING_VALUE},
     "columns": {"spec": _PRESENTATION, "divider": _PRESENTATION},
-    "container": {"autoscroll": _BROWSER_AFFORDANCE, "horizontal": _PRESENTATION},
+    "container": {
+        "autoscroll": _BROWSER_AFFORDANCE,
+        "horizontal": _PRESENTATION,
+        "theme": _PRESENTATION,
+    },
     "data_editor": {"row_height": _PRESENTATION},
     "dataframe": {
         "lazy": "how the data is delivered; `data.complete` reports the result",
@@ -156,6 +160,7 @@ _OMITTED: dict[str, dict[str, str]] = {
     "link_button": {"size": _PRESENTATION},
     "markdown": {"anchors": _BROWSER_AFFORDANCE},
     "menu_button": {"size": _PRESENTATION},
+    "metric": {"elevated": _PRESENTATION},
     "multiselect": {"select_all": _BROWSER_AFFORDANCE},
     "number_input": {"value": _STARTING_VALUE},
     "pagination": {"max_visible_pages": _PRESENTATION},

@@ -461,6 +461,56 @@ def test_host_communication_can_disable_and_enable_inputs(
     expect(button).to_be_enabled()
 
 
+@pytest.mark.external_test(upload_test_assets=True)
+def test_scoped_container_themes_follow_host_theme(
+    app_target: AppTarget, external_iframe_selector: str
+) -> None:
+    """Scoped container themes resolve against a theme pushed by the host."""
+    if app_target.mode == "external_direct":
+        pytest.skip(
+            "Host communication requires a host page or same-window local mode."
+        )
+
+    app_target.wait_for_loaded()
+    mode_aware = app_target.locator(".st-key-scoped_theme_mode_aware")
+    # Skip only when the app reports that its Streamlit version predates
+    # `st.container(theme=...)`. Otherwise a missing scope is a failure.
+    if app_target.get_by_text("Scoped container themes are not supported.").count() > 0:
+        pytest.skip("The app under test does not support `st.container(theme=...)`.")
+    expect(mode_aware).to_be_visible()
+    mode_aware.scroll_into_view_if_needed()
+
+    def push_host_theme(base: int, background: str, text: str) -> None:
+        _send_host_message(
+            app_target,
+            external_iframe_selector,
+            {
+                "type": "SET_CUSTOM_THEME_CONFIG",
+                "themeInfo": {
+                    "primaryColor": "#1ED760",
+                    "backgroundColor": background,
+                    "textColor": text,
+                    "base": base,
+                },
+            },
+        )
+
+    # A mode-aware scope follows the host's mode in both directions. Explicit
+    # `base` precedence depends on the app's config, so `hostframe_app_test.py`
+    # covers it with a fixture that controls that config.
+    push_host_theme(1, "#121212", "#FFFFFF")
+    expect(app_target.get_by_test_id("stApp")).to_have_css(
+        "background-color", "rgb(18, 18, 18)"
+    )
+    expect(mode_aware).to_have_css("background-color", "rgb(76, 5, 25)")
+
+    push_host_theme(0, "#FAFAFA", "#111111")
+    expect(app_target.get_by_test_id("stApp")).to_have_css(
+        "background-color", "rgb(250, 250, 250)"
+    )
+    expect(mode_aware).to_have_css("background-color", "rgb(255, 228, 230)")
+
+
 def test_mega_tester_app_interactions_validate_behavior(app: Page) -> None:
     textbox = get_text_input(app, "Textbox")
     textbox.locator("input").first.fill("Ada")

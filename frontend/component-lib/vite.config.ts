@@ -16,7 +16,6 @@
 
 /// <reference types="vitest/config" />
 import { defineConfig } from "vite"
-import dts from "vite-plugin-dts"
 
 import path from "path"
 
@@ -33,7 +32,6 @@ const EXTERNAL_DEPENDENCIES = [
 
 export default defineConfig({
   base: "./",
-  plugins: !DEV_WATCH ? [dts({ insertTypesEntry: true })] : [],
   resolve: {
     tsconfigPaths: true,
   },

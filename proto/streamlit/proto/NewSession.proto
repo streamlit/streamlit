@@ -256,6 +256,17 @@ message CustomThemeConfig {
   // Next ID: 69
 }
 
+// Partial theme override for a container and its descendants.
+message ThemeOverride {
+  // Presence distinguishes an inherited mode from an explicit LIGHT value,
+  // because CustomThemeConfig.base is a non-optional proto3 enum.
+  optional CustomThemeConfig.BaseTheme base = 1;
+  // Flat values are shared. values.light and values.dark override them per mode.
+  // The frontend reads only the tokens st.container(theme=...) supports. It
+  // ignores values.base and every other field.
+  CustomThemeConfig values = 2;
+}
+
 message FontFace {
   string url = 1;
   // Equivalent to font-family @font-face CSS property.

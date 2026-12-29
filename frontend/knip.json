@@ -17,6 +17,9 @@
   "workspaces": {
     ".": {
       "entry": ["vitest.setup.ts", "vitest-jest-dom.d.ts"]
+    },
+    "typescript-config": {
+      "entry": ["finalize-declarations.mjs"]
     }
   }
 }
