@@ -19,6 +19,7 @@ import { Fragment, type ReactElement, type ReactNode, useState } from "react"
 import { Info } from "@emotion-icons/material-outlined"
 import { act, screen, waitFor, within } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
+import { createPortal } from "react-dom"
 
 import IsDialogContext from "~lib/components/core/IsDialogContext"
 import IsSidebarContext from "~lib/components/core/IsSidebarContext"
@@ -99,7 +100,11 @@ const toolbarRect = {
 function BoundaryHost({ children }: { children: ReactNode }): ReactElement {
   const [boundary, setBoundary] = useState<HTMLElement | null>(null)
   return (
-    <div data-testid="far-boundary" ref={setBoundary}>
+    <div
+      data-testid="far-boundary"
+      ref={setBoundary}
+      style={{ overflow: "auto" }}
+    >
       <ToolbarBesideBoundaryContext.Provider value={boundary}>
         {children}
       </ToolbarBesideBoundaryContext.Provider>
@@ -252,7 +257,9 @@ describe.each([
     )
 
     // Only the custom action remains; the fullscreen actions are gone.
-    expect(within(toolbar).getAllByRole("button")).toHaveLength(1)
+    expect(
+      within(toolbar).getAllByRole("button", { hidden: true })
+    ).toHaveLength(1)
   })
 
   it("uses a plain Fullscreen aria-label when labelContext is omitted", async () => {
@@ -451,54 +458,76 @@ describe("Toolbar beside an element", () => {
     }
   )
 
-  it("stays in the viewport when neither side of the element has room", async () => {
-    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(
-      toolbarRect.height
-    )
-    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(
-      toolbarRect.width
-    )
-    const fullWidthRect = {
-      ...hostRect,
-      left: 0,
-      x: 0,
-      right: VIEWPORT.width,
-      width: VIEWPORT.width,
-    }
-    vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(
-      function mockRect(this: HTMLElement) {
+  it.each([
+    { name: "the viewport", left: 0 },
+    // An open sidebar covers bars that leave the main area.
+    { name: "the main area beside an open sidebar", left: 300 },
+  ])(
+    "stays in $name when neither side of the element has room",
+    async ({ left }) => {
+      vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(
+        toolbarRect.height
+      )
+      vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(
+        toolbarRect.width
+      )
+      // Floating UI subtracts scrollbars, so the client size must match the rect.
+      vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(
+        VIEWPORT.width - left
+      )
+      vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(
+        VIEWPORT.height
+      )
+      const mainRect = {
+        ...hostRect,
+        top: 0,
+        y: 0,
+        bottom: VIEWPORT.height,
+        height: VIEWPORT.height,
+        left,
+        x: left,
+        right: VIEWPORT.width,
+        width: VIEWPORT.width - left,
+      }
+      vi.mocked(
+        HTMLElement.prototype.getBoundingClientRect
+      ).mockImplementation(function mockRect(this: HTMLElement) {
         return this.getAttribute("data-testid") === "stElementToolbar"
           ? toolbarRect
-          : fullWidthRect
-      }
-    )
+          : mainRect
+      })
 
-    render(
-      <ToolbarBesideContext.Provider value={true}>
-        <div data-testid="toolbar-host">
-          <Toolbar {...getToolbarProps({ locked: true })} />
-        </div>
-      </ToolbarBesideContext.Provider>
-    )
+      render(
+        <main>
+          <ToolbarBesideContext.Provider value={true}>
+            <div data-testid="toolbar-host">
+              <Toolbar {...getToolbarProps({ locked: true })} />
+            </div>
+          </ToolbarBesideContext.Provider>
+        </main>
+      )
 
-    const toolbar = await screen.findByTestId("stElementToolbar")
-    await flushFloatingUi()
-    const [, barLeft] = /translate\(([\d.-]+)px/.exec(
-      toolbar.style.transform
-    ) ?? [null, "NaN"]
-    expect(Number(barLeft)).toBeGreaterThanOrEqual(0)
-    expect(Number(barLeft) + toolbarRect.width).toBeLessThanOrEqual(
-      VIEWPORT.width
-    )
-  })
+      const toolbar = await screen.findByTestId("stElementToolbar")
+      await flushFloatingUi()
+      const [, barLeft] = /translate\(([\d.-]+)px/.exec(
+        toolbar.style.transform
+      ) ?? [null, "NaN"]
+      expect(Number(barLeft)).toBeGreaterThanOrEqual(left)
+      expect(Number(barLeft) + toolbarRect.width).toBeLessThanOrEqual(
+        VIEWPORT.width
+      )
+    }
+  )
 
   it.each([
     // Pass `inert=""` rather than `true`: React 18 drops an unknown boolean prop.
-    { attribute: "aria-hidden", value: "true" },
-    { attribute: "inert", value: "" },
+    // A menu opened from the bar hides the page with aria-hidden and returns
+    // focus to its button on close, so aria-hidden must not make the bar inert.
+    { attribute: "aria-hidden", value: "true", other: "inert" },
+    { attribute: "inert", value: "", other: "aria-hidden" },
   ])(
-    "marks the portaled bar inert when an ancestor sets $attribute",
-    async ({ attribute, value }) => {
+    "mirrors $attribute from an ancestor onto the portaled bar",
+    async ({ attribute, value, other }) => {
       render(
         <div data-testid="root">
           <ToolbarBesideContext.Provider value={true}>
@@ -511,14 +540,15 @@ describe("Toolbar beside an element", () => {
 
       const toolbar = await screen.findByTestId("stElementToolbar")
       await flushFloatingUi()
-      expect(toolbar).not.toHaveAttribute("inert")
+      expect(toolbar).not.toHaveAttribute(attribute)
 
       act(() => {
         screen.getByTestId("root").setAttribute(attribute, value)
       })
       await waitFor(() => {
-        expect(toolbar).toHaveAttribute("inert")
+        expect(toolbar).toHaveAttribute(attribute, value)
       })
+      expect(toolbar).not.toHaveAttribute(other)
     }
   )
 
@@ -593,54 +623,52 @@ describe("Toolbar beside an element", () => {
 
   it.each([
     {
-      name: "no overlay",
+      name: "hides a bar whose element is outside the boundary",
       wrapper: Fragment,
       isHidden: true,
     },
     {
-      name: "a popover",
-      wrapper: ({ children }: { children: ReactNode }) => (
-        <div data-st-overlay-root="true">{children}</div>
-      ),
-      isHidden: false,
-    },
-    {
-      name: "a dialog",
+      name: "also does so inside a dialog",
       wrapper: ({ children }: { children: ReactNode }) => (
         <IsDialogContext.Provider value={true}>
           {children}
         </IsDialogContext.Provider>
       ),
+      isHidden: true,
+    },
+    {
+      name: "ignores the boundary for an overlay portaled out of it",
+      wrapper: ({ children }: { children: ReactNode }) =>
+        createPortal(
+          <div data-st-overlay-root="true">{children}</div>,
+          document.body
+        ),
       isHidden: false,
     },
-  ])(
-    "applies the clipping boundary only outside overlays ($name)",
-    async ({ wrapper: Wrapper, isHidden }) => {
-      render(
-        <BoundaryHost>
-          <Wrapper>
-            <ToolbarBesideContext.Provider value={true}>
-              <div data-testid="toolbar-host">
-                <Toolbar {...getToolbarProps({ locked: true })}>
-                  <ToolbarAction {...getToolbarActionsProps()} />
-                </Toolbar>
-              </div>
-            </ToolbarBesideContext.Provider>
-          </Wrapper>
-        </BoundaryHost>
-      )
+  ])("$name", async ({ wrapper: Wrapper, isHidden }) => {
+    render(
+      <BoundaryHost>
+        <Wrapper>
+          <ToolbarBesideContext.Provider value={true}>
+            <div data-testid="toolbar-host">
+              <Toolbar {...getToolbarProps({ locked: true })}>
+                <ToolbarAction {...getToolbarActionsProps()} />
+              </Toolbar>
+            </div>
+          </ToolbarBesideContext.Provider>
+        </Wrapper>
+      </BoundaryHost>
+    )
 
-      const toolbar = await screen.findByTestId("stElementToolbar")
-      await flushFloatingUi()
-      // A bar whose element is outside the boundary hides; overlays ignore it.
-      // Opacity 1 confirms the focus opened the bar, so `visibility` reflects
-      // clip-hiding rather than a bar that never showed.
-      expect(toolbar).toHaveStyle({
-        opacity: "1",
-        visibility: isHidden ? "hidden" : "visible",
-      })
-    }
-  )
+    const toolbar = await screen.findByTestId("stElementToolbar")
+    await flushFloatingUi()
+    // Opacity 1 confirms the focus opened the bar, so `visibility` reflects
+    // clip-hiding rather than a bar that never showed.
+    expect(toolbar).toHaveStyle({
+      opacity: "1",
+      visibility: isHidden ? "hidden" : "visible",
+    })
+  })
 
   it.each([
     { name: "the element", focusTarget: "host", isHidden: true },
@@ -675,7 +703,10 @@ describe("Toolbar beside an element", () => {
         const target =
           focusTarget === "host"
             ? screen.getByRole("button", { name: "host control" })
-            : screen.getByRole("button", { name: /^Fullscreen$/ })
+            : screen.getByRole("button", {
+                name: /^Fullscreen$/,
+                hidden: true,
+              })
         target.focus()
       })
       await flushFloatingUi()
@@ -789,7 +820,10 @@ describe("Toolbar beside an element", () => {
 
     // The bar stays mounted while the element has size; tabindex is -1 until
     // keyboard focus enters, but programmatic focus still works.
-    const fullscreen = screen.getByRole("button", { name: /^Fullscreen$/ })
+    const fullscreen = screen.getByRole("button", {
+      name: /^Fullscreen$/,
+      hidden: true,
+    })
     act(() => {
       fullscreen.focus()
     })
@@ -823,7 +857,10 @@ describe("Toolbar beside an element", () => {
 
     await flushFloatingUi()
 
-    const fullscreen = screen.getByRole("button", { name: /^Fullscreen$/ })
+    const fullscreen = screen.getByRole("button", {
+      name: /^Fullscreen$/,
+      hidden: true,
+    })
     expect(fullscreen).toHaveAttribute("tabindex", "-1")
 
     // Keyboard focus on the host shows the bar, but its actions stay out of the
@@ -897,8 +934,14 @@ describe("Toolbar beside an element", () => {
 
     await flushFloatingUi()
 
-    const download = screen.getByRole("button", { name: "Download" })
-    const fullscreen = screen.getByRole("button", { name: /^Fullscreen$/ })
+    const download = screen.getByRole("button", {
+      name: "Download",
+      hidden: true,
+    })
+    const fullscreen = screen.getByRole("button", {
+      name: /^Fullscreen$/,
+      hidden: true,
+    })
     act(() => {
       download.focus()
     })

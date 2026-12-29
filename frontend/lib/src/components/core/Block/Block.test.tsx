@@ -304,7 +304,9 @@ describe("element toolbar placement", () => {
     )
   }
 
-  const renderProbeIn = (node: BlockNode): void => {
+  const renderProbeIn = (
+    node: BlockNode
+  ): ReturnType<typeof renderWithContexts> => {
     // The innermost block has no children, so only it renders the probe.
     const collectReactElements =
       RenderNodeVisitor.collectReactElements.bind(RenderNodeVisitor)
@@ -314,7 +316,7 @@ describe("element toolbar placement", () => {
           ? [<ToolbarProbe key="probe" />]
           : collectReactElements(props)
     )
-    renderWithContexts(makeBlockNodeComponent(node))
+    return renderWithContexts(makeBlockNodeComponent(node))
   }
 
   afterEach(() => {
@@ -384,6 +386,21 @@ describe("element toolbar placement", () => {
       )
     }
   )
+
+  it("updates the placement when a rerun changes the container's height", () => {
+    const fixed = makeVerticalBlock([], { flexContainer, ...pixelHeight })
+    const { rerender } = renderProbeIn(fixed)
+    const probe = screen.getByTestId("toolbarProbe")
+    expect(probe).toHaveTextContent("true|stVerticalBlock")
+
+    rerender(makeBlockNodeComponent(makeVerticalBlock([], { flexContainer })))
+    expect(probe).toHaveTextContent("false|none")
+
+    rerender(makeBlockNodeComponent(fixed))
+    expect(probe).toHaveTextContent("true|stVerticalBlock")
+    // The content was not remounted.
+    expect(screen.getByTestId("toolbarProbe")).toBe(probe)
+  })
 })
 
 describe("FlexBoxContainer layout props", () => {

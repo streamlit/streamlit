@@ -41,7 +41,7 @@
  *   bar shifts vertically toward the visible area. A scroll container can
  *   provide itself as the vertical limit; if the bar is taller than that area, it
  *   can extend past it.
- *   Main-page bars without a custom boundary also stay below the app header.
+ *   Main-page bars also stay below the app header and beside the sidebar.
  *   The bar may briefly overlap neighboring content such as a card header.
  * - In element fullscreen the same bar stays mounted. It stacks at `popup` and
  *   becomes a horizontal bar at the top-end of the frame.
@@ -247,6 +247,10 @@ export function BesideToolbar({
   // Mirror the reference's inert/aria-hidden ancestors onto the portaled bar so
   // background card toolbars drop out of the a11y tree while `st.dialog` is open.
   const [isReferenceInert, setIsReferenceInert] = useState(false)
+  const [isReferenceAriaHidden, setIsReferenceAriaHidden] = useState(false)
+  // Scrollable main area that holds the element, if any.
+  const [mainArea, setMainArea] = useState<HTMLElement | null>(null)
+  const [isInBoundary, setIsInBoundary] = useState(false)
   // Floating UI's `hide` middleware doesn't flag a zero-size reference (an
   // inactive tab or collapsed expander), so unmount the bar in that case.
   // Otherwise a locked bar sticks to the viewport's top-left corner.
@@ -264,33 +268,27 @@ export function BesideToolbar({
   // Dialogs, popovers, and expanded fullscreen stack above the app chrome.
   const isAboveAppChrome =
     isInDialog || isInOverlayRoot || isInExpandedFullscreen
-  // Fullscreen frames and portaled overlays (popovers, dialogs) ignore the
-  // custom boundary so their bars stay reachable above the frame or overlay.
-  const activeBoundary = isAboveAppChrome ? null : clippingBoundary
-  // Top inset for `shift` and `hide`:
-  // - Main page: clear the fixed app header (in a bare embed the header band
-  //   is transparent, which costs at most a slightly lower bar).
-  // - Sidebar, dialogs, popovers, fullscreen: stack above the header, so only
-  //   the gap applies.
-  // - Custom boundary (card scroll body): Floating UI measures the padding from
-  //   the boundary's edges, so only the gap applies.
-  const shouldClearAppHeader =
-    !activeBoundary && !isAboveAppChrome && !isInSidebar
-  const visibleAreaPadding = useMemo(
+  // The boundary comes from React context, which also reaches portaled overlays
+  // such as a popover opened inside the container. It only applies to elements
+  // that the container holds in the DOM, and not to fullscreen frames.
+  const activeBoundary =
+    isInBoundary && !isInExpandedFullscreen ? clippingBoundary : null
+  const isInMainPage = !isAboveAppChrome && !isInSidebar
+  // The area the bar must stay in. Main-page bars stack below the sidebar and
+  // the app header, so they are limited to the main area minus the header (in a
+  // bare embed the header band is transparent, which costs at most a slightly
+  // lower bar). Other bars stack above both and can use the whole viewport.
+  const visibleAreaOptions = useMemo(
     () => ({
-      top: shouldClearAppHeader ? headerPx + gapPx : gapPx,
-      right: gapPx,
-      bottom: gapPx,
-      left: gapPx,
+      padding: {
+        top: isInMainPage ? headerPx + gapPx : gapPx,
+        right: gapPx,
+        bottom: gapPx,
+        left: gapPx,
+      },
+      ...(isInMainPage && mainArea && { boundary: mainArea }),
     }),
-    [gapPx, headerPx, shouldClearAppHeader]
-  )
-  const overflowOptions = useMemo(
-    () =>
-      activeBoundary
-        ? { padding: visibleAreaPadding, boundary: activeBoundary }
-        : { padding: visibleAreaPadding },
-    [activeBoundary, visibleAreaPadding]
+    [gapPx, headerPx, isInMainPage, mainArea]
   )
 
   const { clear: clearClose, restart: scheduleClose } = useTimeout(
@@ -316,29 +314,40 @@ export function BesideToolbar({
       middleware: [
         offset(gapPx),
         // Flip to the opposite side before shifting over the element, so narrow
-        // or right-edge layouts don't cover map or dataframe controls. Keep
-        // flip on the viewport rather than the custom boundary: the bar sits
-        // outside a card's scroll body, so measuring against it would block
-        // flipping left.
+        // or right-edge layouts don't cover map or dataframe controls. Ignore
+        // the custom boundary: the bar sits outside of it, so measuring against
+        // it would block flipping left.
         flip({
           fallbackPlacements: isInExpandedFullscreen
             ? ["top-start", "bottom-end"]
             : ["left-start"],
-          padding: visibleAreaPadding,
+          ...visibleAreaOptions,
         }),
-        // Shift only on the alignment axis, because crossAxis would pull the bar
-        // into the boundary and over the reference. limitShift keeps the bar within
-        // one bar length of its element instead of pinning it beside other
-        // content once the element is mostly scrolled out of view.
-        shift({ ...overflowOptions, limiter: limitShift() }),
-        // When neither side has room, such as for a full-width element on a
-        // phone, overlap the element's edge instead of leaving the viewport.
+        // Follow the visible part of the element within its scroll container.
+        // limitShift keeps the bar within one bar length of its element instead
+        // of pinning it beside other content once the element is mostly
+        // scrolled out of view.
+        activeBoundary &&
+          shift({
+            boundary: activeBoundary,
+            padding: gapPx,
+            limiter: limitShift(),
+          }),
+        // Then keep the bar in the visible area. crossAxis only has an effect
+        // when neither side has room, such as for a full-width element on a
+        // phone: the bar then overlaps the element's edge.
         shift({
-          mainAxis: false,
+          ...visibleAreaOptions,
           crossAxis: !isInExpandedFullscreen,
-          padding: visibleAreaPadding,
+          limiter: limitShift(),
         }),
-        hide({ strategy: "referenceHidden", ...overflowOptions }),
+        // Without a boundary, this checks every scroll container around the
+        // element. The header inset is measured from the innermost one, so it
+        // only applies if that is the page.
+        hide({
+          strategy: "referenceHidden",
+          padding: activeBoundary ? gapPx : visibleAreaOptions.padding,
+        }),
       ],
     })
   // Open tooltips on the bar's outer side, away from the element, for vertical
@@ -356,6 +365,7 @@ export function BesideToolbar({
     refs.setReference(element)
     setIsInOverlayRoot(element?.closest("[data-st-overlay-root]") !== null)
     setIsInExpandedFullscreen(isUnderExpandedFullscreen(element))
+    setMainArea(element?.closest("main") ?? null)
     // Measure before paint so a locked bar on a zero-size host (inactive tab,
     // collapsed expander) does not briefly stick at the viewport origin.
     if (element) {
@@ -364,6 +374,10 @@ export function BesideToolbar({
       setHasSize(rect.width > 0 && rect.height > 0)
     }
   }, [refs])
+
+  useLayoutEffect(() => {
+    setIsInBoundary(clippingBoundary?.contains(elementRef.current) === true)
+  }, [clippingBoundary])
 
   // Recompute as soon as the bar opens so the first paint is not stale after
   // a layout shift that happened while it was hidden.
@@ -418,7 +432,7 @@ export function BesideToolbar({
   }, [clearClose, scheduleClose, refs.floating])
 
   // Any focus inside the portaled bar counts as "in the toolbar" (including
-  // mouse clicks) so Tab stays in-bar and inert is not applied while focused.
+  // mouse clicks) so Tab stays in-bar and the bar is not aria-hidden while focused.
   // Host-element focus still requires `:focus-visible` so mouse clicks on the
   // element do not leave the bar stuck open. Focusing a fixed portaled button
   // does not scroll stMain, so bring the reference into view when focus lands
@@ -489,7 +503,9 @@ export function BesideToolbar({
   // Follow ancestor state that changes without remounting the bar:
   // - an expanded fullscreen frame (the bar stacks above it), and
   // - an inert or aria-hidden ancestor (e.g. the page behind an open
-  //   `st.dialog`), which keeps the portaled bar inert too.
+  //   `st.dialog`), which the portaled bar mirrors. aria-hidden must not make
+  //   the bar inert: a menu opened from the bar hides the page this way, and
+  //   returns focus to its button when it closes.
   useEffect(() => {
     const element = elementRef.current
     if (!element) {
@@ -497,8 +513,9 @@ export function BesideToolbar({
     }
     const syncAncestorState = (): void => {
       setIsInExpandedFullscreen(isUnderExpandedFullscreen(element))
-      setIsReferenceInert(
-        element.closest('[inert], [aria-hidden="true"]') !== null
+      setIsReferenceInert(element.closest("[inert]") !== null)
+      setIsReferenceAriaHidden(
+        element.closest('[aria-hidden="true"]') !== null
       )
     }
     syncAncestorState()
@@ -620,8 +637,6 @@ export function BesideToolbar({
   }, [children, hasSize, isKeyboardInToolbar, refs.floating])
 
   const activateToolbarFromEntryTabStop = (which: "first" | "last"): void => {
-    // Drop inert before the microtask focus so the button can take it.
-    refs.floating.current?.removeAttribute("inert")
     setIsFocusWithin(true)
     setIsKeyboardInToolbar(true)
     queueMicrotask(() => {
@@ -721,13 +736,16 @@ export function BesideToolbar({
               isBeside
               isShown={isShown}
               onKeyDown={handleToolbarKeyDown}
-              // Pass `inert=""` rather than `true`: React 18 drops an unknown boolean prop.
-              // Keep the focused bar interactive even if hover/lock would hide it.
-              inert={
-                isReferenceInert || (!isShown && !isKeyboardInToolbar)
-                  ? ""
-                  : undefined
+              // Keep the focused bar exposed even if hover/lock would hide it. A
+              // hidden bar is not inert: when a menu opened from it closes, the
+              // bar can hide before focus returns to its button.
+              aria-hidden={
+                isReferenceAriaHidden ||
+                (!isShown && !isKeyboardInToolbar) ||
+                undefined
               }
+              // Pass `inert=""` rather than `true`: React 18 drops an unknown boolean prop.
+              inert={isReferenceInert ? "" : undefined}
               style={{
                 ...floatingStyles,
                 zIndex: shownZIndex,

@@ -412,6 +412,17 @@ def test_fixed_height_container_does_not_clip_element_toolbar(app: Page):
     ).click()
     expect(frame).not_to_have_css("position", "fixed")
 
+    # The toolbar's menu returns focus to its button.
+    dataframe.hover()
+    menu_button = toolbar.get_by_role("button", name="Show/hide columns")
+    menu_button.click()
+    menu = app.get_by_test_id("stDataFrameColumnVisibilityMenu")
+    expect(menu).to_be_visible()
+    app.keyboard.press("Escape")
+    expect(menu).not_to_be_visible()
+    expect(menu_button).to_be_focused()
+    menu_button.blur()
+
     # Hovering the bar keeps it open while its element scrolls out of view.
     dataframe.hover()
     toolbar.hover()
