@@ -15,6 +15,7 @@
  */
 
 import {
+  type FocusEvent,
   type ReactElement,
   useCallback,
   useContext,
@@ -72,7 +73,17 @@ export interface SidebarProps {
   children?: ReactElement
   hasElements: boolean
   isCollapsed: boolean
-  onToggleCollapse: (collapsed: boolean, shouldPersist?: boolean) => void
+  /**
+   * @param collapsed The new collapsed state.
+   * @param shouldPersist Whether to save the state for the next visit.
+   * @param shouldReturnFocus Whether to move focus to the header's expand
+   *   button once the sidebar has collapsed.
+   */
+  onToggleCollapse: (
+    collapsed: boolean,
+    shouldPersist?: boolean,
+    shouldReturnFocus?: boolean
+  ) => void
   widgetsDisabled: boolean
 }
 
@@ -132,16 +143,30 @@ const Sidebar: React.FC<SidebarProps> = ({
 
   const lastInnerWidthRef = useRef(innerWidth)
 
-  // When hovering sidebar header
-  const [showSidebarCollapse, setShowSidebarCollapse] =
-    useState<boolean>(false)
+  // The collapse button is revealed while the pointer is over the sidebar or
+  // keyboard focus is inside it, so keyboard users can reach it.
+  const [isSidebarHovered, setIsSidebarHovered] = useState<boolean>(false)
+  const [hasKeyboardFocus, setHasKeyboardFocus] = useState<boolean>(false)
+  const showSidebarCollapse = isSidebarHovered || hasKeyboardFocus
 
   const onMouseOver = useCallback(() => {
-    setShowSidebarCollapse(true)
+    setIsSidebarHovered(true)
   }, [])
 
   const onMouseOut = useCallback(() => {
-    setShowSidebarCollapse(false)
+    setIsSidebarHovered(false)
+  }, [])
+
+  const handleFocus = useCallback((event: FocusEvent<HTMLDivElement>) => {
+    // Only keyboard focus reveals the button, so clicking a sidebar widget
+    // doesn't leave it showing after the pointer moves away.
+    setHasKeyboardFocus(event.target.matches(":focus-visible"))
+  }, [])
+
+  const handleBlur = useCallback((event: FocusEvent<HTMLDivElement>) => {
+    if (!event.currentTarget.contains(event.relatedTarget)) {
+      setHasKeyboardFocus(false)
+    }
   }, [])
 
   const initializeSidebarWidth = useCallback(
@@ -241,6 +266,12 @@ const Sidebar: React.FC<SidebarProps> = ({
     onToggleCollapse(!isCollapsed)
   }, [isCollapsed, onToggleCollapse])
 
+  // The collapse button unmounts with the sidebar, so focus would otherwise
+  // fall back to the page body.
+  const handleCollapseButtonClick = useCallback(() => {
+    onToggleCollapse(true, true, true)
+  }, [onToggleCollapse])
+
   // Render logo or spacer - using shared LogoComponent
   const renderLogoContent = (): ReactElement | undefined => {
     if (!appLogo) {
@@ -303,12 +334,18 @@ const Sidebar: React.FC<SidebarProps> = ({
       isCollapsed={isCollapsed}
       sidebarWidth={sidebarWidth}
       windowInnerWidth={innerWidth}
+      // A collapsed sidebar is only moved off-screen, so `inert` keeps its
+      // content out of the Tab order and the accessibility tree. Pass
+      // `inert=""` rather than `true`: React 18 drops an unknown boolean prop.
+      {...(isCollapsed ? { inert: "" } : {})}
     >
       <StyledSidebarContent
         data-testid="stSidebarContent"
         ref={sidebarRef}
         onMouseOver={onMouseOver}
         onMouseOut={onMouseOut}
+        onFocus={handleFocus}
+        onBlur={handleBlur}
         scrollbarGutterSize={scrollbarGutterSize}
       >
         <StyledSidebarHeaderContainer
@@ -326,7 +363,7 @@ const Sidebar: React.FC<SidebarProps> = ({
             >
               <BaseButton
                 kind={BaseButtonKind.HEADER_NO_PADDING}
-                onClick={toggleCollapse}
+                onClick={handleCollapseButtonClick}
                 aria-label="Collapse sidebar"
                 aria-expanded={!isCollapsed}
                 aria-controls={SIDEBAR_ELEMENT_ID}

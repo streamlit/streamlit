@@ -208,8 +208,8 @@ Expand/collapse chrome and collapsed-state behavior only. Author widgets rendere
 
 | Criterion | Level | Status | Notes |
 | --------- | ----- | ------ | ----- |
-| 2.1.1 Keyboard | A | Library gap | Above the `sm` breakpoint, **Collapse** uses `visibility: hidden` until pointer hover (`StyledCollapseSidebarButton` / `showSidebarCollapse`); there is no keyboard shortcut to collapse. On small viewports the control stays visible. **Expand** remains keyboard-operable from the header when collapsed. |
-| 2.4.3 Focus Order | A | Library gap | Collapsed sidebar uses `transform: translateX(...)` with `min/max-width: 0` but is not marked `inert` / `aria-hidden`, so Tab and assistive technology can still reach focusable descendants while the sidebar is off-screen (`StyledSidebar`). |
+| 2.1.1 Keyboard | A | Library meets | Above the `md` breakpoint, **Collapse** is transparent (`opacity: 0`) until pointer hover or keyboard focus inside the sidebar, so it stays in the tab order (`StyledCollapseSidebarButton` / `showSidebarCollapse`); at or below `md`, where the sidebar is an overlay, it is always visible. Collapsing moves focus to **Expand** in the header. There is no keyboard shortcut to collapse. |
+| 2.4.3 Focus Order | A | Library gap | A collapsed sidebar is `inert`, so its descendants leave the tab order and the accessibility tree (`Sidebar`). Gap: an open overlay sidebar (at or below `md`) does not take focus when opened, and the page behind it stays focusable and does not close on Escape. |
 | 4.1.2 Name, Role, Value | A | Library meets | Sidebar `aria-label="Sidebar"`; collapse `aria-label="Collapse sidebar"` with `aria-expanded` / `aria-controls`; expand `aria-label="Expand sidebar"`. |
 | 2.4.7 Focus Visible | AA | Library meets | When the collapse control is shown, soft muted focus is drawn; contrast fails **1.4.11** — see [1.4.11](#1411-non-text-contrast). Hover-gated reachability is scored under **2.1.1**, not here. |
 | 2.5.8 Target Size | AA | Library meets | Collapse / expand share `headerItemHeight` sizing at the default root. |
@@ -318,9 +318,8 @@ Defaults and shell chrome that fall short of a scored criterion today. Sorted Le
 
 ### Level A
 
-- **2.1.1 Sidebar collapse control is hover-revealed.** Above the `sm` breakpoint the collapse control uses `visibility: hidden` until pointer hover (`StyledCollapseSidebarButton` / `showSidebarCollapse`); there is no keyboard shortcut to collapse. Expand from the header remains available when collapsed. See [Sidebar chrome](#sidebar-chrome).
 - **2.1.1 Sidebar nav section headers are pointer-only.** `NavSection` renders `StyledSidebarNavSectionHeader` as a `<header onClick={onToggle}>` with no button role, tab stop, or key handler, so keyboard users cannot expand or collapse a section. See [Page navigation](#page-navigation).
-- **2.4.3 Collapsed sidebar stays in the tab and assistive-technology order.** Collapsed chrome uses `translateX` off-screen without `inert` / `aria-hidden` on the sidebar section, so Tab and assistive technology can still reach focusable descendants while the sidebar is off-screen. See [Sidebar chrome](#sidebar-chrome).
+- **2.4.3 An open overlay sidebar does not manage focus.** At or below the `md` breakpoint the open sidebar covers the page, but opening it does not move focus into it, the covered header and page stay in the tab order, and Escape does not close it. See [Sidebar chrome](#sidebar-chrome).
 - **4.1.2 Sidebar nav section toggles lack name/role/state.** The same `NavSection` headers have no button role and no `aria-expanded`; `isExpanded` only drives styling and whether children render. See [Page navigation](#page-navigation).
 - **4.1.2 `st.toast` alertdialog has no accessible name.** React Aria `useToast` sets `aria-labelledby` to a title id that `StreamlitToastItem` never mounts; close-button “Close” does not name the toast. See [Toast / skills nudge](#toast--skills-nudge).
 

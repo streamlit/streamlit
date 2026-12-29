@@ -1818,5 +1818,41 @@ describe("AppView element", () => {
       )
       expect(window.localStorage.getItem("stSidebarCollapsed-")).toBe("false")
     })
+
+    it("moves focus to the expand button after collapsing with the collapse button", async () => {
+      const user = userEvent.setup()
+      renderAppViewWithSidebar(PageConfig.SidebarState.EXPANDED)
+
+      // Reach the collapse button with the keyboard, then activate it.
+      await user.tab()
+      await user.tab()
+      expect(
+        screen.getByRole("button", { name: "Collapse sidebar" })
+      ).toHaveFocus()
+      await user.keyboard("{Enter}")
+
+      expect(screen.getByTestId("stSidebar")).toHaveAttribute(
+        "data-collapsed",
+        "true"
+      )
+      expect(
+        screen.getByRole("button", { name: "Expand sidebar" })
+      ).toHaveFocus()
+    })
+
+    it("does not move focus to the expand button after expanding the sidebar", async () => {
+      const user = userEvent.setup()
+      renderAppViewWithSidebar(PageConfig.SidebarState.COLLAPSED)
+
+      await user.click(screen.getByTestId("stExpandSidebarButton"))
+
+      expect(screen.getByTestId("stSidebar")).toHaveAttribute(
+        "data-collapsed",
+        "false"
+      )
+      expect(
+        screen.queryByRole("button", { name: "Expand sidebar" })
+      ).not.toBeInTheDocument()
+    })
   })
 })

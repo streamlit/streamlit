@@ -519,3 +519,67 @@ def test_sidebar_stays_open_on_custom_component_popover_click_mobile(app: Page):
 
     # Sidebar should remain expanded (not collapse due to click on portal-like element)
     expect(sidebar).to_have_attribute("data-collapsed", "false")
+
+
+def test_sidebar_can_be_collapsed_and_expanded_with_keyboard(app: Page):
+    """Test that the keyboard reaches the collapse button and that a collapsed
+    sidebar leaves the Tab order.
+    """
+    sidebar = app.get_by_test_id("stSidebar")
+    expect(sidebar).to_have_attribute("data-collapsed", "false")
+    expect(sidebar).not_to_have_attribute("inert", "")
+
+    # The collapse button is hidden until the sidebar is hovered or focused.
+    collapse_container = app.get_by_test_id("stSidebarCollapseButton")
+    collapse_button = collapse_container.get_by_role("button", name="Collapse sidebar")
+    expect(collapse_container).to_have_css("opacity", "0")
+
+    # Tab: skip link, then the collapse button, which is revealed by focus.
+    app.keyboard.press("Tab")
+    app.keyboard.press("Tab")
+    expect(collapse_button).to_be_focused()
+    expect(collapse_container).to_have_css("opacity", "1")
+
+    app.keyboard.press("Enter")
+    wait_until(app, create_sidebar_collapsed_checker(sidebar))
+    expect(sidebar).to_have_attribute("inert", "")
+
+    # Focus moves to the expand button instead of falling back to the page body.
+    expand_button = app.get_by_test_id("stExpandSidebarButton")
+    expect(expand_button).to_be_focused()
+
+    # The widgets of the off-screen sidebar are skipped.
+    for _ in range(3):
+        app.keyboard.press("Tab")
+        expect(sidebar.locator(":focus")).to_have_count(0)
+
+    expand_button.focus()
+    app.keyboard.press("Enter")
+    wait_until(app, create_sidebar_expanded_checker(sidebar))
+    expect(sidebar).not_to_have_attribute("inert", "")
+
+
+def test_sidebar_collapse_button_always_visible_and_inert_when_collapsed_on_overlay(
+    app: Page,
+):
+    """Test that the collapse button doesn't depend on hover where the sidebar is
+    an overlay, and that the collapsed overlay is out of the Tab order.
+    """
+    sidebar = app.get_by_test_id("stSidebar")
+
+    # The sidebar collapses when the window narrows to a phone width.
+    app.set_viewport_size({"width": 400, "height": 800})
+    wait_until(app, create_sidebar_collapsed_checker(sidebar))
+    expect(sidebar).to_have_attribute("inert", "")
+
+    # Tab: skip link, then the expand button. No sidebar widget gets focus.
+    app.keyboard.press("Tab")
+    app.keyboard.press("Tab")
+    expect(app.get_by_test_id("stExpandSidebarButton")).to_be_focused()
+    expect(sidebar.locator(":focus")).to_have_count(0)
+
+    # Tablet widths are still an overlay and can't hover.
+    app.set_viewport_size({"width": 700, "height": 800})
+    app.get_by_test_id("stExpandSidebarButton").click()
+    wait_until(app, create_sidebar_expanded_checker(sidebar))
+    expect(app.get_by_test_id("stSidebarCollapseButton")).to_have_css("opacity", "1")

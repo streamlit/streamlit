@@ -373,7 +373,9 @@ export const StyledCollapseSidebarButton =
       return {
         display: "inline",
         flexShrink: 0,
-        visibility: showSidebarCollapse ? "visible" : "hidden",
+        // Hide with opacity, not visibility: a visibility:hidden button can't
+        // take keyboard focus, so keyboard users could never reveal it.
+        opacity: showSidebarCollapse ? 1 : 0,
         marginLeft: theme.spacing.sm,
         transition: "left 300ms",
         transitionDelay: "left 300ms",
@@ -387,9 +389,11 @@ export const StyledCollapseSidebarButton =
           visibility: "hidden",
         },
 
-        [`@media (max-width: ${theme.breakpoints.sm})`]: {
-          // Always show the collapse button on small screens:
-          visibility: "visible",
+        [`@media (max-width: ${theme.breakpoints.md})`]: {
+          // Always show the collapse button where the sidebar is an overlay
+          // (the same breakpoint Sidebar.tsx uses), since touch screens can't
+          // hover:
+          opacity: 1,
         },
       }
     }

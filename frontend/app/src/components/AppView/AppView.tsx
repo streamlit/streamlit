@@ -347,12 +347,29 @@ function AppView(props: AppViewProps): ReactElement {
     isEffectivelyLocked,
   ])
 
+  const expandButtonRef = useRef<HTMLButtonElement>(null)
+  const shouldFocusExpandButtonRef = useRef(false)
+
+  // The expand button only mounts once the sidebar has collapsed, so focus
+  // can't move there in the click handler.
+  useEffect(() => {
+    if (isSidebarCollapsed && shouldFocusExpandButtonRef.current) {
+      expandButtonRef.current?.focus()
+    }
+    shouldFocusExpandButtonRef.current = false
+  }, [isSidebarCollapsed])
+
   const setSidebarCollapsedWithOptionalPersistence = useCallback(
-    (isCollapsed: boolean, shouldPersist: boolean = true) => {
+    (
+      isCollapsed: boolean,
+      shouldPersist: boolean = true,
+      shouldReturnFocus: boolean = false
+    ) => {
       // Locked sidebar (desktop only) cannot be collapsed; skip localStorage writes.
       if (isEffectivelyLocked) {
         return
       }
+      shouldFocusExpandButtonRef.current = isCollapsed && shouldReturnFocus
       setSidebarIsCollapsed(isCollapsed)
       if (shouldPersist) {
         saveSidebarState(pageLinkBaseUrl, isCollapsed)
@@ -416,6 +433,7 @@ function AppView(props: AppViewProps): ReactElement {
           hasSidebar={showSidebar}
           isSidebarOpen={showSidebar && !isSidebarCollapsed}
           onToggleSidebar={toggleSidebar}
+          expandButtonRef={expandButtonRef}
           navigation={
             navigationPosition === Navigation.Position.TOP &&
             shouldShowNavigation(appPages) ? (
