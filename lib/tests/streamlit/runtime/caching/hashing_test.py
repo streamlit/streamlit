@@ -494,6 +494,7 @@ class HashTest(unittest.TestCase):
 
         assert get_hash(series4) == get_hash(series5)
 
+    # Markers must go below `parameterized.expand`, which drops decorators above it.
     @parameterized.expand(prepare_polars_data(), skip_on_empty=True)
     @pytest.mark.require_integration
     def test_polars_dataframe(self, df1, df2, expected):
