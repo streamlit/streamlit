@@ -29,6 +29,8 @@ from streamlit.runtime.scriptrunner_utils.script_run_context import get_script_r
 if TYPE_CHECKING:
     from _typeshed import SupportsKeysAndGetItem
 
+    from streamlit.runtime.state.common import WidgetUrlFormatter
+
 _LOGGER: Final = get_logger(__name__)
 
 QueryParamValue = str | Iterable[str]
@@ -292,8 +294,15 @@ def _format_number_for_query_url(v: Any) -> str:
     return str(v)
 
 
-def _coerce_value_for_query_url(value: Any, value_type: str) -> str | list[str]:
-    """Convert a widget/serializer value to the form stored in ``_query_params``."""
+def _coerce_value_for_query_url(
+    value: Any, value_type: str, url_formatter: WidgetUrlFormatter | None = None
+) -> str | list[str]:
+    """Convert a widget/serializer value to the form stored in ``_query_params``.
+
+    A widget's ``url_formatter``, when given, formats the value instead.
+    """
+    if url_formatter is not None:
+        return url_formatter(value)
     if value_type in {
         "string_array_value",
         "int_array_value",
@@ -761,7 +770,11 @@ class QueryParams(MutableMapping[str, str]):
         return values
 
     def stored_param_matches_corrected_value(
-        self, param_key: str, value: Any, value_type: str
+        self,
+        param_key: str,
+        value: Any,
+        value_type: str,
+        url_formatter: WidgetUrlFormatter | None = None,
     ) -> bool:
         """Return True if the stored URL param equals ``set_corrected_value`` output.
 
@@ -770,10 +783,16 @@ class QueryParams(MutableMapping[str, str]):
         """
         if param_key not in self._query_params:
             return False
-        coerced = _coerce_value_for_query_url(value, value_type)
+        coerced = _coerce_value_for_query_url(value, value_type, url_formatter)
         return coerced == self._query_params[param_key]
 
-    def set_corrected_value(self, param_key: str, value: Any, value_type: str) -> None:
+    def set_corrected_value(
+        self,
+        param_key: str,
+        value: Any,
+        value_type: str,
+        url_formatter: WidgetUrlFormatter | None = None,
+    ) -> None:
         """Set a corrected value for a query parameter.
 
         This is called when URL auto-correction is needed (e.g., after clamping
@@ -788,8 +807,13 @@ class QueryParams(MutableMapping[str, str]):
             The corrected value to set.
         value_type : str
             The WidgetState value type (e.g., "double_value", "int_value").
+        url_formatter : WidgetUrlFormatter or None
+            The widget's hook that formats ``value`` for the URL, such as a
+            date slider's ISO dates. If None, ``value`` is written as text.
         """
-        self._query_params[param_key] = _coerce_value_for_query_url(value, value_type)
+        self._query_params[param_key] = _coerce_value_for_query_url(
+            value, value_type, url_formatter
+        )
         self._send_query_param_msg()
 
     # Keep alias for compatibility with existing internal call sites/tests.

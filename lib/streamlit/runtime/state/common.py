@@ -199,6 +199,11 @@ class WidgetValidator(Protocol):
 WidgetUrlRepairer: TypeAlias = Callable[[Any, "Violation"], Any]
 
 
+# Formats a bound widget's serialized value as the value(s) of its URL
+# parameter, usually a serde's `format_for_url` method.
+WidgetUrlFormatter: TypeAlias = Callable[[Any], str | list[str]]
+
+
 # Optional hook that allows a widget to customize how its value should be
 # presented in `st.session_state` without altering the underlying stored value
 # or callback semantics. The presenter receives the widget's base value and the
@@ -295,6 +300,12 @@ class WidgetMetadata(Generic[T]):
     # select slider's unknown label replaced by its default's. None repairs
     # nothing, so URL seeding clears such a parameter.
     url_repairer: WidgetUrlRepairer | None = field(default=None, repr=False)
+
+    # How the server writes a bound widget's value to its URL parameter, so the
+    # URL matches what the frontend writes, such as a date slider's ISO dates
+    # instead of its microsecond timestamps. None writes the serialized value
+    # as text.
+    url_formatter: WidgetUrlFormatter | None = field(default=None, repr=False)
 
     # The wire fields a client may send. None means only `value_type`. Only a
     # widget whose frontend sends more than one field sets it, such as a

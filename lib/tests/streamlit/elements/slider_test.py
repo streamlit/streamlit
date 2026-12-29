@@ -47,6 +47,7 @@ from streamlit.errors import (
 )
 from streamlit.proto.LabelVisibility_pb2 import LabelVisibility
 from streamlit.proto.Slider_pb2 import Slider as SliderProto
+from streamlit.runtime.state.query_params import _try_parse_iso_to_micros
 from streamlit.runtime.state.widgets import register_widget_from_metadata
 from streamlit.testing.v1.app_test import AppTest
 from tests.delta_generator_test_case import DeltaGeneratorTestCase
@@ -1112,6 +1113,119 @@ def test_slider_serde_deserialize_passes_through_in_range_value() -> None:
     """In-range ui_values are returned and converted to the slider's data type."""
     serde = _make_int_serde(value=[20])
     assert serde.deserialize([42.0]) == 42
+
+
+@pytest.mark.parametrize(
+    ("data_type", "value", "expected"),
+    [
+        (SliderProto.DATE, date(2024, 2, 1), "2024-02-01"),
+        (SliderProto.DATE, date(1969, 7, 20), "1969-07-20"),
+        (SliderProto.TIME, time(9, 30), "09:30"),
+        (SliderProto.TIME, time(9, 30, 15, 500000), "09:30:15"),
+        (SliderProto.DATETIME, datetime(2024, 3, 1, 12, 30), "2024-03-01T12:30"),
+        (
+            SliderProto.DATETIME,
+            datetime(2024, 3, 1, 12, 30, 15, 250000),
+            "2024-03-01T12:30:15",
+        ),
+    ],
+    ids=[
+        "date",
+        "date_before_epoch",
+        "time",
+        "time_with_seconds",
+        "datetime",
+        "datetime_with_seconds",
+    ],
+)
+def test_slider_serde_format_for_url_writes_frontend_iso(
+    data_type: int, value: date | time | datetime, expected: str
+) -> None:
+    """Timelike wire values format as the frontend's ISO strings, which parse back."""
+    serde = SliderSerde(
+        value=[0],
+        data_type=data_type,
+        single_value=True,
+        orig_tz=None,
+        min_value=0,
+        max_value=0,
+    )
+    wire_value = serde.serialize(value)
+
+    assert serde.format_for_url(wire_value) == [expected]
+    # URL seeding parses it back to the value without fractional seconds.
+    micros = wire_value[0]
+    assert _try_parse_iso_to_micros(expected) == micros - micros % 1_000_000
+
+
+@pytest.mark.parametrize(
+    ("slider_args", "new_value", "expected_param"),
+    [
+        (
+            "value=(date(2024, 1, 1), date(2024, 12, 31))",
+            "(date(2024, 2, 1), date(2024, 9, 1))",
+            ["2024-02-01", "2024-09-01"],
+        ),
+        ("time(0, 0), time(23, 59), value=time(8, 0)", "time(9, 30)", "09:30"),
+        (
+            "datetime(2024, 1, 1), datetime(2024, 12, 31), value=datetime(2024, 1, 1)",
+            "datetime(2024, 3, 1, 12, 30, 15)",
+            "2024-03-01T12:30:15",
+        ),
+        ("0, 100, value=50", "42", "42"),
+    ],
+    ids=["date_range", "time", "datetime", "int"],
+)
+def test_apptest_bound_slider_writes_session_state_value_to_url(
+    slider_args: str, new_value: str, expected_param: str | list[str]
+) -> None:
+    """A value set in session state reaches a bound slider's URL as the frontend writes it."""
+    script = (
+        "from datetime import date, datetime, time\n"
+        "import streamlit as st\n"
+        'if st.button("Set"):\n'
+        f"    st.session_state.q = {new_value}\n"
+        f'st.slider("Slider", {slider_args}, key="q", bind="query-params")\n'
+    )
+    at = AppTest.from_string(script).run()
+    at.button[0].click().run()
+
+    assert not at.exception
+    assert at.query_params["q"] == expected_param
+
+
+@pytest.mark.parametrize(
+    ("slider_args", "url_value", "expected_value", "expected_param"),
+    [
+        (
+            "date(2024, 1, 1), date(2024, 12, 31)",
+            "2024-02-01T06:00",
+            date(2024, 2, 1),
+            "2024-02-01",
+        ),
+        ("0, 100", "5.5", 5, "5"),
+    ],
+    ids=["date", "int"],
+)
+def test_apptest_bound_slider_corrects_url_value(
+    slider_args: str,
+    url_value: str,
+    expected_value: date | int,
+    expected_param: str,
+) -> None:
+    """A URL value the slider truncates is rewritten as the frontend writes it."""
+    script = (
+        "from datetime import date\n"
+        "import streamlit as st\n"
+        f'st.slider("Slider", {slider_args}, key="q", bind="query-params")\n'
+    )
+    at = AppTest.from_string(script)
+    at.query_params["q"] = url_value
+    at.run()
+
+    assert not at.exception
+    assert at.slider[0].value == expected_value
+    assert at.query_params["q"] == expected_param
 
 
 class SliderEdgeCasesTest(DeltaGeneratorTestCase):

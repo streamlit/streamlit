@@ -1472,6 +1472,26 @@ class SetCorrectedValueTest(DeltaGeneratorTestCase):
         self.query_params.set_corrected_value("key", value, value_type)
         assert self.query_params._query_params["key"] == expected
 
+    def test_set_corrected_value_writes_url_formatter_output(self) -> None:
+        """A widget's url_formatter decides the stored and sent parameter value."""
+
+        def format_for_url(value: list[float]) -> list[str]:
+            return [f"day-{int(v)}" for v in value]
+
+        self.query_params.set_corrected_value(
+            "key", [1.0, 2.0], "double_array_value", format_for_url
+        )
+
+        assert self.query_params._query_params["key"] == ["day-1", "day-2"]
+        msg = self.get_message_from_queue(0)
+        assert msg.page_info_changed.query_string == "key=day-1&key=day-2"
+        assert self.query_params.stored_param_matches_corrected_value(
+            "key", [1.0, 2.0], "double_array_value", format_for_url
+        )
+        assert not self.query_params.stored_param_matches_corrected_value(
+            "key", [1.0, 2.0], "double_array_value"
+        )
+
 
 class PopulateFromQueryStringTest(DeltaGeneratorTestCase):
     """Tests for populate_from_query_string method."""

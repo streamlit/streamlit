@@ -75,6 +75,7 @@ from streamlit.runtime.state.common import (
     BindOption,
     PersistStateOption,
     WidgetMetadata,
+    WidgetUrlFormatter,
     WidgetUrlRepairer,
     WidgetValidator,
 )
@@ -135,6 +136,7 @@ def _create_test_widget_metadata(
     max_array_length: int | None = None,
     validator: WidgetValidator | None = None,
     url_repairer: WidgetUrlRepairer | None = None,
+    url_formatter: WidgetUrlFormatter | None = None,
 ) -> WidgetMetadata:
     """Helper to create widget metadata for query param binding tests."""
     return WidgetMetadata(
@@ -148,6 +150,7 @@ def _create_test_widget_metadata(
         max_array_length=max_array_length,
         validator=validator,
         url_repairer=url_repairer,
+        url_formatter=url_formatter,
     )
 
 
@@ -5362,7 +5365,7 @@ class RegisterWidgetUrlSyncTest(DeltaGeneratorTestCase):
         ) as mock_set_corrected:
             self.session_state.register_widget(metadata, user_key="my_widget")
             mock_set_corrected.assert_called_once_with(
-                "my_widget", "programmatic_value", "string_value"
+                "my_widget", "programmatic_value", "string_value", None
             )
 
     @patch(
@@ -6295,6 +6298,25 @@ class AutoCorrectUrlTest(DeltaGeneratorTestCase):
         )
 
         assert self.query_params._query_params["my_slider"] == "50"
+
+    def test_correction_writes_url_formatter_output(self) -> None:
+        """Test that a widget's url_formatter decides the corrected URL value."""
+
+        def format_for_url(value: list[float]) -> list[str]:
+            return [f"day-{int(v)}" for v in value]
+
+        metadata = _create_test_widget_metadata(
+            "widget_1",
+            value_type="double_array_value",
+            serializer=lambda x: x,
+            url_formatter=format_for_url,
+        )
+
+        self.session_state._auto_correct_url_if_needed(
+            metadata, "my_date", [1.5, 2.5], [1.0, 2.0]
+        )
+
+        assert self.query_params._query_params["my_date"] == ["day-1", "day-2"]
 
 
 class SanitizeUrlArrayTest(unittest.TestCase):

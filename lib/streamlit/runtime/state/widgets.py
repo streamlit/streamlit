@@ -36,6 +36,7 @@ from streamlit.runtime.state.common import (
     WidgetKwargs,
     WidgetMetadata,
     WidgetSerializer,
+    WidgetUrlFormatter,
     WidgetUrlRepairer,
     WidgetValidator,
     WidgetValuePresenter,
@@ -69,6 +70,7 @@ def register_widget(
     disabled: bool = False,
     validator: WidgetValidator | None = None,
     url_repairer: WidgetUrlRepairer | None = None,
+    url_formatter: WidgetUrlFormatter | None = None,
     accepted_value_fields: frozenset[ValueFieldName] | None = None,
 ) -> RegisterWidgetResult[T]:
     """Register a widget with Streamlit, and return its current value.
@@ -149,6 +151,11 @@ def register_widget(
         the serde's ``repair`` method. It gets the wire value and the
         violation, and returns the repaired wire value or None. If None, URL
         seeding clears every parameter the validator refuses.
+    url_formatter : WidgetUrlFormatter or None
+        How the server writes a bound widget's value to its URL parameter,
+        usually the serde's ``format_for_url`` method. It gets the serialized
+        value and returns the parameter's value or values, matching what the
+        frontend writes. If None, the serialized value is written as text.
     accepted_value_fields : frozenset of ValueFieldName or None
         The ``WidgetState`` fields a client may send the value in, for a widget
         whose frontend uses more than one, such as a Components v1 component.
@@ -239,6 +246,7 @@ def register_widget(
         disabled=disabled,
         validator=validator,
         url_repairer=url_repairer,
+        url_formatter=url_formatter,
         accepted_value_fields=accepted_value_fields,
     )
     return register_widget_from_metadata(metadata, ctx)
