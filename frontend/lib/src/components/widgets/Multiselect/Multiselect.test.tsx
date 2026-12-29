@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { act, screen, waitFor } from "@testing-library/react"
+import { act, fireEvent, screen, waitFor } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 
 import {
@@ -1539,6 +1539,181 @@ describe("Multiselect widget", () => {
       // must not drop 3 remaining options to 2.
       expect(screen.queryByText("Select all")).not.toBeInTheDocument()
       expect(screen.getByText("red")).toBeVisible()
+    })
+  })
+
+  describe("pasting a list", () => {
+    /** Renders the widget, focuses its input, and pastes the text. */
+    const pasteInto = async (
+      text: string,
+      elementProps: Partial<MultiSelectProto> = {}
+    ): Promise<{
+      input: HTMLElement
+      setStringArrayValueSpy: ReturnType<typeof vi.spyOn>
+    }> => {
+      const user = userEvent.setup()
+      const props = getProps(elementProps)
+      const setStringArrayValueSpy = vi.spyOn(
+        props.widgetMgr,
+        "setStringArrayValue"
+      )
+      render(<Multiselect {...props} />)
+      setStringArrayValueSpy.mockClear()
+
+      const input = screen.getByRole("combobox")
+      await user.click(input)
+      await user.paste(text)
+      return { input, setStringArrayValueSpy }
+    }
+
+    it("adds all matching values in a single commit", async () => {
+      const { input, setStringArrayValueSpy } = await pasteInto("c\nb\n")
+
+      expect(setStringArrayValueSpy).toHaveBeenCalledTimes(1)
+      expect(setStringArrayValueSpy).toHaveBeenCalledWith(
+        "1",
+        ["a", "c", "b"],
+        expect.objectContaining({ fromUser: true })
+      )
+      // The open dropdown hides the chips from the accessibility tree.
+      expect(
+        screen.getByRole("button", { name: "Remove b", hidden: true })
+      ).toBeVisible()
+      expect(input).toHaveValue("")
+    })
+
+    it("keeps values that match no option in the input", async () => {
+      const { input, setStringArrayValueSpy } =
+        await pasteInto("b, foo, c, bar")
+
+      expect(setStringArrayValueSpy).toHaveBeenCalledTimes(1)
+      expect(setStringArrayValueSpy).toHaveBeenCalledWith(
+        "1",
+        ["a", "b", "c"],
+        expect.objectContaining({ fromUser: true })
+      )
+      expect(input).toHaveValue("foo, bar")
+      expect(screen.getByText("No results")).toBeVisible()
+    })
+
+    it("does not restore dismissed values on the next selection change", async () => {
+      const { input, setStringArrayValueSpy } = await pasteInto("b, foo")
+      expect(input).toHaveValue("foo")
+
+      await userEvent.keyboard("{Escape}")
+      expect(input).toHaveValue("")
+      await userEvent.keyboard("{Backspace}")
+
+      expect(setStringArrayValueSpy).toHaveBeenLastCalledWith(
+        "1",
+        ["a"],
+        expect.objectContaining({ fromUser: true })
+      )
+      expect(input).toHaveValue("")
+    })
+
+    it("explains why values over maxSelections were not added", async () => {
+      const { input, setStringArrayValueSpy } = await pasteInto("b, c", {
+        maxSelections: 2,
+      })
+
+      expect(setStringArrayValueSpy).toHaveBeenCalledWith(
+        "1",
+        ["a", "b"],
+        expect.objectContaining({ fromUser: true })
+      )
+      expect(input).toHaveValue("c")
+      expect(
+        screen.getByText(/You can only select up to 2 options/)
+      ).toBeVisible()
+    })
+
+    it("opens the dropdown to explain a paste without free slots", async () => {
+      const user = userEvent.setup()
+      const props = getProps({ maxSelections: 1 })
+      const setStringArrayValueSpy = vi.spyOn(
+        props.widgetMgr,
+        "setStringArrayValue"
+      )
+      render(<Multiselect {...props} />)
+      setStringArrayValueSpy.mockClear()
+
+      const input = screen.getByRole("combobox")
+      act(() => input.focus())
+      expect(screen.queryByRole("listbox")).not.toBeInTheDocument()
+      await user.paste("b, c")
+
+      expect(setStringArrayValueSpy).not.toHaveBeenCalled()
+      expect(input).toHaveValue("b, c")
+      expect(
+        screen.getByText(/You can only select up to 1 option/)
+      ).toBeVisible()
+    })
+
+    it("does not commit when every value is already selected", async () => {
+      const { input, setStringArrayValueSpy } = await pasteInto("a, b", {
+        default: [0, 1],
+      })
+
+      expect(setStringArrayValueSpy).not.toHaveBeenCalled()
+      expect(input).toHaveValue("")
+    })
+
+    it("adds new options from lines when acceptNewOptions is true", async () => {
+      const { setStringArrayValueSpy } = await pasteInto("b\nfoo", {
+        acceptNewOptions: true,
+      })
+
+      expect(setStringArrayValueSpy).toHaveBeenCalledWith(
+        "1",
+        ["a", "b", "foo"],
+        expect.objectContaining({ fromUser: true })
+      )
+    })
+
+    it("pastes text that is not a list as filter text", async () => {
+      const { input, setStringArrayValueSpy } = await pasteInto("b")
+
+      expect(input).toHaveValue("b")
+      expect(setStringArrayValueSpy).not.toHaveBeenCalled()
+    })
+
+    it("ignores lists when filterMode is none", async () => {
+      const { input, setStringArrayValueSpy } = await pasteInto("b, c", {
+        filterMode: streamlit.SelectWidgetFilterMode.FILTER_MODE_NONE,
+      })
+
+      expect(input).toHaveValue("")
+      expect(setStringArrayValueSpy).not.toHaveBeenCalled()
+    })
+
+    it("ignores paste events when disabled", () => {
+      const props = getProps({}, { disabled: true })
+      const setStringArrayValueSpy = vi.spyOn(
+        props.widgetMgr,
+        "setStringArrayValue"
+      )
+      render(<Multiselect {...props} />)
+      setStringArrayValueSpy.mockClear()
+
+      const input = screen.getByRole("combobox")
+      // eslint-disable-next-line testing-library/prefer-user-event -- disabled input cannot be focused by userEvent, but Chromium dispatches paste onto it
+      fireEvent.paste(input, {
+        clipboardData: { getData: () => "b, foo" },
+      })
+
+      expect(setStringArrayValueSpy).not.toHaveBeenCalled()
+      expect(input).toHaveValue("")
+      expect(screen.queryByRole("listbox")).not.toBeInTheDocument()
+    })
+
+    it("ignores lists when input is readOnly on mobile with few options", async () => {
+      vi.spyOn(MobileUtil, "isMobile").mockReturnValue(true)
+      const { input, setStringArrayValueSpy } = await pasteInto("b, foo")
+
+      expect(input).toHaveAttribute("readonly")
+      expect(setStringArrayValueSpy).not.toHaveBeenCalled()
+      expect(input).toHaveValue("")
     })
   })
 
