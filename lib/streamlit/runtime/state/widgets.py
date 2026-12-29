@@ -155,7 +155,8 @@ def register_widget(
         How the server writes a bound widget's value to its URL parameter,
         usually the serde's ``format_for_url`` method. It gets the serialized
         value and returns the parameter's value or values, matching what the
-        frontend writes. If None, the serialized value is written as text.
+        frontend writes. If None, the server writes the serialized value as
+        text.
     accepted_value_fields : frozenset of ValueFieldName or None
         The ``WidgetState`` fields a client may send the value in, for a widget
         whose frontend uses more than one, such as a Components v1 component.

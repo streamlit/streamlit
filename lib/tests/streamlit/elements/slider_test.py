@@ -47,7 +47,7 @@ from streamlit.errors import (
 )
 from streamlit.proto.LabelVisibility_pb2 import LabelVisibility
 from streamlit.proto.Slider_pb2 import Slider as SliderProto
-from streamlit.runtime.state.query_params import _try_parse_iso_to_micros
+from streamlit.runtime.state.query_params import parse_url_param
 from streamlit.runtime.state.widgets import register_widget_from_metadata
 from streamlit.testing.v1.app_test import AppTest
 from tests.delta_generator_test_case import DeltaGeneratorTestCase
@@ -1155,7 +1155,9 @@ def test_slider_serde_format_for_url_writes_frontend_iso(
     assert serde.format_for_url(wire_value) == [expected]
     # URL seeding parses it back to the value without fractional seconds.
     micros = wire_value[0]
-    assert _try_parse_iso_to_micros(expected) == micros - micros % 1_000_000
+    assert parse_url_param(expected, "double_array_value") == [
+        micros - micros % 1_000_000
+    ]
 
 
 @pytest.mark.parametrize(
@@ -1213,7 +1215,7 @@ def test_apptest_bound_slider_corrects_url_value(
     expected_value: date | int,
     expected_param: str,
 ) -> None:
-    """A URL value the slider truncates is rewritten as the frontend writes it."""
+    """The server rewrites a URL value the slider truncates as the frontend writes it."""
     script = (
         "from datetime import date\n"
         "import streamlit as st\n"

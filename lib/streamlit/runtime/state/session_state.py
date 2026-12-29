@@ -2014,7 +2014,7 @@ class SessionState:
                         user_key,
                         serialized,
                         metadata.value_type,
-                        metadata.url_formatter,
+                        url_formatter=metadata.url_formatter,
                     )
                     restored_bound_value = True
                 elif (
@@ -2027,13 +2027,13 @@ class SessionState:
                         user_key,
                         serialized,
                         metadata.value_type,
-                        metadata.url_formatter,
+                        url_formatter=metadata.url_formatter,
                     ):
                         self.query_params.set_corrected_value(
                             user_key,
                             serialized,
                             metadata.value_type,
-                            metadata.url_formatter,
+                            url_formatter=metadata.url_formatter,
                         )
             elif (
                 user_key in self._new_session_state
@@ -2176,7 +2176,10 @@ class SessionState:
             return
         if not self._url_param_matches(metadata, user_key, serialized):
             self.query_params.set_corrected_value(
-                user_key, serialized, metadata.value_type, metadata.url_formatter
+                user_key,
+                serialized,
+                metadata.value_type,
+                url_formatter=metadata.url_formatter,
             )
 
     def _url_param_matches(
@@ -2423,7 +2426,10 @@ class SessionState:
             return  # No correction needed
 
         self.query_params.set_corrected_value(
-            user_key, serialized_value, metadata.value_type, metadata.url_formatter
+            user_key,
+            serialized_value,
+            metadata.value_type,
+            url_formatter=metadata.url_formatter,
         )
 
     def __contains__(self, key: str) -> bool:

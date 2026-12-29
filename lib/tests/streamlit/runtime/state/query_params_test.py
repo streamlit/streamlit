@@ -1479,14 +1479,14 @@ class SetCorrectedValueTest(DeltaGeneratorTestCase):
             return [f"day-{int(v)}" for v in value]
 
         self.query_params.set_corrected_value(
-            "key", [1.0, 2.0], "double_array_value", format_for_url
+            "key", [1.0, 2.0], "double_array_value", url_formatter=format_for_url
         )
 
         assert self.query_params._query_params["key"] == ["day-1", "day-2"]
         msg = self.get_message_from_queue(0)
         assert msg.page_info_changed.query_string == "key=day-1&key=day-2"
         assert self.query_params.stored_param_matches_corrected_value(
-            "key", [1.0, 2.0], "double_array_value", format_for_url
+            "key", [1.0, 2.0], "double_array_value", url_formatter=format_for_url
         )
         assert not self.query_params.stored_param_matches_corrected_value(
             "key", [1.0, 2.0], "double_array_value"

@@ -323,7 +323,7 @@ class SliderSerde:
             if self.data_type == SliderProto.DATE:
                 formatted.append(dt.date().isoformat())
             elif self.data_type == SliderProto.TIME:
-                formatted.append(dt.time().isoformat(timespec))
+                formatted.append(dt.time().isoformat(timespec=timespec))
             else:
                 formatted.append(dt.isoformat(timespec=timespec))
         return formatted

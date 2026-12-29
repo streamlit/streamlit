@@ -587,7 +587,7 @@ def test_slider_query_param_date_invalid_iso_resets(page: Page, app_base_url: st
 
 def test_slider_query_param_date_corrected_url_uses_iso(page: Page, app_base_url: str):
     """Test that the server rewrites a corrected date slider URL as an ISO date."""
-    # The time is dropped, so the server corrects the param.
+    # The date slider drops the time, so the server corrects the param.
     page.goto(build_app_url(app_base_url, query={"bound_date": "2024-03-20T06:00"}))
     wait_for_app_loaded(page)
 
