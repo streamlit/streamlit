@@ -97,6 +97,21 @@ def login(provider: str | None = None) -> None:
     - ``client_secret``
     - ``server_metadata_url``
 
+    The following settings are optional. They only have an effect with
+    ``Authlib>=1.10``:
+
+    - ``issuer`` is the exact ``issuer`` value from the document at
+      ``server_metadata_url``. Set this if login fails because the issuer
+      doesn't match the URL. For example, this happens if a Microsoft URL
+      contains your tenant's domain name instead of its ID, or if your app
+      reaches the provider through an internal hostname. Streamlit sets the
+      issuer automatically for the v2.0 URLs of Microsoft's ``common``,
+      ``organizations``, and ``consumers`` tenants.
+    - ``encode_client_credentials`` controls whether the client ID and secret
+      are URL-encoded in token requests. The default is ``true``. Set this to
+      ``false`` if your secret contains special characters and your provider
+      rejects it.
+
     For a complete list of OIDC parameters, see `OpenID Connect Core
     <https://openid.net/specs/openid-connect-core-1_0.html#AuthRequest>`_ and
     your provider's documentation. By default, Streamlit sets

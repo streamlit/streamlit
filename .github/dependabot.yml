@@ -187,10 +187,6 @@ updates:
       - dependency-name: "pytest"
         # pytest >= 9.1.0 is causing issues and is not yet supported.
         versions: [">=9.1.0"]
-      - dependency-name: "authlib"
-        # Authlib >= 1.10 rejects Entra multi-tenant discovery documents
-        # (MismatchingIssuerError) and is not yet supported.
-        versions: [">=1.10.0"]
 
     # Batch non-breaking direct updates while keeping major updates separate.
     # More specific category groups are matched first; the catch-all

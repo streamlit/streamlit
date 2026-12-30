@@ -30,9 +30,9 @@ from urllib.parse import parse_qs, urlparse
 
 import httpx2
 import pytest
-from authlib.integrations import starlette_client
+from authlib.integrations import base_client, starlette_client
 from joserfc import jwt
-from joserfc.errors import InvalidClaimError
+from joserfc.errors import JoseError
 from joserfc.jwk import RSAKey
 from starlette.applications import Starlette
 from starlette.middleware.sessions import SessionMiddleware
@@ -41,7 +41,7 @@ from starlette.responses import PlainTextResponse, RedirectResponse, Response
 from starlette.routing import Route
 from starlette.testclient import TestClient
 
-from streamlit.errors import StreamlitMissingAuthlibError
+from streamlit.errors import StreamlitAuthError, StreamlitMissingAuthlibError
 from streamlit.runtime.secrets import AttrDict
 from streamlit.web.server.starlette import (
     starlette_app_utils,
@@ -322,6 +322,38 @@ def test_create_oauth_client_preserves_nested_module_not_found(
     assert exc_info.value.name == "httpx"
 
 
+def _create_client_for_metadata(
+    monkeypatch: pytest.MonkeyPatch,
+    provider: str,
+    provider_url: str,
+    metadata_issuer: str,
+    issuer: str | None = None,
+) -> Any:
+    """Create a client from secrets whose metadata request returns ``metadata_issuer``."""
+    provider_section: dict[str, Any] = {
+        "client_id": "cid",
+        "client_secret": "sec",
+        "server_metadata_url": f"{provider_url}/.well-known/openid-configuration",
+    }
+    if issuer is not None:
+        provider_section["issuer"] = issuer
+    auth_section = {"redirect_uri": "http://localhost:8501/oauth2callback"}
+    monkeypatch.setattr(
+        starlette_auth_routes,
+        "get_secrets_auth_section",
+        lambda: AttrDict(
+            {**auth_section, **provider_section}
+            if provider == "default"
+            else {**auth_section, provider: provider_section}
+        ),
+    )
+    client, _ = _create_oauth_client(provider)
+    client.client_kwargs["transport"] = httpx2.MockTransport(
+        lambda request: httpx2.Response(200, json={"issuer": metadata_issuer})
+    )
+    return client
+
+
 class TestCreateOAuthClientConfig:
     """Tests for _create_oauth_client's config assembly (with Authlib installed)."""
 
@@ -404,6 +436,88 @@ class TestCreateOAuthClientConfig:
 
         generate_mock.assert_called_once_with(auth_section)
         assert client.client_id == "generated-cid"
+
+    @pytest.mark.parametrize(
+        ("provider_url", "configured_issuer", "metadata_issuer"),
+        [
+            pytest.param(
+                "https://login.microsoftonline.com/common/v2.0",
+                None,
+                "https://login.microsoftonline.com/{tenantid}/v2.0",
+                id="entra_common",
+            ),
+            pytest.param(
+                "https://login.microsoftonline.us/organizations/v2.0",
+                None,
+                "https://login.microsoftonline.us/{tenantid}/v2.0",
+                id="entra_us_organizations",
+            ),
+            pytest.param(
+                "https://login.microsoftonline.com/consumers/v2.0",
+                None,
+                "https://login.microsoftonline.com/9188040d-6c67-4c5b-b112-36a304b66dad/v2.0",
+                id="entra_consumers",
+            ),
+            pytest.param(
+                "https://login.microsoftonline.com/contoso.com/v2.0",
+                "https://login.microsoftonline.com/11111111-1111-4111-8111-111111111111/v2.0",
+                "https://login.microsoftonline.com/11111111-1111-4111-8111-111111111111/v2.0",
+                id="configured_issuer",
+            ),
+        ],
+    )
+    @pytest.mark.parametrize("provider", ["default", "idp"])
+    def test_loads_metadata_with_issuer_that_differs_from_url(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        provider: str,
+        provider_url: str,
+        configured_issuer: str | None,
+        metadata_issuer: str,
+    ) -> None:
+        """Test that a known or configured issuer passes Authlib's issuer check."""
+        client = _create_client_for_metadata(
+            monkeypatch,
+            provider,
+            provider_url,
+            metadata_issuer,
+            issuer=configured_issuer,
+        )
+
+        metadata = asyncio.run(client.load_server_metadata())
+
+        assert metadata["issuer"] == metadata_issuer
+
+    @pytest.mark.skipif(
+        not hasattr(base_client, "MismatchingIssuerError"),
+        reason="Authlib validates the metadata issuer only since 1.10",
+    )
+    @pytest.mark.parametrize(
+        "provider_url",
+        [
+            pytest.param(
+                "https://login.microsoftonline.com/contoso.com/v2.0",
+                id="entra_tenant_domain",
+            ),
+            pytest.param(
+                "https://login.microsoftonline.com.evil.example/common/v2.0",
+                id="lookalike_host",
+            ),
+        ],
+    )
+    def test_explains_how_to_configure_mismatching_issuer(
+        self, monkeypatch: pytest.MonkeyPatch, provider_url: str
+    ) -> None:
+        """Test that a rejected issuer names the setting that fixes it."""
+        client = _create_client_for_metadata(
+            monkeypatch,
+            "idp",
+            provider_url,
+            "https://login.microsoftonline.com/{tenantid}/v2.0",
+        )
+
+        with pytest.raises(StreamlitAuthError, match=r'"idp".*set it as `issuer`'):
+            asyncio.run(client.load_server_metadata())
 
     def test_logout_params_do_not_affect_client_registration(
         self, monkeypatch: pytest.MonkeyPatch
@@ -1075,6 +1189,9 @@ _ENTRA_ISSUER_TEMPLATE = "https://login.microsoftonline.com/{tenantid}/v2.0"
 _ENTRA_TENANT_ID = "aaaabbbb-0000-cccc-1111-dddd2222eeee"
 _OTHER_ENTRA_TENANT_ID = "bbbbcccc-1111-dddd-2222-eeee3333ffff"
 
+# Authlib 1.10+ wraps joserfc's claim error in an OAuthError.
+_INVALID_ISS_ERRORS = (JoseError, starlette_client.OAuthError)
+
 
 @cache
 def _rsa_signing_key() -> RSAKey:
@@ -1182,7 +1299,7 @@ class TestStreamlitStarletteOAuth:
         self, iss: str, tid: str, key_issuer: str
     ) -> None:
         """Test that Entra issuers must match the tenant and the signing key."""
-        with pytest.raises(InvalidClaimError):
+        with pytest.raises(_INVALID_ISS_ERRORS, match=r"invalid_claim.*iss"):
             _parse_signed_id_token(
                 _ENTRA_ISSUER_TEMPLATE,
                 {"iss": iss, "tid": tid},
@@ -1208,7 +1325,7 @@ class TestStreamlitStarletteOAuth:
         )
         assert userinfo["iss"] == "https://provider.example"
 
-        with pytest.raises(InvalidClaimError):
+        with pytest.raises(_INVALID_ISS_ERRORS, match=r"invalid_claim.*iss"):
             _parse_signed_id_token(
                 "https://provider.example", {"iss": "https://other.example"}
             )

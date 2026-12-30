@@ -154,15 +154,16 @@ wheels = [
 
 [[package]]
 name = "authlib"
-version = "1.9.12"
+version = "1.10.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cryptography" },
     { name = "joserfc" },
+    { name = "typing-extensions", marker = "python_full_version < '3.13' or python_full_version >= '3.16'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/80/71/c9c93ab116069720d99643768e7099ad47b2792c95abf0be47be1f228e93/authlib-1.9.12.tar.gz", hash = "sha256:b963a6dec9d0412ec1566432083d2772c7b06e6fc617192043381a031386b44e", size = 184624, upload-time = "2026-12-16T13:43:16.583Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/98/bd/b9a04743846979e3c35dfe06cabebc9ad5ab918d2bc1d97dd850467b0ba6/authlib-1.10.0.tar.gz", hash = "sha256:8c233b38d02c2fbae1da0c88b57f7b2333b433e25f930e06468d96f9c6570db7", size = 285775, upload-time = "2026-12-21T21:01:44.396Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/76/d0/699367b4ff583f98c030297382296c7b272bfe16be0084f7db572856c613/authlib-1.9.12-py2.py3-none-any.whl", hash = "sha256:a280b16ca395aedf037c8e0137349f2302369a8f0b07b66cf184c9b10f7108e0", size = 267995, upload-time = "2026-12-16T13:43:15.287Z" },
+    { url = "https://files.pythonhosted.org/packages/9c/a2/eac4b72d1519d48490ad74bf1132321301331d861677efbb8153f29e65f2/authlib-1.10.0-py3-none-any.whl", hash = "sha256:6bd720624b7c8ff9ac2bf31ef88d7e957be6f2f0feccea5062a0aae713abe701", size = 395457, upload-time = "2026-12-21T21:01:42.621Z" },
 ]
 
 [[package]]
@@ -4606,7 +4607,6 @@ automation = [
     { name = "semver" },
 ]
 dev = [
-    { name = "authlib" },
     { name = "build" },
     { name = "httpx2" },
     { name = "hypothesis", version = "6.178.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.15.*' and platform_python_implementation == 'PyPy'" },
@@ -4641,7 +4641,6 @@ dev = [
     { name = "testfixtures" },
     { name = "twine" },
     { name = "ty" },
-    { name = "types-authlib" },
     { name = "types-protobuf" },
     { name = "types-psutil" },
     { name = "types-pytz" },
@@ -4651,7 +4650,6 @@ dev = [
     { name = "wheel" },
 ]
 integration = [
-    { name = "authlib" },
     { name = "dask" },
     { name = "duckdb" },
     { name = "httpx2" },
@@ -4688,7 +4686,6 @@ integration = [
     { name = "xarray", version = "2026.12.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12' and python_full_version < '3.16'" },
 ]
 test = [
-    { name = "authlib" },
     { name = "httpx2" },
     { name = "hypothesis", version = "6.178.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.15.*' and platform_python_implementation == 'PyPy'" },
     { name = "hypothesis", version = "6.179.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version != '3.15.*' or platform_python_implementation != 'PyPy'" },
@@ -4724,7 +4721,6 @@ automation = [
     { name = "semver" },
 ]
 dev = [
-    { name = "authlib", specifier = "<1.10" },
     { name = "build" },
     { name = "httpx2" },
     { name = "hypothesis" },
@@ -4758,7 +4754,6 @@ dev = [
     { name = "testfixtures" },
     { name = "twine" },
     { name = "ty", specifier = "==1.5.0" },
-    { name = "types-authlib" },
     { name = "types-protobuf" },
     { name = "types-psutil" },
     { name = "types-pytz" },
@@ -4768,7 +4763,6 @@ dev = [
     { name = "wheel" },
 ]
 integration = [
-    { name = "authlib", specifier = "<1.10" },
     { name = "dask" },
     { name = "duckdb" },
     { name = "httpx2" },
@@ -4803,7 +4797,6 @@ integration = [
     { name = "xarray" },
 ]
 test = [
-    { name = "authlib", specifier = "<1.10" },
     { name = "httpx2" },
     { name = "hypothesis" },
     { name = "parameterized" },
@@ -4961,18 +4954,6 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/d3/a2/215f2950787a82a5c1a13375f61c9c4b5d3dd4a8c2124c04ac2980d7a9de/ty-1.5.0-py3-none-win32.whl", hash = "sha256:49084437b4a0c782b30ea1b4e31083f23d7719ef9ca078720e8e004bfc444286", size = 14692096, upload-time = "2026-12-17T10:20:24.366Z" },
     { url = "https://files.pythonhosted.org/packages/b2/96/e425c6d203dca6ea6a086a9773f48468221743c4fc08618c83adc0631710/ty-1.5.0-py3-none-win_amd64.whl", hash = "sha256:17498058539ef9ba5fc90259ac0e5837f31e98812ffb7c380316aa59ccdab72a", size = 15916920, upload-time = "2026-12-17T10:20:26.491Z" },
     { url = "https://files.pythonhosted.org/packages/34/c5/c41e424e5727b3406ea243d7d0a29e1bd48a5dc017897bf2842311b95b45/ty-1.5.0-py3-none-win_arm64.whl", hash = "sha256:f0d81d10f852c4c4436846d66de67469e1694713dc815d3219bdda69bc226c58", size = 14900433, upload-time = "2026-12-17T10:20:28.855Z" },
-]
-
-[[package]]
-name = "types-authlib"
-version = "1.9.12.20261226"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "cryptography" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/01/0c/9f8a81c0b2675270be344cc9595617ba9daff3802dc55dc9fed41e58eb19/types_authlib-1.9.12.20261226.tar.gz", hash = "sha256:fd5a58d30d947a1e685fb71b6fa3a13245e94643edce3af5b98ff56aa38730e2", size = 54805, upload-time = "2026-12-26T07:56:52.686Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/a7/e8/4921611ebb7d494f73071596ae9fb0cf14caac683bb330da3510b5f5e8f6/types_authlib-1.9.12.20261226-py3-none-any.whl", hash = "sha256:bc40b457c7111b3ab4eae98ef95cdc6335882f737f6f35d94807d30c7c6d23d3", size = 114846, upload-time = "2026-12-26T07:56:51.832Z" },
 ]
 
 [[package]]

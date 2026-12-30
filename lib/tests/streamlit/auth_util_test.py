@@ -715,6 +715,8 @@ class GenerateDefaultProviderSectionTest(unittest.TestCase):
                 "server_metadata_url": "https://example.com/.well-known/openid-configuration",
                 "client_kwargs": AttrDict({"scope": "openid email profile"}),
                 "expose_tokens": ["id", "access"],
+                "issuer": "https://issuer.example.com",
+                "encode_client_credentials": False,
             }
         )
 
@@ -728,6 +730,8 @@ class GenerateDefaultProviderSectionTest(unittest.TestCase):
         )
         assert result["client_kwargs"] == {"scope": "openid email profile"}
         assert result["expose_tokens"] == ["id", "access"]
+        assert result["issuer"] == "https://issuer.example.com"
+        assert result["encode_client_credentials"] is False
 
     def test_generates_section_with_minimal_fields(self):
         """Test generating a default provider section with only client_id."""

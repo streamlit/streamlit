@@ -150,6 +150,10 @@ if st.button("Log out"):
 Provider names can't contain underscores. Only OIDC providers are supported —
 generic OAuth 2.0 providers won't work.
 
+If login fails with an `issuer` error (for example, a Microsoft URL with a tenant
+domain name instead of the tenant ID), set `issuer` next to `server_metadata_url`
+to the exact `issuer` value from that URL's document.
+
 If a provider's logout misbehaves (Microsoft Entra shows an account picker, AWS
 Cognito expects `logout_uri`), set `logout_params` in its section to change the
 query parameters `st.logout()` sends. See the `st.logout` reference.
