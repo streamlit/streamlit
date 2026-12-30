@@ -495,7 +495,7 @@ describe("AppView element", () => {
       }),
     },
   ])(
-    "keeps a focused widget in the $name clear of the header",
+    "applies the header scroll margin to a focused widget in the $name",
     ({ testId, overrides }) => {
       render(<AppView {...getProps(overrides())} />)
       const widget = document.createElement("button")

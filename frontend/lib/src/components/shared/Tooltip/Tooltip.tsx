@@ -322,12 +322,9 @@ function Tooltip({
       : HIDE_MIDDLEWARE,
   })
 
-  // Close tooltip when trigger scrolls out of view (hide middleware detects this).
-  // Only close once the trigger has been in view since the tooltip opened:
-  // WebKit fires focus before scrolling the focused trigger into view, so a
-  // tooltip opened by keyboard focus can start with its trigger off-screen.
-  // Guard against zero-size rects (e.g. JSDOM) where referenceHidden is always
-  // true because the reference has no layout.
+  // Close the tooltip when its trigger scrolls out of view, but only if the
+  // trigger has been in view since the tooltip opened. WebKit fires focus before
+  // it scrolls the trigger into view, so the trigger can start off-screen.
   const referenceHidden = middlewareData.hide?.referenceHidden ?? false
   const wasReferenceShownRef = useRef(false)
   useEffect(() => {
@@ -340,6 +337,8 @@ function Tooltip({
       return
     }
     if (wasReferenceShownRef.current && triggerRef.current) {
+      // Skip zero-size triggers (e.g. JSDOM), which the hide middleware always
+      // reports as hidden because they have no layout.
       // eslint-disable-next-line streamlit-custom/no-force-reflow-access
       const rect = triggerRef.current.getBoundingClientRect()
       if (rect.width > 0 || rect.height > 0) {

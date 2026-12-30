@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import re
+from collections.abc import Callable
 
 from playwright.sync_api import FloatRect, Locator, Page, expect
 
@@ -33,6 +34,10 @@ def _header_bottom(app: Page) -> float:
     return box["y"] + box["height"]
 
 
+def _is_below(locator: Locator, y: float) -> Callable[[], bool]:
+    return lambda: _box(locator)["y"] >= y - SUBPIXEL_TOLERANCE
+
+
 def test_shift_tab_keeps_focused_widget_below_header(app: Page):
     """Moving focus backwards never leaves a widget under the app header."""
     header_bottom = _header_bottom(app)
@@ -45,9 +50,7 @@ def test_shift_tab_keeps_focused_widget_below_header(app: Page):
         app.keyboard.press("Shift+Tab")
         button = app.get_by_role("button", name=f"Button {i}", exact=True)
         expect(button).to_be_focused()
-        assert _box(button)["y"] >= header_bottom - SUBPIXEL_TOLERANCE, (
-            f"Button {i} is focused under the header"
-        )
+        wait_until(app, _is_below(button, header_bottom))
 
 
 def test_heading_anchor_scrolls_directly_below_header(app: Page):

@@ -589,6 +589,30 @@ describe("Tooltip element", () => {
       setHidden(true)
       expect(screen.queryByTestId("stTooltipContent")).not.toBeInTheDocument()
     })
+
+    it("stays open when keyboard focus reopens it before the trigger scrolls into view", () => {
+      const setHidden = renderAndFocus()
+      setHidden(false)
+      const trigger = screen.getByRole("button", { name: "trigger" })
+      act(() => {
+        trigger.blur()
+      })
+      act(() => {
+        vi.advanceTimersByTime(500)
+      })
+      expect(screen.queryByTestId("stTooltipContent")).not.toBeInTheDocument()
+
+      setHidden(true)
+      act(() => {
+        setInteractionModality("keyboard")
+        trigger.focus()
+      })
+      act(() => {
+        vi.advanceTimersByTime(0)
+      })
+
+      expect(screen.getByTestId("stTooltipContent")).toBeVisible()
+    })
   })
 
   describe("hideFromAssistiveTech", () => {

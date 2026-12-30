@@ -110,11 +110,10 @@ export const StyledAppViewMain = styled.main<StyledAppViewMainProps>(
       alignItems: "center",
       height: `100dvh`,
 
-      // The header overlays the top of this scrollport, so keyboard focus
-      // could otherwise scroll a widget to a spot behind it (WCAG 2.4.11).
-      // Scoped to the focused element rather than set as container
-      // scroll-padding, which would also shift every programmatic
-      // scrollIntoView, such as floating toolbar repositioning.
+      // Keep keyboard-focused widgets below the header (WCAG 2.4.11). The
+      // header overlays this scrollport, so the browser treats a widget behind
+      // it as visible and doesn't scroll. Container scroll-padding would also
+      // shift every scrollIntoView call, such as floating toolbar repositioning.
       "& :focus-visible": {
         scrollMarginTop: theme.sizes.headerHeight,
       },

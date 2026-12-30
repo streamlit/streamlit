@@ -19,6 +19,6 @@ for i in range(40):
 
 st.header("Target heading", anchor="target-heading")
 
-# Enough content below the heading for its anchor to scroll it to the top.
+# Enough content below the heading for its anchor to land just below the header.
 for i in range(20):
     st.write(f"Filler {i}")
