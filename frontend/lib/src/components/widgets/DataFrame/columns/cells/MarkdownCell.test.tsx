@@ -263,11 +263,11 @@ describe("MarkdownCellEditor", () => {
   )
 
   it.each([
-    { value: null, isEmpty: true },
-    { value: "", isEmpty: true },
-    { value: "Some text", isEmpty: false },
+    { description: "shows", value: null, isEmpty: true },
+    { description: "shows", value: "", isEmpty: true },
+    { description: "does not show", value: "Some text", isEmpty: false },
   ])(
-    "shows the empty message for value $value: $isEmpty",
+    "$description the empty message for value $value",
     ({ value, isEmpty }) => {
       render(
         <MarkdownCellEditor

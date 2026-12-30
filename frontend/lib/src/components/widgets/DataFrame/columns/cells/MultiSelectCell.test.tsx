@@ -564,10 +564,10 @@ describe("Multi Select Editor", () => {
   })
 
   it.each([
-    { readonly: true, isShown: false },
-    { readonly: false, isShown: true },
+    { description: "hides", readonly: true, isShown: false },
+    { description: "shows", readonly: false, isShown: true },
   ])(
-    "shows the pill remove button when readonly is $readonly: $isShown",
+    "$description the pill remove button when readonly is $readonly",
     ({ readonly, isShown }) => {
       const mockCell = getMockCell({
         readonly,

@@ -1726,15 +1726,25 @@ describe("AppView element", () => {
         ])
       )
 
-    /** Runs the script-finished handler that AppView registered last. */
+    /** Runs every script-finished handler that AppView has not removed. */
     const finishScript = (props: AppViewProps): void => {
-      const handler = vi
-        .mocked(props.addScriptFinishedHandler)
-        .mock.lastCall?.at(0)
-      if (!handler) {
+      const registrations = new Map<() => void, number>()
+      const tally = (calls: [() => void][], delta: number): void => {
+        calls.forEach(([handler]) => {
+          registrations.set(handler, (registrations.get(handler) ?? 0) + delta)
+        })
+      }
+      tally(vi.mocked(props.addScriptFinishedHandler).mock.calls, 1)
+      tally(vi.mocked(props.removeScriptFinishedHandler).mock.calls, -1)
+      const activeHandlers = Array.from(registrations)
+        .filter(([, count]) => count > 0)
+        .map(([handler]) => handler)
+      if (activeHandlers.length === 0) {
         throw new Error("AppView did not register a script-finished handler")
       }
-      act(() => handler())
+      act(() => {
+        activeHandlers.forEach(handler => handler())
+      })
     }
 
     it("keeps the emptied sidebar until the script finishes, then removes it", () => {

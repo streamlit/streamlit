@@ -180,6 +180,7 @@ describe("PlotlyChart Component", () => {
     expect(MockPlot).not.toHaveBeenCalled()
 
     chartDimensions.width = 640
+    // A new element object bypasses memo() so the mocked width is read again.
     rerender(
       <FullscreenPlotlyChart
         element={new PlotlyChartProto(DEFAULT_ELEMENT)}

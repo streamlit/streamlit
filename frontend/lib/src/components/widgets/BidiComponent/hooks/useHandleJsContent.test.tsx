@@ -174,6 +174,7 @@ describe("useHandleJsContent", () => {
     it("runs the module's default export with the parent element", async () => {
       const init = vi.fn()
       const { loadScript } = renderExternalModule(init)
+      await vi.dynamicImportSettled()
       expect(init).not.toHaveBeenCalled()
 
       loadScript()

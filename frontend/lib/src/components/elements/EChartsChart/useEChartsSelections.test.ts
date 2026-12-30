@@ -4216,6 +4216,10 @@ describe("useEChartsSelections", () => {
       )
     })
 
+    afterEach(() => {
+      warnSpy.mockRestore()
+    })
+
     const renderSelections = (): {
       current: ReturnType<typeof useEChartsSelections>
     } =>

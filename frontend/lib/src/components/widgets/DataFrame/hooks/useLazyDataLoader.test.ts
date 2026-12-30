@@ -452,9 +452,10 @@ describe("useLazyDataLoader", () => {
 
     it("only requests the visible chunks that are not loaded", async () => {
       const { client, request } = makeClient(() => new Promise(() => {}))
-      const { result } = renderLoader(client)
+      const { result } = renderLoader(client, PAGE_SIZE, 6)
 
-      // Rows 0-3 span the seeded chunk 0 and the missing chunk 1.
+      // Rows 0-3 span the seeded chunk 0 and the missing chunk 1, while
+      // chunk 2 stays off-screen.
       result.current.onVisibleRegionChanged({
         x: 0,
         y: 0,

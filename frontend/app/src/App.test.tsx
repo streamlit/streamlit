@@ -8811,21 +8811,30 @@ describe("App", () => {
         const embeddingClass = Array.from(
           screen.getByTestId("stApp").classList
         ).find(name => name.startsWith("stAppEmbeddingId-"))
-        const appFrame = document.createElement("iframe")
-        document.body.appendChild(appFrame)
-        try {
-          const frameWindow = appFrame.contentWindow as Window
-          frameWindow.document.body.innerHTML = `<div class="${embeddingClass}"></div>`
-          const framePrint = vi.fn()
-          frameWindow.print = framePrint
-
-          await clickPrint()
-
-          expect(framePrint).toHaveBeenCalledTimes(1)
-          expect(printSpy).not.toHaveBeenCalled()
-        } finally {
-          appFrame.remove()
+        const frameDocument = document.implementation.createHTMLDocument()
+        frameDocument.body.innerHTML = `<div class="${embeddingClass}"></div>`
+        const framePrint = vi.fn()
+        const frameWindow: Record<string, unknown> = {
+          document: frameDocument,
+          print: framePrint,
         }
+        frameWindow.window = frameWindow
+        const appFrame = parentDocument.createElement("iframe")
+        // jsdom leaves contentWindow null for iframes in detached documents.
+        Object.defineProperty(appFrame, "contentDocument", {
+          value: frameDocument,
+          configurable: true,
+        })
+        Object.defineProperty(appFrame, "contentWindow", {
+          value: frameWindow,
+          configurable: true,
+        })
+        parentDocument.body.appendChild(appFrame)
+
+        await clickPrint()
+
+        expect(framePrint).toHaveBeenCalledTimes(1)
+        expect(printSpy).not.toHaveBeenCalled()
       })
 
       it("prints its own window when the embedding page is cross-origin", async () => {

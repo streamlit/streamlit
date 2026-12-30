@@ -967,10 +967,8 @@ describe("requestDefaultMetricsConfig fallback", () => {
   })
 
   it("uses fetched destinations without caching when localStorage is unavailable", async () => {
-    // eslint-disable-next-line no-proto
-    const storageProto = window.localStorage.__proto__
     const setItemSpy = vi
-      .spyOn(storageProto, "setItem")
+      .spyOn(Storage.prototype, "setItem")
       .mockImplementation(() => {
         throw new Error("localStorage is disabled")
       })
