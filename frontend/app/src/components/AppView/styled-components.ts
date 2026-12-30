@@ -124,7 +124,12 @@ export const StyledAppViewMain = styled.main<StyledAppViewMainProps>(
       // shift every scrollIntoView call, such as floating toolbar repositioning.
       // The sticky bottom container overlays the scrollport the same way, so
       // the bottom margin is its measured height (zero without one).
-      // WebKit ignores this margin for focused text and number inputs.
+      // WebKit ignores both margins for focused text and number inputs.
+      // Known limitation: a margin applies to every scrollable ancestor, so
+      // focus scrolling inside a short fixed-height st.container also reserves
+      // the bottom container's height, although nothing covers that
+      // container's bottom edge. Resetting it in nested containers would bring
+      // the bug back for containers that sit behind the bottom container.
       "& :focus-visible": {
         scrollMarginTop: theme.sizes.headerHeight,
         scrollMarginBottom: `var(${STICKY_BOTTOM_HEIGHT_PROPERTY}, 0px)`,
@@ -186,8 +191,8 @@ export const StyledStickyBottomContainer = styled.div(({ theme }) => ({
   zIndex: theme.zIndices.bottom,
 
   // Widgets in this container are already pinned to the bottom of the
-  // scrollport, so they must not inherit the margin that keeps main-area
-  // widgets clear of it. The doubled selector outranks the main container's.
+  // scrollport, so reset the margin that keeps main-area widgets clear of it.
+  // The doubled selector outranks the main container's.
   "&& :focus-visible": {
     scrollMarginBottom: 0,
   },

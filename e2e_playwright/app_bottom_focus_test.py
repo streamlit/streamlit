@@ -33,18 +33,30 @@ def _box(locator: Locator) -> FloatRect:
     return box
 
 
-def _is_above_bottom(page: Page, locator: Locator) -> Callable[[], bool]:
-    # Re-read the bottom container each time: its height can change.
+def _is_in_view(
+    page: Page, locator: Locator, *, check_top_edge: bool
+) -> Callable[[], bool]:
+    """Check that the locator ends above the bottom container.
+
+    With ``check_top_edge``, it must also start below the header.
+    """
+
+    # Re-read both edges each time: the bottom container's height can change.
     def check() -> bool:
         box = _box(locator)
+        header = _box(page.get_by_test_id("stHeader"))
         bottom = _box(page.get_by_test_id("stBottom"))
-        return box["y"] + box["height"] <= bottom["y"] + SUBPIXEL_TOLERANCE
+        is_above_bottom = box["y"] + box["height"] <= bottom["y"] + SUBPIXEL_TOLERANCE
+        is_below_header = (
+            box["y"] >= header["y"] + header["height"] - SUBPIXEL_TOLERANCE
+        )
+        return is_above_bottom and (is_below_header or not check_top_edge)
 
     return check
 
 
-def _tab_through_buttons_above_bottom(page: Page) -> None:
-    """Tab forward through all buttons, checking each stops above stBottom."""
+def _tab_through_buttons(page: Page, *, check_top_edge: bool) -> None:
+    """Tab forward through all buttons, checking each one stays in view."""
     start = page.get_by_role("button", name="Button 0", exact=True)
     start.focus()
 
@@ -52,7 +64,7 @@ def _tab_through_buttons_above_bottom(page: Page) -> None:
         page.keyboard.press("Tab")
         button = page.get_by_role("button", name=f"Button {i}", exact=True)
         expect(button).to_be_focused()
-        wait_until(page, _is_above_bottom(page, button))
+        wait_until(page, _is_in_view(page, button, check_top_edge=check_top_edge))
 
 
 @pytest.mark.parametrize(
@@ -64,29 +76,25 @@ def _tab_through_buttons_above_bottom(page: Page) -> None:
 def test_tab_keeps_focused_widget_above_bottom_container(
     app_with_query_params: tuple[Page, dict[str, Any]],
 ):
-    """Moving focus forward never leaves a widget under the bottom container."""
-    page, _ = app_with_query_params
-    _tab_through_buttons_above_bottom(page)
+    """Moving focus forward never leaves a widget under the bottom container.
 
+    The margin follows the container, so this also holds after the chat input
+    grows.
+    """
+    page, query_params = app_with_query_params
+    # An auto-positioned chat input pulls the view back to the bottom while
+    # the keyboard scrolls, which can move a focused button off the top of the
+    # page. That is independent of the bottom margin, so only check the top
+    # edge when the chat input doesn't auto-scroll.
+    check_top_edge = query_params["layout"] == "bottom"
+    _tab_through_buttons(page, check_top_edge=check_top_edge)
 
-@pytest.mark.parametrize(
-    "app_with_query_params",
-    [{"layout": "auto"}, {"layout": "bottom"}],
-    ids=["auto_positioned_chat_input", "chat_input_in_st_bottom"],
-    indirect=True,
-)
-def test_tab_clears_grown_bottom_container(
-    app_with_query_params: tuple[Page, dict[str, Any]],
-):
-    """The margin follows the bottom container when the chat input grows."""
-    page, _ = app_with_query_params
     bottom = page.get_by_test_id("stBottom")
     initial_height = _box(bottom)["height"]
-
     chat_input = page.get_by_test_id("stChatInputTextArea")
     chat_input.focus()
     for _ in range(4):
         chat_input.press("Shift+Enter")
     wait_until(page, lambda: _box(bottom)["height"] > initial_height)
 
-    _tab_through_buttons_above_bottom(page)
+    _tab_through_buttons(page, check_top_edge=check_top_edge)

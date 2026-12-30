@@ -23,10 +23,10 @@ import { STICKY_BOTTOM_HEIGHT_PROPERTY } from "./styled-components"
  * property on its parent, the main scroll container, so keyboard focus can
  * scroll widgets clear of the container.
  *
- * The height changes while the user types (a chat input grows) and `st.bottom`
- * can hold any elements, so it is measured instead of derived from the theme.
- * It is written straight to the DOM: tracking it in React state would rerender
- * the whole app view on every change.
+ * A chat input grows while the user types and `st.bottom` can hold any
+ * elements, so this hook measures the container instead of using a theme
+ * token. It writes the height straight to the DOM so that changes don't
+ * rerender the whole app view.
  *
  * @returns A callback ref to attach to the sticky bottom container.
  */
