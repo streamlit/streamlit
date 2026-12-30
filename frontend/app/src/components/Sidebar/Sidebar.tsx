@@ -231,18 +231,16 @@ const Sidebar: React.FC<SidebarProps> = ({
     appRootRef,
   ])
 
-  // AppView focuses the Collapse button on open without the browser's scroll,
-  // so a sidebar scrolled before it closed could reopen with the focused button
-  // off-screen. Track that the sidebar just opened so the first focus on the
-  // button can bring it into view (see `handleCollapseButtonFocus`).
+  // True from when the sidebar opens until its Collapse button first receives
+  // focus, so only that open-time focus can reset the scroll position.
   const isAwaitingOpenFocusRef = useRef(false)
   useLayoutEffect(() => {
     isAwaitingOpenFocusRef.current = !isCollapsed
   }, [isCollapsed])
 
-  // Scroll back to the top only for keyboard focus, where the focus ring must be
-  // visible. A mouse open keeps the user's scroll position, and a later focus
-  // event (such as the window regaining focus) doesn't reset it.
+  // On keyboard open, scroll to the top so the focus ring is visible: AppView
+  // focuses Collapse with `preventScroll`, which can leave it off-screen if the
+  // sidebar was scrolled before closing. Mouse opens keep the scroll position.
   const handleCollapseButtonFocus = useCallback(
     (event: FocusEvent<HTMLDivElement>) => {
       if (!isAwaitingOpenFocusRef.current) {
@@ -256,11 +254,11 @@ const Sidebar: React.FC<SidebarProps> = ({
     []
   )
 
-  // Escape closes an overlay sidebar, which covers the page like a modal
-  // drawer. Skip it when something else owns the key: popups inside the sidebar
-  // (selectbox, date picker, tooltip) set `defaultPrevented`, but element
-  // fullscreen and a non-dismissible `st.dialog` don't, so check their state.
-  // Escape that cancels an IME composition isn't meant for the sidebar either.
+  // Escape closes an overlay sidebar unless another control owns the key:
+  // popups inside the sidebar (selectbox, date picker, tooltip) set
+  // `defaultPrevented`, element fullscreen and a non-dismissible `st.dialog`
+  // need state checks, and Escape that cancels an IME composition belongs to
+  // the input method.
   const { isFullScreen } = useContext(ViewStateContext)
   const isOverlayOpen = isMobileViewport && !isCollapsed
   useEffect(() => {

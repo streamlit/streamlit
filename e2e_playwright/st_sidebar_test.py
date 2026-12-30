@@ -762,8 +762,8 @@ def test_overlay_sidebar_keeps_page_inert_after_selectbox_closes(
 
 
 def test_overlay_sidebar_reopens_with_collapse_button_in_view(app: Page):
-    """Test that reopening a sidebar that was scrolled before it closed shows the
-    focused Collapse button instead of leaving it off-screen.
+    """Test that reopening a scrolled sidebar with the keyboard scrolls the
+    focused Collapse button into view instead of leaving it off-screen.
     """
     sidebar = app.get_by_test_id("stSidebar")
     expand_button = app.get_by_test_id("stExpandSidebarButton")
@@ -809,7 +809,7 @@ def test_sidebar_keeps_scroll_position_when_reopened_with_mouse(app: Page):
 
     # Scroll while collapsed so the Collapse button stays clickable above.
     sidebar_content.evaluate("el => { el.scrollTop = el.scrollHeight }")
-    expect(collapse_button).not_to_be_in_viewport()
+    expect(sidebar_content).not_to_have_js_property("scrollTop", 0)
 
     expand_button.click()
     wait_until(app, create_sidebar_expanded_checker(sidebar))
@@ -818,7 +818,6 @@ def test_sidebar_keeps_scroll_position_when_reopened_with_mouse(app: Page):
     # only check that the sidebar wasn't scrolled back to the top.
     expect(collapse_button).to_be_focused()
     expect(collapse_button).not_to_be_in_viewport()
-    assert sidebar_content.evaluate("el => el.scrollTop") > 0
 
 
 def test_overlay_sidebar_escape_closes_only_open_tooltip(app: Page, app_base_url: str):

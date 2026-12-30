@@ -306,7 +306,7 @@ describe("Tooltip element", () => {
     act(() => {
       vi.advanceTimersByTime(0)
     })
-    expect(screen.getByTestId("stTooltipContent")).toBeInTheDocument()
+    expect(screen.getByTestId("stTooltipContent")).toBeVisible()
 
     const event = new KeyboardEvent("keydown", {
       key: "Escape",
