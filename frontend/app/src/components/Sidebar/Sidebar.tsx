@@ -15,7 +15,9 @@
  */
 
 import {
+  type FocusEvent,
   type ReactElement,
+  type Ref,
   useCallback,
   useContext,
   useEffect,
@@ -40,12 +42,14 @@ import {
   BaseButton,
   BaseButtonKind,
   DynamicIcon,
+  hasOpenUserDialog,
   IsSidebarContext,
   NavigationContext,
   SidebarConfigContext,
   useEmotionTheme,
   useScrollbarGutterSize,
   useWindowDimensionsContext,
+  ViewStateContext,
 } from "@streamlit/lib"
 import { localStorageAvailable, notNullOrUndefined } from "@streamlit/utils"
 
@@ -72,16 +76,18 @@ export interface SidebarProps {
   children?: ReactElement
   hasElements: boolean
   isCollapsed: boolean
+  /** Lets the parent move focus into the sidebar after it opens. */
+  collapseButtonRef?: Ref<HTMLButtonElement>
   /**
    * @param collapsed The new collapsed state.
    * @param shouldPersist Whether to save the state for the next visit.
-   * @param shouldReturnFocus Whether to move focus to the header's expand
-   *   button once the sidebar has collapsed.
+   * @param shouldMoveFocus Whether to focus Expand after closing or Collapse
+   *   after opening.
    */
   onToggleCollapse: (
     collapsed: boolean,
     shouldPersist?: boolean,
-    shouldReturnFocus?: boolean
+    shouldMoveFocus?: boolean
   ) => void
   widgetsDisabled: boolean
 }
@@ -91,6 +97,7 @@ const Sidebar: React.FC<SidebarProps> = ({
   children,
   hasElements,
   isCollapsed,
+  collapseButtonRef,
   onToggleCollapse,
   widgetsDisabled,
 }): ReactElement => {
@@ -224,6 +231,56 @@ const Sidebar: React.FC<SidebarProps> = ({
     appRootRef,
   ])
 
+  // True from when the sidebar opens until its Collapse button first receives
+  // focus, so only that open-time focus can reset the scroll position.
+  const isAwaitingOpenFocusRef = useRef(false)
+  useLayoutEffect(() => {
+    isAwaitingOpenFocusRef.current = !isCollapsed
+  }, [isCollapsed])
+
+  // On keyboard open, scroll to the top so the focus ring is visible: AppView
+  // focuses Collapse with `preventScroll`, which can leave it off-screen if the
+  // sidebar was scrolled before closing. Mouse opens keep the scroll position.
+  const handleCollapseButtonFocus = useCallback(
+    (event: FocusEvent<HTMLDivElement>) => {
+      if (!isAwaitingOpenFocusRef.current) {
+        return
+      }
+      isAwaitingOpenFocusRef.current = false
+      if (sidebarRef.current && event.target.matches(":focus-visible")) {
+        sidebarRef.current.scrollTop = 0
+      }
+    },
+    []
+  )
+
+  // Escape closes an overlay sidebar unless another control owns the key:
+  // popups inside the sidebar (selectbox, date picker, tooltip) set
+  // `defaultPrevented`, element fullscreen and a non-dismissible `st.dialog`
+  // need state checks, and Escape that cancels an IME composition belongs to
+  // the input method.
+  const { isFullScreen } = useContext(ViewStateContext)
+  const isOverlayOpen = isMobileViewport && !isCollapsed
+  useEffect(() => {
+    if (!isOverlayOpen || isFullScreen) {
+      return
+    }
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (
+        event.key === "Escape" &&
+        !event.defaultPrevented &&
+        !event.isComposing &&
+        !hasOpenUserDialog()
+      ) {
+        onToggleCollapse(true, true, true)
+      }
+    }
+    document.addEventListener("keydown", handleKeyDown)
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown)
+    }
+  }, [isOverlayOpen, isFullScreen, onToggleCollapse])
+
   function resetSidebarWidth(): void {
     // Double clicking on the resize handle resets sidebar to initial width or default
     const resetWidth = notNullOrUndefined(initialSidebarWidth)
@@ -239,7 +296,7 @@ const Sidebar: React.FC<SidebarProps> = ({
     onToggleCollapse(!isCollapsed)
   }, [isCollapsed, onToggleCollapse])
 
-  // Return focus to the header's expand button: the collapse button unmounts
+  // Hand focus to the header's expand button: the collapse button unmounts
   // on collapse, so focus would otherwise fall back to the page body.
   const handleCollapseButtonClick = useCallback(() => {
     onToggleCollapse(true, true, true)
@@ -330,8 +387,12 @@ const Sidebar: React.FC<SidebarProps> = ({
           {/* The sidebar stays mounted when collapsed; the header renders
               Expand in place of Collapse. */}
           {(!isSidebarLocked || isMobileViewport) && !isCollapsed && (
-            <StyledCollapseSidebarButton data-testid="stSidebarCollapseButton">
+            <StyledCollapseSidebarButton
+              data-testid="stSidebarCollapseButton"
+              onFocus={handleCollapseButtonFocus}
+            >
               <BaseButton
+                ref={collapseButtonRef}
                 kind={BaseButtonKind.HEADER_NO_PADDING}
                 onClick={handleCollapseButtonClick}
                 aria-label="Collapse sidebar"

@@ -22,6 +22,7 @@ import {
   mockTheme,
   type NavigationContextProps,
   type SidebarConfigContextProps,
+  type ViewStateContextProps,
 } from "@streamlit/lib"
 import {
   renderWithContexts,
@@ -78,6 +79,7 @@ function renderSidebar(
       appRootRef?: boolean
     }
     navigationContext?: Partial<NavigationContextProps>
+    viewStateContext?: Partial<ViewStateContextProps>
   }
 ): RenderWithContextsResult {
   const contextOptions: RenderWithContextsOptions = {
@@ -86,6 +88,7 @@ function renderSidebar(
       ...options?.sidebarConfigContext,
     },
     navigationContext: options?.navigationContext,
+    viewStateContext: options?.viewStateContext,
   }
 
   return renderWithContexts(
@@ -752,6 +755,139 @@ describe("Sidebar Component", () => {
           `width: ${expected}`
         )
       })
+    })
+  })
+
+  describe("Escape key", () => {
+    const setWindowWidth = (width: number): void => {
+      Object.defineProperty(window, "innerWidth", {
+        value: width,
+        writable: true,
+        configurable: true,
+      })
+    }
+
+    beforeEach(() => {
+      // Overlay-sized viewport, set before render so the sidebar measures it on mount.
+      setWindowWidth(500)
+    })
+
+    afterEach(() => {
+      setWindowWidth(1024)
+    })
+
+    it("requests a persisted collapse with focus handoff when Escape is pressed", async () => {
+      const user = userEvent.setup()
+      const mockOnToggleCollapse = vi.fn()
+      renderSidebar({
+        isCollapsed: false,
+        onToggleCollapse: mockOnToggleCollapse,
+      })
+
+      await user.keyboard("{Escape}")
+
+      expect(mockOnToggleCollapse).toHaveBeenCalledExactlyOnceWith(
+        true,
+        true,
+        true
+      )
+    })
+
+    it("does not collapse when Escape's default was prevented", () => {
+      const mockOnToggleCollapse = vi.fn()
+      renderSidebar({
+        isCollapsed: false,
+        onToggleCollapse: mockOnToggleCollapse,
+      })
+
+      const event = new KeyboardEvent("keydown", {
+        key: "Escape",
+        cancelable: true,
+        bubbles: true,
+      })
+      event.preventDefault()
+      document.dispatchEvent(event)
+
+      expect(mockOnToggleCollapse).not.toHaveBeenCalled()
+    })
+
+    it("ignores Escape while an st.dialog is open", async () => {
+      const user = userEvent.setup()
+      const mockOnToggleCollapse = vi.fn()
+      renderSidebar({
+        isCollapsed: false,
+        onToggleCollapse: mockOnToggleCollapse,
+      })
+      // A non-dismissible dialog lets Escape through without preventing it.
+      const dialog = document.createElement("div")
+      dialog.setAttribute("data-st-user-dialog", "true")
+      document.body.appendChild(dialog)
+
+      try {
+        await user.keyboard("{Escape}")
+
+        expect(mockOnToggleCollapse).not.toHaveBeenCalled()
+      } finally {
+        dialog.remove()
+      }
+    })
+
+    it("ignores Escape while an element is fullscreen", async () => {
+      const user = userEvent.setup()
+      const mockOnToggleCollapse = vi.fn()
+      renderSidebar(
+        { isCollapsed: false, onToggleCollapse: mockOnToggleCollapse },
+        { viewStateContext: { isFullScreen: true } }
+      )
+
+      await user.keyboard("{Escape}")
+
+      expect(mockOnToggleCollapse).not.toHaveBeenCalled()
+    })
+
+    it("ignores Escape that cancels an IME composition", () => {
+      const mockOnToggleCollapse = vi.fn()
+      renderSidebar({
+        isCollapsed: false,
+        onToggleCollapse: mockOnToggleCollapse,
+      })
+
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          isComposing: true,
+          bubbles: true,
+        })
+      )
+
+      expect(mockOnToggleCollapse).not.toHaveBeenCalled()
+    })
+
+    it("does not collapse sidebar on Escape when it is already collapsed", async () => {
+      const user = userEvent.setup()
+      const mockOnToggleCollapse = vi.fn()
+      renderSidebar({
+        isCollapsed: true,
+        onToggleCollapse: mockOnToggleCollapse,
+      })
+
+      await user.keyboard("{Escape}")
+
+      expect(mockOnToggleCollapse).not.toHaveBeenCalled()
+    })
+
+    it("does not collapse sidebar on Escape on desktop viewport", async () => {
+      const user = userEvent.setup()
+      setWindowWidth(1024)
+      const mockOnToggleCollapse = vi.fn()
+      renderSidebar({
+        isCollapsed: false,
+        onToggleCollapse: mockOnToggleCollapse,
+      })
+
+      await user.keyboard("{Escape}")
+
+      expect(mockOnToggleCollapse).not.toHaveBeenCalled()
     })
   })
 

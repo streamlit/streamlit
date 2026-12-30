@@ -341,16 +341,18 @@ function Tooltip({
     [setReference]
   )
 
-  // Close the tooltip on Escape without stopping event propagation.
-  // React Aria's useTooltipTrigger would register a document capture listener
-  // that calls stopPropagation(), preventing other handlers (e.g. textarea
-  // onKeyDown inside glide-data-grid) from ever seeing the Escape event.
-  // By managing state ourselves, we avoid that behavior entirely.
+  // Close the tooltip on Escape and call preventDefault() so an enclosing
+  // overlay (such as the overlay sidebar) doesn't also close, while letting the
+  // event propagate so other handlers (such as the textarea in glide-data-grid)
+  // still see it. React Aria's useTooltipTrigger would stop propagation, so we
+  // manage the state ourselves.
   useEffect(() => {
     if (!state.isOpen) return
 
     const onEscape = (e: KeyboardEvent): void => {
-      if (e.key === "Escape") {
+      // Escape that cancels an IME composition belongs to the input method.
+      if (e.key === "Escape" && !e.isComposing) {
+        e.preventDefault()
         stateRef.current.close(true)
       }
     }

@@ -26,12 +26,21 @@ interface Props {
   isEmbedded: boolean
   disableScrolling: boolean
   id?: string
+  /** Takes the container out of the Tab order and accessibility tree. */
+  inert?: "" | undefined
   children: ReactNode
 }
 
 export default function ScrollToBottomContainer(props: Props): ReactElement {
-  const { className, tabIndex, children, isEmbedded, disableScrolling, id } =
-    props
+  const {
+    className,
+    tabIndex,
+    children,
+    isEmbedded,
+    disableScrolling,
+    id,
+    inert,
+  } = props
   const scrollContainerRef = useScrollToBottom(true)
 
   return (
@@ -41,6 +50,7 @@ export default function ScrollToBottomContainer(props: Props): ReactElement {
       className={className}
       isEmbedded={isEmbedded}
       disableScrolling={disableScrolling}
+      inert={inert}
       ref={scrollContainerRef}
       data-testid="stAppScrollToBottomContainer"
     >
