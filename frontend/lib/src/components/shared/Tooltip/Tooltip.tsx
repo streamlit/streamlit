@@ -307,29 +307,46 @@ function Tooltip({
   // Floating UI owns positioning and scroll-tracking. The tooltip is portaled
   // into the shared overlay host so overflow or transform ancestors cannot
   // clip it, and so an open dialog does not mark it inert.
-  const { floatingStyles, middlewareData, setFloating, setReference } =
-    useFloatingOverlay({
-      open: state.isOpen,
-      placement: FLOATING_UI_PLACEMENT[placement],
-      offsetPx: 10,
-      extraMiddleware: fitAvailableWidth
-        ? FIT_AVAILABLE_WIDTH_MIDDLEWARE
-        : HIDE_MIDDLEWARE,
-    })
+  const {
+    floatingStyles,
+    middlewareData,
+    isPositioned,
+    setFloating,
+    setReference,
+  } = useFloatingOverlay({
+    open: state.isOpen,
+    placement: FLOATING_UI_PLACEMENT[placement],
+    offsetPx: 10,
+    extraMiddleware: fitAvailableWidth
+      ? FIT_AVAILABLE_WIDTH_MIDDLEWARE
+      : HIDE_MIDDLEWARE,
+  })
 
   // Close tooltip when trigger scrolls out of view (hide middleware detects this).
+  // Only close once the trigger has been in view since the tooltip opened:
+  // WebKit fires focus before scrolling the focused trigger into view, so a
+  // tooltip opened by keyboard focus can start with its trigger off-screen.
   // Guard against zero-size rects (e.g. JSDOM) where referenceHidden is always
   // true because the reference has no layout.
   const referenceHidden = middlewareData.hide?.referenceHidden ?? false
+  const wasReferenceShownRef = useRef(false)
   useEffect(() => {
-    if (referenceHidden && triggerRef.current) {
+    if (!isPositioned) {
+      wasReferenceShownRef.current = false
+      return
+    }
+    if (!referenceHidden) {
+      wasReferenceShownRef.current = true
+      return
+    }
+    if (wasReferenceShownRef.current && triggerRef.current) {
       // eslint-disable-next-line streamlit-custom/no-force-reflow-access
       const rect = triggerRef.current.getBoundingClientRect()
       if (rect.width > 0 || rect.height > 0) {
         stateRef.current.close(true)
       }
     }
-  }, [referenceHidden])
+  }, [isPositioned, referenceHidden])
 
   // Callback ref that TriggerArea calls to register the trigger DOM node with
   // both the local triggerRef (for referenceHidden check) and Floating UI.
