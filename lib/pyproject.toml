@@ -81,8 +81,7 @@ dependencies = [
   # 12.0.0 is the first release whose `ChunkedArray.to_pandas()` returns a
   # pandas extension column, such as periods and intervals, instead of its
   # Arrow storage.
-  # 26.0.0 is the first release with CPython 3.15 wheels. Cap at the next
-  # major (<27) so 26.x can install.
+  # The upper cap must allow 26.0.0, the first release with CPython 3.15 wheels.
   # See https://github.com/streamlit/streamlit/issues/17422.
   # PyArrow 25.0.0 can segfault when first imported from a short-lived worker thread.
   # See https://github.com/apache/arrow/issues/50471.
@@ -211,10 +210,6 @@ filterwarnings = [
   "ignore:The converter attribute was deprecated:matplotlib.MatplotlibDeprecationWarning:plotly.*:",
   # Altair selection deduplication warning - informational, not actionable
   "ignore:Automatically deduplicated selection parameter:UserWarning:",
-  # PyArrow <24 converts tz-aware pandas columns via Series.values, which pandas
-  # 3.1 deprecates. Drop this with the PyArrow <24 cap in the root pyproject.toml.
-  # No category: pandas.errors.Pandas4Warning doesn't exist before pandas 3.1.
-  "ignore:Series.values returning an ndarray that drops timezone:",
 
   # Pytest plugin compatibility
   # asyncio_default_fixture_loop_scope is required for pytest-asyncio but may
