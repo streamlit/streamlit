@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import type { ReactElement } from "react"
+import { type ReactElement, useId } from "react"
 
 import { DynamicIcon, StreamlitMarkdown } from "@streamlit/lib"
 
@@ -23,6 +23,7 @@ import {
   StyledNavSectionContainer,
   StyledNavSectionHeaderText,
   StyledSidebarNavSectionHeader,
+  StyledSidebarNavSectionItems,
 } from "./styled-components"
 
 interface NavSectionProps {
@@ -38,13 +39,18 @@ const NavSection = ({
   isExpanded,
   onToggle,
 }: NavSectionProps): ReactElement => {
+  const itemsId = useId()
+
   return (
     <StyledNavSectionContainer>
       {header && (
         <StyledSidebarNavSectionHeader
+          type="button"
           data-testid="stNavSectionHeader"
           onClick={onToggle}
-          isExpanded={isExpanded}
+          aria-expanded={isExpanded}
+          // The page list unmounts while collapsed, so only point at it when open.
+          aria-controls={isExpanded ? itemsId : undefined}
         >
           <StyledNavSectionHeaderText>
             <StreamlitMarkdown
@@ -56,12 +62,16 @@ const NavSection = ({
               inheritFont
             />
           </StyledNavSectionHeaderText>
-          <StyledChevronContainer isExpanded={isExpanded}>
+          <StyledChevronContainer isExpanded={isExpanded} aria-hidden="true">
             <DynamicIcon iconValue=":material/expand_more:" size="lg" />
           </StyledChevronContainer>
         </StyledSidebarNavSectionHeader>
       )}
-      {isExpanded && children}
+      {isExpanded && (
+        <StyledSidebarNavSectionItems id={itemsId}>
+          {children}
+        </StyledSidebarNavSectionItems>
+      )}
     </StyledNavSectionContainer>
   )
 }

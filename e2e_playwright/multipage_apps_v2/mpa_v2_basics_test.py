@@ -291,6 +291,54 @@ def test_section_headers_can_be_collapsed_and_expanded(
     ).to_be_visible()
 
 
+def test_sidebar_nav_section_and_view_button_keyboard_operable(app: Page):
+    """Test that section toggles and the View more button work from the keyboard
+    and show a focus indicator.
+    """
+    check_field(app, add_sidebar_elements=True)
+    wait_for_app_run(app)
+
+    nav = app.get_by_test_id("stSidebarNav")
+    page_links = nav.locator("a")
+    expect(page_links).to_have_count(10)
+
+    section_1_toggle = nav.get_by_role("button", name="Section 1")
+    expect(section_1_toggle).to_have_attribute("aria-expanded", "true")
+
+    # Tab to each control so it gets keyboard (focus-visible) focus. Browsers
+    # differ on which links and scroll areas are tab stops, so don't assume a
+    # count.
+    def tab_to(target: Locator, max_presses: int) -> None:
+        for _ in range(max_presses):
+            app.keyboard.press("Tab")
+            if target.evaluate("el => el === document.activeElement"):
+                break
+        expect(target).to_be_focused()
+
+    app.get_by_role("button", name="Collapse sidebar").focus()
+    tab_to(section_1_toggle, 4)
+    expect(section_1_toggle).not_to_have_css("box-shadow", "none")
+    chevron = section_1_toggle.locator("> span").last
+    expect(chevron).to_have_css("visibility", "visible")
+
+    app.keyboard.press("Enter")
+    expect(section_1_toggle).to_have_attribute("aria-expanded", "false")
+    expect(nav.get_by_text("page 2", exact=True)).not_to_be_visible()
+
+    app.keyboard.press("Space")
+    expect(section_1_toggle).to_have_attribute("aria-expanded", "true")
+    expect(nav.get_by_text("page 2", exact=True)).to_be_visible()
+
+    view_button = app.get_by_test_id("stSidebarNavViewButton")
+    expect(view_button).to_have_text("View 3 more")
+    tab_to(view_button, 20)
+    expect(view_button).not_to_have_css("box-shadow", "none")
+
+    app.keyboard.press("Enter")
+    expect(view_button).to_have_text("View less")
+    expect(page_links).to_have_count(13)
+
+
 def test_handles_expand_collapse_of_mpa_nav_correctly(
     themed_app: Page, assert_snapshot: ImageCompareFunction
 ):

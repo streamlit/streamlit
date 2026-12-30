@@ -191,7 +191,7 @@ export const StyledSidebarLinkText = styled.span<StyledSidebarNavLinkProps>(
   }
 )
 
-export const StyledChevronContainer = styled.div<{ isExpanded: boolean }>(
+export const StyledChevronContainer = styled.span<{ isExpanded: boolean }>(
   ({ isExpanded }) => ({
     visibility: "hidden",
     display: "flex",
@@ -210,10 +210,17 @@ export const StyledNavSectionHeaderText = styled.span(() => ({
   minWidth: 0,
 }))
 
-export const StyledSidebarNavSectionHeader = styled.header<{
-  isExpanded: boolean
-}>(({ theme }) => {
+export const StyledSidebarNavSectionHeader = styled.button(({ theme }) => {
   return {
+    // Button CSS reset
+    border: "none",
+    background: "none",
+    font: "inherit",
+    width: "100%",
+    textAlign: "left",
+    padding: theme.spacing.none,
+    borderRadius: theme.radii.default,
+
     fontSize: theme.fontSizes.sm,
     fontWeight: theme.fontWeights.semiBold,
     color: getNavTextColor(theme, false),
@@ -227,13 +234,25 @@ export const StyledSidebarNavSectionHeader = styled.header<{
     gap: theme.spacing.sm,
     cursor: "pointer",
     userSelect: "none",
-    "&:hover": {
+    "&:hover, &:focus-visible": {
       [`& > ${StyledChevronContainer}`]: {
         visibility: "visible",
       },
     },
+    "&:focus": {
+      outline: "none",
+    },
+    "&:focus-visible": {
+      boxShadow: theme.shadows.focusRingMuted,
+    },
   }
 })
+
+export const StyledSidebarNavSectionItems = styled.ul(({ theme }) => ({
+  listStyle: "none",
+  margin: theme.spacing.none,
+  padding: theme.spacing.none,
+}))
 
 export const StyledViewButton = styled.button(({ theme }) => {
   return {
@@ -249,13 +268,14 @@ export const StyledViewButton = styled.button(({ theme }) => {
     marginBottom: theme.spacing.none,
     marginRight: theme.spacing.none,
     padding: `${theme.spacing.threeXS} ${theme.spacing.sm}`,
-    "&:hover, &:active, &:focus": {
-      border: "none",
-      outline: "none",
-      boxShadow: "none",
-    },
     "&:hover": {
       backgroundColor: theme.colors.darkenedBgMix15,
+    },
+    "&:focus": {
+      outline: "none",
+    },
+    "&:focus-visible": {
+      boxShadow: theme.shadows.focusRingMuted,
     },
   }
 })
@@ -265,7 +285,7 @@ export const StyledSidebarNavSeparator = styled.div(({ theme }) => ({
   borderBottom: `${theme.sizes.borderWidth} solid ${theme.colors.borderColor}`,
 }))
 
-export const StyledNavSectionContainer = styled.div(({ theme }) => ({
+export const StyledNavSectionContainer = styled.li(({ theme }) => ({
   // Matches any section with a preceding sibling. Emotion flags :first-child
   // as unsafe for server-side rendering, and :first-of-type would miss a
   // section that follows individual page links (`li`) in the same list.
