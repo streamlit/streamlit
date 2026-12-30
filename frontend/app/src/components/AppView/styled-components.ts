@@ -92,6 +92,12 @@ export const StyledSkipToContentLink = styled.a(({ theme }) => ({
 }))
 /* eslint-enable streamlit-custom/no-hardcoded-theme-values */
 
+/**
+ * CSS custom property on the main scroll container that holds the height of
+ * the sticky bottom container. Set by `useStickyBottomHeight`.
+ */
+export const STICKY_BOTTOM_HEIGHT_PROPERTY = "--st-sticky-bottom-height"
+
 interface StyledAppViewMainProps {
   isEmbedded: boolean
   disableScrolling: boolean
@@ -116,9 +122,12 @@ export const StyledAppViewMain = styled.main<StyledAppViewMainProps>(
       // header overlays this scrollport, so the browser treats a widget behind
       // it as visible and skips scrolling. Container scroll-padding would also
       // shift every scrollIntoView call, such as floating toolbar repositioning.
+      // The sticky bottom container overlays the scrollport the same way, so
+      // the bottom margin is its measured height (zero without one).
       // WebKit ignores this margin for focused text and number inputs.
       "& :focus-visible": {
         scrollMarginTop: theme.sizes.headerHeight,
+        scrollMarginBottom: `var(${STICKY_BOTTOM_HEIGHT_PROPERTY}, 0px)`,
       },
 
       "&:focus": {
@@ -175,6 +184,13 @@ export const StyledStickyBottomContainer = styled.div(({ theme }) => ({
   bottom: 0,
   width: "100%",
   zIndex: theme.zIndices.bottom,
+
+  // Widgets in this container are already pinned to the bottom of the
+  // scrollport, so they must not inherit the margin that keeps main-area
+  // widgets clear of it. The doubled selector outranks the main container's.
+  "&& :focus-visible": {
+    scrollMarginBottom: 0,
+  },
 
   // move the bottom container to the end of pages in print-mode so that nothing
   // (e.g. a floating chat-input) overlays the actual app content

@@ -76,6 +76,7 @@ import {
   StyledSkillsNudgeAnchor,
   StyledStickyBottomContainer,
 } from "./styled-components"
+import { useStickyBottomHeight } from "./useStickyBottomHeight"
 
 /** Recursively checks for a chat input auto-positioned at the bottom. */
 function containsAutoPositionedChatInput(node: AppNode): boolean {
@@ -280,6 +281,7 @@ function AppView(props: AppViewProps): ReactElement {
   const Component = hasAutoPositionedChatInput
     ? ScrollToBottomContainer
     : StyledAppViewMain
+  const stickyBottomRef = useStickyBottomHeight()
 
   const renderBlock = (node: BlockNode): ReactElement => (
     <ContainerContentsWrapper
@@ -509,6 +511,7 @@ function AppView(props: AppViewProps): ReactElement {
            cover something if you scroll to the end.*/}
               <StyledAppViewBlockSpacer />
               <StyledStickyBottomContainer
+                ref={stickyBottomRef}
                 className="stBottom"
                 data-testid="stBottom"
               >

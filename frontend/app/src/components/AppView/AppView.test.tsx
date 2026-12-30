@@ -566,6 +566,111 @@ describe("AppView element", () => {
     }
   )
 
+  describe("sticky bottom container focus margin", () => {
+    const BOTTOM_HEIGHT_PROPERTY = "--st-sticky-bottom-height"
+    let resizeCallbacks: Map<HTMLElement, ResizeObserverCallback>
+
+    beforeEach(() => {
+      resizeCallbacks = new Map()
+      vi.stubGlobal(
+        "ResizeObserver",
+        class {
+          constructor(private readonly callback: ResizeObserverCallback) {}
+
+          observe(element: HTMLElement): void {
+            resizeCallbacks.set(element, this.callback)
+          }
+
+          unobserve(): void {}
+
+          disconnect(): void {}
+        }
+      )
+    })
+
+    afterEach(() => {
+      vi.unstubAllGlobals()
+    })
+
+    function resizeBottom(height: number): void {
+      act(() => {
+        resizeCallbacks.get(screen.getByTestId("stBottom"))?.(
+          [{ contentRect: { height } } as ResizeObserverEntry],
+          {} as ResizeObserver
+        )
+      })
+    }
+
+    it.each([
+      { name: "main container", isAutoPositioned: false },
+      { name: "scroll-to-bottom container", isAutoPositioned: true },
+    ])(
+      "publishes the bottom container height on the $name as it changes",
+      ({ isAutoPositioned }) => {
+        const elements = appRootWithBottom([
+          createChatInputNode("123", isAutoPositioned),
+        ])
+        render(<AppView {...getProps({ elements })} />)
+        // The scroll-to-bottom container uses its own test ID.
+        const main = screen.getByTestId("stBottom")
+          .parentElement as HTMLElement
+        expect(main).toHaveClass("stMain")
+        expect(main.style.getPropertyValue(BOTTOM_HEIGHT_PROPERTY)).toBe("")
+
+        resizeBottom(90)
+        expect(main.style.getPropertyValue(BOTTOM_HEIGHT_PROPERTY)).toBe(
+          "90px"
+        )
+
+        // The chat input grows while the user types.
+        resizeBottom(140)
+        expect(main.style.getPropertyValue(BOTTOM_HEIGHT_PROPERTY)).toBe(
+          "140px"
+        )
+      }
+    )
+
+    it("clears the published height once the bottom container is gone", () => {
+      const props = getProps({
+        elements: appRootWithBottom([createChatInputNode("123")]),
+      })
+      const { rerender } = render(<AppView {...props} />)
+      resizeBottom(90)
+      const main = screen.getByTestId("stMain")
+      expect(main.style.getPropertyValue(BOTTOM_HEIGHT_PROPERTY)).toBe("90px")
+
+      rerender(<AppView {...props} elements={appRootWithBottom([])} />)
+
+      expect(screen.queryByTestId("stBottom")).not.toBeInTheDocument()
+      expect(main.style.getPropertyValue(BOTTOM_HEIGHT_PROPERTY)).toBe("")
+    })
+
+    it("keeps focused main-area widgets above the bottom container, but not widgets inside it", () => {
+      render(
+        <AppView
+          {...getProps({
+            elements: appRootWithBottom([createChatInputNode("123")]),
+          })}
+        />
+      )
+      const mainWidget = document.createElement("button")
+      const bottomWidget = document.createElement("button")
+      screen.getByTestId("stMainBlockContainer").append(mainWidget)
+      screen.getByTestId("stBottomBlockContainer").append(bottomWidget)
+
+      act(() => mainWidget.focus())
+      expect(mainWidget).toHaveStyle({
+        scrollMarginBottom: `var(${BOTTOM_HEIGHT_PROPERTY}, 0px)`,
+      })
+
+      act(() => bottomWidget.focus())
+      expect(bottomWidget).toHaveStyle({ scrollMarginBottom: "0" })
+      expect(bottomWidget).not.toHaveStyle({
+        scrollMarginBottom: `var(${BOTTOM_HEIGHT_PROPERTY}, 0px)`,
+      })
+    })
+  })
+
   describe("top padding logic", () => {
     const getMainBlockContainerStyle = (): CSSStyleDeclaration => {
       return window.getComputedStyle(
