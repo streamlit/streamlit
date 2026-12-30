@@ -124,7 +124,9 @@ export const StyledAppViewMain = styled.main<StyledAppViewMainProps>(
       // shift every scrollIntoView call, such as floating toolbar repositioning.
       // The sticky bottom container overlays the scrollport the same way, so
       // the bottom margin is its measured height (zero without one).
-      // WebKit ignores both margins for focused text and number inputs.
+      // Some browsers scroll a focused text control to its caret and ignore
+      // both margins: WebKit for text and number inputs, text areas,
+      // selectboxes and multiselects, and Chromium for some text areas.
       // Known limitation: a margin applies to every scrollable ancestor, so
       // focus scrolling inside a short fixed-height st.container also reserves
       // the bottom container's height, although nothing covers that
