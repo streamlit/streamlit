@@ -329,7 +329,7 @@ def _create_client_for_metadata(
     metadata_issuer: str,
     **provider_settings: Any,
 ) -> Any:
-    """Create a client from secrets whose metadata request returns ``metadata_issuer``."""
+    """Create a client from test secrets and mock its metadata response."""
     provider_section: dict[str, Any] = {
         "client_id": "cid",
         "client_secret": "sec",
@@ -470,6 +470,12 @@ class TestCreateOAuthClientConfig:
                 },
                 "https://login.microsoftonline.com/11111111-1111-4111-8111-111111111111/v2.0",
                 id="configured_issuer",
+            ),
+            pytest.param(
+                "https://login.microsoftonline.com/common/v2.0/.well-known/openid-configuration",
+                {"issuer": "https://issuer.example"},
+                "https://issuer.example",
+                id="configured_issuer_overrides_entra",
             ),
         ],
     )

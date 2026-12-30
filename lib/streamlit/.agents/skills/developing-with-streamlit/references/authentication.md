@@ -153,7 +153,8 @@ generic OAuth 2.0 providers won't work.
 If login fails with an `issuer` error (for example, a Microsoft URL with a tenant
 domain name instead of the tenant ID), open `server_metadata_url` and check that
 the URL and the document's `issuer` belong to your identity provider. Then set
-`issuer` next to `server_metadata_url` to that exact value.
+`issuer` to that exact value next to `server_metadata_url`, in `[auth]` or
+`[auth.<provider>]`.
 
 If a provider's logout misbehaves (Microsoft Entra shows an account picker, AWS
 Cognito expects `logout_uri`), set `logout_params` in its section to change the
