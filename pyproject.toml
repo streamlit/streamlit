@@ -49,10 +49,10 @@ exclude-newer = "24 hours"
 # there; the published package still allows older pandas releases.
 override-dependencies = [
   "pandas>=3.0.0,<4",
-  # snowflake-snowpark-python's modin extra requires PyArrow <24 on Python >=3.14.
-  # Without this override, the lock would use 23.0.1 on every Python version, which
-  # has no CPython 3.15 wheels. 26.0.1 is the first release that fixes
-  # CVE-2026-111497. Drop this once Snowpark allows PyArrow >=26.0.1.
+  # Keep PyArrow on a release with the CVE-2026-111497 fix (26.0.1 is the first)
+  # and CPython 3.15 wheels. snowflake-snowpark-python's modin extra requires
+  # PyArrow <24 on Python >=3.14, which would otherwise lock 23.0.1 on every
+  # Python version. Drop this once Snowpark allows PyArrow >=26.0.1.
   "pyarrow>=26.0.1,<28",
 ]
 
