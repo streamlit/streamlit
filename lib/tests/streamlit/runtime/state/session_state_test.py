@@ -5646,10 +5646,6 @@ class ConditionalRemountBoundBehaviorTest(DeltaGeneratorTestCase):
         assert "my_widget" not in self.query_params._query_params
 
 
-# The labels the widgets in the URL repair tests show.
-_SPAN_LABELS = {"a": 1, "b": 1, "c": 1}
-
-
 class SeedWidgetFromUrlTest(DeltaGeneratorTestCase):
     """Tests for _seed_widget_from_url method."""
 
@@ -5723,7 +5719,7 @@ class SeedWidgetFromUrlTest(DeltaGeneratorTestCase):
             validator=lambda ui_value, **_kwargs: (
                 None
                 if ui_value.startswith("#")
-                else widget_checks.Violation("not_an_option")
+                else widget_checks.Violation("malformed")
             ),
         )
 
@@ -5737,45 +5733,39 @@ class SeedWidgetFromUrlTest(DeltaGeneratorTestCase):
 
     def test_seed_widget_repairs_a_value_with_the_widgets_repairer(self) -> None:
         """A refused URL value is repaired by the widget's repairer and checked again."""
-        self.query_params._query_params["span"] = ["b", "zzz"]
+        self.query_params._query_params["span"] = ["80", "20"]
 
         metadata = _create_test_widget_metadata(
             "widget_1",
-            value_type="string_array_value",
-            deserializer=lambda value: ("a", "c") if value is None else tuple(value),
+            value_type="double_array_value",
+            deserializer=lambda value: (0.0, 100.0) if value is None else tuple(value),
             serializer=list,
-            validator=lambda ui_value, **_kwargs: widget_checks.items_of(
-                _SPAN_LABELS, ui_value
-            ),
-            url_repairer=lambda wire, _violation: [
-                item if item in _SPAN_LABELS else "c" for item in wire
-            ],
+            validator=lambda ui_value, **_kwargs: widget_checks.ordered(ui_value),
+            url_repairer=lambda wire, _violation: sorted(wire),
         )
 
         seeded = self.session_state._seed_widget_from_url(
-            metadata, "span", "widget_1", ["b", "zzz"]
+            metadata, "span", "widget_1", ["80", "20"]
         )
 
         assert seeded is True
-        assert self.session_state._new_widget_state["widget_1"] == ("b", "c")
-        assert self.query_params._query_params["span"] == ["b", "c"]
+        assert self.session_state._new_widget_state["widget_1"] == (20.0, 80.0)
+        assert self.query_params._query_params["span"] == ["20", "80"]
 
     def test_seed_widget_clears_a_refused_value_without_a_repairer(self) -> None:
-        """A widget without a repairer, such as st.multiselect, clears the param."""
-        self.query_params._query_params["span"] = ["b", "zzz"]
+        """A widget without a repairer, such as st.date_input, clears the param."""
+        self.query_params._query_params["span"] = ["80", "20"]
 
         metadata = _create_test_widget_metadata(
             "widget_1",
-            value_type="string_array_value",
-            deserializer=lambda value: ("a", "c") if value is None else tuple(value),
+            value_type="double_array_value",
+            deserializer=lambda value: (0.0, 100.0) if value is None else tuple(value),
             serializer=list,
-            validator=lambda ui_value, **_kwargs: widget_checks.items_of(
-                _SPAN_LABELS, ui_value
-            ),
+            validator=lambda ui_value, **_kwargs: widget_checks.ordered(ui_value),
         )
 
         seeded = self.session_state._seed_widget_from_url(
-            metadata, "span", "widget_1", ["b", "zzz"]
+            metadata, "span", "widget_1", ["80", "20"]
         )
 
         assert seeded is False

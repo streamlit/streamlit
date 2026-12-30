@@ -14,7 +14,12 @@
  * limitations under the License.
  */
 
-import { fromTrackValue, sliderTrackMax, toTrackValue } from "./sliderStep"
+import {
+  clampToBounds,
+  fromTrackValue,
+  sliderTrackMax,
+  toTrackValue,
+} from "./sliderStep"
 
 // time.min .. time.max with a 15-minute step. time.max is 1µs short of 96 steps.
 const TIME_MIN = 0
@@ -90,5 +95,29 @@ describe("sliderStep", () => {
     const max = 0.30000000000000004
     expect(max).not.toBe(0.3)
     expect(sliderTrackMax(0, max, 0.001)).toBe(max)
+  })
+
+  it.each([
+    { name: "a value below min", values: [0.12], expected: [0.123] },
+    { name: "a value above max", values: [1.0000000000000002], expected: [1] },
+    {
+      name: "a range past both bounds",
+      values: [0.12, 1.1],
+      expected: [0.123, 1],
+    },
+    { name: "a value within the bounds", values: [0.5], expected: [0.5] },
+  ])("clamps $name to the bounds", ({ values, expected }) => {
+    expect(clampToBounds(values, 0.123, 1)).toEqual(expected)
+  })
+
+  it.each([
+    // Float error: React Aria snaps the lower thumb onto an upper thumb 1 ULP
+    // below it.
+    { values: [3.1, 3.0999999999999996], expected: [3.0999999999999996, 3.1] },
+    // An off-grid range, (17, 21) with step 10, snaps to (20, 17).
+    { values: [20, 17], expected: [17, 20] },
+    { values: [17, 20], expected: [17, 20] },
+  ])("orders the range $values", ({ values, expected }) => {
+    expect(clampToBounds(values, -3.9, 100)).toEqual(expected)
   })
 })

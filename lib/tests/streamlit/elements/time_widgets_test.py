@@ -37,6 +37,9 @@ from streamlit.elements.widgets.time_widgets import (
     _parse_date_filter_entry,
     _parse_max_date,
     _parse_min_date,
+    _read_iso_date,
+    _read_iso_datetime,
+    _read_iso_time,
     _resolve_today_to_selectable,
     _validate_date_availability,
     _validate_date_value,
@@ -47,6 +50,7 @@ from streamlit.errors import (
     StreamlitInvalidParameterTypeError,
 )
 from streamlit.proto.DateInput_pb2 import DateInput as DateInputProto
+from streamlit.runtime.state.widget_checks import Violation
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -319,3 +323,85 @@ def test_validate_date_availability_resets_values_it_cannot_compare(
     assert _validate_date_availability(
         current_value, parsed_values, _weekends_blocked()
     ) == (expected, True)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("2026-10-29", date(2026, 10, 29)),
+        ("0001-01-01", date(1, 1, 1)),
+        # The legacy URL layout is read by the deserializer, never sent.
+        ("2026/10/29", None),
+        ("2026-1-5", None),
+        ("20261029", None),
+        ("2026-02-30", None),
+        ("2026-10-29\n", None),
+        ("2026-10-29T00:00", None),
+        # Arabic-Indic digits, which `\d` would match.
+        (
+            "2026-10-29".translate({ord("0") + d: 0x0660 + d for d in range(10)}),
+            None,
+        ),
+    ],
+)
+def test_iso_date(text: str, expected: date | None) -> None:
+    """Only the YYYY-MM-DD layout the browser sends is read."""
+    result = _read_iso_date(text)
+    if expected is None:
+        assert result == Violation("malformed", {"expected": "a date as YYYY-MM-DD"})
+    else:
+        assert result == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("10:00", time(10, 0)),
+        # Seconds are accepted for any step, such as step=60.
+        ("10:00:00", time(10, 0)),
+        ("23:59:59", time(23, 59, 59)),
+        # Python 3.14 reads hour 24 as midnight.
+        ("24:00", None),
+        ("24:00:00", None),
+        ("10:60", None),
+        ("10:00:60", None),
+        ("1:00", None),
+        ("10:00:00.5", None),
+        ("10:00\n", None),
+        ("10:00+01:00", None),
+    ],
+)
+def test_iso_time(text: str, expected: time | None) -> None:
+    """HH:MM and HH:MM:SS are read; nothing else is."""
+    result = _read_iso_time(text)
+    if expected is None:
+        assert isinstance(result, Violation)
+        assert result.kind == "malformed"
+    else:
+        assert result == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("2026-10-29T10:15", datetime(2026, 10, 29, 10, 15)),
+        # A step that is not a whole number of minutes adds the seconds.
+        ("2026-10-29T10:15:30", datetime(2026, 10, 29, 10, 15, 30)),
+        ("2026-10-29T10:15:30.5", None),
+        ("2026-10-29 10:15", None),
+        ("2026/10/29, 10:15", None),
+        ("2026-10-29", None),
+        ("2026-10-29T10:15+01:00", None),
+        ("2026-10-29T25:00", None),
+        # Python 3.14 reads hour 24 as midnight of the next day.
+        ("2026-10-29T24:00", None),
+    ],
+)
+def test_iso_datetime(text: str, expected: datetime | None) -> None:
+    """Only the layouts the browser sends are read, with or without seconds."""
+    result = _read_iso_datetime(text)
+    if expected is None:
+        assert isinstance(result, Violation)
+        assert result.kind == "malformed"
+    else:
+        assert result == expected

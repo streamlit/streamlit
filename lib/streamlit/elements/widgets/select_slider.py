@@ -65,6 +65,7 @@ from streamlit.runtime.state import (
     WidgetCallback,
     WidgetKwargs,
     register_widget,
+    reset_refused_held_value,
     validate_on_change_mode,
     widget_checks,
 )
@@ -115,9 +116,20 @@ class SelectSliderSerde(Generic[T]):
 
     @cached_property
     def _label_counts(self) -> Counter[str]:
-        # Built on the first check, so a widget whose value never changes pays
-        # nothing for it.
+        # Built on first use, so an unkeyed widget whose value never changes
+        # skips it.
         return Counter(self.formatted_options)
+
+    @cached_property
+    def _first_indexes(self) -> dict[str, int]:
+        # The first option that shows each label. `formatted_option_to_index`
+        # holds the last one, which is the same unless options share a label.
+        if len(self.formatted_option_to_index) == len(self.formatted_options):
+            return self.formatted_option_to_index
+        indexes: dict[str, int] = {}
+        for index, label in enumerate(self.formatted_options):
+            indexes.setdefault(label, index)
+        return indexes
 
     @property
     def _is_range(self) -> bool:
@@ -126,15 +138,29 @@ class SelectSliderSerde(Generic[T]):
     def validate(
         self, ui_value: Sequence[str] | None, **_kwargs: Any
     ) -> Violation | None:
-        """Refuse a label a client was not shown.
+        """Refuse a label a client was not shown, or a value of the wrong shape.
 
-        A single slider sends one label; a range sends two and may repeat a
-        label when both ends match. Every label is checked; a wrong count is
-        left to ``deserialize``, which falls back to the default.
+        A single slider sends one label. A range sends two, its lower end
+        first, and may repeat a label when both ends show it.
         """
-        if not ui_value:
+        if ui_value is None:
             return None
-        return widget_checks.items_of(self._label_counts, ui_value, unique=False)
+        violation = widget_checks.item_count(
+            ui_value, allowed=(2,) if self._is_range else (1,)
+        )
+        if violation is not None:
+            return violation
+        violation = widget_checks.items_of(self._label_counts, ui_value, unique=False)
+        if widget_checks.browser_refuses(violation) or not self._is_range:
+            return violation
+        # Every label names an option here. The browser sends the labels of
+        # the two options it holds, so a label several options share can stand
+        # for any of them: the range is ordered if some choice of options is.
+        low, high = ui_value
+        order = widget_checks.ordered(
+            [self._first_indexes[low], self.formatted_option_to_index[high]]
+        )
+        return order or violation
 
     def repair(self, wire: list[str], violation: Violation) -> list[str] | None:
         """Replace a link's labels that name no option with the default's.
@@ -201,28 +227,31 @@ class SelectSliderSerde(Generic[T]):
     def deserialize(self, ui_value: list[str] | None) -> T | tuple[T, T] | str:
         """Convert formatted string list back to option value(s).
 
-        A label that names no option passes through as the label, so it does
-        not read as the stored value: ``validate`` refuses it.
+        A label that names no option passes through as the label, and a
+        wrong number of labels as a tuple, so neither reads as the stored
+        value: ``validate`` refuses both.
         """
         is_range = self._is_range
 
-        if not ui_value:
+        if ui_value is None:
             return self._get_default(is_range=is_range)
 
-        expected_len = 2 if is_range else 1
-        if len(ui_value) != expected_len:
-            # Wrong number of values (e.g. single URL param for a range
-            # select_slider); fall back to default so the URL param is cleared.
-            return self._get_default(is_range=is_range)
-
-        # Look up each string value. An unknown label keeps no index.
+        # Look up each string value. An unknown label keeps no index. A label
+        # several options share names the last of them, except at a range's
+        # lower end, which takes the first, so any range that `validate`
+        # accepts deserializes in order.
         results: list[tuple[int | None, T | str]] = []
-        for s in ui_value:
+        for position, s in enumerate(ui_value):
             idx = self.formatted_option_to_index.get(s)
+            if idx is not None and is_range and position == 0:
+                idx = self._first_indexes[s]
             if idx is not None and idx < len(self.options):
                 results.append((idx, self.options[idx]))
             else:
                 results.append((None, _UnknownLabel(s)))
+
+        if len(results) != (2 if is_range else 1):
+            return cast("tuple[T, T]", tuple(item for _, item in results))
 
         if is_range:
             (start_idx, start), (end_idx, end) = results
@@ -680,6 +709,16 @@ class SelectSliderMixin:
             )
         else:
             widget_state = maybe_coerce_enum(widget_state, options, opt)
+        # A keyed slider keeps its ID when `value` switches between one option
+        # and a range, or reordered options reverse its held range.
+        widget_state = reset_refused_held_value(
+            widget_state,
+            key=key,
+            bind=bind,
+            serializer=serde.serialize,
+            deserializer=serde.deserialize,
+            validator=serde.validate,
+        )
 
         # Validate the current value against the new options.
         # If the value is no longer valid (not in options), reset to default.
@@ -718,19 +757,11 @@ class SelectSliderMixin:
         serialized_value: list[str] | None = None
         # A format_func change, such as a language switch, leaves the browser
         # showing the held value's old labels, which the server would refuse on
-        # the next run. Ignore order-only swaps caused by deserialize() sorting
-        # a range with a shared label (e.g. ["jan", "mar"] -> ["mar", "jan"]),
-        # since resending swapped labels collapses the browser's first-match
-        # lookup, while still resyncing when format_func swaps unique labels.
+        # the next run.
         labels_changed = False
         if widget_state.incoming_serialized_values is not None:
             serialized_value = serde.serialize(current_value)
-            incoming_values = widget_state.incoming_serialized_values
-            if incoming_values != serialized_value:
-                is_shared_label_swap = sorted(incoming_values) == sorted(
-                    serialized_value
-                ) and any(serde._label_counts[label] > 1 for label in serialized_value)
-                labels_changed = not is_shared_label_swap
+            labels_changed = widget_state.incoming_serialized_values != serialized_value
 
         if value_needs_reset or widget_state.value_changed or labels_changed:
             if serialized_value is None:
