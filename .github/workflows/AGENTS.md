@@ -114,7 +114,7 @@ runner's system Python.
 | `python-tests.yml` | Push/PR to `develop` | Python unit tests, linting, type checking across all supported Python versions |
 | `js-tests.yml` | Push/PR to `develop` | Runs lint, type checks, and Knip in parallel with two Vitest shards. The `js-unit-tests` job checks all results and merges coverage. |
 | `js-unit-tests.yml` | `workflow_call` | Reusable JS unit test workflow (called by other workflows) |
-| `playwright.yml` | Push/PR to `develop`, nightly, release | Assigns whole test files to three shards using timing artifacts from successful `develop` runs. Runs Chromium, Firefox, and WebKit on each shard. Combines results in the required `playwright-e2e-tests` check. |
+| `playwright.yml` | Push/PR to `develop`, nightly, release | Assigns whole test files to three shards using timing artifacts from successful `develop` runs. Runs Chromium, Firefox, and WebKit on each shard. Combines results and reports how to reproduce failures in the required `playwright-e2e-tests` check. |
 | `playwright-changed-files.yml` | PR | Runs E2E tests only for changed test files (faster feedback) |
 | `playwright-custom-components.yml` | Push/PR to `develop` | E2E tests specifically for custom components |
 | `cli-regression.yml` | Push/PR to `develop` | CLI regression tests (builds package and runs CLI tests) |

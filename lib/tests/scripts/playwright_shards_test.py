@@ -170,6 +170,11 @@ def test_combine_validates_shards_and_keeps_diagnostics(
                 "duration": {"session_duration_seconds": 5},
                 "collected_test_ids": test_ids,
                 "rerun_details": [{"nodeid": test_ids[0], "rerun_count": 1}],
+                "failed_tests": [
+                    {"nodeid": test_ids[0], "browser": "webkit"},
+                ]
+                if exit_status
+                else [],
             },
         )
         attempt = 2 if shard == "1" and status == "stale_no_jobs" else 1
@@ -228,6 +233,11 @@ def test_combine_validates_shards_and_keeps_diagnostics(
     ).read_bytes()
     assert stats["summary"]["exit_status"] == result.returncode
     assert stats["rerun_details"][0]["rerun_count"] == 1
+    assert stats["failed_tests"] == (
+        [{"nodeid": "b_test.py::test_b[webkit]", "browser": "webkit", "shard": "2"}]
+        if status == "failed"
+        else []
+    )
     assert ("12.0 s" in summary.read_text(encoding="utf-8")) == (
         status != "stale_no_jobs"
     )
