@@ -448,6 +448,40 @@ describe("TopNav", () => {
     })
   })
 
+  it("navigates in-app when an internal page link is clicked", async () => {
+    const onPageChange = vi.fn()
+    const user = userEvent.setup()
+    const appPages: AppPage.$Properties[] = [
+      {
+        pageScriptHash: "hash_1",
+        pageName: "page 1",
+        urlPathname: "page_1",
+        isDefault: true,
+      },
+      {
+        pageScriptHash: "hash_2",
+        pageName: "page 2",
+        urlPathname: "page_2",
+        isDefault: false,
+      },
+    ]
+    renderTopNav({}, { navigationContext: { appPages, onPageChange } })
+    let wasDefaultPrevented: boolean | undefined
+    document.addEventListener(
+      "click",
+      event => {
+        wasDefaultPrevented = event.defaultPrevented
+      },
+      { once: true }
+    )
+
+    await user.click(screen.getByRole("link", { name: "page 2" }))
+
+    expect(onPageChange).toHaveBeenCalledExactlyOnceWith("hash_2")
+    // The browser must not also follow the href, which would reload the app.
+    expect(wasDefaultPrevented).toBe(true)
+  })
+
   describe("external links", () => {
     it("does not call onPageChange when clicking an external link", async () => {
       const onPageChange = vi.fn()

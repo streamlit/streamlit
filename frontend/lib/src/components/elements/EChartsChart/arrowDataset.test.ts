@@ -417,6 +417,11 @@ describe("quiverToEChartsRows", () => {
       expected: ["01:02:03.500", null],
     },
     {
+      name: "Int8",
+      column: { values: [1, -2, null], type: new Int8() },
+      expected: [1, -2, null],
+    },
+    {
       name: "Bool",
       column: { values: [true, false, null], type: new Bool() },
       expected: [true, false, null],

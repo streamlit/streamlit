@@ -1994,6 +1994,74 @@ describe("DateInput", () => {
       expect(props.widgetMgr.setStringArrayValue).toHaveBeenCalledTimes(1)
     })
 
+    it.each([
+      {
+        from: "start",
+        source: /Friday, May 10, 2024 selected$/,
+        target: /Monday, May 20, 2024 selected$/,
+        anchor: "2024-05-20",
+        expectedRange: ["2024-05-20", "2024-05-25"],
+      },
+      {
+        from: "end",
+        source: /Monday, May 20, 2024 selected$/,
+        target: /Friday, May 10, 2024 selected$/,
+        anchor: "2024-05-10",
+        expectedRange: ["2024-05-10", "2024-05-25"],
+      },
+    ])(
+      "starts a new range when the $from date is dragged onto the other endpoint",
+      async ({ source, target, anchor, expectedRange }) => {
+        const user = userEvent.setup()
+        const props = getProps({
+          isRange: true,
+          default: ["2024-05-10", "2024-05-20"],
+          min: "2024-01-01",
+          max: "2024-12-31",
+        })
+        render(<DateInput {...props} />)
+        const spy = vi.spyOn(props.widgetMgr, "setStringArrayValue")
+
+        const region = screen.getByTestId("stDateInput")
+        await user.click(getRangeDateSegments(region, "start").year)
+
+        const targetDay = await screen.findByLabelText(target)
+        await user.pointer([
+          { keys: "[MouseLeft>]", target: screen.getByLabelText(source) },
+          { target: targetDay },
+          { keys: "[/MouseLeft]", target: targetDay },
+        ])
+
+        await waitFor(() => {
+          expect(spy).toHaveBeenCalledWith(
+            props.element.id,
+            [anchor],
+            expect.objectContaining({ fromUser: true })
+          )
+        })
+        expect(spy).toHaveBeenCalledTimes(1)
+        expect(screen.getByTestId("stDateInputCalendar")).toBeVisible()
+        expect(getRangeDateSegments(region, "end").day).toHaveAttribute(
+          "data-placeholder",
+          "true"
+        )
+
+        await user.click(screen.getByLabelText(/Saturday, May 25, 2024/))
+
+        await waitFor(() => {
+          expect(spy).toHaveBeenLastCalledWith(
+            props.element.id,
+            expectedRange,
+            expect.objectContaining({ fromUser: true })
+          )
+        })
+        expect(spy).toHaveBeenCalledTimes(2)
+        expect(
+          screen.queryByTestId("stDateInputCalendar")
+        ).not.toBeInTheDocument()
+      }
+    )
+
     it("commits nothing when an endpoint press is released outside the calendar", async () => {
       const user = userEvent.setup()
       const props = getProps({
@@ -4613,6 +4681,54 @@ describe("DateInput range-mode keyboard navigation", () => {
 
     // Display should revert: start year should show the committed year
     expect(start.year).not.toHaveAttribute("data-placeholder", "true")
+  })
+})
+
+describe("DateInput range-mode Escape with a day missing from the month", () => {
+  // React Aria keeps "February 31" on screen until the start field loses focus,
+  // then replaces it with the last day of that month. Escape moves focus to the
+  // end field, so the corrected date arrives after the calendar has closed.
+  it("commits the corrected start date once and leaves later edits uncommitted", async () => {
+    const user = userEvent.setup()
+    const { sendRerunBackMsg, widgetMgr } = createFormWidgetMgr()
+    const props = getProps(
+      {
+        isRange: true,
+        default: ["2020-01-31", "2020-03-10"],
+        min: "2019-01-01",
+      },
+      { widgetMgr }
+    )
+    const spy = vi.spyOn(widgetMgr, "setStringArrayValue")
+    render(<DateInput {...props} />)
+    const region = screen.getByTestId("stDateInput")
+    const start = getRangeDateSegments(region, "start")
+    const end = getRangeDateSegments(region, "end")
+    await typeIntoSegment(user, start.month, "02")
+    expect(start.month).toHaveTextContent("02")
+    expect(start.day).toHaveTextContent("31")
+    spy.mockClear()
+    sendRerunBackMsg.mockClear()
+
+    await user.keyboard("{Escape}")
+
+    await waitFor(() => {
+      expect(spy).toHaveBeenCalledWith(
+        props.element.id,
+        ["2020-02-29", "2020-03-10"],
+        expect.objectContaining({ fromUser: true })
+      )
+    })
+    await waitForRerunFlush()
+    expect(sendRerunBackMsg).toHaveBeenCalledOnce()
+    expect(start.day).toHaveTextContent("29")
+    expect(end.day).toHaveFocus()
+    expect(screen.queryByTestId("stDateInputCalendar")).not.toBeInTheDocument()
+
+    spy.mockClear()
+    await user.keyboard("{ArrowUp}")
+    expect(end.day).toHaveTextContent("11")
+    expect(spy).not.toHaveBeenCalled()
   })
 })
 

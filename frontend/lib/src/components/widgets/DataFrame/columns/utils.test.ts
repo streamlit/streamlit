@@ -326,6 +326,23 @@ describe("toSafeString", () => {
   ])("converts %s to a valid string: %s", (input, expected) => {
     expect(toSafeString(input)).toEqual(expected)
   })
+
+  it("uses JSON for objects that cannot be converted to a string", () => {
+    // Objects without a prototype have no toString method.
+    const data = Object.assign(Object.create(null) as object, {
+      foo: "bar",
+      big: BigInt(5),
+    })
+
+    expect(toSafeString(data)).toBe('{"foo":"bar","big":5}')
+  })
+
+  it("shows the value type when neither string nor JSON conversion works", () => {
+    const circular = Object.create(null) as Record<string, unknown>
+    circular.self = circular
+
+    expect(toSafeString(circular)).toBe("[object]")
+  })
 })
 
 describe("toSafeBoolean", () => {
@@ -525,6 +542,10 @@ describe("toSafeDate", () => {
   ])("converts input %s to the correct date %s", (input, expectedOutput) => {
     expect(toSafeDate(input)).toEqual(expectedOutput)
   })
+
+  it("returns undefined for objects that cannot be converted to a number", () => {
+    expect(toSafeDate(Object.create(null))).toBeUndefined()
+  })
 })
 
 describe("countDecimals", () => {
@@ -662,6 +683,12 @@ describe("getLinkDisplayValueFromRegex", () => {
       new RegExp(".*meal=(.*)"),
       "https://example.com/feedme?meal=fish+%26+chips%3A+%C2%A39",
       "fish & chips: £9",
+    ],
+    // The match is not valid percent-encoding, so it cannot be decoded.
+    [
+      new RegExp("sale=(.*)"),
+      "https://example.com?sale=100%",
+      "https://example.com?sale=100%",
     ],
   ])(
     "extracts display value from %s with href %s to be %s",

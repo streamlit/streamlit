@@ -417,9 +417,33 @@ describe("applyColumnConfig", () => {
 
     warnSpy.mockRestore()
   })
+
+  it("keeps the current width when the configured width is unknown", () => {
+    const column = applyColumnConfig(
+      { ...MOCK_COLUMNS[1], width: 123 },
+      new Map([
+        ["column_1", { width: "huge" as "large", label: "Configured label" }],
+      ])
+    )
+
+    expect(column.width).toBe(123)
+    // The other options of the same config still apply.
+    expect(column.title).toBe("Configured label")
+  })
 })
 
 describe("getColumnConfig", () => {
+  it("logs an error and returns an empty config for invalid JSON", () => {
+    const errorSpy = vi
+      .spyOn(getLogger("useColumnLoader"), "error")
+      .mockImplementation(() => {})
+
+    expect(getColumnConfig("{not-valid-json")).toEqual(new Map())
+    expect(errorSpy).toHaveBeenCalledExactlyOnceWith(expect.any(SyntaxError))
+
+    errorSpy.mockRestore()
+  })
+
   it("extract the column config from the proto element", () => {
     const element = DataframeProto.create({
       arrowData: { data: UNICODE },
@@ -455,6 +479,24 @@ describe("getColumnType", () => {
 
     const column2 = getColumnType(MOCK_COLUMNS[2])
     expect(column2).toBe(TextColumn)
+  })
+
+  it("warns and falls back to the Arrow type for an unknown column type", () => {
+    const warnSpy = vi
+      .spyOn(getLogger("useColumnLoader"), "warn")
+      .mockImplementation(() => {})
+
+    const columnType = getColumnType({
+      ...MOCK_COLUMNS[1],
+      columnTypeOptions: { type: "unknown-type" },
+    })
+
+    expect(columnType).toBe(NumberColumn)
+    expect(warnSpy).toHaveBeenCalledExactlyOnceWith(
+      "Unknown column type configured in column configuration: unknown-type"
+    )
+
+    warnSpy.mockRestore()
   })
 
   it.each([

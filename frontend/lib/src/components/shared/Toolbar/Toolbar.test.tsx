@@ -876,6 +876,123 @@ describe("Toolbar beside an element", () => {
     await flushFloatingUi()
   })
 
+  it("hides after the pointer leaves the viewport from the element", async () => {
+    vi.useFakeTimers()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    render(
+      <ToolbarBesideContext.Provider value={true}>
+        <div data-testid="toolbar-host">
+          <Toolbar {...getToolbarProps({ locked: false })} />
+        </div>
+      </ToolbarBesideContext.Provider>
+    )
+    const toolbar = screen.getByTestId("stElementToolbar")
+    await user.hover(screen.getByTestId("toolbar-host"))
+
+    act(() => {
+      document.documentElement.dispatchEvent(new Event("pointerleave"))
+    })
+    // The close delay keeps the bar up in case the pointer comes right back.
+    expect(toolbar).toHaveStyle({ opacity: "1" })
+
+    act(() => {
+      vi.advanceTimersByTime(120)
+    })
+    expect(toolbar).toHaveStyle({ opacity: "0" })
+    vi.useRealTimers()
+    await flushFloatingUi()
+  })
+
+  describe("keys pressed on the bar's only action", () => {
+    /** Renders controls around a beside bar and focuses its Fullscreen button. */
+    const renderWithFocusedAction = async ({
+      before,
+      after,
+    }: {
+      before?: ReactNode
+      after?: ReactNode
+    }): Promise<HTMLElement> => {
+      render(
+        <>
+          {before}
+          <ToolbarBesideContext.Provider value={true}>
+            <div data-testid="toolbar-host">
+              <Toolbar {...getToolbarProps()} />
+            </div>
+          </ToolbarBesideContext.Provider>
+          {after}
+        </>
+      )
+      await flushFloatingUi()
+      const fullscreen = screen.getByRole("button", { name: "Fullscreen" })
+      act(() => fullscreen.focus())
+      return fullscreen
+    }
+
+    it("skips controls that can't take focus on Tab", async () => {
+      const user = userEvent.setup()
+      await renderWithFocusedAction({
+        after: (
+          <>
+            <button type="button" disabled>
+              disabled
+            </button>
+            <button type="button" hidden>
+              hidden
+            </button>
+            <div data-testid="background">
+              <button type="button">background</button>
+            </div>
+            <button type="button">after</button>
+          </>
+        ),
+      })
+      // Open modals hide the content behind them this way.
+      screen.getByTestId("background").setAttribute("aria-hidden", "true")
+
+      await user.tab()
+
+      expect(screen.getByRole("button", { name: "after" })).toHaveFocus()
+      await flushFloatingUi()
+    })
+
+    it("moves to the control before the element on Shift+Tab", async () => {
+      const user = userEvent.setup()
+      await renderWithFocusedAction({
+        before: <button type="button">before</button>,
+        after: <button type="button">after</button>,
+      })
+
+      await user.tab({ shift: true })
+
+      expect(screen.getByRole("button", { name: "before" })).toHaveFocus()
+      await flushFloatingUi()
+    })
+
+    it.each([
+      { key: "Tab", reason: "nothing follows the element" },
+      { key: "ArrowDown", reason: "it is not a Tab key" },
+    ])("leaves $key to the browser when $reason", async ({ key }) => {
+      const user = userEvent.setup()
+      await renderWithFocusedAction({
+        before: <button type="button">before</button>,
+      })
+      let wasDefaultPrevented: boolean | undefined
+      document.addEventListener(
+        "keydown",
+        event => {
+          wasDefaultPrevented = event.defaultPrevented
+        },
+        { once: true }
+      )
+
+      await user.keyboard(`{${key}}`)
+
+      expect(wasDefaultPrevented).toBe(false)
+      await flushFloatingUi()
+    })
+  })
+
   it("shows when a toolbar button receives keyboard focus", async () => {
     render(
       <ToolbarBesideContext.Provider value={true}>

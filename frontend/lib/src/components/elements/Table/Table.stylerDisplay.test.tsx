@@ -80,4 +80,16 @@ describe("st.table styler display text", () => {
     expect(screen.queryByText("bar")).not.toBeInTheDocument()
     expect(screen.getByText("foo")).toBeVisible()
   })
+
+  it("turns the styler's tooltip markup into an element instead of cell text", () => {
+    displayOverrides.current = { foo: 'foo<span class="pd-t"></span>' }
+    renderUnicodeTable()
+
+    const tooltipCell = screen.getByRole("cell", { name: "foo" })
+    expect(tooltipCell.querySelector("span.pd-t")).toBeInTheDocument()
+    expect(tooltipCell).toHaveTextContent(/^foo$/)
+    expect(
+      screen.getByRole("cell", { name: "bar" }).querySelector("span.pd-t")
+    ).not.toBeInTheDocument()
+  })
 })

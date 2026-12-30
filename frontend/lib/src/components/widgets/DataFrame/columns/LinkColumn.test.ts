@@ -199,6 +199,19 @@ describe("LinkColumn", () => {
     expect(cell.displayData).toBe("streamlit")
   })
 
+  it("uses displayText as static text when it is an invalid regex", () => {
+    const mockColumn = LinkColumn({
+      ...MOCK_LINK_COLUMN_PROPS,
+      columnTypeOptions: { display_text: "Open (?docs)" },
+    })
+
+    const cell = mockColumn.getCell("https://streamlit.io", true) as UriCell
+
+    expect(isErrorCell(cell)).toBe(false)
+    expect(cell.displayData).toBe("Open (?docs)")
+    expect(cell.data).toBe("https://streamlit.io")
+  })
+
   it("sets displayed value as the applied regex to the href when displayText is a regex", () => {
     const mockColumn = LinkColumn({
       ...MOCK_LINK_COLUMN_PROPS,
