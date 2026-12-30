@@ -162,12 +162,10 @@ _DEFAULT_MIN_BOUND_TIME: Final = time(hour=0, minute=0)
 # minute-granular steps strip seconds during normalization.
 _DEFAULT_MAX_BOUND_TIME: Final = time(hour=23, minute=59, second=59)
 
-# The layouts the browser sends, which the serdes' `validate` matches in full, so
-# a trailing newline is refused too. They use `[0-9]` because `\d` also matches
-# the digits of other scripts. The hour stops at 23 because Python 3.14's
-# `fromisoformat` reads hour 24 as midnight, which the browser never sends. The
-# browser sends seconds only for a sub-minute `step`, but `validate` accepts them
-# for any `step`.
+# The browser's wire layouts, which `validate` matches in full, so a trailing
+# newline is refused. `[0-9]` keeps out other scripts' digits, which `\d`
+# matches, and hours stop at 23, because Python 3.14's `fromisoformat` also
+# reads hour 24. Seconds are optional at any `step`.
 _ISO_DATE_RE: Final = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _ISO_HOUR: Final = r"(?:[01][0-9]|2[0-3])"
 _ISO_TIME_RE: Final = re.compile(rf"{_ISO_HOUR}:[0-9]{{2}}(?::[0-9]{{2}})?")
@@ -1143,8 +1141,8 @@ class DateTimeInputSerde:
         # Pass an invalid value through instead of returning the default. The
         # boundary check skips unchanged values, so a default that equals the
         # stored value would hide the refusal.
-        # The legacy layout is read for URL values, which URL seeding
-        # validates after serializing them again.
+        # URL values may use the legacy layout, and URL seeding validates
+        # them after serializing them again.
         if ui_value is None or len(ui_value) == 0:
             return self.value
         # Prefer seconds when present so sub-minute steps round-trip.

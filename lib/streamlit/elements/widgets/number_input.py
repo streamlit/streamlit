@@ -136,7 +136,7 @@ class NumberInputSerde:
             and val is not None
             and math.isfinite(val)
         ):
-            # A URL value of 2.9 still seeds 2.
+            # A URL value of 2.9 seeds 2; validate refuses a client's fraction.
             val = int(val)
         return val
 

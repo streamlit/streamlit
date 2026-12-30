@@ -496,6 +496,14 @@ class WidgetWritesTest(SnapshotCase):
         render_value_widgets()
         self._check({key: sent}, expected)
 
+    def test_a_one_item_slider_list_takes_one_value(self) -> None:
+        """A slider whose default is a one-item list reports and takes one value."""
+        st.slider("Listed", 0, 10, [5], key="listed")
+        tree = self._build().document["tree"]
+        (schema,) = [n["value_schema"] for n in _walk(tree) if n.get("key") == "listed"]
+        assert (schema["minItems"], schema["maxItems"]) == (1, 1)
+        self._check({"listed": [6]}, (6,))
+
     @parameterized.expand(
         [
             (

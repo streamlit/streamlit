@@ -294,8 +294,9 @@ def reset_refused_held_value(
     ``value`` switching between a number and a range, so its held value can
     then have the wrong shape, type, or bounds. This resets that value to the
     default without a callback, sends it to the browser, and drops a bound
-    query parameter. A value app code assigned through ``st.session_state``
-    in this run is skipped, since each widget handles those itself.
+    query parameter. It skips a value app code assigned through
+    ``st.session_state``, which each widget handles itself: one assigned in
+    this run, and one outside the bounds the previous run refused too.
     """
     if key is None:
         return widget_state
@@ -303,19 +304,20 @@ def reset_refused_held_value(
     if session_state.is_new_state_value(key):
         return widget_state
     value = widget_state.value
-    try:
-        refused = widget_checks.browser_refuses(
-            validator(serializer(value), value=value)
-        )
-    except Exception:
-        # A value of another type, such as a date on a numeric slider.
-        refused = True
-    if not refused:
+    refusal = _refusal(validator, serializer, value)
+    if refusal is None:
+        return widget_state
+    previous = widget_state.previous_metadata
+    if refusal == "out_of_range" and (
+        previous is None or _refusal(previous.validator, previous.serializer, value)
+    ):
+        # A client value was within the previous bounds, so this one came from
+        # app code, such as a date outside a date input's implicit bounds.
         return widget_state
     default = deserializer(None)
     if value == default:
-        # A refused default, such as a reversed date range, would be resent
-        # on every run, overwriting a value staged in a form.
+        # Skip a refused default, such as a reversed date range, which the server
+        # would otherwise resend on every run, overwriting a value staged in a form.
         return widget_state
     session_state.reset_state_value(key, default)
     if bind == "query-params":
@@ -323,3 +325,17 @@ def reset_refused_held_value(
         with session_state.query_params() as qp:
             qp.remove_param(key)
     return replace(widget_state, value=default, value_changed=True)
+
+
+def _refusal(
+    validator: WidgetValidator | None, serializer: WidgetSerializer[T], value: T
+) -> str | None:
+    """The kind of violation a client sending ``value`` is refused for, if any."""
+    if validator is None:
+        return None
+    try:
+        violation = validator(serializer(value), value=value)
+    except Exception:
+        # A value of another type, such as a date on a numeric slider.
+        return "unreadable"
+    return violation.kind if widget_checks.browser_refuses(violation) else None

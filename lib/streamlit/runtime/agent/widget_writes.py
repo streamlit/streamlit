@@ -34,10 +34,10 @@ covers:
     whether a value is one of its options, within its bounds, in a layout
     its frontend sends, and a range of the right length in order.
   - Only a value whose wire form equals the stored one skips the validator,
-    so a value the widget would convert, such as ``2.5`` for an integer input
-    holding ``2``, is refused rather than corrected. The unset form, which
-    ``null`` sends unless it clears a widget, reads as the default without a
-    conversion, so it is compared after deserializing.
+    so ``2.5`` for an integer input holding ``2`` still reaches it, although
+    both read as ``2``. The unset form, which ``null`` sends unless it clears
+    a widget, reads as the default without a conversion, so it is compared
+    after deserializing.
   - Unlike a browser session, a request is also refused for a label several
     options share, unless it is unchanged.
   - A value that is unchanged is left out of the ``WidgetStates``, so
@@ -56,9 +56,9 @@ wire type, serializer, and deserializer) and the widget's own checks, which
 decide which values it accepts. A refusal names the constraint, such as the
 options or the bounds.
 
-A text or chat input's `max_chars` is left to the widget, which cuts the
-text for browsers and agents alike. #16203 tracks the constraints still
-enforced only in the browser.
+A text or chat input's `max_chars` and a malformed color are left to the
+widget, which cuts the text or resets the color for browsers and agents
+alike. #16203 tracks the constraints still enforced only in the browser.
 """
 
 from __future__ import annotations
@@ -285,8 +285,8 @@ def _duplicate_items(violation: Violation, sent: _Sent) -> AgentRequestError:
 def _bound_text(bound: Any) -> str:
     """A bound as a request would send it: ISO text for a date or time.
 
-    A time of day is written to the minute unless it has seconds, as
-    `st.datetime_input` takes `YYYY-MM-DDTHH:MM`.
+    A time of day without seconds or microseconds is written to the minute,
+    as `st.datetime_input` takes `YYYY-MM-DDTHH:MM`.
     """
     if isinstance(bound, (dt.datetime, dt.time)) and not (
         bound.second or bound.microsecond

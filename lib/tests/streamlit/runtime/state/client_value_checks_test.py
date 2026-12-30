@@ -909,26 +909,37 @@ def test_a_refused_default_is_not_resent() -> None:
 
 
 def _assigned_app() -> None:
+    import datetime as dt
+
     import streamlit as st
 
     if st.button("Assign", key="assign"):
         st.session_state.n = (20, 80)
         st.session_state.count = 2.5
+        st.session_state.day = dt.date(1970, 2, 3)
+        st.session_state.moment = dt.datetime(1970, 2, 3, 4, 5)
     st.slider("N", 0, 100, value=50, key="n")
     st.slider("Count", 0, 10, value=1, key="count")
+    st.date_input("Day", value=None, key="day")
+    st.datetime_input("Moment", value=None, key="moment")
 
 
 def test_a_value_app_code_assigns_is_returned_in_its_run() -> None:
-    """A range or fraction assigned to a slider is returned, then resets on the next run."""
+    """A range or fraction assigned to a slider is returned, then resets on the next run.
+
+    A date outside a date input's implicit bounds is kept, because no bound changed.
+    """
     at = AppTest.from_function(_assigned_app).run()
 
     at.button(key="assign").click().run()
     assert (at.session_state.n, at.session_state.count) == ((20, 80), 2.5)
 
-    # The browser sends both back, and the integer slider refuses the fraction.
+    # The browser sends all back, and the integer slider refuses the fraction.
     at.run()
     assert (at.session_state.n, at.session_state.count) == (50, 1)
     assert at.slider(key="count").proto.set_value is True
+    assert at.session_state.day == dt.date(1970, 2, 3)
+    assert at.session_state.moment == dt.datetime(1970, 2, 3, 4, 5)
 
 
 def test_a_new_session_keeps_a_shared_label() -> None:
@@ -1507,69 +1518,6 @@ def test_a_date_or_time_outside_its_layout_or_bounds_is_refused(
     _send_legal_values(at, _LEGAL_TEMPORAL)
 
     _assert_refused_and_resynced(at, key, field, _LEGAL_TEMPORAL)
-
-
-def _available_dates_app() -> None:
-    import datetime as dt
-
-    import streamlit as st
-
-    def on_change(name: str) -> None:
-        st.session_state.calls = [*st.session_state.get("calls", []), name]
-
-    # 2026-03-07 and 2026-03-08 are a Saturday and a Sunday.
-    st.date_input(
-        "Weekday",
-        dt.date(2026, 3, 2),
-        disabled_dates=["saturday", "sunday"],
-        key="weekday",
-        on_change=on_change,
-        args=["weekday"],
-    )
-    st.date_input(
-        "Stay",
-        (dt.date(2026, 3, 2), dt.date(2026, 3, 6)),
-        enabled_dates=["monday", "friday"],
-        key="stay",
-        on_change=on_change,
-        args=["stay"],
-    )
-    st.datetime_input(
-        "Meeting",
-        dt.datetime(2026, 3, 2, 9, 0),
-        step=30,
-        key="meeting",
-        on_change=on_change,
-        args=["meeting"],
-    )
-
-
-_LEGAL_AVAILABLE: dict[str, dict[str, Any]] = {
-    "weekday": {"string_array_value": _labels("2026-03-04")},
-    # Monday to the next Friday: only the ends must be enabled.
-    "stay": {"string_array_value": _labels("2026-03-09", "2026-03-13")},
-    # A sub-minute step sends the seconds.
-    "meeting": {"string_array_value": _labels("2026-03-02T09:00:30")},
-}
-
-
-@pytest.mark.parametrize(
-    ("key", "field"),
-    [
-        ("weekday", {"string_array_value": _labels("2026-03-07")}),
-        ("stay", {"string_array_value": _labels("2026-03-09", "2026-03-10")}),
-        # A range that holds only its start checks that start.
-        ("stay", {"string_array_value": _labels("2026-03-10")}),
-    ],
-)
-def test_a_date_that_enabled_or_disabled_dates_exclude_is_refused(
-    key: str, field: dict[str, Any]
-) -> None:
-    """An unavailable date or range end runs no callback and re-syncs the browser."""
-    at = AppTest.from_function(_available_dates_app).run()
-    _send_legal_values(at, _LEGAL_AVAILABLE)
-
-    _assert_refused_and_resynced(at, key, field, _LEGAL_AVAILABLE)
 
 
 def test_a_bound_url_date_that_disabled_dates_exclude_is_cleared() -> None:

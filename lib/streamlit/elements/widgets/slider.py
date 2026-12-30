@@ -276,7 +276,7 @@ class SliderSerde:
 
         The browser sends as many values as the default has (one, or a range's
         two ends lowest first), each a finite number within the bounds.
-        ``step`` is not checked.
+        Values off the ``step`` grid pass, since links and defaults can hold them.
         """
         if ui_value is None:
             return None
@@ -304,7 +304,7 @@ class SliderSerde:
         return widget_checks.ordered(ui_value)
 
     def repair(self, wire: list[float], violation: Violation) -> list[float] | None:
-        """Sort a link's reversed range, as the browser sends it.
+        """Sort a reversed range from a link into the order the browser sends.
 
         Any other violation clears the parameter.
         """
@@ -1405,7 +1405,9 @@ class SliderMixin:
                 action="value",
                 value_schema=value_item
                 if single_value
-                else agent_spec.range_of(value_item),
+                # As many values as a list default has, such as one for `[5]`.
+                else agent_spec.list_of(value_item)
+                | {"minItems": len(serde.value), "maxItems": len(serde.value)},
                 label=label,
                 min_value=described_bounds[0],
                 max_value=described_bounds[1],
