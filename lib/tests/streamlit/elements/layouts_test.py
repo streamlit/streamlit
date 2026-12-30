@@ -21,6 +21,7 @@ from parameterized import parameterized
 
 import streamlit as st
 from streamlit.elements.dialog_decorator import dialog_decorator
+from streamlit.elements.layouts import _TabsSerde
 from streamlit.elements.lib.mutable_status_container import StatusContainer
 from streamlit.errors import (
     FragmentHandledException,
@@ -3449,3 +3450,17 @@ def test_status_update_without_script_run_ctx_skips_enqueue() -> None:
     assert status._current_state == "complete"
     assert status._current_expanded is False
     assert status._current_proto.expandable.label == "Done"
+
+
+@pytest.mark.parametrize(
+    ("ui_value", "expected_kind"),
+    [(None, None), ("Two", None), ("Three", "not_an_option")],
+    ids=["unset", "shown_label", "unknown_label"],
+)
+def test_tabs_serde_validate(ui_value: str | None, expected_kind: str | None) -> None:
+    """The unset form and a shown label pass; a label that names no tab is refused."""
+    serde = _TabsSerde(default_label="One", labels=["One", "Two"])
+
+    violation = serde.validate(ui_value)
+
+    assert (violation.kind if violation else None) == expected_kind
