@@ -1262,3 +1262,30 @@ def test_check_with_widget_skips_serializer_unless_echoes_snapshot() -> None:
     assert changed is False
     assert observed_previous == ["same"]
     serializer.assert_called_once_with("same")
+
+
+def test_check_with_widget_reports_change_when_stored_value_cannot_serialize() -> None:
+    """An echoed value still reaches the validator if the stored one cannot serialize."""
+    session_state = SessionState()
+    session_state._old_state["w-stored"] = "same"
+    serializer = MagicMock(side_effect=RuntimeError("format failed"))
+    validator = MagicMock(return_value=None)
+    metadata: WidgetMetadata[str] = WidgetMetadata(
+        id="w-stored",
+        deserializer=lambda v: "" if v is None else v,
+        serializer=serializer,
+        value_type="string_value",
+        validator=validator,
+    )
+
+    changed = widget_writes._check_with_widget(
+        session_state,
+        metadata,
+        WidgetState(id="w-stored", string_value="same"),
+        widget_writes._Sent(key="my_input", value="same", as_numbers=False),
+        echoes_snapshot=True,
+    )
+
+    assert changed is True
+    serializer.assert_called_once_with("same")
+    validator.assert_called_once()
