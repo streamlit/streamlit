@@ -1416,6 +1416,10 @@ describe("formatEChartsTooltipValue", () => {
     expect(formatEChartsTooltipValue(value)).toBe("-")
   })
 
+  it.each([true, false])("shows the boolean %s as text", value => {
+    expect(formatEChartsTooltipValue(value)).toBe(String(value))
+  })
+
   it("formats each entry of a multi-value point", () => {
     expect(formatEChartsTooltipValue([10, 76.23801738559538])).toEqual([
       "10",
@@ -1465,6 +1469,14 @@ describe("applyStreamlitOptionDefaults", () => {
     )
 
     expect(result.aria).toEqual({ enabled: false })
+  })
+
+  it("enables ARIA beside aria settings that don't set enabled", () => {
+    const aria = { label: { description: "Sales by month" } }
+    const result = applyDefaults({ aria, series: [] }, STREAMLIT_THEME)
+
+    expect(result.aria).toEqual({ ...aria, enabled: true })
+    expect(aria).not.toHaveProperty("enabled")
   })
 
   it("preserves user colors (top-level and per-series)", () => {
@@ -1867,6 +1879,15 @@ describe("applyStreamlitOptionDefaults", () => {
         "left",
         50,
       ],
+      ["a map at the left keyword", { left: "left" }, "left", 50],
+      ["a map at the right keyword", { left: "right" }, "right", 50],
+      ["[vertical, horizontal] padding", { padding: [4, 10] }, "left", 40],
+      [
+        "[top, right, bottom, left] padding",
+        { padding: [1, 5, 1, 12] },
+        "left",
+        37,
+      ],
     ] as const)("fits %s", (_name, visualMap, side, expectedPx) => {
       const result = applyDefaults(
         { xAxis: {}, yAxis: {}, visualMap, series: [] },
@@ -2115,6 +2136,15 @@ describe("applyStreamlitOptionDefaults", () => {
     expect((result.grid as Record<string, unknown>).top).toBe(gridTop)
   })
 
+  it("lifts a non-object legend only when a bottom control needs the strip", () => {
+    const base = { xAxis: {}, yAxis: {}, legend: true, series: [] }
+
+    expect(
+      applyDefaults({ ...base, dataZoom: [{ type: "slider" }] }).legend
+    ).toEqual({ top: 0 })
+    expect(applyDefaults(base).legend).toBe(true)
+  })
+
   it("does not lift a legend when theme is not streamlit", () => {
     const result = applyDefaults(
       {
@@ -2151,6 +2181,30 @@ describe("applyStreamlitOptionDefaults", () => {
       controlEdge + controlBand + controlGap + controlBand + controlGap
     )
   })
+
+  it.each([
+    ["taller", controlBand * 2, controlBand * 2],
+    ["shorter", controlBand / 2, controlBand],
+  ])(
+    "stacks a visualMap above a slider that is %s than the default band",
+    (_name, height, expectedBand) => {
+      const result = applyDefaults({
+        xAxis: {},
+        yAxis: {},
+        dataZoom: [{ type: "slider", height }],
+        visualMap: { orient: "horizontal" },
+        series: [],
+      })
+
+      expect(result.dataZoom).toEqual([
+        { type: "slider", height, bottom: controlEdge },
+      ])
+      expect(result.visualMap).toEqual({
+        orient: "horizontal",
+        bottom: controlEdge + expectedBand + controlGap,
+      })
+    }
+  )
 
   it("leaves a user-offset visualMap unstacked", () => {
     const result = applyDefaults({

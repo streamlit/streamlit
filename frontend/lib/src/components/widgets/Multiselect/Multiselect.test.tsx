@@ -1717,6 +1717,88 @@ describe("Multiselect widget", () => {
     })
   })
 
+  describe("opening the dropdown", () => {
+    it.each(["{ArrowDown}", "{ArrowUp}"])(
+      "opens the closed dropdown on %s without committing",
+      async key => {
+        const user = userEvent.setup()
+        const props = getProps()
+        const setStringArrayValueSpy = vi.spyOn(
+          props.widgetMgr,
+          "setStringArrayValue"
+        )
+        render(<Multiselect {...props} />)
+        setStringArrayValueSpy.mockClear()
+
+        const input = screen.getByRole("combobox")
+        act(() => input.focus())
+        expect(screen.queryByRole("listbox")).not.toBeInTheDocument()
+
+        await user.keyboard(key)
+
+        expect(screen.getByRole("listbox")).toBeVisible()
+        expect(setStringArrayValueSpy).not.toHaveBeenCalled()
+      }
+    )
+
+    it("opens the closed dropdown with matching options when typing", async () => {
+      const user = userEvent.setup()
+      render(<Multiselect {...getProps()} />)
+
+      const input = screen.getByRole("combobox")
+      act(() => input.focus())
+      expect(screen.queryByRole("listbox")).not.toBeInTheDocument()
+
+      await user.keyboard("c")
+
+      expect(input).toHaveValue("c")
+      expect(screen.getByRole("option", { name: "c" })).toBeVisible()
+      expect(
+        screen.queryByRole("option", { name: "b" })
+      ).not.toBeInTheDocument()
+    })
+
+    it("does not open or commit on Enter while the dropdown is closed", async () => {
+      const user = userEvent.setup()
+      const props = getProps()
+      const setStringArrayValueSpy = vi.spyOn(
+        props.widgetMgr,
+        "setStringArrayValue"
+      )
+      render(<Multiselect {...props} />)
+      setStringArrayValueSpy.mockClear()
+
+      act(() => screen.getByRole("combobox").focus())
+      await user.keyboard("{Enter}")
+
+      expect(screen.queryByRole("listbox")).not.toBeInTheDocument()
+      expect(setStringArrayValueSpy).not.toHaveBeenCalled()
+    })
+
+    it("opens from empty space in the control but not from a tag", async () => {
+      const user = userEvent.setup()
+      render(<Multiselect {...getProps()} />)
+
+      await user.click(screen.getByText("a"))
+      expect(screen.queryByRole("listbox")).not.toBeInTheDocument()
+
+      await user.click(screen.getByTestId("stMultiSelectTagsContainer"))
+      expect(screen.getByRole("listbox")).toBeVisible()
+      expect(screen.getByRole("combobox")).toHaveFocus()
+    })
+
+    it("does not open from the input or the control when disabled", async () => {
+      const user = userEvent.setup()
+      render(<Multiselect {...getProps({}, { disabled: true })} />)
+
+      await user.click(screen.getByRole("combobox"))
+      await user.click(screen.getByTestId("stMultiSelectTagsContainer"))
+
+      expect(screen.queryByRole("listbox")).not.toBeInTheDocument()
+      expect(screen.getByRole("combobox")).not.toHaveFocus()
+    })
+  })
+
   describe("no-op interactions", () => {
     it.each([
       ["Escape", "escape"],
@@ -1940,6 +2022,33 @@ describe("Multiselect tag accessibility", () => {
       ["b", "c"],
       { formId: props.element.formId, fragmentId: undefined, fromUser: true }
     )
+  })
+
+  it("suppresses page scroll on Space without removing the focused tag", async () => {
+    const user = userEvent.setup()
+    const props = getProps({ default: [0, 1], options: ["a", "b", "c"] })
+    const setStringArrayValueSpy = vi.spyOn(
+      props.widgetMgr,
+      "setStringArrayValue"
+    )
+    render(<Multiselect {...props} />)
+    setStringArrayValueSpy.mockClear()
+
+    const [firstTag] = getTags()
+    act(() => firstTag.focus())
+
+    const preventedByKey: Record<string, boolean> = {}
+    const recordKeyDown = (event: KeyboardEvent): void => {
+      preventedByKey[event.key] = event.defaultPrevented
+    }
+    document.addEventListener("keydown", recordKeyDown)
+    await user.keyboard(" x")
+    document.removeEventListener("keydown", recordKeyDown)
+
+    expect(preventedByKey).toEqual({ " ": true, x: false })
+    expect(firstTag).toHaveFocus()
+    expect(getTags()).toHaveLength(2)
+    expect(setStringArrayValueSpy).not.toHaveBeenCalled()
   })
 
   it("maintains correct tabindex after Backspace removal", async () => {

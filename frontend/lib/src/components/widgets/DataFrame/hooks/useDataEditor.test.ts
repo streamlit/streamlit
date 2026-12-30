@@ -21,6 +21,7 @@ import {
 } from "@glideapps/glide-data-grid"
 import { renderHook } from "@testing-library/react"
 import { Field, Int64, Utf8 } from "apache-arrow"
+import { getLogger } from "loglevel"
 
 import {
   type BaseColumn,
@@ -980,5 +981,118 @@ describe("useDataEditor hook", () => {
     )
 
     expect(validResult).toEqual(true)
+  })
+
+  describe("rejected and ignored edits", () => {
+    const NO_EDITS_JSON =
+      '{"edited_rows":{},"added_rows":[],"deleted_rows":[]}'
+
+    const renderDataEditor = (
+      columns: BaseColumn[] = MOCK_COLUMNS
+    ): {
+      editor: Required<ReturnType<typeof useDataEditor>>
+      editingState: { current: EditingState }
+    } => {
+      const editingState = { current: new EditingState(INITIAL_NUM_ROWS) }
+      const { result } = renderHook(() =>
+        useDataEditor({
+          columns,
+          allColumns: columns,
+          canAddRows: true,
+          canDeleteRows: true,
+          editingState,
+          getCellContent: getCellContentMock,
+          getOriginalIndex: getOriginalIndexMock,
+          refreshCells: refreshCellsMock,
+          updateNumRows,
+          syncEditState: syncEditsMock,
+          clearSelection: clearSelectionMock,
+        })
+      )
+      return {
+        editor: result.current as Required<ReturnType<typeof useDataEditor>>,
+        editingState,
+      }
+    }
+
+    it.each([
+      {
+        description: "the column is not editable",
+        columns: [MOCK_COLUMNS[0], { ...MOCK_COLUMNS[1], isEditable: false }],
+        value: "bar",
+      },
+      {
+        description: "the value did not change",
+        columns: MOCK_COLUMNS,
+        value: "foo",
+      },
+    ])("does not store an edit when $description", ({ columns, value }) => {
+      const { editor, editingState } = renderDataEditor(columns)
+
+      editor.onCellEdited([1, 0], columns[1].getCell(value) as TextCell)
+
+      expect(editingState.current.toJson(columns)).toBe(NO_EDITS_JSON)
+      expect(syncEditsMock).not.toHaveBeenCalled()
+    })
+
+    it("logs a warning instead of storing an edit that fails validation", () => {
+      const warnSpy = vi
+        .spyOn(getLogger("useDataEditor"), "warn")
+        .mockImplementation(() => {})
+      const { editor, editingState } = renderDataEditor()
+
+      // The column only accepts letters.
+      editor.onCellEdited([1, 0], MOCK_COLUMNS[1].getCell("123") as TextCell)
+
+      expect(warnSpy).toHaveBeenCalledExactlyOnceWith(
+        expect.stringContaining("Not applying the cell edit")
+      )
+      expect(editingState.current.toJson(MOCK_COLUMNS)).toBe(NO_EDITS_JSON)
+      expect(syncEditsMock).not.toHaveBeenCalled()
+
+      warnSpy.mockRestore()
+    })
+
+    it("leaves a deletion without selected rows or cells to the grid", () => {
+      const { editor, editingState } = renderDataEditor()
+
+      const result = editor.onDelete({
+        current: undefined,
+        rows: CompactSelection.empty(),
+        columns: CompactSelection.fromSingleSelection(0),
+      })
+
+      expect(result).toBe(true)
+      expect(editingState.current.toJson(MOCK_COLUMNS)).toBe(NO_EDITS_JSON)
+      expect(syncEditsMock).not.toHaveBeenCalled()
+    })
+
+    it("does not clear cells of required columns", () => {
+      const columns = [{ ...MOCK_COLUMNS[0], isRequired: true }]
+      const { editor, editingState } = renderDataEditor(columns)
+
+      const result = editor.onDelete({
+        current: {
+          cell: [0, 0],
+          range: { x: 0, y: 0, width: 1, height: 1 },
+          rangeStack: [],
+        },
+        rows: CompactSelection.empty(),
+        columns: CompactSelection.empty(),
+      })
+
+      expect(result).toBe(false)
+      expect(editingState.current.toJson(columns)).toBe(NO_EDITS_JSON)
+      expect(refreshCellsMock).not.toHaveBeenCalled()
+    })
+
+    it("accepts any value for columns without input validation", () => {
+      const { editor } = renderDataEditor([
+        { ...MOCK_COLUMNS[1], validateInput: undefined },
+      ])
+      const cell = MOCK_COLUMNS[1].getCell("123") as TextCell
+
+      expect(editor.validateCell([0, 0], cell, cell)).toBe(true)
+    })
   })
 })

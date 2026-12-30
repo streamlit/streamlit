@@ -145,6 +145,89 @@ describe("useHandleJsContent", () => {
     expect(errorArg.message).toMatch(/Failed to load script from/)
   })
 
+  describe("after the external script loads", () => {
+    // Runs `data.init` so tests control what the module does and returns.
+    const MODULE_URL = `data:text/javascript,${encodeURIComponent(
+      "export default ({ data, parentElement }) => data.init(parentElement)"
+    )}`
+
+    const renderExternalModule = (
+      init: (parentElement: HTMLElement) => unknown
+    ): { loadScript: () => void; unmount: () => void } => {
+      const context = buildContextValue({ data: { init } })
+      vi.spyOn(
+        context.componentRegistry,
+        "getBidiComponentURL"
+      ).mockReturnValue(MODULE_URL)
+      const { unmount } = renderUseHandleJsContent({
+        context,
+        containerRef,
+        setError,
+      })
+      const script = document.querySelector(`script[src="${MODULE_URL}"]`)
+      return {
+        loadScript: () => script?.dispatchEvent(new Event("load")),
+        unmount,
+      }
+    }
+
+    it("runs the module's default export with the parent element", async () => {
+      const init = vi.fn()
+      const { loadScript } = renderExternalModule(init)
+      expect(init).not.toHaveBeenCalled()
+
+      loadScript()
+
+      await waitFor(() => {
+        expect(init).toHaveBeenCalledTimes(1)
+      })
+      expect(init).toHaveBeenCalledWith(parent)
+      expect(setError).not.toHaveBeenCalled()
+    })
+
+    /** Unmounts during the module's init, which then returns `teardown`. */
+    const finishInitAfterUnmount = async (
+      teardown: () => void
+    ): Promise<void> => {
+      const pendingInit = Promise.withResolvers<() => void>()
+      const init = vi.fn(() => pendingInit.promise)
+      const { loadScript, unmount } = renderExternalModule(init)
+      loadScript()
+      await waitFor(() => {
+        expect(init).toHaveBeenCalledTimes(1)
+      })
+
+      unmount()
+      pendingInit.resolve(teardown)
+    }
+
+    it("tears down a module that finishes initializing after unmount", async () => {
+      const teardown = vi.fn()
+      await finishInitAfterUnmount(teardown)
+
+      await waitFor(() => {
+        expect(teardown).toHaveBeenCalledTimes(1)
+      })
+      expect(LOG.error).not.toHaveBeenCalled()
+      expect(setError).not.toHaveBeenCalled()
+    })
+
+    it("logs a late teardown that throws instead of showing an error", async () => {
+      const teardownError = new Error("teardown failed")
+      await finishInitAfterUnmount(() => {
+        throw teardownError
+      })
+
+      await waitFor(() => {
+        expect(LOG.error).toHaveBeenCalledWith(
+          "Failed to run custom component cleanup",
+          teardownError
+        )
+      })
+      expect(setError).not.toHaveBeenCalled()
+    })
+  })
+
   it("settles a pending load on cleanup without treating it as an error", async () => {
     const { unmount } = renderUseHandleJsContent({
       context: buildContextValue(),

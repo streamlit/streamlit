@@ -271,6 +271,55 @@ describe("AppView element", () => {
     })
   })
 
+  it("moves the toast region below the measured skills nudge and back once it is gone", () => {
+    const resizeCallbacks = new Map<HTMLElement, ResizeObserverCallback>()
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private readonly callback: ResizeObserverCallback) {}
+
+        observe(element: HTMLElement): void {
+          resizeCallbacks.set(element, this.callback)
+        }
+
+        unobserve(): void {}
+
+        disconnect(): void {}
+      }
+    )
+
+    try {
+      const props = getProps()
+      const { rerender } = render(
+        <AppView {...props} skillsNudge={<div>nudge</div>} />
+      )
+      act(() => {
+        toastQueue.add({ body: "test toast" }, { timeout: undefined })
+      })
+      const toastRegion = screen.getByTestId("stToastContainer")
+      expect(toastRegion.style.top).toBe("")
+
+      const anchor = screen.getByTestId("stSkillsNudgeAnchor")
+      act(() => {
+        resizeCallbacks.get(anchor)?.(
+          [{ contentRect: { height: 120 } } as ResizeObserverEntry],
+          {} as ResizeObserver
+        )
+      })
+      expect(toastRegion.style.top).toContain("120px")
+
+      rerender(<AppView {...props} />)
+      expect(screen.getByTestId("stToastContainer").style.top).toBe("")
+    } finally {
+      act(() => {
+        toastQueue.visibleToasts.forEach((t: { key: string }) =>
+          toastQueue.close(t.key)
+        )
+      })
+      vi.unstubAllGlobals()
+    }
+  })
+
   it("does not render the nudge anchor when no nudge is provided", () => {
     render(<AppView {...getProps()} />)
     expect(screen.queryByTestId("stSkillsNudgeAnchor")).not.toBeInTheDocument()
@@ -1655,6 +1704,54 @@ describe("AppView element", () => {
       // Since we can't easily trigger the script finished handler in the test,
       // we'll verify the initial behavior is correct (no sidebar with AUTO)
       // The actual fix will ensure sidebar shows after script finishes
+    })
+  })
+
+  describe("sidebar with hidden navigation while a run replaces its content", () => {
+    const elementsWithSidebarContent = (): AppRoot =>
+      new AppRoot(
+        FAKE_SCRIPT_HASH,
+        new BlockNode(FAKE_SCRIPT_HASH, [
+          createAllowEmptyBlock(),
+          createAllowEmptyBlock([
+            new ElementNode(
+              makeElementWithInfoText("sidebar content"),
+              ForwardMsgMetadata.create({}),
+              "no script run id",
+              FAKE_SCRIPT_HASH
+            ),
+          ]),
+          createAllowEmptyBlock(),
+          createAllowEmptyBlock(),
+        ])
+      )
+
+    /** Runs the script-finished handler that AppView registered last. */
+    const finishScript = (props: AppViewProps): void => {
+      const handler = vi
+        .mocked(props.addScriptFinishedHandler)
+        .mock.lastCall?.at(0)
+      if (!handler) {
+        throw new Error("AppView did not register a script-finished handler")
+      }
+      act(() => handler())
+    }
+
+    it("keeps the emptied sidebar until the script finishes, then removes it", () => {
+      const props = getProps({ elements: elementsWithSidebarContent() })
+      const { rerenderWithContexts } = renderAppView(props, {
+        sidebarConfigContext: { hideSidebarNav: true },
+      })
+      expect(screen.getByTestId("stSidebar")).toBeVisible()
+
+      rerenderWithContexts(
+        <AppView {...props} elements={AppRoot.empty(FAKE_SCRIPT_HASH, true)} />
+      )
+      expect(screen.getByTestId("stSidebar")).toBeVisible()
+      expect(screen.queryByText("sidebar content")).not.toBeInTheDocument()
+
+      finishScript(props)
+      expect(screen.queryByTestId("stSidebar")).not.toBeInTheDocument()
     })
   })
 

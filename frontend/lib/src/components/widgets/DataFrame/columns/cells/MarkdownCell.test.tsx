@@ -235,6 +235,52 @@ describe("MarkdownCellEditor", () => {
     expect(committedCell.data.displayValue).toBe("# New Title New line")
   })
 
+  it.each(["Control", "Meta"])(
+    "pressing %s+Enter commits the new value",
+    async modifier => {
+      const user = userEvent.setup()
+      const onFinishedEditing = vi.fn()
+
+      render(
+        <MarkdownCellEditor
+          value={createMockCellValue("Original")}
+          onChange={vi.fn()}
+          onFinishedEditing={onFinishedEditing}
+        />
+      )
+
+      await user.click(screen.getByRole("button", { name: "Edit" }))
+      // Enter without a modifier adds a line instead of saving.
+      await user.type(screen.getByRole("textbox"), "{Enter}more")
+      expect(onFinishedEditing).not.toHaveBeenCalled()
+
+      await user.keyboard(`{${modifier}>}{Enter}{/${modifier}}`)
+
+      expect(onFinishedEditing).toHaveBeenCalledTimes(1)
+      const committedCell = onFinishedEditing.mock.calls[0][0] as MarkdownCell
+      expect(committedCell.data.value).toBe("Original\nmore")
+    }
+  )
+
+  it.each([
+    { value: null, isEmpty: true },
+    { value: "", isEmpty: true },
+    { value: "Some text", isEmpty: false },
+  ])(
+    "shows the empty message for value $value: $isEmpty",
+    ({ value, isEmpty }) => {
+      render(
+        <MarkdownCellEditor
+          value={createMockCellValue(value)}
+          onChange={vi.fn()}
+          onFinishedEditing={vi.fn()}
+        />
+      )
+
+      expect(screen.queryAllByText("No content")).toHaveLength(isEmpty ? 1 : 0)
+    }
+  )
+
   it("pressing Escape cancels editing without committing a value", async () => {
     const user = userEvent.setup()
     const onFinishedEditing = vi.fn()

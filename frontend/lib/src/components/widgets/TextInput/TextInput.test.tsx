@@ -1197,6 +1197,66 @@ describe("TextInput widget", () => {
     expect(sendRerunBackMsg).toHaveBeenCalledTimes(1)
   })
 
+  it("applies a script value after Enter submits the form", async () => {
+    const user = userEvent.setup()
+    const sendRerunBackMsg = vi.fn()
+    const widgetMgr = new WidgetStateManager({
+      sendRerunBackMsg,
+      formsDataChanged: vi.fn(),
+    })
+    vi.spyOn(widgetMgr, "allowFormEnterToSubmit").mockReturnValue(true)
+    const props = getProps({ formId: "form" }, { widgetMgr })
+    const { rerender } = render(<TextInput {...props} />)
+
+    const textInput = screen.getByRole("textbox")
+    await user.type(textInput, "draft")
+    expect(sendRerunBackMsg).not.toHaveBeenCalled()
+
+    await user.keyboard("{Enter}")
+    expect(sendRerunBackMsg).toHaveBeenCalledTimes(1)
+    expect(textInput).toHaveValue("draft")
+
+    rerender(
+      <TextInput
+        {...props}
+        element={TextInputProto.create({
+          ...props.element,
+          value: "from script",
+          setValue: true,
+        })}
+      />
+    )
+    expect(textInput).toHaveValue("from script")
+  })
+
+  it("stages the value once on Enter when the form disables enter-to-submit", async () => {
+    const user = userEvent.setup()
+    const sendRerunBackMsg = vi.fn()
+    const widgetMgr = new WidgetStateManager({
+      sendRerunBackMsg,
+      formsDataChanged: vi.fn(),
+    })
+    widgetMgr.setFormSubmitBehaviors("form", false, false)
+    const props = getProps({ formId: "form" }, { widgetMgr })
+    const setStringValueSpy = vi.spyOn(widgetMgr, "setStringValue")
+    render(<TextInput {...props} />)
+
+    await user.type(screen.getByRole("textbox"), "draft")
+    setStringValueSpy.mockClear()
+
+    await user.keyboard("{Enter}")
+    expect(setStringValueSpy).toHaveBeenCalledWith(props.element.id, "draft", {
+      formId: "form",
+      fragmentId: undefined,
+      fromUser: true,
+    })
+
+    // The value is no longer dirty, so a second Enter has nothing to stage.
+    await user.keyboard("{Enter}")
+    expect(setStringValueSpy).toHaveBeenCalledTimes(1)
+    expect(sendRerunBackMsg).not.toHaveBeenCalled()
+  })
+
   it("blocks enter-to-submit when the form value is invalid", async () => {
     const user = userEvent.setup()
     const sendRerunBackMsg = vi.fn()
@@ -2785,6 +2845,32 @@ describe("TextInput live updates", () => {
       "abc",
       fromUserCommit(props)
     )
+  })
+
+  it("commits pending text once when the delay changes to 0", async () => {
+    const { user, props, setStringValueSpy, rerender } = renderLive()
+
+    await user.type(screen.getByRole("textbox"), "abc")
+    expect(setStringValueSpy).not.toHaveBeenCalled()
+
+    rerender(
+      <TextInput
+        {...props}
+        element={TextInputProto.create({
+          ...props.element,
+          liveDebounceMs: 0,
+        })}
+      />
+    )
+    expect(setStringValueSpy).toHaveBeenCalledWith(
+      props.element.id,
+      "abc",
+      fromUserCommit(props)
+    )
+
+    // The timer started with the old delay must not commit a second time.
+    advanceMs(300)
+    expect(setStringValueSpy).toHaveBeenCalledTimes(1)
   })
 
   it("commits live values for password inputs", async () => {

@@ -2919,6 +2919,24 @@ describe("Trigger JSON payloads (aggregated)", () => {
         expect(result).toBe("my_key=my_value")
       })
 
+      it.each(["embed=true", ""])(
+        "returns only the embed params %j when a bound widget has no URL param",
+        embedParams => {
+          widgetMgr.registerQueryParamBinding(
+            "widget1",
+            "my_key",
+            "string_value",
+            "default",
+            false
+          )
+          window.history.replaceState({}, "", "http://localhost:3000/?other=1")
+
+          expect(widgetMgr.filterParamsForPageChange(embedParams)).toBe(
+            embedParams
+          )
+        }
+      )
+
       it("preserves repeated bound params from the current URL", () => {
         widgetMgr.registerQueryParamBinding(
           "widget1",

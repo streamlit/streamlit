@@ -29,7 +29,7 @@ import { renderWithContexts } from "~lib/test_util"
 import type { PlotParams } from "~lib/util/reactPlotlyCompat"
 import { WidgetStateManager } from "~lib/WidgetStateManager"
 
-import { PlotlyChart } from "./PlotlyChart"
+import FullscreenPlotlyChart, { PlotlyChart } from "./PlotlyChart"
 import {
   applyTheming,
   handleClickEvent,
@@ -46,13 +46,15 @@ vi.mock("react-plotly.js", () => ({
   default: (props: unknown) => MockPlot(props),
 }))
 
-// Mock dependencies. Tests override chartDimensions.height to simulate the measured container height.
+// Mock dependencies. Tests override chartDimensions to simulate the measured container size.
 const chartDimensions = vi.hoisted(() => ({
+  width: 600,
   height: 450,
 }))
 
 vi.mock("~lib/hooks/useCalculatedDimensions", () => ({
   useCalculatedDimensions: () => ({
+    width: chartDimensions.width,
     height: chartDimensions.height,
     elementRef: { current: null },
   }),
@@ -160,8 +162,33 @@ describe("PlotlyChart Component", () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    chartDimensions.width = 600
     chartDimensions.height = 450
     widgetMgr = createWidgetManager()
+  })
+
+  it("waits for a measured container width before drawing the plot", () => {
+    chartDimensions.width = 0
+    const { rerender } = renderWithContexts(
+      <FullscreenPlotlyChart
+        element={DEFAULT_ELEMENT}
+        widgetMgr={widgetMgr}
+        disabled={false}
+      />
+    )
+    expect(screen.queryByTestId("stPlotlyChart")).not.toBeInTheDocument()
+    expect(MockPlot).not.toHaveBeenCalled()
+
+    chartDimensions.width = 640
+    rerender(
+      <FullscreenPlotlyChart
+        element={new PlotlyChartProto(DEFAULT_ELEMENT)}
+        widgetMgr={widgetMgr}
+        disabled={false}
+      />
+    )
+    expect(screen.getByTestId("stPlotlyChart")).toBeVisible()
+    expect(getLastPlotProps().layout.width).toBe(640)
   })
 
   it("renders without crashing", () => {

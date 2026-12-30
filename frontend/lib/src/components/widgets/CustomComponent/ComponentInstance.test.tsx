@@ -15,6 +15,7 @@
  */
 
 import { act, screen } from "@testing-library/react"
+import { getLogger } from "loglevel"
 import type { Mock, MockInstance } from "vitest"
 
 import {
@@ -73,6 +74,18 @@ const dispatchMessageEvent = (event: MessageEvent): void => {
     window.dispatchEvent(event)
   })
 }
+
+/** Dispatch a Streamlit component message that originates from `iframe`. */
+const dispatchIframeMessage = (
+  iframe: HTMLElement,
+  data: Record<string, unknown>
+): void =>
+  dispatchMessageEvent(
+    new MessageEvent("message", {
+      data: { isStreamlitMessage: true, apiVersion: 1, ...data },
+      source: (iframe as HTMLIFrameElement).contentWindow,
+    })
+  )
 
 describe("ComponentInstance", () => {
   let logWarnSpy: MockInstance
@@ -657,6 +670,100 @@ describe("ComponentInstance", () => {
         screen.getByText(/The app is attempting to load the component from/)
       ).toBeVisible()
     })
+
+    it("blames missing frontend assets in the timeout warning when no url is set", async () => {
+      const componentRegistry = getComponentRegistry()
+      vi.spyOn(componentRegistry, "getComponentURL").mockReturnValue(
+        "http://registry.mock.url"
+      )
+      renderWithContexts(
+        <ComponentInstance
+          element={createElementProp({}, [], { url: undefined })}
+          disabled={false}
+          widgetMgr={
+            new WidgetStateManager({
+              sendRerunBackMsg: vi.fn(),
+              formsDataChanged: vi.fn(),
+            })
+          }
+          componentRegistry={componentRegistry}
+        />
+      )
+      expect(
+        screen.queryByText(/trouble accessing the component frontend assets/)
+      ).not.toBeInTheDocument()
+
+      await act(() => vi.advanceTimersByTime(COMPONENT_READY_WARNING_TIME_MS))
+
+      expect(
+        screen.getByText(/trouble accessing the component frontend assets/)
+      ).toBeVisible()
+      expect(
+        screen.queryByText(/The app is attempting to load the component from/)
+      ).not.toBeInTheDocument()
+    })
+
+    it("sends the current dataframe args when the JSON args change", () => {
+      const firstData = new Uint8Array([1, 2, 3])
+      const secondData = new Uint8Array([4, 5, 6])
+      const createSpecialArgs = (data: Uint8Array): SpecialArg[] => [
+        new SpecialArg({
+          key: "df",
+          arrowDataframe: { data: { data } },
+        }),
+      ]
+      const componentRegistry = getComponentRegistry()
+      const widgetMgr = new WidgetStateManager({
+        sendRerunBackMsg: vi.fn(),
+        formsDataChanged: vi.fn(),
+      })
+      const { rerender } = renderWithContexts(
+        <ComponentInstance
+          element={createElementProp({ bar: 5 }, createSpecialArgs(firstData))}
+          disabled={false}
+          widgetMgr={widgetMgr}
+          componentRegistry={componentRegistry}
+        />
+      )
+      const iframe = screen.getByTitle(MOCK_COMPONENT_NAME)
+      // @ts-expect-error - getByTitle returns HTMLElement, which has no contentWindow
+      const postMessage = vi.spyOn(iframe.contentWindow, "postMessage")
+      dispatchIframeMessage(iframe, {
+        type: ComponentMessageType.COMPONENT_READY,
+      })
+
+      rerender(
+        <ComponentInstance
+          element={createElementProp(
+            { bar: 10 },
+            createSpecialArgs(secondData)
+          )}
+          disabled={false}
+          widgetMgr={widgetMgr}
+          componentRegistry={componentRegistry}
+        />
+      )
+
+      const expectedDfs = (data: Uint8Array): unknown[] => [
+        expect.objectContaining({
+          key: "df",
+          value: expect.objectContaining({
+            data: expect.objectContaining({ data }),
+          }),
+        }),
+      ]
+      expect(postMessage).toHaveBeenCalledTimes(2)
+      expect(postMessage).toHaveBeenNthCalledWith(
+        1,
+        renderMsg({ bar: 5 }, expectedDfs(firstData)),
+        "*"
+      )
+      expect(postMessage).toHaveBeenNthCalledWith(
+        2,
+        renderMsg({ bar: 10 }, expectedDfs(secondData)),
+        "*"
+      )
+    })
   })
 
   describe("Error handling", () => {
@@ -930,6 +1037,41 @@ describe("ComponentInstance", () => {
         // (instead, it directly updates the iframeRef) - so we can't check
         // that `child.prop("height") == 100`
         expect(iframe).toHaveAttribute("height", "100")
+      })
+
+      it("ignores a message without a height and warns", () => {
+        const instanceLogWarnSpy = vi
+          .spyOn(getLogger("ComponentInstance"), "warn")
+          .mockImplementation(() => {})
+        renderWithContexts(
+          <ComponentInstance
+            element={createElementProp({ height: 100 })}
+            disabled={false}
+            widgetMgr={
+              new WidgetStateManager({
+                sendRerunBackMsg: vi.fn(),
+                formsDataChanged: vi.fn(),
+              })
+            }
+            componentRegistry={getComponentRegistry()}
+          />
+        )
+        const iframe = screen.getByTitle(MOCK_COMPONENT_NAME)
+        dispatchIframeMessage(iframe, {
+          type: ComponentMessageType.COMPONENT_READY,
+        })
+
+        expect(instanceLogWarnSpy).not.toHaveBeenCalled()
+
+        dispatchIframeMessage(iframe, {
+          type: ComponentMessageType.SET_FRAME_HEIGHT,
+        })
+        expect(instanceLogWarnSpy).toHaveBeenCalledWith(
+          "handleSetFrameHeight: missing 'height' prop"
+        )
+        expect(iframe).toHaveAttribute("height", "100")
+
+        instanceLogWarnSpy.mockRestore()
       })
 
       it("warns if called before COMPONENT_READY", () => {

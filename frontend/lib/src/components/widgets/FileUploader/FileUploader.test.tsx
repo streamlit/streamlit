@@ -341,6 +341,25 @@ describe("FileUploader widget tests", () => {
       { formId: props.element.formId, fragmentId: undefined, fromUser: true }
     )
   })
+
+  it("uploads nothing when every file dropped on a single file uploader has a disallowed type", async () => {
+    const props = getProps({ multipleFiles: false, type: [".txt"] })
+    render(<FileUploader {...props} />)
+
+    dropFiles(screen.getByTestId("stFileUploaderDropzone"), [
+      createFile("first.png", undefined, "image/png"),
+      createFile("second.png", undefined, "image/png"),
+    ])
+
+    const errors = await screen.findAllByRole("alert")
+    expect(errors).toHaveLength(2)
+    for (const error of errors) {
+      expect(error).toHaveTextContent("image/png files are not allowed.")
+      expect(error).not.toHaveTextContent("Only one file is allowed.")
+    }
+    expect(props.uploadClient.uploadFile).not.toHaveBeenCalled()
+  })
+
   it("replaces file on single file uploader", async () => {
     const user = userEvent.setup()
     const props = getProps()

@@ -317,6 +317,60 @@ describe("DateTimeInput widget", () => {
     })
   })
 
+  it("does not open the calendar when the clear button receives focus", async () => {
+    const user = userEvent.setup()
+    render(
+      <DateTimeInput
+        {...getProps({
+          default: [],
+          value: ["2025-06-15T10:00"],
+          setValue: true,
+        })}
+      />
+    )
+
+    act(() => {
+      screen.getByRole("button", { name: "Clear date and time" }).focus()
+    })
+    expect(
+      screen.queryByTestId("stDateTimeInputCalendar")
+    ).not.toBeInTheDocument()
+
+    await user.click(screen.getAllByRole("spinbutton")[0])
+    expect(await screen.findByTestId("stDateTimeInputCalendar")).toBeVisible()
+  })
+
+  it("opens an empty, unbounded calendar on the current month", async () => {
+    vi.setSystemTime(new Date(2024, 5, 15))
+    try {
+      const user = userEvent.setup()
+      const props = getProps({ default: [], min: "", max: "" })
+      const spy = vi.spyOn(props.widgetMgr, "setStringArrayValue")
+      render(<DateTimeInput {...props} />)
+      spy.mockClear()
+
+      await user.click(screen.getAllByRole("spinbutton")[0])
+      const calendar = await screen.findByTestId("stDateTimeInputCalendar")
+
+      expect(
+        within(calendar).getByRole("button", { name: "month" })
+      ).toHaveTextContent("June")
+      expect(
+        within(calendar).getByRole("button", { name: "year" })
+      ).toHaveTextContent("2024")
+      expect(within(calendar).getByLabelText("Previous month")).toBeEnabled()
+      expect(within(calendar).getByLabelText("Next month")).toBeEnabled()
+      // Showing today's month must not select or commit today.
+      expect(
+        within(calendar).queryByRole("gridcell", { selected: true })
+      ).not.toBeInTheDocument()
+      await user.click(document.body)
+      expect(spy).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("shows clear button when clearable and has value", () => {
     const props = getProps({ default: [] })
     render(<DateTimeInput {...props} />)
@@ -737,6 +791,25 @@ describe("DateTimeInput widget", () => {
       expect(spy).not.toHaveBeenCalled()
     })
 
+    it("ignores a paste into a focused segment once the widget is disabled", async () => {
+      const user = userEvent.setup()
+      const props = getProps({ default: ["2025-11-19T16:45"] })
+      const spy = vi.spyOn(props.widgetMgr, "setStringArrayValue")
+      const { rerender } = render(<DateTimeInput {...props} />)
+
+      const [year, , , hour] = screen.getAllByRole("spinbutton")
+      await user.click(year)
+      rerender(<DateTimeInput {...props} disabled />)
+      expect(year).toHaveFocus()
+      spy.mockClear()
+
+      await user.paste("2026-06-15T09:30")
+
+      expect(spy).not.toHaveBeenCalled()
+      expect(year).toHaveTextContent("2025")
+      expect(hour).toHaveTextContent("16")
+    })
+
     it("pasting an invalid datetime is rejected", async () => {
       const user = userEvent.setup()
       const props = getProps({ default: ["2025-11-19T16:45"] })
@@ -902,6 +975,38 @@ describe("DateTimeInput widget", () => {
         )
       })
     })
+  })
+
+  describe("Arrow keys on a time segment without a date", () => {
+    it.each(["field", "popover"])(
+      "changes the %s minute by one instead of snapping to the step",
+      async location => {
+        const user = userEvent.setup()
+        const props = getProps({ default: [], step: 900 })
+        const spy = vi.spyOn(props.widgetMgr, "setStringArrayValue")
+        render(<DateTimeInput {...props} />)
+        spy.mockClear()
+
+        const field = screen.getByTestId("stDateTimeInputField")
+        await user.click(within(field).getAllByRole("spinbutton")[0])
+        const container =
+          location === "field"
+            ? field
+            : await screen.findByTestId("stDateTimeInputPopoverTime")
+        const minute = within(container).getByRole("spinbutton", {
+          name: /minute/i,
+        })
+        await user.click(minute)
+        await user.keyboard("20")
+        expect(minute).toHaveTextContent("20")
+
+        await user.keyboard("{ArrowUp}")
+        expect(minute).toHaveTextContent("21")
+        await user.keyboard("{ArrowDown}{ArrowDown}")
+        expect(minute).toHaveTextContent("19")
+        expect(spy).not.toHaveBeenCalled()
+      }
+    )
   })
 
   describe("Enter key behavior", () => {
@@ -2174,9 +2279,137 @@ describe("DateTimeInput widget", () => {
         "true"
       )
     })
+
+    it("Alt+ArrowDown reopens the calendar in active mode after Escape closed it", async () => {
+      const user = userEvent.setup()
+      render(<DateTimeInput {...getProps()} />)
+
+      const minute = screen.getAllByRole("spinbutton")[4]
+      await user.click(minute)
+      await screen.findByTestId("stDateTimeInputCalendar")
+      await user.keyboard("{Escape}")
+      await waitFor(() => {
+        expect(
+          screen.queryByTestId("stDateTimeInputCalendar")
+        ).not.toBeInTheDocument()
+      })
+      expect(minute).toHaveFocus()
+
+      await user.keyboard("{Alt>}{ArrowDown}{/Alt}")
+
+      const calendar = await screen.findByTestId("stDateTimeInputCalendar")
+      expect(calendar).toHaveAttribute("role", "dialog")
+      await waitFor(() => {
+        expect(
+          within(calendar).getByRole("button", { name: /November 19, 2025/ })
+        ).toHaveFocus()
+      })
+      // The shortcut opens the calendar without also stepping the minute.
+      expect(minute).toHaveTextContent("45")
+    })
+
+    it("Shift+Tab cycles backward and wraps from the first control to the last", async () => {
+      const user = userEvent.setup()
+      render(<DateTimeInput {...getProps()} />)
+
+      await user.click(screen.getAllByRole("spinbutton")[0])
+      const calendar = await screen.findByTestId("stDateTimeInputCalendar")
+      await user.keyboard("{Alt>}{ArrowDown}{/Alt}")
+      await waitFor(() => {
+        expect(
+          within(calendar).getByRole("button", { name: /November 19, 2025/ })
+        ).toHaveFocus()
+      })
+      const [popoverHour, popoverMinute] =
+        within(calendar).getAllByRole("spinbutton")
+      act(() => within(calendar).getByLabelText("Previous month").focus())
+
+      await user.tab({ shift: true })
+      expect(popoverMinute).toHaveFocus()
+      await user.tab({ shift: true })
+      expect(popoverHour).toHaveFocus()
+      expect(calendar).toBeVisible()
+    })
+  })
+
+  describe("Tab from the passive calendar", () => {
+    it.each([
+      ["Tab", false],
+      ["Shift+Tab", true],
+    ])(
+      "%s commits the pending edit, closes the calendar, and returns to the field",
+      async (_label, shift) => {
+        const user = userEvent.setup()
+        const props = getProps()
+        const spy = vi.spyOn(props.widgetMgr, "setStringArrayValue")
+        render(<DateTimeInput {...props} />)
+        spy.mockClear()
+
+        const segments = screen.getAllByRole("spinbutton")
+        await user.click(segments[3])
+        await user.keyboard("{ArrowUp}")
+        const calendar = await screen.findByTestId("stDateTimeInputCalendar")
+        const nextMonth = within(calendar).getByLabelText("Next month")
+        await user.click(nextMonth)
+        expect(nextMonth).toHaveFocus()
+        expect(calendar).not.toHaveAttribute("role", "dialog")
+        expect(spy).not.toHaveBeenCalled()
+
+        await user.tab({ shift })
+
+        await waitFor(() => {
+          expect(
+            screen.queryByTestId("stDateTimeInputCalendar")
+          ).not.toBeInTheDocument()
+        })
+        expect(segments[4]).toHaveFocus()
+        expect(spy).toHaveBeenCalledExactlyOnceWith(
+          props.element.id,
+          ["2025-11-19T17:45"],
+          {
+            formId: props.element.formId,
+            fragmentId: undefined,
+            fromUser: true,
+          }
+        )
+      }
+    )
   })
 
   describe("Popover TimeField", () => {
+    it("restores the current time when single-digit popover time segments are cleared", async () => {
+      const user = userEvent.setup()
+      const props = getProps({ default: ["2025-11-19T05:04"] })
+      const spy = vi.spyOn(props.widgetMgr, "setStringArrayValue")
+      render(<DateTimeInput {...props} />)
+      spy.mockClear()
+
+      const segments = screen.getAllByRole("spinbutton")
+      await user.click(segments[0])
+      const [popoverHour, popoverMinute] = within(
+        await screen.findByTestId("stDateTimeInputPopoverTime")
+      ).getAllByRole("spinbutton")
+      // One Backspace empties a segment holding a single significant digit.
+      await user.click(popoverHour)
+      await user.keyboard("{Backspace}")
+      expect(popoverHour).toHaveAttribute("data-placeholder", "true")
+      await user.click(popoverMinute)
+      await user.keyboard("{Backspace}")
+
+      expect(popoverHour).toHaveTextContent("05")
+      expect(popoverMinute).toHaveTextContent("04")
+
+      await user.click(document.body)
+      await waitFor(() => {
+        expect(
+          screen.queryByTestId("stDateTimeInputCalendar")
+        ).not.toBeInTheDocument()
+      })
+      expect(segments[3]).toHaveTextContent("05")
+      expect(segments[4]).toHaveTextContent("04")
+      expect(spy).not.toHaveBeenCalled()
+    })
+
     it("renders popover TimeField with correct time value", async () => {
       const user = userEvent.setup()
       const props = getProps({ default: ["2025-11-19T16:45"] })

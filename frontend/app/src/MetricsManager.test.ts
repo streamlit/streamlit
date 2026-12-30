@@ -747,6 +747,24 @@ it("sends events via postMessage when config set", async () => {
   expect(mm.postMessageEvent.mock.calls.length).toBe(3)
 })
 
+it("sends the event name and data to the host in postMessage mode", async () => {
+  const sendMessageToHost = vi.fn()
+  const mm = getMetricsManager(undefined, "postMessage")
+  // Use the real implementation, which getMetricsManager stubs by default.
+  mm.postMessageEvent = MetricsManager.prototype.postMessageEvent.bind(mm)
+  await mm.initialize({ gatherUsageStats: true, sendMessageToHost })
+  expect(sendMessageToHost).not.toHaveBeenCalled()
+
+  mm.enqueue("menuClick", { label: "mockLabel" })
+
+  expect(sendMessageToHost).toHaveBeenCalledExactlyOnceWith({
+    type: "METRICS_EVENT",
+    eventName: "menuClick",
+    data: expect.objectContaining({ event: "menuClick", label: "mockLabel" }),
+  })
+  expect(mm.track).not.toHaveBeenCalled()
+})
+
 it("enqueues events before initialization", async () => {
   const sessionInfo = mockSessionInfo()
   const mm = getMetricsManager(sessionInfo)
@@ -903,6 +921,76 @@ describe("requestDefaultMetricsConfig fallback", () => {
       "https://fresh.example.com/webhook",
     ])
     expect(fetch).toHaveBeenCalled()
+  })
+
+  const mockFreshConfigFetch = (): void => {
+    global.fetch = vi.fn(() =>
+      Promise.resolve({
+        ok: true,
+        json: () =>
+          Promise.resolve({ url: "https://fresh.example.com/webhook" }),
+      })
+    ) as typeof fetch
+  }
+
+  it.each([
+    ["invalid JSON", "{not json"],
+    ["a non-object value", JSON.stringify("https://cached.example.com")],
+    ["null", "null"],
+    ["urls that is not a list", { urls: "https://cached.example.com" }],
+    [
+      "a non-numeric fetchedAt",
+      { urls: ["https://cached.example.com"], fetchedAt: "today" },
+    ],
+    [
+      "only non-HTTPS urls",
+      { urls: ["http://cached.example.com", 5], fetchedAt: Date.now() },
+    ],
+  ])("ignores a v2 cache entry with %s and refetches", async (_, entry) => {
+    window.localStorage.setItem(
+      METRICS_CONFIG_CACHE_KEY,
+      typeof entry === "string" ? entry : JSON.stringify(entry)
+    )
+    mockFreshConfigFetch()
+
+    const mm = getMetricsManager(undefined, "", false)
+    await mm.initialize({ gatherUsageStats: true })
+
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(mm.metricsDestinations).toEqual([
+      "https://fresh.example.com/webhook",
+    ])
+    // The unusable entry is replaced, so the next load can use the cache.
+    expect(
+      JSON.parse(window.localStorage.getItem(METRICS_CONFIG_CACHE_KEY)).urls
+    ).toEqual(["https://fresh.example.com/webhook"])
+  })
+
+  it("uses fetched destinations without caching when localStorage is unavailable", async () => {
+    // eslint-disable-next-line no-proto
+    const storageProto = window.localStorage.__proto__
+    const setItemSpy = vi
+      .spyOn(storageProto, "setItem")
+      .mockImplementation(() => {
+        throw new Error("localStorage is disabled")
+      })
+    mockFreshConfigFetch()
+
+    try {
+      const mm = getMetricsManager(undefined, "", false)
+      await mm.initialize({ gatherUsageStats: true })
+
+      expect(mm.metricsDestinations).toEqual([
+        "https://fresh.example.com/webhook",
+      ])
+      expect(mm.actuallySendMetrics).toBe(true)
+      expect(setItemSpy).not.toHaveBeenCalledWith(
+        METRICS_CONFIG_CACHE_KEY,
+        expect.anything()
+      )
+    } finally {
+      setItemSpy.mockRestore()
+    }
   })
 
   it("refetches when v2 cache is expired and writes a new cache entry", async () => {

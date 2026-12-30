@@ -333,6 +333,33 @@ describe("DateTimeColumn", () => {
     )
   })
 
+  it.each([
+    {
+      option: "timezone",
+      expectedDetails: "Failed to adjust to the provided timezone: 5",
+    },
+    {
+      option: "format",
+      expectedDetails: "Failed to format the date for rendering with: 5",
+    },
+  ])(
+    "returns an error cell for dates when $option is not a string",
+    ({ option, expectedDetails }) => {
+      const mockColumn = DateTimeColumn({
+        ...MOCK_DATETIME_COLUMN_TEMPLATE,
+        columnTypeOptions: { [option]: 5 },
+      })
+
+      expect(mockColumn.getCell(EXAMPLE_DATE)).toMatchObject({
+        isError: true,
+        data: "2023-04-25T10:30:00.000Z",
+        errorDetails: expect.stringContaining(expectedDetails),
+      })
+      // Empty cells have no date to adjust or format.
+      expect(isErrorCell(mockColumn.getCell(null))).toBe(false)
+    }
+  )
+
   it("keeps a zero UTC offset on empty cells", () => {
     const mockColumn = DateTimeColumn({
       ...MOCK_DATETIME_COLUMN_TEMPLATE,
