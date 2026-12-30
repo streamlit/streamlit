@@ -1,8 +1,8 @@
 # Creating Streamlit themes
 
-Configure themes in `.streamlit/config.toml`. When several apps share a brand, point each app's `theme.base` at one shared file (or URL) and override per app. Use CLI flags or env vars only for temporary overrides, and use CSS only when the user explicitly asks for it.
+Set the app-wide theme in `.streamlit/config.toml` (`st.set_option` rejects theme options at runtime). To restyle one region, pass `theme=` to `st.container` or `st.card` (see [Scoped themes](#scoped-themes)). When several apps share a brand, point each app's `theme.base` at one shared file (or URL) and override per app. Use CLI flags or env vars only for temporary overrides, and use CSS only when the user explicitly asks for it.
 
-Use `streamlit config show` for the full option list and descriptions. Do not invent option names. Theme options can't be changed from the script (`st.set_option` rejects them). Set them in TOML, flags, or env vars.
+Use `streamlit config show` for the full option list and descriptions. Do not invent option names. Set theme options in TOML, flags, or env vars.
 
 - TOML edits apply on the next rerun.
 - `fontFaces` additions and updates apply on the next rerun. After you remove the last `fontFaces` entry, refresh the page so old `@font-face` rules clear.
@@ -37,6 +37,7 @@ Map common polish and brand requests to config keys. For mode and layout choices
 | Page / panel surfaces | `backgroundColor`, `secondaryBackgroundColor`, `textColor`, `borderColor` | `shadcn` / `shadcn-dual` |
 | Chart / dataframe brand | `chartCategoricalColors`; sequential/diverging must be exactly 10 colors; `dataframe*` | `dense-dashboard` |
 | Fonts, radii, widget borders | `font` / `headingFont` / `codeFont`, `baseRadius`, `showWidgetBorder` | Most templates |
+| One region / status card / local palette | Not TOML — `st.container(theme=...)` or `st.card(theme=...)` | [Scoped themes](#scoped-themes) |
 
 Prefer these over CSS. Full detail below; inventory via `streamlit config show`.
 
@@ -132,38 +133,25 @@ secondaryBackgroundColor = "#f6f8fa"
 textColor = "#425466"
 font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
 
-[theme.sidebar]
-backgroundColor = "#0f172a"
-secondaryBackgroundColor = "#1e293b"
-codeBackgroundColor = "#1e293b"
-codeTextColor = "#f8fafc"
-textColor = "#f8fafc"
-borderColor = "#334155"
-primaryColor = "#4f46e5"
-linkColor = "#a5b4fc"
-
 [theme.dark]
 primaryColor = "#4f46e5"
 backgroundColor = "#0b1220"
 secondaryBackgroundColor = "#111827"
 textColor = "#e5e7eb"
-linkColor = "#a5b4fc"
 ```
 
-**App** `.streamlit/config.toml`:
+**App** `.streamlit/config.toml` (paths relative to the `streamlit run` cwd):
 
 ```toml
 [theme]
-# Relative to the directory where you run `streamlit run`, not to config.toml.
-base = "shared/brand-theme.toml"
-# Or: base = "https://example.com/brand-theme.toml"
-primaryColor = "#0969da"   # Light mode only; the file's [theme.dark] still wins in dark mode
+base = "shared/brand-theme.toml"  # or a URL
+primaryColor = "#0969da"          # light only; the file's [theme.dark] still wins in dark
 
 [theme.dark]
-primaryColor = "#1f6feb"   # Override dark mode separately
+primaryColor = "#1f6feb"
 ```
 
-A shared file may use all valid theme sections. App config, environment variables, and CLI flags override it. For a single machine, `~/.streamlit/config.toml` also works; prefer `theme.base` when apps are deployed separately.
+A shared file may use all valid theme sections. App config, env vars, and CLI flags override it. Prefer `theme.base` over `~/.streamlit/config.toml` when apps deploy separately.
 
 ## Options agents often miss
 
@@ -219,7 +207,7 @@ greenTextColor = "#116329"
 
 ### Chart colors
 
-Set chart colors in any of the six sections. An unset main section inherits `[theme]`; an unset sidebar inherits the resolved main palette for that appearance (so a palette on `[theme.dark]` appears in an unset dark sidebar). Categorical and sequential palettes apply to Plotly, Altair, Vega-Lite, and ECharts. Diverging palettes apply to Plotly and Altair/Vega-Lite color scales with a midpoint, and to ECharts `visualMap`s whose `min` and `max` are centered on zero (for example `-1` and `1`) and that set no colors of their own. Sequential and diverging lists must be exactly 10 colors. Default `st.map` markers and solid `st.pydeck_chart` layers that omit a color use `primaryColor` at partial opacity, not these palettes; pass an explicit color to override. With the default `theme="streamlit"`, axis titles and labels, legend titles, and gridlines in Plotly, Altair, Vega-Lite, and ECharts derive from `textColor` (faded text, fainter gridlines), and main chart titles use the full-strength `textColor`. Don't recolor them per chart to match a custom `textColor`; a color set on the chart still wins. To give one region its own palettes, pass `chart_categorical_colors`, `chart_sequential_colors`, and `chart_diverging_colors` (lists of colors, exactly 10 for sequential and diverging) to `st.container(theme={...})` or `st.card(theme={...})`.
+Set chart colors in any of the six sections. An unset main section inherits `[theme]`; an unset sidebar inherits the resolved main palette for that appearance (so a palette on `[theme.dark]` appears in an unset dark sidebar). Categorical and sequential palettes apply to Plotly, Altair, Vega-Lite, and ECharts. Diverging palettes apply to Plotly and Altair/Vega-Lite color scales with a midpoint, and to ECharts `visualMap`s whose `min` and `max` are centered on zero (for example `-1` and `1`) and that set no colors of their own. Sequential and diverging lists must be exactly 10 colors. Default `st.map` markers and solid `st.pydeck_chart` layers that omit a color use `primaryColor` at partial opacity, not these palettes; pass an explicit color to override. With the default `theme="streamlit"`, axis titles and labels, legend titles, and gridlines in Plotly, Altair, Vega-Lite, and ECharts derive from `textColor` (faded text, fainter gridlines), and main chart titles use the full-strength `textColor`. Don't recolor them per chart to match a custom `textColor`; a color set on the chart still wins. For one region's palettes, see [Scoped themes](#scoped-themes).
 
 ```toml
 [theme]
@@ -373,84 +361,64 @@ st.image(logo, alt="Company logo")
 
 ## Common mistakes
 
-Wrong nest order:
+- Nest light/dark before sidebar: `[theme.light.sidebar]`, never `[theme.sidebar.light]`.
+- Keep `[theme]`-only keys (`base`, `fontFaces`, `baseFontSize`, …) off light/dark/sidebar tables.
+- In a shared brand file, `base` must be `"light"` / `"dark"`, not another TOML path.
+- Contrasting sidebars need a full color set, not only `backgroundColor`.
+- Locked look = `[theme]` only (set `base` for dark). Keep the settings toggle with `[theme.light]` / `[theme.dark]`.
+- Avoid a light `primaryColor` behind white button text, gray body text on white, or a `secondaryBackgroundColor` that matches `backgroundColor`.
+- Prefer `paddingTop` / `paddingBottom` over `.block-container` CSS; prefer TOML over CLI/env-only brand colors.
+- For `theme=`: snake_case keys, no CSS color keywords or fonts; container/card `theme=None` is not chart `theme=None` (see [Scoped themes](#scoped-themes)).
 
-```toml
-# BAD
-[theme.sidebar.light]
+## Scoped themes
 
-# GOOD
-[theme.light.sidebar]
+Use `config.toml` for the page brand. Use `theme=` only to restyle **one region** (accent buttons, status cards, local chart palettes). Prefer this over CSS.
+
+APIs: `st.container(theme=...)` and `st.card(theme=...)`. Annotate mappings with `from streamlit.typing import ThemeConfig`. Keys are **snake_case** (`primary_color`, not `primaryColor`).
+
+**Supported keys** (subset of `[theme]`; not fonts, sidebar, or page padding):
+
+- Surfaces / text: `primary_color`, `background_color`, `secondary_background_color`, `text_color`, `link_color`, `link_underline`, `code_text_color`, `code_background_color`, `border_color`
+- Dataframe chrome: `dataframe_border_color`, `dataframe_header_background_color`, `dataframe_header_text_color`
+- Radii / borders: `base_radius`, `button_radius`, `show_widget_border`
+- Chart palettes: `chart_categorical_colors` (1+ colors; Plotly uses the first 10), `chart_sequential_colors` / `chart_diverging_colors` (exactly 10 each)
+- Root only: `base` (`"light"` / `"dark"`), nested `light` / `dark` (`ThemeVariantConfig`)
+
+**Color grammar** (narrower than `config.toml`): `#` hex or comma-form `rgb()` / `rgba()` / `hsl()` / `hsla()`. Channels are integers `0–255` for `rgb`; `hsl` uses a unitless hue with `%` saturation/lightness; optional alpha is numeric `0–1` (not `%`). Rejected: CSS keywords (`"green"`), `oklch()`, space-separated `rgb()`, `deg` hues, percent alphas.
+
+**Behavior:**
+
+- Omitted keys inherit from the enclosing theme. `base="light"|"dark"` starts over from the page theme for that mode (or its preset), dropping enclosing scope overrides except typography. Nested `light`/`dark` apply only in that mode; without `base`, the active mode follows the enclosing surface.
+- Setting `background_color`, `secondary_background_color`, or `primary_color` re-derives unset border/code/dataframe fills (same idea as page themes). Explicit fills win.
+- The surface paints a background when `background_color` or `base` is set (and on `st.card` when `elevated=True`). A container background does not add padding — use `border=True` for an inset look.
+- Chart commands that take `theme=` keep `theme="streamlit"` so they pick up the scope; built-in charts inherit automatically. Do not confuse with chart `theme=None`, which turns Streamlit chart theming off. Container/card `theme=None` or `{}` means no override.
+- Passing fonts, font sizes/weights, semantic palette keys (`red_color`, `green_color`, …), `sidebar`, or padding keys raises an error. Dialogs and toasts do **not** inherit the caller's scope; to theme a dialog body, put a themed container inside it (`st.toast` has no scoped theme).
+- Apps own contrast. Prefer WCAG AA for body text and a `primary_color` that supports white button labels. Don't set a flat `text_color` alone — pair it with `background_color`, or put both in `light` and `dark` sections.
+- Theme a card with `st.card(..., theme=...)` — don't wrap it in `st.container(theme=...)` only for color (that can break stretch alignment). Match raised KPI tiles with `st.metric(..., elevated=True)` next to elevated cards (not nested inside them).
+
+```python
+from streamlit.typing import ThemeConfig
+
+accent: ThemeConfig = {"primary_color": "#15803D"}
+with st.container(theme=accent, horizontal=True):
+    st.button("Approve", type="primary", width="content")
+    st.button("Reject", width="content")
+
+with st.card(
+    "Healthy",
+    elevated=True,
+    theme={
+        "primary_color": "#15803D",
+        "chart_categorical_colors": ["#15803D", "#F59E0B"],
+    },
+):
+    st.metric("Uptime", "99.9%")
+    st.bar_chart(region_df, alt="Incidents by region")
 ```
-
-`[theme]`-only keys under light/dark:
-
-```toml
-# BAD
-[theme.dark]
-base = "dark"
-
-# GOOD
-[theme]
-base = "dark"
-```
-
-Chaining base files inside a brand theme:
-
-```toml
-# BAD in brand-theme.toml
-base = "./other.toml"
-
-# GOOD in brand-theme.toml
-base = "light"
-```
-
-Incomplete dark sidebar on a light main:
-
-```toml
-# BAD: only sidebar background
-[theme.sidebar]
-backgroundColor = "#11567F"
-
-# GOOD: full contrast set
-[theme.sidebar]
-backgroundColor = "#11567F"
-secondaryBackgroundColor = "#174D6A"
-textColor = "#ffffff"
-codeTextColor = "#ffffff"
-borderColor = "#1E6D94"
-primaryColor = "#0969da"
-linkColor = "#8ecbff"
-```
-
-Locked look vs settings toggle:
-
-```toml
-# Valid when you want one locked appearance (include base for dark):
-[theme]
-base = "dark"
-primaryColor = "#0969da"
-```
-
-```toml
-# Use light/dark sections when the settings toggle should stay available:
-[theme.light]
-primaryColor = "#0969da"
-[theme.dark]
-primaryColor = "#1f6feb"
-```
-
-Also avoid:
-
-- A light `primaryColor` behind white button text
-- Gray body text on a white background
-- A `secondaryBackgroundColor` that is not distinct from `backgroundColor` (darker on a light theme, lighter on a dark theme)
-- Brand colors that exist only as CLI flags or env vars
-- CSS that sets `.block-container` padding instead of `paddingTop` / `paddingBottom`
 
 ## IMPORTANT: No custom CSS unless explicitly requested
 
-Do **not** use `st.markdown(..., unsafe_allow_html=True)` or `st.html()` with `<style>` for colors, fonts, branding, or page spacing (including `.block-container` padding) unless the user explicitly asks for CSS. Use `config.toml`, or `st.container(theme={...})` / `st.card(theme={...})` to restyle one region (`snake_case` keys such as `primary_color`, `base`, and `light`/`dark` sections; hex or comma-form `rgb()`/`hsl()` colors; chart palettes; fonts aren't supported).
+Do **not** use `st.markdown(..., unsafe_allow_html=True)` or `st.html()` with `<style>` for colors, fonts, branding, or page spacing (including `.block-container` padding) unless the user explicitly asks for CSS. Use `config.toml` for the page, or [Scoped themes](#scoped-themes) for one region.
 
 If they ask for CSS, give the widget a `key=` and target the `.st-key-<key>` class it generates from `st.html`, never private Streamlit class names. Elements without a `key` parameter, such as `st.markdown` or `st.metric`, raise a `TypeError` when given one; wrap them in `st.container(key=...)` and target its class. For a widget:
 
@@ -467,33 +435,17 @@ Most options hot-reload on save + rerun. `fontFaces` additions/updates apply on 
 
 Copy from `assets/templates/themes/configs/` into `.streamlit/config.toml`, or adapt into a shared brand file via `theme.base`. See `assets/templates/themes/README.md` for picker defaults; use dual mode only when the appearance toggle should stay available.
 
-| Theme | Mode | Primary | Fonts | Notes |
-|-------|------|---------|-------|-------|
-| **shadcn-dual** | Light + dark | `#18181B` / `#71717A` | Inter, JetBrains Mono | Default dual-mode + sidebars |
-| **dense-dashboard** | Light + dark | `#1D4ED8` / `#2563EB` | Inter, JetBrains Mono | Dual-mode + compact `paddingTop`/`paddingBottom` for KPI layouts |
-| **bi-dashboard** | Light + dark | `#5B5BD6` / `#5E5CE6` | Geist, Geist Mono | Dual-mode BI cards: compact bold metric values, rounder corners, color-blind-checked chart palettes |
-| **warm-editorial** | Light + dark | `#C2410C` / `#C8501E` | Instrument Sans, Fraunces headings, JetBrains Mono | Dual-mode editorial look: paper tones, pill buttons, color-blind-checked chart palettes |
-| **dracula** | Dark (locked) | `#BD93F9` | Fira Sans, JetBrains Mono | |
-| **financial-dashboard** | Dark (locked) | `#60A5FA` | Inter, JetBrains Mono | |
-| **fluent** | Light (locked) | `#0078D4` | Segoe UI, Cascadia Code | |
-| **jupyter** | Light (locked) | `#F37626` | Source Sans 3, Source Code Pro | |
-| **material-ui** | Light (locked) | `#6750A4` | Roboto, Roboto Mono | |
-| **minimal** | Dark (locked) | `#6366F1` | Inter, JetBrains Mono | |
-| **nord** | Dark (locked) | `#88C0D0` | Inter, JetBrains Mono | |
-| **one-dark-pro** | Dark (locked) | `#61AFEF` | IBM Plex Sans, JetBrains Mono | |
-| **shadcn** | Light (locked) | `#18181B` | Inter, JetBrains Mono | |
-| **solarized-light** | Light (locked) | `#268BD2` | Source Sans 3, Source Code Pro | |
-| **ubuntu** | Light (locked) | `#E95420` | Ubuntu, Ubuntu Mono | |
-| **vscode** | Dark (locked) | `#0078D4` | Segoe UI, Fira Code | |
+| Theme | Mode | Primary | Notes |
+|-------|------|---------|-------|
+| **shadcn-dual** | Light + dark | `#18181B` / `#71717A` | Default dual-mode + sidebars (Inter, JetBrains Mono) |
+| **dense-dashboard** | Light + dark | `#1D4ED8` / `#2563EB` | Compact padding for KPI layouts |
+| **bi-dashboard** | Light + dark | `#5B5BD6` / `#5E5CE6` | BI cards, Geist fonts, color-blind-checked palettes |
+| **warm-editorial** | Light + dark | `#C2410C` / `#C8501E` | Paper tones, Instrument Sans / Fraunces |
 
-See `assets/templates/themes/README.md`. To support the toggle with a single-mode template, split it into `[theme.light]` / `[theme.dark]` following `shadcn-dual.toml`.
+Locked single-mode starters (`shadcn`, `vscode`, `dracula`, `fluent`, `jupyter`, `material-ui`, `minimal`, `nord`, `one-dark-pro`, `solarized-light`, `ubuntu`, `financial-dashboard`) are in `assets/templates/themes/README.md`. To keep the appearance toggle with a locked template, split it into `[theme.light]` / `[theme.dark]` following `shadcn-dual.toml`.
 
 ## References
 
-- `cli.md` — Precedence, CLI, environment variables
-- `design.md` — Icons, badges, spacing polish
-- `ccv2-theme-css-variables.md` — `--st-*` variables for CCv2
-- [Theming overview](https://docs.streamlit.io/develop/concepts/configuration/theming)
-- [Colors and borders](https://docs.streamlit.io/develop/concepts/configuration/theming-customize-colors-and-borders) and [fonts](https://docs.streamlit.io/develop/concepts/configuration/theming-customize-fonts)
-- [config.toml reference](https://docs.streamlit.io/develop/api-reference/configuration/config.toml)
-- [st.context](https://docs.streamlit.io/develop/api-reference/caching-and-state/st.context)
+- `cli.md` — Precedence, CLI, environment variables; `design.md` — Icons, badges, spacing; `ccv2-theme-css-variables.md` — `--st-*` for CCv2
+- [Theming overview](https://docs.streamlit.io/develop/concepts/configuration/theming), [colors and borders](https://docs.streamlit.io/develop/concepts/configuration/theming-customize-colors-and-borders), [fonts](https://docs.streamlit.io/develop/concepts/configuration/theming-customize-fonts)
+- [config.toml reference](https://docs.streamlit.io/develop/api-reference/configuration/config.toml) · [st.context](https://docs.streamlit.io/develop/api-reference/caching-and-state/st.context)

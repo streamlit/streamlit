@@ -6,8 +6,8 @@ How you structure your app affects usability more than you think.
 
 | Container         | Use when                                                                                                                                                                                                                                                                                    |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `st.container`    | You need a general-purpose group of elements, a bordered section, a horizontal row, custom alignment, fixed height, scrolling, or out-of-order insertion of multiple elements.                                                                                                              |
-| `st.card`         | You need a titled panel, such as a dashboard card: a header with a label and an optional icon, caption, and help tooltip above its content. Cards stretch to the height of their row by default. |
+| `st.container`    | You need a general-purpose group of elements, a bordered section, a horizontal row, custom alignment, fixed height, scrolling, out-of-order insertion, or a regional `theme=` override.                                                                                                              |
+| `st.card`         | You need a titled panel, such as a dashboard card: a header with a label and an optional icon, caption, and help tooltip above its content. Cards stretch to the height of their row by default. Optional `elevated=True` and `theme=` for raised or regionally colored cards. |
 | `st.columns`      | You need a simple proportional grid, such as two-column comparisons or up to four KPI cards.                                                                                                                                                                                                |
 | `st.grid`         | You need a responsive grid of equal-width tiles that reflow with available width. Use it for metric walls, galleries, and dashboard cards. `st.columns` stays the tool for a known side-by-side split. |
 | `st.sidebar`      | You need app-level navigation, global filters, settings, or small app metadata that should stay separate from the main content.                                                                                                                                                             |
@@ -315,7 +315,7 @@ Without a pixel `row_height`, and in `st.columns`, only stacked metrics and text
 
 ## Bordered containers
 
-Use `border=True` on containers for visual grouping. For a titled panel, use `st.card("Title")` instead of a bordered container with a heading. A card label isn't a page heading, so keep `st.subheader` for section headings above a group of cards. See `dashboards.md` for dashboard-specific patterns like KPI cards.
+Use `border=True` on containers for visual grouping. For a titled panel, use `st.card("Title")` instead of a bordered container with a heading. A card label isn't a page heading, so keep `st.subheader` for section headings above a group of cards. For regional color and card `theme=`, see [Scoped themes](theme.md#scoped-themes); for elevated KPI/card chrome, see `dashboards.md`.
 
 ```python
 with st.container(border=True):

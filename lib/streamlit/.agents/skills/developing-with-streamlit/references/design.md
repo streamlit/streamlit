@@ -7,11 +7,11 @@ Visual design works hand-in-hand with other references:
 - `selection-widgets.md` — Choosing the right widget (segmented control, pills, toggle)
 - `data-display.md` — Column config, sparklines, bordered metrics
 - `layouts.md` — Containers, alignment, dashboard cards
-- `theme.md` — Colors, fonts, and borders via `config.toml`
+- `theme.md` — Page themes via `config.toml`; regional color via `theme=` on containers/cards
 
 ## Colors and theming
 
-Do not use custom CSS to polish an app unless the user explicitly asks for it. Set colors, fonts, and borders in `.streamlit/config.toml` instead. Native theming applies consistently across every element and survives Streamlit upgrades; CSS selectors target internal class names that can change.
+Do not use custom CSS to polish an app unless the user explicitly asks for it. Set page colors, fonts, and borders in `.streamlit/config.toml`. Restyle one region with `st.container(theme=...)` or `st.card(theme=...)` (see [Scoped themes](theme.md#scoped-themes)). Native theming applies consistently and survives Streamlit upgrades; CSS selectors target internal class names that can change.
 
 ```python
 # BAD: Injected CSS for a brand color
@@ -19,12 +19,18 @@ st.html("<style>.stButton button { background: #0969da; }</style>")
 ```
 
 ```toml
-# GOOD: Configure theme tokens in .streamlit/config.toml
+# GOOD: Page brand in .streamlit/config.toml
 [theme]
 primaryColor = "#0969da"
 ```
 
-Read `theme.md` — start with **Choose a config shape** and the **Cheat sheet**. Use deeper sections and templates when the ask needs them. CSS only when the user explicitly asks.
+```python
+# GOOD: Regional accent without CSS
+with st.container(theme={"primary_color": "#15803D"}):
+    st.button("Approve", type="primary")
+```
+
+Read `theme.md` — start with **Choose a config shape** and the **Cheat sheet**. Use **Scoped themes** for regional color. CSS only when the user explicitly asks.
 
 ## Page config
 
