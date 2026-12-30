@@ -792,6 +792,58 @@ def test_overlay_sidebar_reopens_with_collapse_button_in_view(app: Page):
     expect(collapse_button).to_be_in_viewport()
 
 
+def test_sidebar_keeps_scroll_position_when_reopened_with_mouse(app: Page):
+    """Test that expanding a scrolled sidebar with the mouse keeps its scroll
+    position. Only a keyboard open scrolls back to the top.
+    """
+    sidebar = app.get_by_test_id("stSidebar")
+    expand_button = app.get_by_test_id("stExpandSidebarButton")
+    collapse_button = app.get_by_test_id("stSidebarCollapseButton").get_by_role(
+        "button", name="Collapse sidebar"
+    )
+    sidebar_content = app.get_by_test_id("stSidebarContent")
+
+    app.set_viewport_size({"width": 1280, "height": 400})
+    collapse_button.click()
+    wait_until(app, create_sidebar_collapsed_checker(sidebar))
+
+    # Scroll while collapsed so the Collapse button stays clickable above.
+    sidebar_content.evaluate("el => { el.scrollTop = el.scrollHeight }")
+    scroll_top = sidebar_content.evaluate("el => el.scrollTop")
+    assert scroll_top > 0
+
+    expand_button.click()
+    wait_until(app, create_sidebar_expanded_checker(sidebar))
+
+    expect(collapse_button).to_be_focused()
+    assert sidebar_content.evaluate("el => el.scrollTop") == scroll_top
+
+
+def test_overlay_sidebar_escape_closes_only_open_tooltip(app: Page, app_base_url: str):
+    """Test that Escape on an open help tooltip closes the tooltip and leaves the
+    overlay sidebar open. A second Escape closes the sidebar.
+    """
+    goto_app(app, build_app_url(app_base_url, query={"sidebar_help": "1"}))
+    sidebar = app.get_by_test_id("stSidebar")
+    tooltip_content = app.get_by_test_id("stTooltipContent")
+
+    app.set_viewport_size({"width": 400, "height": 800})
+    wait_until(app, create_sidebar_collapsed_checker(sidebar))
+    app.get_by_test_id("stExpandSidebarButton").focus()
+    app.keyboard.press("Enter")
+    wait_until(app, create_sidebar_expanded_checker(sidebar))
+
+    sidebar.get_by_test_id("stTextInput").get_by_test_id("stTooltipIcon").hover()
+    expect(tooltip_content).to_be_visible()
+
+    app.keyboard.press("Escape")
+    expect(tooltip_content).not_to_be_attached()
+    expect(sidebar).to_have_attribute("data-collapsed", "false")
+
+    app.keyboard.press("Escape")
+    wait_until(app, create_sidebar_collapsed_checker(sidebar))
+
+
 @pytest.mark.only_browser("chromium")
 @pytest.mark.browser_context_args(
     has_touch=True, is_mobile=True, viewport={"width": 1024, "height": 768}

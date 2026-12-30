@@ -845,6 +845,24 @@ describe("Sidebar Component", () => {
       expect(mockOnToggleCollapse).not.toHaveBeenCalled()
     })
 
+    it("ignores Escape that cancels an IME composition", () => {
+      const mockOnToggleCollapse = vi.fn()
+      renderSidebar({
+        isCollapsed: false,
+        onToggleCollapse: mockOnToggleCollapse,
+      })
+
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          isComposing: true,
+          bubbles: true,
+        })
+      )
+
+      expect(mockOnToggleCollapse).not.toHaveBeenCalled()
+    })
+
     it("does not collapse sidebar on Escape when it is already collapsed", async () => {
       const user = userEvent.setup()
       const mockOnToggleCollapse = vi.fn()

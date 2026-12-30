@@ -345,12 +345,15 @@ function Tooltip({
   // React Aria's useTooltipTrigger would register a document capture listener
   // that calls stopPropagation(), preventing other handlers (e.g. textarea
   // onKeyDown inside glide-data-grid) from ever seeing the Escape event.
-  // By managing state ourselves, we avoid that behavior entirely.
+  // By managing state ourselves, we avoid that behavior entirely. The event is
+  // still marked as handled with preventDefault(), so an enclosing overlay (such
+  // as the overlay sidebar) doesn't also treat the Escape as meant for it.
   useEffect(() => {
     if (!state.isOpen) return
 
     const onEscape = (e: KeyboardEvent): void => {
       if (e.key === "Escape") {
+        e.preventDefault()
         stateRef.current.close(true)
       }
     }

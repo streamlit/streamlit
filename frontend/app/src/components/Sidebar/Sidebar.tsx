@@ -15,6 +15,7 @@
  */
 
 import {
+  type FocusEvent,
   type ReactElement,
   type Ref,
   useCallback,
@@ -230,19 +231,36 @@ const Sidebar: React.FC<SidebarProps> = ({
     appRootRef,
   ])
 
-  // Start at the top on open: AppView focuses the Collapse button there without
-  // the browser's scroll, so a sidebar scrolled before it closed would reopen
-  // with the focused button off-screen. This runs before AppView's focus effect.
+  // AppView focuses the Collapse button on open without the browser's scroll,
+  // so a sidebar scrolled before it closed could reopen with the focused button
+  // off-screen. Track that the sidebar just opened so the first focus on the
+  // button can bring it into view (see `handleCollapseButtonFocus`).
+  const isAwaitingOpenFocusRef = useRef(false)
   useLayoutEffect(() => {
-    if (!isCollapsed && sidebarRef.current) {
-      sidebarRef.current.scrollTop = 0
-    }
+    isAwaitingOpenFocusRef.current = !isCollapsed
   }, [isCollapsed])
+
+  // Scroll back to the top only for keyboard focus, where the focus ring must be
+  // visible. A mouse open keeps the user's scroll position, and a later focus
+  // event (such as the window regaining focus) doesn't reset it.
+  const handleCollapseButtonFocus = useCallback(
+    (event: FocusEvent<HTMLDivElement>) => {
+      if (!isAwaitingOpenFocusRef.current) {
+        return
+      }
+      isAwaitingOpenFocusRef.current = false
+      if (sidebarRef.current && event.target.matches(":focus-visible")) {
+        sidebarRef.current.scrollTop = 0
+      }
+    },
+    []
+  )
 
   // Escape closes an overlay sidebar, which covers the page like a modal
   // drawer. Skip it when something else owns the key: popups inside the sidebar
-  // (selectbox, date picker) set `defaultPrevented`, but element fullscreen and
-  // a non-dismissible `st.dialog` don't, so check their state.
+  // (selectbox, date picker, tooltip) set `defaultPrevented`, but element
+  // fullscreen and a non-dismissible `st.dialog` don't, so check their state.
+  // Escape that cancels an IME composition isn't meant for the sidebar either.
   const { isFullScreen } = useContext(ViewStateContext)
   const isOverlayOpen = isMobileViewport && !isCollapsed
   useEffect(() => {
@@ -253,6 +271,7 @@ const Sidebar: React.FC<SidebarProps> = ({
       if (
         event.key === "Escape" &&
         !event.defaultPrevented &&
+        !event.isComposing &&
         !hasOpenUserDialog()
       ) {
         onToggleCollapse(true, true, true)
@@ -370,7 +389,10 @@ const Sidebar: React.FC<SidebarProps> = ({
           {/* The sidebar stays mounted when collapsed; the header renders
               Expand in place of Collapse. */}
           {(!isSidebarLocked || isMobileViewport) && !isCollapsed && (
-            <StyledCollapseSidebarButton data-testid="stSidebarCollapseButton">
+            <StyledCollapseSidebarButton
+              data-testid="stSidebarCollapseButton"
+              onFocus={handleCollapseButtonFocus}
+            >
               <BaseButton
                 ref={collapseButtonRef}
                 kind={BaseButtonKind.HEADER_NO_PADDING}

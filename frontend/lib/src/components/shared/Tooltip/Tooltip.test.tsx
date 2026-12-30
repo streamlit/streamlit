@@ -298,6 +298,28 @@ describe("Tooltip element", () => {
     expect(screen.queryByTestId("stTooltipContent")).not.toBeInTheDocument()
   })
 
+  it("marks Escape as handled so an enclosing overlay can ignore it", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    renderTooltip()
+
+    await user.hover(screen.getByTestId("stTooltipHoverTarget"))
+    act(() => {
+      vi.advanceTimersByTime(0)
+    })
+    expect(screen.getByTestId("stTooltipContent")).toBeInTheDocument()
+
+    const event = new KeyboardEvent("keydown", {
+      key: "Escape",
+      bubbles: true,
+      cancelable: true,
+    })
+    act(() => {
+      document.body.dispatchEvent(event)
+    })
+
+    expect(event.defaultPrevented).toBe(true)
+  })
+
   it("does not swallow Escape from other handlers while tooltip is open", async () => {
     const outerKeyDown = vi.fn()
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })

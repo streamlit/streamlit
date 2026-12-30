@@ -119,6 +119,11 @@ with st.sidebar:
 if st.query_params.get("sidebar_select"):
     st.sidebar.selectbox("Sidebar select", ["a", "b", "c"])
 
+# Sidebar widget with a help tooltip for testing that Escape closes only the
+# tooltip while the overlay sidebar is open. Opt-in so the snapshots stay the same.
+if st.query_params.get("sidebar_help"):
+    st.sidebar.text_input("Sidebar input", help="Sidebar help text")
+
 # Main-area selectbox for testing that closing its dropdown leaves a collapsed
 # sidebar inert.
 st.selectbox("Main select", ["a", "b", "c"])
