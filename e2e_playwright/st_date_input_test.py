@@ -28,6 +28,7 @@ from e2e_playwright.conftest import (
 from e2e_playwright.shared.app_utils import (
     check_top_level_class,
     clear_date_segments,
+    click_button,
     click_toggle,
     copy_from,
     expect_help_tooltip,
@@ -41,7 +42,7 @@ from e2e_playwright.shared.app_utils import (
     type_date,
 )
 
-NUM_DATE_INPUTS = 42
+NUM_DATE_INPUTS = 43
 
 
 def test_date_input_rendering(themed_app: Page, assert_snapshot: ImageCompareFunction):
@@ -1733,3 +1734,44 @@ def test_custom_quick_select_tab_closes_list_and_focuses_trigger(app: Page):
         expect(app.get_by_test_id("stDateInputCalendar")).to_be_visible()
         app.keyboard.press("Escape")
         expect(app.get_by_test_id("stDateInputCalendar")).not_to_be_visible()
+
+
+def test_date_input_resets_held_range_on_switch_to_single(app: Page) -> None:
+    """A keyed input that switches to a single date drops its range and stays usable."""
+    date_input = get_element_by_key(app, "switched_mode_date")
+    spinbuttons = date_input.get_by_role("spinbutton")
+    expect_prefixed_markdown(
+        app,
+        "Value switched mode:",
+        "(datetime.date(2024, 1, 5), datetime.date(2024, 1, 9))",
+    )
+
+    expect(spinbuttons).to_have_count(6)
+
+    click_toggle(app, "Switch to single date")
+    expect(spinbuttons).to_have_count(3)
+    expect_prefixed_markdown(
+        app,
+        "Value switched mode:",
+        "datetime.date(2024, 1, 5)",
+        exact_match=True,
+    )
+
+    # An unrelated rerun sends the held value back. The test fails if the
+    # server refuses it.
+    click_button(app, "Rerun switched mode")
+    expect_prefixed_markdown(
+        app,
+        "Value switched mode:",
+        "datetime.date(2024, 1, 5)",
+        exact_match=True,
+    )
+
+    type_date(date_input.get_by_test_id("stDateInputField"), "2024", "01", "12")
+    wait_for_app_run(app)
+    expect_prefixed_markdown(
+        app,
+        "Value switched mode:",
+        "datetime.date(2024, 1, 12)",
+        exact_match=True,
+    )

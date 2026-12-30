@@ -401,3 +401,14 @@ long_label_quick_select = st.date_input(
     },
 )
 st.write("Value long label quick select:", long_label_quick_select)
+
+# --- Keyed date input that switches between a range and a single date ---
+switched_mode_date = st.date_input(
+    "Switched mode",
+    value=date(2024, 1, 5)
+    if st.toggle("Switch to single date")
+    else (date(2024, 1, 5), date(2024, 1, 9)),
+    key="switched_mode_date",
+)
+st.write("Value switched mode:", repr(switched_mode_date))
+st.button("Rerun switched mode")

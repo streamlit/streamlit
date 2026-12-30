@@ -141,7 +141,7 @@ class SelectSliderSerde(Generic[T]):
         """Refuse a label a client was not shown, or a value of the wrong shape.
 
         A single slider sends one label. A range sends two, its lower end
-        first, and may repeat a label, as both ends of an empty range do.
+        first, and may repeat a label when both ends show it.
         """
         if ui_value is None:
             return None

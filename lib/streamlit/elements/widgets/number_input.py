@@ -125,8 +125,9 @@ class NumberInputSerde:
         return v
 
     def deserialize(self, ui_value: Number | None) -> Number | None:
-        # Never swaps an invalid value for the default, which often equals the
-        # stored value: the boundary check validates only a changed value.
+        # Pass an invalid value through instead of returning the default. The
+        # boundary check skips unchanged values, so a default that equals the
+        # stored value would hide the refusal.
         # URL seeding validates the result.
         val: Number | None = ui_value if ui_value is not None else self.value
         if (
@@ -963,7 +964,7 @@ class NumberInputMixin:
             clearable=(value is None),
         )
 
-        # Validate the current value against the new min/max bounds.
+        # Validate the current value against the new min/max bounds and type.
         # If the value is no longer valid (outside bounds), reset to default.
         # This handles the case where min_value/max_value change dynamically
         # and the previously entered value is no longer within bounds.
@@ -982,12 +983,23 @@ class NumberInputMixin:
             # Value is outside new bounds - reset to default.
             value_needs_reset = True
             current_value = value
+        elif (
+            data_type == NumberInputProto.INT
+            and current_value is not None
+            and math.isfinite(current_value)
+            and int(current_value) != current_value
+        ):
+            # A keyed input keeps its ID when it switches from floats to whole
+            # numbers. The validator would refuse a held fraction on every rerun,
+            # so truncate it as the serde does.
+            value_needs_reset = True
+            current_value = int(current_value)
 
+        if value_needs_reset and key is not None:
             # Update session_state so subsequent accesses in this run
             # return the corrected value. Use reset_state_value to avoid
             # the "cannot be modified after widget instantiated" error.
-            if key is not None:
-                get_session_state().reset_state_value(key, current_value)
+            get_session_state().reset_state_value(key, current_value)
 
         if value_needs_reset or widget_state.value_changed:
             if current_value is not None:

@@ -26,6 +26,7 @@ from e2e_playwright.conftest import (
 )
 from e2e_playwright.shared.app_utils import (
     check_top_level_class,
+    click_button,
     click_toggle,
     expect_help_tooltip,
     expect_markdown,
@@ -36,7 +37,7 @@ from e2e_playwright.shared.app_utils import (
     reset_hovering,
 )
 
-NUMBER_INPUT_COUNT = 29
+NUMBER_INPUT_COUNT = 30
 
 
 def test_number_input_widget_display(
@@ -913,3 +914,24 @@ def test_number_input_required_marker_and_error_rendering(
     field.blur()
     expect(widget.get_by_test_id("stTooltipErrorHoverTarget")).to_be_visible()
     assert_snapshot(widget, name="st_number_input-required_error")
+
+
+def test_number_input_truncates_held_fraction_on_switch_to_int(app: Page) -> None:
+    """A keyed input that switches to whole numbers truncates its value and stays usable."""
+    number_input = get_element_by_key(app, "switched_type_number")
+    input_field = number_input.locator("input").first
+    expect_prefixed_markdown(app, "switched type value:", "2.5")
+
+    click_toggle(app, "Switch to whole numbers")
+    expect_prefixed_markdown(app, "switched type value:", "2", exact_match=True)
+    expect(input_field).to_have_value("2")
+
+    # An unrelated rerun sends the held value back. The test fails if the
+    # server refuses it.
+    click_button(app, "Rerun switched type")
+    expect_prefixed_markdown(app, "switched type value:", "2", exact_match=True)
+
+    input_field.fill("7")
+    input_field.press("Enter")
+    wait_for_app_run(app)
+    expect_prefixed_markdown(app, "switched type value:", "7", exact_match=True)

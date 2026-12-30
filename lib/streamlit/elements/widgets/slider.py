@@ -313,8 +313,9 @@ class SliderSerde:
         return None
 
     def deserialize(self, ui_value: list[float] | None) -> Any:
-        # Never swaps an invalid value for the default, which often equals the
-        # stored value: the boundary check validates only a changed value.
+        # Pass an invalid value through instead of returning the default. The
+        # boundary check skips unchanged values, so a default that equals the
+        # stored value would hide the refusal.
         # URL seeding validates the result.
         # TODO(query-params): URL values that don't align to the step (e.g.,
         # ?val=0.15 with step=0.1) are accepted as-is. Consider snapping to the
@@ -1341,15 +1342,22 @@ class SliderMixin:
             url_formatter=serde.format_for_url if data_type in TIMELIKE_TYPES else None,
         )
 
+        # `value` can switch between one value and a range, or from floats to ints,
+        # which keeps a keyed slider's ID. The validator would refuse the held
+        # value on every rerun, so reset the old shape and truncate a fraction.
+        reconciled_wire: list[float] | None = None
         if isinstance(widget_state.value, (list, tuple)) == single_value:
-            # `value` switched between one value and a range, which keeps a
-            # keyed slider's ID. The held value has the old shape, which the
-            # validator would refuse on every rerun, so reset it.
-            default_value = serde.deserialize(None)
+            reconciled_wire = prepared_value
+        elif data_type == SliderProto.INT:
+            held_wire = serde.serialize(widget_state.value)
+            if any(widget_checks.whole_number(v) is not None for v in held_wire):
+                reconciled_wire = held_wire
+        if reconciled_wire is not None:
+            reconciled_value = serde.deserialize(reconciled_wire)
             if key is not None:
-                get_session_state().reset_state_value(key, default_value)
+                get_session_state().reset_state_value(key, reconciled_value)
             widget_state = replace(
-                widget_state, value=default_value, value_changed=True
+                widget_state, value=reconciled_value, value_changed=True
             )
 
         if widget_state.value_changed:

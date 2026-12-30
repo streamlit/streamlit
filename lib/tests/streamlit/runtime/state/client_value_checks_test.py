@@ -909,6 +909,112 @@ def test_a_slider_that_switches_shape_resets_to_its_default(
     assert at.session_state.option == "b"
 
 
+def _switched_date_mode_app() -> None:
+    import datetime as dt
+
+    import streamlit as st
+
+    def on_change() -> None:
+        st.session_state.calls = st.session_state.get("calls", 0) + 1
+
+    start, end = dt.date(2024, 1, 5), dt.date(2024, 1, 9)
+    is_range = st.toggle("Range", key="is_range")
+    st.date_input(
+        "Day", (start, end) if is_range else start, key="day", on_change=on_change
+    )
+
+
+def test_a_date_input_that_switches_mode_resets_to_its_default(
+    refusal_logs: list[str],
+) -> None:
+    """A keyed date input without bounds drops a held value of the other mode."""
+    start, end = dt.date(2024, 1, 5), dt.date(2024, 1, 9)
+    at = AppTest.from_function(_switched_date_mode_app).run()
+
+    with patch_config_options({"global.e2eTest": True}):
+        at.toggle(key="is_range").set_value(True).run()
+        assert at.session_state.day == (start, end)
+        assert at.date_input[0].proto.set_value is True
+
+        # An unrelated rerun sends the new default back unchanged.
+        at.run()
+        assert at.session_state.day == (start, end)
+        assert at.date_input[0].proto.set_value is False
+
+        at.toggle(key="is_range").set_value(False).run()
+        assert at.session_state.day == start
+        assert at.date_input[0].proto.set_value is True
+        at.run()
+
+    assert not at.exception
+    assert refusal_logs == []
+    assert at.session_state.day == start
+    assert at.date_input[0].proto.set_value is False
+    assert "calls" not in at.session_state
+
+
+def test_a_cleared_date_range_without_bounds_stays_empty() -> None:
+    """An empty range has the shape of a range, so it does not reset to the default."""
+    at = AppTest.from_function(_switched_date_mode_app).run()
+    at.toggle(key="is_range").set_value(True).run()
+
+    at.date_input[0].set_value(()).run()
+
+    assert at.session_state.day == ()
+
+
+def _switched_number_type_app() -> None:
+    import streamlit as st
+
+    def on_change() -> None:
+        st.session_state.calls = st.session_state.get("calls", 0) + 1
+
+    whole = st.toggle("Whole", key="whole")
+    st.number_input(
+        "Input",
+        min_value=0 if whole else 0.0,
+        max_value=10 if whole else 10.0,
+        value=1 if whole else 2.5,
+        key="input",
+        on_change=on_change,
+    )
+    st.slider("Single", value=1 if whole else 0.5, key="single", on_change=on_change)
+    st.slider(
+        "Range",
+        value=(1, 2) if whole else (0.25, 1.0),
+        key="range",
+        on_change=on_change,
+    )
+
+
+def test_a_number_that_switches_to_whole_numbers_drops_its_fraction(
+    refusal_logs: list[str],
+) -> None:
+    """A keyed number input or slider truncates a held fraction once, without a refusal."""
+    at = AppTest.from_function(_switched_number_type_app).run()
+    assert at.session_state.input == 2.5
+
+    with patch_config_options({"global.e2eTest": True}):
+        at.toggle(key="whole").set_value(True).run()
+        assert at.session_state.input == 2
+        assert at.session_state.single == 0
+        assert at.session_state.range == (0, 1)
+        assert at.number_input[0].proto.set_value is True
+        assert all(slider.proto.set_value for slider in at.slider)
+
+        # An unrelated rerun sends the whole numbers back unchanged.
+        at.run()
+
+    assert not at.exception
+    assert refusal_logs == []
+    assert at.session_state.input == 2
+    assert at.session_state.single == 0
+    assert at.session_state.range == (0, 1)
+    assert at.number_input[0].proto.set_value is False
+    assert not any(slider.proto.set_value for slider in at.slider)
+    assert "calls" not in at.session_state
+
+
 def test_a_new_session_keeps_a_shared_label() -> None:
     """A browser map with shared labels, resent to a new session, keeps them."""
     first = AppTest.from_function(_shared_label_app).run()

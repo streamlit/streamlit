@@ -279,3 +279,12 @@ st.number_input(
     required=True,
     label_visibility="hidden",
 )
+
+# --- Keyed number input that switches from floats to whole numbers ---
+switched_type_number = st.number_input(
+    "Switched type",
+    value=1 if st.toggle("Switch to whole numbers") else 2.5,
+    key="switched_type_number",
+)
+st.write("switched type value:", switched_type_number)
+st.button("Rerun switched type")

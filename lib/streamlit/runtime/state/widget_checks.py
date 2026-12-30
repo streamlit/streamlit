@@ -151,7 +151,7 @@ def malformed(expected: str) -> Violation:
     return Violation("malformed", MappingProxyType({"expected": expected}))
 
 
-# Reports that carry no fact about the widget share one Violation each.
+# These reports are the same for every widget, so each shares one Violation.
 _NOT_FINITE: Final = malformed("a finite number")
 _NOT_WHOLE: Final = malformed("a whole number")
 _UNORDERED: Final = Violation("bad_shape", MappingProxyType({"order": True}))
@@ -378,7 +378,8 @@ def within(value: Any, min_value: Any, max_value: Any) -> Violation | None:
     -------
     Violation or None
         ``out_of_range`` with the ``min_value`` and ``max_value``, or ``None``.
-        A value that compares with nothing, such as NaN, is out of range.
+        A value that compares with nothing, such as NaN, fails any bound, but
+        passes when both bounds are ``None``.
     """
     if (min_value is None or min_value <= value) and (
         max_value is None or value <= max_value

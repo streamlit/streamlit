@@ -161,12 +161,12 @@ _DEFAULT_MIN_BOUND_TIME: Final = time(hour=0, minute=0)
 # minute-granular steps strip seconds during normalization.
 _DEFAULT_MAX_BOUND_TIME: Final = time(hour=23, minute=59, second=59)
 
-# The layouts the browser sends, which the serdes' `validate` reads. `[0-9]`
-# rather than `\d`, which also matches the digits of other scripts. Each is
-# matched in full, so a trailing newline is refused too. The hour stops at 23
-# because Python 3.14's `fromisoformat` reads hour 24 as midnight, which the
-# browser never sends. Seconds come with a `step` that is not a whole number of
-# minutes, and are accepted for any `step`.
+# The layouts the browser sends, which the serdes' `validate` matches in full, so
+# a trailing newline is refused too. They use `[0-9]` because `\d` also matches
+# the digits of other scripts. The hour stops at 23 because Python 3.14's
+# `fromisoformat` reads hour 24 as midnight, which the browser never sends. The
+# browser sends seconds only for a sub-minute `step`, but `validate` accepts them
+# for any `step`.
 _ISO_DATE_RE: Final = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _ISO_HOUR: Final = r"(?:[01][0-9]|2[0-3])"
 _ISO_TIME_RE: Final = re.compile(rf"{_ISO_HOUR}:[0-9]{{2}}(?::[0-9]{{2}})?")
@@ -1139,8 +1139,9 @@ class DateTimeInputSerde:
         return widget_checks.within(parsed, self.min, self.max)
 
     def deserialize(self, ui_value: list[str] | None) -> datetime | None:
-        # Never swaps an invalid value for the default, which often equals the
-        # stored value: the boundary check validates only a changed value.
+        # Pass an invalid value through instead of returning the default. The
+        # boundary check skips unchanged values, so a default that equals the
+        # stored value would hide the refusal.
         # The legacy layout is read for URL values, which URL seeding
         # validates after serializing them again.
         if ui_value is None or len(ui_value) == 0:
@@ -1184,8 +1185,9 @@ class TimeInputSerde:
         return parsed if isinstance(parsed, widget_checks.Violation) else None
 
     def deserialize(self, ui_value: str | None) -> time | None:
-        # Never swaps an invalid value for the default, which often equals the
-        # stored value: the boundary check validates only a changed value.
+        # Pass an invalid value through instead of returning the default. The
+        # boundary check skips unchanged values, so a default that equals the
+        # stored value would hide the refusal.
         if ui_value is None:
             return self.value
         # Try HH:MM:SS first (sub-minute step), fall back to HH:MM for backward compat.
@@ -1236,10 +1238,11 @@ def _validate_date_value(
     parsed_values: _DateInputValues,
     has_explicit_bounds: bool,
 ) -> tuple[DateWidgetReturn, bool]:
-    """Validate current value against min/max bounds and reset if needed.
+    """Validate current value against the widget's mode and bounds and reset if needed.
 
-    Only validates when has_explicit_bounds is True (user provided min_value or max_value).
-    This avoids incorrectly resetting values against computed default bounds.
+    A single date in range mode, or a range in single mode, always resets. The bounds
+    are only checked when has_explicit_bounds is True (user provided min_value or
+    max_value). This avoids incorrectly resetting values against computed default bounds.
 
     Parameters
     ----------
@@ -1250,8 +1253,8 @@ def _validate_date_value(
         Parsed configuration containing min, max, default value, and whether the widget
         is in range mode.
     has_explicit_bounds : bool
-        Whether the user explicitly provided min_value or max_value. If False, validation
-        is skipped to avoid resetting against computed default bounds.
+        Whether the user explicitly provided min_value or max_value. If False, the
+        bounds are not checked.
 
     Returns
     -------
@@ -1262,7 +1265,16 @@ def _validate_date_value(
     """
     value_needs_reset = False
 
-    if current_value is None or not has_explicit_bounds:
+    if current_value is None:
+        return current_value, value_needs_reset
+
+    if _is_date_range_session_value(current_value) != parsed_values.is_range:
+        # `value` switched between one date and a range, which keeps a keyed
+        # input's ID. The validator would refuse a held range on every rerun of a
+        # single input.
+        return _default_date_widget_return(parsed_values), True
+
+    if not has_explicit_bounds:
         return current_value, value_needs_reset
 
     # Range Session State may be a list or tuple; single inputs are a date.
@@ -1295,8 +1307,7 @@ def _validate_date_value(
         ):
             value_needs_reset = True
     else:
-        # Type mismatch: widget mode doesn't match current value type (e.g., range mode
-        # with a single date value or single mode with a tuple). Reset to match the mode.
+        # An empty range, or a single value that is not a date.
         value_needs_reset = True
 
     if not value_needs_reset:
@@ -1408,9 +1419,12 @@ class DateInputSerde:
         """Refuse what the browser never sends.
 
         The browser sends ``YYYY-MM-DD`` dates within the bounds that
-        ``enabled_dates`` and ``disabled_dates`` leave available: none or one,
-        or for a range none, its start, or both ends in order. Dates between a
-        range's ends may be unavailable.
+        ``enabled_dates`` and ``disabled_dates`` leave available:
+
+        - A single input sends no date or one date.
+        - A range sends no date, its start, or both ends in order.
+
+        Dates between a range's ends may be unavailable.
         """
         if ui_value is None:
             return None
@@ -1438,8 +1452,9 @@ class DateInputSerde:
         return widget_checks.ordered(dates)
 
     def deserialize(self, ui_value: Any) -> DateWidgetReturn:
-        # Never swaps an invalid value for the default, which often equals the
-        # stored value: the boundary check validates only a changed value.
+        # Pass an invalid value through instead of returning the default. The
+        # boundary check skips unchanged values, so a default that equals the
+        # stored value would hide the refusal.
         # Text in neither layout raises a ValueError. The legacy layout is
         # read for URL values, which URL seeding validates after serializing
         # them again.
@@ -3399,8 +3414,8 @@ class TimeWidgetsMixin:
             clearable=(parsed_values.value is None),
         )
 
-        # Validate the current value against the new min/max bounds.
-        # Only validate when user explicitly provided min_value or max_value.
+        # Validate the current value against the current mode and, when the user
+        # provided min_value or max_value, against the bounds.
         current_value, value_needs_reset = _validate_date_value(
             widget_state.value, parsed_values, has_explicit_bounds
         )
@@ -3422,9 +3437,9 @@ class TimeWidgetsMixin:
                 with get_session_state().query_params() as qp:
                     qp.remove_param(str(key))
 
-        # Push set_value whenever the browser's value differs from the resolved
-        # one, such as a date the serde read in the legacy YYYY/MM/DD layout
-        # (same pattern as button_group label changes).
+        # Defensive check: re-sync the browser whenever what it sent differs from
+        # the serialized resolved value (same pattern as button_group label
+        # changes).
         correct_serialization = serde.serialize(current_value)
         frontend_out_of_sync = (
             widget_state.incoming_serialized_values is not None

@@ -927,9 +927,10 @@ def _request_schema() -> dict[str, Any]:
                 'bound to a widget (`bind="query-params"`) sets that widget, so '
                 "one creating call can open a parameterized report. One equal to "
                 "its widget's default is ignored, so move a widget back with "
-                "`widget_state`. One its widget cannot take is repaired where it "
-                "can be, such as a reversed slider range sorted, or else dropped "
-                "with a `200`, leaving the widget as it was. A bound widget keeps its "
+                "`widget_state`. Streamlit repairs a parameter its widget cannot "
+                "take where it can, for example by sorting a reversed slider "
+                "range. Otherwise it drops the parameter with a `200` and leaves "
+                "the widget as it was. A bound widget keeps its "
                 "value when its parameter is left out, so `{}` clears only unbound "
                 "parameters. "
                 "At most "
