@@ -825,6 +825,8 @@ def test_select_slider_serde_serialize_sequence_when_format_func_rejects_it() ->
         ["a", "b"],
         formatted_options=["A", "B"],
         formatted_option_to_index={"A": 0, "B": 1},
+        # A range default would skip formatting the whole sequence and go
+        # straight to item-by-item formatting.
         default_indices=[0],
         # Raises KeyError for the tuple itself, but not for its items.
         format_func=lambda option: labels[option],
@@ -948,7 +950,7 @@ def test_select_slider_serde_validate(
 
 
 def test_select_slider_serde_repair_declines_ambiguous_label() -> None:
-    """A label several options share is not replaced, so URL seeding clears it."""
+    """``repair`` replaces only unknown labels, not one that several options share."""
     serde: SelectSliderSerde[str] = SelectSliderSerde(
         ["a", "x1", "x2"],
         formatted_options=["a", "X", "X"],

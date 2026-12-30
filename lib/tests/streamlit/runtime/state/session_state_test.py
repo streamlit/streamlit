@@ -7825,10 +7825,11 @@ def test_correct_disabled_param_keeps_url_when_serializer_raises() -> None:
     ss = SessionState()
     ss.query_params.populate_from_query_string("k=from_url")
     labels = {"a": "A"}
+    serializer = MagicMock(side_effect=labels.__getitem__)
     metadata: WidgetMetadata[str] = WidgetMetadata(
         id="w-dropped-option",
         deserializer=lambda v: "a" if v is None else v,
-        serializer=lambda v: labels[v],
+        serializer=serializer,
         value_type="string_value",
         disabled=True,
         bind="query-params",
@@ -7837,6 +7838,7 @@ def test_correct_disabled_param_keeps_url_when_serializer_raises() -> None:
     ss._correct_disabled_param(metadata, "k", "dropped")
 
     assert ss.query_params.get("k") == "from_url"
+    serializer.assert_called_once_with("dropped")
 
 
 @patch(

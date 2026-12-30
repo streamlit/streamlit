@@ -973,7 +973,7 @@ class TestMultiSelectSerde:
         assert (violation.kind if violation else None) == expected
 
     def test_validate_accepts_unset_value(self) -> None:
-        """The unset form resets to the default, so it is never refused."""
+        """``validate`` accepts ``None`` because the deserializer treats an unset value as the default."""
         options = ["a", "b"]
         formatted_options, formatted_option_to_option_index = create_mappings(options)
         serde = MultiSelectSerde(

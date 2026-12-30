@@ -3458,7 +3458,7 @@ def test_status_update_without_script_run_ctx_skips_enqueue() -> None:
     ids=["unset", "shown_label", "unknown_label"],
 )
 def test_tabs_serde_validate(ui_value: str | None, expected_kind: str | None) -> None:
-    """The unset form and a shown label pass; a label that names no tab is refused."""
+    """``validate`` accepts ``None`` and shown tab labels, and refuses unknown labels."""
     serde = _TabsSerde(default_label="One", labels=["One", "Two"])
 
     violation = serde.validate(ui_value)

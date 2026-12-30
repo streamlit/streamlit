@@ -441,7 +441,7 @@ class TestMenuButtonSerde:
         ids=["no_click", "shown_option", "unknown_option"],
     )
     def test_validate(self, ui_value: str | None, expected_kind: str | None) -> None:
-        """No click and a click on a shown option pass; an unknown one is refused."""
+        """``validate`` accepts ``None`` (no click) and shown options, and refuses unknown options."""
         options = ["a", "b"]
         formatted_options, formatted_option_to_option_index = create_mappings(options)
         serde = MenuButtonSerde(

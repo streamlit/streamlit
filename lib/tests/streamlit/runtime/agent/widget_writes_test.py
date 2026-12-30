@@ -1288,4 +1288,4 @@ def test_check_with_widget_reports_change_when_stored_value_cannot_serialize() -
 
     assert changed is True
     serializer.assert_called_once_with("same")
-    validator.assert_called_once()
+    validator.assert_called_once_with("same", previous="same", value="same")

@@ -300,7 +300,7 @@ class TestButtonGroupSerde:
         )
 
     def test_multi_select_validate_accepts_unset_value(self) -> None:
-        """The unset form resets to the default, so it is never refused."""
+        """``validate`` accepts ``None`` because the deserializer treats an unset value as the default."""
         serde = _MultiSelectButtonGroupSerde[str](
             ["a", "b"],
             formatted_options=["a", "b"],
