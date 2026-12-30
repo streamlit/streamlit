@@ -716,7 +716,6 @@ class GenerateDefaultProviderSectionTest(unittest.TestCase):
                 "client_kwargs": AttrDict({"scope": "openid email profile"}),
                 "expose_tokens": ["id", "access"],
                 "issuer": "https://issuer.example.com",
-                "encode_client_credentials": False,
             }
         )
 
@@ -731,7 +730,6 @@ class GenerateDefaultProviderSectionTest(unittest.TestCase):
         assert result["client_kwargs"] == {"scope": "openid email profile"}
         assert result["expose_tokens"] == ["id", "access"]
         assert result["issuer"] == "https://issuer.example.com"
-        assert result["encode_client_credentials"] is False
 
     def test_ignores_provider_named_issuer(self):
         """Test that an [auth.issuer] table isn't used as the default issuer."""

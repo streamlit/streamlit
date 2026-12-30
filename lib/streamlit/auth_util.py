@@ -600,11 +600,6 @@ def generate_default_provider_section(auth_section: AttrDict) -> dict[str, Any]:
     # Skip tables, because [auth.issuer] configures a provider named "issuer".
     if issuer and isinstance(issuer, str):
         default_provider_section["issuer"] = issuer
-    # Forward an explicit False, because Authlib's default is True.
-    if auth_section.get("encode_client_credentials") is not None:
-        default_provider_section["encode_client_credentials"] = auth_section.get(
-            "encode_client_credentials"
-        )
     if auth_section.get("client_kwargs"):
         default_provider_section["client_kwargs"] = cast(
             "AttrDict", auth_section.get("client_kwargs", AttrDict({}))

@@ -97,7 +97,7 @@ def login(provider: str | None = None) -> None:
     - ``client_secret``
     - ``server_metadata_url``
 
-    The following settings are optional. They only have an effect with
+    The following setting is optional. It only has an effect with
     ``Authlib>=1.10``:
 
     - ``issuer`` is the exact ``issuer`` value from the document at
@@ -107,12 +107,6 @@ def login(provider: str | None = None) -> None:
       query string, or if your app reaches the provider through an internal
       hostname. Streamlit sets the issuer automatically for the v2.0 URLs of
       Microsoft's ``common``, ``organizations``, and ``consumers`` tenants.
-    - ``encode_client_credentials`` controls whether the client ID and secret
-      are URL-encoded in token requests. The default is ``true``. Set this to
-      ``false`` if login fails after the provider redirects back to your app
-      because the provider doesn't decode URL-encoded credentials. This only
-      matters if your client ID or secret contains special characters, such as
-      ``+`` or ``/``.
 
     For a complete list of OIDC parameters, see `OpenID Connect Core
     <https://openid.net/specs/openid-connect-core-1_0.html#AuthRequest>`_ and
@@ -134,6 +128,10 @@ def login(provider: str | None = None) -> None:
         - Your authentication configuration is dependent on your host location.
           When you deploy your app, remember to update your ``redirect_uri``
           within your app and your provider.
+        - ``Authlib>=1.10`` URL-encodes your client ID and secret when it
+          requests tokens. If they contain special characters, such as ``+`` or
+          ``/``, and your provider rejects them, add
+          ``encode_client_credentials = false`` to ``client_kwargs``.
         - All URLs declared in the settings must be absolute (i.e., begin with
           ``http://`` or ``https://``).
         - Streamlit automatically enables CORS and XSRF protection when you

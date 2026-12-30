@@ -495,14 +495,14 @@ class TestCreateOAuthClientConfig:
     def test_can_send_client_credentials_without_url_encoding(
         self, monkeypatch: pytest.MonkeyPatch, provider: str
     ) -> None:
-        """Test that `encode_client_credentials = false` sends the secret unchanged."""
+        """Test that client_kwargs can turn off Authlib's URL-encoding of the secret."""
         client = _create_client_for_metadata(
             monkeypatch,
             provider,
             "https://provider.example/.well-known/openid-configuration",
             "https://provider.example",
             client_secret="s+/c",
-            encode_client_credentials=False,
+            client_kwargs={"encode_client_credentials": False},
         )
         token_requests: list[httpx2.Request] = []
 
