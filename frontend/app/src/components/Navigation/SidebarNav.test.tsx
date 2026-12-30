@@ -460,7 +460,8 @@ describe("SidebarNav", () => {
     expect(screen.getAllByTestId("stNavSectionHeader")).toHaveLength(2)
   })
 
-  it("restores section expansion state from localStorage", () => {
+  it("restores section expansion state from localStorage", async () => {
+    const user = userEvent.setup()
     const pageLinkBaseUrl = "test_app"
     window.localStorage.setItem(
       `stSidebarSectionsState-${pageLinkBaseUrl}`,
@@ -482,6 +483,15 @@ describe("SidebarNav", () => {
     // Section 1 should be collapsed, so only pages from section 2 are visible
     // There are 7 pages in section 2
     expect(screen.getAllByTestId("stSidebarNavLink")).toHaveLength(7)
+
+    // A keyboard user can reopen the section that was collapsed earlier.
+    const section1Toggle = screen.getByRole("button", { name: "section 1" })
+    expect(section1Toggle).toHaveAttribute("aria-expanded", "false")
+    await user.tab()
+    expect(section1Toggle).toHaveFocus()
+    await user.keyboard("{Enter}")
+    expect(section1Toggle).toHaveAttribute("aria-expanded", "true")
+    expect(screen.getAllByTestId("stSidebarNavLink")).toHaveLength(10)
   })
 
   it("exposes section headers as disclosure buttons that control their page list", async () => {
@@ -579,10 +589,10 @@ describe("SidebarNav", () => {
     expect(viewButton).toHaveTextContent("View 10 more") // 20 total - 10 shown
     expect(screen.getAllByTestId("stSidebarNavLink")).toHaveLength(10)
 
-    const section1Header = screen.getByRole("button", { name: "Section 1" })
+    const section1Toggle = screen.getByRole("button", { name: "Section 1" })
 
     // Collapse Section 1 (10 pages)
-    await user.click(section1Header)
+    await user.click(section1Toggle)
 
     // Now only 10 pages are "visible" in expanded sections (S2 + S3).
     // This is below the threshold of 12, so the view more button should disappear.
@@ -593,7 +603,7 @@ describe("SidebarNav", () => {
     expect(screen.getAllByTestId("stSidebarNavLink")).toHaveLength(10)
 
     // Expand Section 1 again
-    await user.click(section1Header)
+    await user.click(section1Toggle)
 
     // Back to 20 visible pages, so "View more" re-appears.
     const newViewButton = screen.getByTestId("stSidebarNavViewButton")

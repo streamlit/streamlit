@@ -306,9 +306,8 @@ def test_sidebar_nav_section_and_view_button_keyboard_operable(app: Page):
     section_1_toggle = nav.get_by_role("button", name="Section 1")
     expect(section_1_toggle).to_have_attribute("aria-expanded", "true")
 
-    # The chevron is the only cue for the section state. It stays hidden until
-    # the toggle has keyboard focus. Tab, rather than call focus(), so
-    # :focus-visible applies.
+    # The chevron is the only visual cue for the section state, so keyboard focus
+    # must reveal it. Tab, rather than call focus(), so :focus-visible applies.
     chevron = section_1_toggle.get_by_test_id("stIconMaterial")
     expect(chevron).not_to_be_visible()
     app.get_by_role("button", name="Collapse sidebar").focus()
