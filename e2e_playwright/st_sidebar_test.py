@@ -619,6 +619,7 @@ def test_sidebar_collapse_button_stays_hidden_after_opening_with_mouse(app: Page
 
     collapse_button.click()
     wait_until(app, create_sidebar_collapsed_checker(sidebar))
+    expect(expand_button).to_be_focused()
     expand_button.click()
     wait_until(app, create_sidebar_expanded_checker(sidebar))
     app.mouse.move(800, 400)
