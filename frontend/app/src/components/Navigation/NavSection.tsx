@@ -39,7 +39,7 @@ const NavSection = ({
   isExpanded,
   onToggle,
 }: NavSectionProps): ReactElement => {
-  const itemsId = useId()
+  const pageListId = useId()
 
   return (
     <StyledNavSectionContainer>
@@ -50,7 +50,7 @@ const NavSection = ({
           onClick={onToggle}
           aria-expanded={isExpanded}
           // The page list unmounts while collapsed, so only point at it when open.
-          aria-controls={isExpanded ? itemsId : undefined}
+          aria-controls={isExpanded ? pageListId : undefined}
         >
           <StyledNavSectionHeaderText>
             <StreamlitMarkdown
@@ -68,7 +68,7 @@ const NavSection = ({
         </StyledSidebarNavSectionHeader>
       )}
       {isExpanded && (
-        <StyledSidebarNavSectionItems id={itemsId}>
+        <StyledSidebarNavSectionItems id={pageListId}>
           {children}
         </StyledSidebarNavSectionItems>
       )}

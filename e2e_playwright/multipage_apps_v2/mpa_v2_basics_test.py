@@ -29,6 +29,7 @@ from e2e_playwright.shared.app_utils import (
     expect_prefixed_markdown,
     get_element_by_key,
     goto_app,
+    tab_until_focused,
 )
 
 
@@ -305,21 +306,15 @@ def test_sidebar_nav_section_and_view_button_keyboard_operable(app: Page):
     section_1_toggle = nav.get_by_role("button", name="Section 1")
     expect(section_1_toggle).to_have_attribute("aria-expanded", "true")
 
-    # Tab to each control so it gets keyboard (focus-visible) focus. Browsers
-    # differ on which links and scroll areas are tab stops, so don't assume a
-    # count.
-    def tab_to(target: Locator, max_presses: int) -> None:
-        for _ in range(max_presses):
-            app.keyboard.press("Tab")
-            if target.evaluate("el => el === document.activeElement"):
-                break
-        expect(target).to_be_focused()
-
+    # The chevron is the only cue for the section state. It stays hidden until
+    # the toggle has keyboard focus. Tab, rather than call focus(), so
+    # :focus-visible applies.
+    chevron = section_1_toggle.get_by_test_id("stIconMaterial")
+    expect(chevron).not_to_be_visible()
     app.get_by_role("button", name="Collapse sidebar").focus()
-    tab_to(section_1_toggle, 4)
+    tab_until_focused(app, section_1_toggle)
     expect(section_1_toggle).not_to_have_css("box-shadow", "none")
-    chevron = section_1_toggle.locator("> span").last
-    expect(chevron).to_have_css("visibility", "visible")
+    expect(chevron).to_be_visible()
 
     app.keyboard.press("Enter")
     expect(section_1_toggle).to_have_attribute("aria-expanded", "false")
@@ -331,7 +326,7 @@ def test_sidebar_nav_section_and_view_button_keyboard_operable(app: Page):
 
     view_button = app.get_by_test_id("stSidebarNavViewButton")
     expect(view_button).to_have_text("View 3 more")
-    tab_to(view_button, 20)
+    tab_until_focused(app, view_button)
     expect(view_button).not_to_have_css("box-shadow", "none")
 
     app.keyboard.press("Enter")
@@ -946,7 +941,7 @@ def test_sidebar_interaction_performance(app: Page):
     performance test gives us a way to measure performance improvements.
     """
     sidebar = app.get_by_test_id("stSidebar")
-    options = sidebar.locator("li")
+    options = sidebar.get_by_test_id("stSidebarNavLink")
     for option in options.all():
         option.hover()
 
