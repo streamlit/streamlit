@@ -806,6 +806,7 @@ def test_sidebar_keeps_scroll_position_when_reopened_with_mouse(app: Page):
     app.set_viewport_size({"width": 1280, "height": 400})
     collapse_button.click()
     wait_until(app, create_sidebar_collapsed_checker(sidebar))
+    expect(expand_button).to_be_focused()
 
     # Scroll while collapsed so the Collapse button stays clickable above.
     sidebar_content.evaluate("el => { el.scrollTop = el.scrollHeight }")
