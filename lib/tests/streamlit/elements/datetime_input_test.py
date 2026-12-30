@@ -151,24 +151,33 @@ class DateTimeInputTest(DeltaGeneratorTestCase):
                 datetime(2025, 11, 19, 0, 0),
             ),
             (
-                time(16, 45),
-                datetime.combine(date.today(), time(16, 45)),
-            ),
-            (
                 "2025-11-19 16:45:00",
                 datetime(2025, 11, 19, 16, 45),
             ),
         ]
     )
-    def test_value_types(
-        self, arg_value: datetime | date | time | str, expected: datetime
-    ):
+    def test_value_types(self, arg_value: datetime | date | str, expected: datetime):
         """Test that it supports different types of values."""
         st.datetime_input("the label", arg_value)
 
         proto = self.get_delta_from_queue().new_element.date_time_input
         assert proto.label == "the label"
         assert proto.default[0] == expected.strftime(DATETIME_FORMAT)
+
+    def test_time_value_uses_current_date(self) -> None:
+        """Test that a time value uses the current date."""
+
+        # A fixed date keeps the result stable when the tests run past midnight.
+        class FixedDate(date):
+            @classmethod
+            def today(cls) -> date:
+                return date(2025, 11, 19)
+
+        with patch("streamlit.elements.widgets.time_widgets.date", FixedDate):
+            st.datetime_input("the label", time(16, 45))
+
+        proto = self.get_delta_from_queue().new_element.date_time_input
+        assert proto.default == ["2025-11-19T16:45"]
 
     def test_min_max_values(self):
         """Test custom min/max values."""
