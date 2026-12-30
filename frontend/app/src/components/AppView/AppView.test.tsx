@@ -486,24 +486,29 @@ describe("AppView element", () => {
   })
 
   it.each([
-    { name: "main container", testId: "stMain", overrides: () => ({}) },
+    { name: "main container", overrides: () => ({}) },
     {
       name: "scroll-to-bottom container",
-      testId: "stAppScrollToBottomContainer",
       overrides: () => ({
         elements: appRootWithBottom([createChatInputNode("123", true)]),
       }),
     },
   ])(
     "applies the header scroll margin to a focused widget in the $name",
-    ({ testId, overrides }) => {
+    ({ overrides }) => {
       render(<AppView {...getProps(overrides())} />)
+      // Nested like a real widget, so a direct-child-only selector would miss it.
       const widget = document.createElement("button")
-      screen.getByTestId(testId).appendChild(widget)
+      const otherWidget = document.createElement("button")
+      screen.getByTestId("stMainBlockContainer").append(widget, otherWidget)
 
       act(() => widget.focus())
 
       expect(widget).toHaveStyle({
+        scrollMarginTop: mockTheme.emotion.sizes.headerHeight,
+      })
+      // Only the focused widget gets the margin.
+      expect(otherWidget).not.toHaveStyle({
         scrollMarginTop: mockTheme.emotion.sizes.headerHeight,
       })
     }

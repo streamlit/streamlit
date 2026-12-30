@@ -531,16 +531,18 @@ describe("Tooltip element", () => {
 
   describe("when the trigger is out of view", () => {
     let referenceHidden = true
+    let isPositioned = true
 
     beforeEach(async () => {
       referenceHidden = true
+      isPositioned = true
       const actual = await vi.importActual<typeof FloatingOverlayModule>(
         "~lib/hooks/useFloatingOverlay"
       )
       vi.mocked(useFloatingOverlay).mockImplementation(options => ({
         ...actual.useFloatingOverlay(options),
         // Floating UI only reports visibility once it positions an open tooltip.
-        isPositioned: options.open,
+        isPositioned: options.open && isPositioned,
         middlewareData: options.open ? { hide: { referenceHidden } } : {},
       }))
       // The close check skips zero-size triggers, which is all of them in jsdom.
@@ -554,6 +556,11 @@ describe("Tooltip element", () => {
       vi.restoreAllMocks()
     })
 
+    /**
+     * Opens the tooltip with keyboard focus while its trigger is reported
+     * hidden. Returns a setter that updates the reported visibility and
+     * rerenders.
+     */
     const renderAndFocus = (): ((hidden: boolean) => void) => {
       const ui = (): ReactElement => (
         <Tooltip {...getProps()}>
@@ -602,7 +609,10 @@ describe("Tooltip element", () => {
       })
       expect(screen.queryByTestId("stTooltipContent")).not.toBeInTheDocument()
 
-      setHidden(true)
+      // Floating UI keeps its last result, so the reopened tooltip first
+      // reports the old "visible" value before it positions again.
+      isPositioned = false
+      setHidden(false)
       act(() => {
         setInteractionModality("keyboard")
         trigger.focus()
@@ -610,6 +620,8 @@ describe("Tooltip element", () => {
       act(() => {
         vi.advanceTimersByTime(0)
       })
+      isPositioned = true
+      setHidden(true)
 
       expect(screen.getByTestId("stTooltipContent")).toBeVisible()
     })

@@ -326,17 +326,19 @@ function Tooltip({
   // trigger has been in view since the tooltip opened. WebKit fires focus before
   // it scrolls the trigger into view, so the trigger can start off-screen.
   const referenceHidden = middlewareData.hide?.referenceHidden ?? false
-  const wasReferenceShownRef = useRef(false)
+  const hasTriggerBeenInViewRef = useRef(false)
   useEffect(() => {
     if (!isPositioned) {
-      wasReferenceShownRef.current = false
+      // Floating UI's visibility result is empty or stale until its first
+      // layout pass, so wait for it. This also resets tracking on close.
+      hasTriggerBeenInViewRef.current = false
       return
     }
     if (!referenceHidden) {
-      wasReferenceShownRef.current = true
+      hasTriggerBeenInViewRef.current = true
       return
     }
-    if (wasReferenceShownRef.current && triggerRef.current) {
+    if (hasTriggerBeenInViewRef.current && triggerRef.current) {
       // Skip zero-size triggers (e.g. JSDOM), which the hide middleware always
       // reports as hidden because they have no layout.
       // eslint-disable-next-line streamlit-custom/no-force-reflow-access
