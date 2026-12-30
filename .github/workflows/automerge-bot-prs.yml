@@ -7,10 +7,10 @@
 #    only it and autofix.yml committed to its PR.
 # 3. Wait for CI. If it failed, run autofix.yml, then rerun the failed jobs once in case
 #    they are flaky, then start ai-autofix.yml. That workflow also handles an AI review
-#    that requested changes. It starts at most twice per PR.
+#    that requested changes. It starts at most twice per PR, including for conflicts.
 # 4. Approve Dependabot PRs whose commits all come from bots that don't write code. Every
 #    other PR gets `ai-final-review`, which approves it when it finds no blockers.
-# 5. Squash-merge the approved PR.
+# 5. Squash-merge the approved PR, right away if this workflow approved it.
 #
 # A PR waits for a maintainer when it:
 # - was labeled do-not-merge by anyone but the AI review or AI QA
@@ -20,14 +20,15 @@
 #   code-owner reviews.
 # - has changes requested by a maintainer, an AI final review that didn't approve it, or
 #   failures that two AI autofix runs didn't fix
+# - has a CI run that never started or keeps getting cancelled
 # The job summary lists the reason for each PR.
 #
-# Approvals and reruns use GITHUB_TOKEN. Everything else uses the App token, because
-# GITHUB_TOKEN events start no workflows: its label wouldn't start the AI review, its
-# merges wouldn't start CI or the develop push workflows, and an ai-autofix.yml run that it
-# dispatched wouldn't start publish-bot-prs.yml. A federation policy on the App trusts this
-# file on develop for the schedule and workflow_dispatch events, so renaming the file or
-# adding a trigger breaks it.
+# Approvals use GITHUB_TOKEN. Everything else uses the App token, because GITHUB_TOKEN
+# events start no workflows: its label wouldn't start the AI review, its merges wouldn't
+# start CI or the develop push workflows, a Playwright run that it reran might not start
+# snapshot-autofix.yml, and an ai-autofix.yml run that it dispatched wouldn't start
+# publish-bot-prs.yml. A federation policy on the App trusts this file on develop for the
+# schedule and workflow_dispatch events, so renaming the file or adding a trigger breaks it.
 name: Automerge Bot PRs
 
 on:
@@ -54,8 +55,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      # Rerun failed jobs.
-      actions: write
+      actions: read
       checks: read
       contents: read
       # Exchange the job's OIDC token for an App installation token.
@@ -437,13 +437,15 @@ jobs:
 
             const steps = [];
             const rows = [];
+            let errors = 0;
             for (const pr of botPrs) {
               let step;
               try {
                 step = await planNextStep(pr.number);
               } catch (error) {
                 step = wait(`could not check the PR: ${error.message}`);
-                core.warning(`#${pr.number}: ${error.message}`);
+                errors += 1;
+                core.error(`#${pr.number}: ${error.message}`);
               }
               const name = step.label ? `${step.action} ${step.label}` : step.action;
               core.info(`#${pr.number}: ${name} (${step.reason})`);
@@ -453,6 +455,7 @@ jobs:
               }
             }
             core.setOutput('steps', JSON.stringify(dryRun ? [] : steps));
+            core.setOutput('errors', errors);
 
             await core.summary
               .addHeading(`Automerge bot PRs${dryRun ? ' (dry run)' : ''}`)
@@ -467,7 +470,7 @@ jobs:
               ])
               .write();
 
-      - name: Approve PRs and rerun CI
+      - name: Approve PRs
         if: steps.plan.outputs.steps != '[]'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
@@ -488,14 +491,6 @@ jobs:
                     body: `Auto-approved: all CI passed for ${step.sha} ([workflow run](${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId})).`,
                   });
                   core.info(`#${step.number}: approved`);
-                } else if (step.action === 'rerun') {
-                  for (const run of step.runs) {
-                    const rerun = run.cancelled
-                      ? github.rest.actions.reRunWorkflow
-                      : github.rest.actions.reRunWorkflowFailedJobs;
-                    await rerun({ owner, repo, run_id: run.id });
-                  }
-                  core.info(`#${step.number}: reran ${step.runs.map((run) => run.id).join(', ')}`);
                 }
               } catch (error) {
                 errors += 1;
@@ -506,7 +501,7 @@ jobs:
               core.setFailed(`${errors} step(s) failed.`);
             }
 
-      # `!cancelled()` keeps a failed approval or rerun of one PR from holding up the others.
+      # `!cancelled()` keeps a failed approval of one PR from holding up the others.
       - name: Create App token
         id: app-token
         if: ${{ !cancelled() && steps.plan.outcome == 'success' && (inputs.dry_run || steps.plan.outputs.steps != '[]') }}
@@ -517,7 +512,7 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
 
-      - name: Label and merge PRs, and start AI Autofix
+      - name: Label and merge PRs, rerun CI, and start AI Autofix
         if: ${{ !cancelled() && steps.app-token.outcome == 'success' && steps.plan.outputs.steps != '[]' }}
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
@@ -556,6 +551,14 @@ jobs:
                     labels: [step.label],
                   });
                   core.info(`#${step.number}: added ${step.label}`);
+                } else if (step.action === 'rerun') {
+                  for (const run of step.runs) {
+                    const rerun = run.cancelled
+                      ? github.rest.actions.reRunWorkflow
+                      : github.rest.actions.reRunWorkflowFailedJobs;
+                    await rerun({ owner, repo, run_id: run.id });
+                  }
+                  core.info(`#${step.number}: reran ${step.runs.map((run) => run.id).join(', ')}`);
                 } else if (step.action === 'ai-autofix') {
                   await github.rest.actions.createWorkflowDispatch({
                     owner,
@@ -566,6 +569,7 @@ jobs:
                   });
                   core.info(`#${step.number}: started AI Autofix`);
                 } else if (['approve', 'merge'].includes(step.action)) {
+                  // If the approval above failed, branch protection rejects the merge.
                   await squashMerge(step.number, step.sha);
                   core.info(`#${step.number}: merged`);
                 }
@@ -584,3 +588,8 @@ jobs:
             if (errors > 0) {
               core.setFailed(`${errors} step(s) failed.`);
             }
+
+      # Fails last so that an error in one PR doesn't hold up the others.
+      - name: Fail if a PR could not be checked
+        if: ${{ !cancelled() && steps.plan.outputs.errors > 0 }}
+        run: exit 1
