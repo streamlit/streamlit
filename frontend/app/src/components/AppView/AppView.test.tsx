@@ -537,6 +537,35 @@ describe("AppView element", () => {
     expect(style.overflow).toEqual("auto")
   })
 
+  it.each([
+    { name: "main container", overrides: () => ({}) },
+    {
+      name: "scroll-to-bottom container",
+      overrides: () => ({
+        elements: appRootWithBottom([createChatInputNode("123", true)]),
+      }),
+    },
+  ])(
+    "applies the header scroll margin to a focused widget in the $name",
+    ({ overrides }) => {
+      render(<AppView {...getProps(overrides())} />)
+      // Nested like a real widget, so a direct-child-only selector would miss it.
+      const widget = document.createElement("button")
+      const otherWidget = document.createElement("button")
+      screen.getByTestId("stMainBlockContainer").append(widget, otherWidget)
+
+      act(() => widget.focus())
+
+      expect(widget).toHaveStyle({
+        scrollMarginTop: mockTheme.emotion.sizes.headerHeight,
+      })
+      // Only the focused widget gets the margin.
+      expect(otherWidget).not.toHaveStyle({
+        scrollMarginTop: mockTheme.emotion.sizes.headerHeight,
+      })
+    }
+  )
+
   describe("top padding logic", () => {
     const getMainBlockContainerStyle = (): CSSStyleDeclaration => {
       return window.getComputedStyle(

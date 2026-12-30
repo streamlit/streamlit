@@ -112,6 +112,15 @@ export const StyledAppViewMain = styled.main<StyledAppViewMainProps>(
       alignItems: "center",
       height: `100dvh`,
 
+      // Keep keyboard-focused widgets below the header (WCAG 2.4.11). The
+      // header overlays this scrollport, so the browser treats a widget behind
+      // it as visible and skips scrolling. Container scroll-padding would also
+      // shift every scrollIntoView call, such as floating toolbar repositioning.
+      // WebKit ignores this margin for focused text and number inputs.
+      "& :focus-visible": {
+        scrollMarginTop: theme.sizes.headerHeight,
+      },
+
       "&:focus": {
         outline: "none",
       },
