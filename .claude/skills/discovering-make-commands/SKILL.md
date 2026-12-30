@@ -47,10 +47,11 @@ update-emojis             Update emojis from Unicode's latest emoji-test.txt.
 update-notices            Update the notices file (licenses of frontend assets and dependencies).
 update-headers            Update all license headers.
 update-min-deps           Update minimum dependency constraints file.
-debug-e2e-test            Run a playwright e2e test in debug mode. Use it via `make debug-e2e-test st_command_test.py`.
-run-e2e-test              Run a playwright e2e test. Use it via `make run-e2e-test st_command_test.py`.
+run-e2e-test              Run a focused browser test. Use via `make run-e2e-test TEST=st_command_test.py`.
+debug-e2e-test            Run a focused browser test in debug mode.
+trace-e2e-test            Record a trace. Set TEST to one pytest test ID. Set OPEN_TRACE=false to skip the viewer.
+run-e2e-test-linux        Run a focused browser test on Linux with the CI profiler build and preview snapshots.
 playwright-tests          Run the browser suite used by CI.
-trace-e2e-test            Run e2e test with tracing and view it. Use via `make trace-e2e-test <test_file.py>::<test_func>`.
 lighthouse-tests          Run Lighthouse performance tests.
 bare-execution-tests      Run all e2e tests in bare mode.
 cli-smoke-tests           Run CLI smoke tests.

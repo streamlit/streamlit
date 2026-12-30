@@ -79,6 +79,11 @@ class StaticPage(Page):
 def pytest_addoption(parser: pytest.Parser) -> None:
     """Register custom command-line options."""
     parser.addoption(
+        "--snapshot-preview",
+        action="store_true",
+        help="Write missing snapshots only to the test output directory.",
+    )
+    parser.addoption(
         "--external-app-url",
         action="store",
         default=None,
@@ -1587,6 +1592,7 @@ def assert_snapshot(
 
     root_path = get_git_root()
 
+    preview = pytestconfig.getoption("--snapshot-preview")
     platform = str(sys.platform)
     module_name = request.module.__name__.split(".")[-1]
     test_function_name = request.node.originalname
@@ -1694,15 +1700,15 @@ def assert_snapshot(
             module_snapshot_updates_dir / f"{snapshot_file_name}{file_extension}"
         )
 
-        snapshot_file_path.parent.mkdir(parents=True, exist_ok=True)
-
         test_failures_dir = module_snapshot_failures_dir / snapshot_file_name
         if test_failures_dir.exists():
             # Remove the past runs failure dir for this specific screenshot
             shutil.rmtree(test_failures_dir)
 
         if not snapshot_file_path.exists():
-            snapshot_file_path.write_bytes(img_bytes)
+            if not preview:
+                snapshot_file_path.parent.mkdir(parents=True, exist_ok=True)
+                snapshot_file_path.write_bytes(img_bytes)
             # Update this in updates folder:
             snapshot_updates_file_path.parent.mkdir(parents=True, exist_ok=True)
             snapshot_updates_file_path.write_bytes(img_bytes)

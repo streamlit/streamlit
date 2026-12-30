@@ -6,12 +6,22 @@ This guide will help you understand the structure and execution of Playwright te
 
 Before running a single test, ensure you have installed all necessary test dependencies. Follow the commands below to run an individual test:
 
-> **Note**:
-> If you have implemented changes in the frontend, you might also need to run `make frontend-fast` before running an e2e test. Otherwise, it might use old frontend assets.
-
 ```bash
 make run-e2e-test e2e_playwright/name_of_the_test.py
 ```
+
+Set `TEST` to a file or quote a full pytest test ID. Set `E2E_BROWSER` to
+`chromium`, `firefox`, `webkit`, or `all`. The local command defaults to Chromium.
+
+```bash
+make run-e2e-test TEST='st_button_test.py::test_value_correct_on_click[chromium]' E2E_BROWSER=chromium
+```
+
+Run `make init` to prepare a fresh checkout. The focused runner builds the
+frontend when its inputs change. It reuses the build after edits to test files
+that match `*.test.*`, Vitest configuration, or Markdown documentation. It
+prints the test, browser, build mode, and the directory for that run.
+After a protobuf schema change, run `make protobuf` to refresh the Python bindings.
 
 To run the same test selection as CI locally, build the frontend with
 `make frontend-with-profiler`. Run the browser suite with the following command.
@@ -20,7 +30,28 @@ To run the same test selection as CI locally, build the frontend with
 make playwright-tests E2E_TEST_ARGS="-n auto --reruns 1"
 ```
 
-Screenshot tests compare against `e2e_playwright/__snapshots__/<os>/` for the machine running the test (`darwin` on macOS, `linux` in CI). CI checks the committed `linux` snapshots, which can differ from a local OS, so a green local run does not update the images CI uses. A missing snapshot is written into that OS folder and the test still fails once, so one run can generate every missing image.
+## Check Linux snapshots before pushing
+
+Run a focused test in a Linux checkout to compare against
+`e2e_playwright/__snapshots__/linux/`. The command uses the CI profiler build
+and the Playwright release from `uv.lock`. It defaults to all three browsers.
+
+```bash
+make run-e2e-test-linux TEST=st_button_test.py E2E_BROWSER=chromium
+```
+
+On macOS, run the command in a Linux VM or the [Streamlit Dev Container](../.devcontainer).
+Use a regular Git checkout in the container and copy your local changes into it
+before running the test. A linked worktree also needs its Git common directory
+mounted at the same absolute path. Linux hosts can have different fonts and
+system libraries. Use the CI artifact if local and CI images differ.
+
+The Linux command reports missing and mismatched snapshots as failures and
+leaves the baseline files alone. Use the paths in the test output to review
+candidate images under `artifacts/snapshot-updates/linux/`. For mismatches,
+review the expected, actual, and diff images under
+`artifacts/snapshot-tests-failures/linux/`. Use the [CI workflow](#updating-screenshots)
+to update the baseline.
 
 ## Debugging tests
 
@@ -28,6 +59,12 @@ You can run the test in the [interactive debugging mode](https://playwright.dev/
 
 ```bash
 make debug-e2e-test e2e_playwright/name_of_the_test.py
+```
+
+Record a trace without opening the viewer with the following command.
+
+```bash
+make trace-e2e-test TEST='st_button_test.py::test_value_correct_on_click[chromium]' OPEN_TRACE=false
 ```
 
 You can find additional CLI options [here](https://playwright.dev/python/docs/test-runners#cli-arguments) for other ways of debugging playwright tests such as recording traces or videos and activating slowmo or headed mode.
@@ -55,7 +92,18 @@ Available options (also configurable via environment variables):
 
 ## Accessing local test results
 
-Committed screenshots live under `e2e_playwright/__snapshots__/linux/`. A local run also writes missing screenshots under `e2e_playwright/__snapshots__/<os>/` for that machine. Failed tests store videos, traces, and diff images under `e2e_playwright/test-results/`. Updated images for mismatches and missing snapshots are under `e2e_playwright/test-results/snapshot-updates/`.
+Focused runs keep artifacts and test statistics in separate folders under
+`e2e_playwright/work-tmp/focused/`. A later run keeps the earlier folders.
+The runner sets `--output` and `--stats-output` so each run has its own directory.
+Delete the run directory to remove its results.
+Look for failure videos and traces under the run's `artifacts/` directory.
+Look for candidate snapshots under `artifacts/snapshot-updates/`.
+The full suite writes results to `e2e_playwright/test-results/`.
+
+Regular local runs compare against `e2e_playwright/__snapshots__/<os>/` for
+the machine that runs the test. They write a missing snapshot to that folder
+and fail once. Use the focused Linux command to preview changes to the
+committed Linux baseline.
 
 ## Accessing GitHub test results
 
@@ -75,7 +123,7 @@ CI checks the `linux` snapshots. On a pull request, add the `update-snapshots` l
 
 To get the same images in your checkout, push your branch. Then run `make update-snapshots`. The script waits for the Playwright run for your local `HEAD` to finish. If the latest `playwright-e2e-tests` check fails and uploads results, the script copies images from `snapshot-updates/` into `e2e_playwright/__snapshots__/`. The script exits if the run passes or if it finds no run. Run `make update-snapshots-changed` to get images from the changed-files workflow.
 
-`make update-snapshots` does not regenerate snapshots for your local OS. Re-run the test locally to write missing images under `__snapshots__/<os>/`. Only `__snapshots__/linux/` is committed. Other OS folders are gitignored. On Linux, a local run writes into that committed folder, so prefer the images CI produces.
+`make update-snapshots` does not regenerate snapshots for your local OS. Re-run the test locally to write missing images under `__snapshots__/<os>/`. Only `__snapshots__/linux/` is committed. Other OS folders are gitignored. On Linux, the full suite writes missing images into that committed folder. Use the [focused Linux command](#check-linux-snapshots-before-pushing) to review candidates in the test output.
 
 After either path, commit only the snapshots you expect to change. Flaky tests can change unrelated images.
 
