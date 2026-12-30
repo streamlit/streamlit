@@ -82,6 +82,7 @@ def oidc_app(
 
     if path == "/.well-known/openid-configuration":
         response = {
+            "issuer": f"http://localhost:{current_port}",
             "authorization_endpoint": f"http://localhost:{current_port}/auth",
             "token_endpoint": f"http://localhost:{current_port}/token",
             "jwks_uri": f"http://localhost:{current_port}/jwks",

@@ -68,7 +68,7 @@ streamlit = { path = "lib", editable = true }
 # a version constraint when it is functionally required:
 #   - Exact pins (==) for tools we deliberately hold back and let Dependabot bump on
 #     its own PRs (ty, mypy, ruff, playwright).
-#   - Upper caps (<) for versions known to break us (numpy, pytest, authlib);
+#   - Upper caps (<) for versions known to break us (numpy, pytest);
 #     these are mirrored by `ignore` entries in .github/dependabot.yml.
 #   - `!=` exclusions of a single known-broken release (pytest-rerunfailures,
 #     pytest-github-actions-annotate-failures); these need no dependabot.yml entry,
@@ -120,7 +120,6 @@ dev = [
   "types-pytz",
   "types-requests",
   "types-setuptools",
-  "types-Authlib",
   "pandas-stubs",
 ]
 
@@ -142,11 +141,6 @@ test = [
   #   - pdf -> streamlit-pdf
   #   - performance -> httptools, uvloop
   "streamlit[auth,charts,pdf,performance]",
-  # Authlib 1.10 rejects discovery documents whose issuer is missing or does not
-  # match the metadata URL, which breaks Entra multi-tenant login and the E2E OIDC
-  # mock server. Drop this cap once both pass or serve the expected issuer:
-  # https://github.com/authlib/authlib/blob/v1.10.0/docs/upgrades/1.10.rst
-  "authlib<1.10",
   # Test-only packages not provided by any extra:
   "seaborn",
   # Improved exception formatting (only bundled in the `all` extra):
@@ -457,6 +451,8 @@ show_error_context = true
 show_column_numbers = true
 show_error_codes = true
 pretty = true
+# Authlib ships type hints for everything except its deprecated JOSE module.
+untyped_calls_exclude = ["authlib.jose"]
 
 [[tool.mypy.overrides]]
 module = "e2e_playwright.*"

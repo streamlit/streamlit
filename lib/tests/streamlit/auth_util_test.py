@@ -715,6 +715,7 @@ class GenerateDefaultProviderSectionTest(unittest.TestCase):
                 "server_metadata_url": "https://example.com/.well-known/openid-configuration",
                 "client_kwargs": AttrDict({"scope": "openid email profile"}),
                 "expose_tokens": ["id", "access"],
+                "issuer": "https://issuer.example.com",
             }
         )
 
@@ -728,6 +729,20 @@ class GenerateDefaultProviderSectionTest(unittest.TestCase):
         )
         assert result["client_kwargs"] == {"scope": "openid email profile"}
         assert result["expose_tokens"] == ["id", "access"]
+        assert result["issuer"] == "https://issuer.example.com"
+
+    def test_ignores_provider_named_issuer(self):
+        """Test that an [auth.issuer] table isn't used as the default issuer."""
+        auth_section = AttrDict(
+            {
+                "client_id": "test_client_id",
+                "issuer": {"client_id": "other_id", "client_secret": "other_secret"},
+            }
+        )
+
+        result = generate_default_provider_section(auth_section)
+
+        assert result == {"client_id": "test_client_id"}
 
     def test_generates_section_with_minimal_fields(self):
         """Test generating a default provider section with only client_id."""

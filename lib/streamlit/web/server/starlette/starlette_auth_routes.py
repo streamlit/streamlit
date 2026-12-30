@@ -96,6 +96,15 @@ _NO_TOKENS_STORED_WARNING: Final = (
 # Microsoft Entra ID's multi-tenant metadata ("common" and "organizations")
 # gives the issuer as a template with this placeholder for the tenant ID.
 _ENTRA_TENANT_ID_PLACEHOLDER: Final = "{tenantid}"
+# The tenant that Entra uses for all personal Microsoft accounts ("consumers").
+_ENTRA_CONSUMERS_TENANT_ID: Final = "9188040d-6c67-4c5b-b112-36a304b66dad"
+# Entra's v2.0 metadata URLs that aren't tied to one organization's tenant, for
+# the global, US government, and China clouds.
+_ENTRA_SHARED_METADATA_URL_PATTERN: Final = re.compile(
+    r"(?P<origin>https://login\.(?:microsoftonline\.(?:com|us)|partner\.microsoftonline\.cn))"
+    r"/(?P<tenant>common|organizations|consumers)"
+    r"/v2\.0/\.well-known/openid-configuration(?:\?.*)?"
+)
 _GUID_PATTERN: Final = re.compile(
     r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.IGNORECASE
 )
@@ -121,6 +130,26 @@ def _looks_like_provider_section(value: dict[str, Any]) -> bool:
         "request_token_url",
     }
     return any(key in value for key in provider_keys)
+
+
+def _get_entra_shared_issuer(server_metadata_url: Any) -> str | None:
+    """Return the issuer for an Entra v2.0 shared-tenant URL, or None for other URLs.
+
+    The ``common``, ``organizations``, and ``consumers`` metadata have an
+    issuer that differs from their URL. Authlib 1.10+ rejects such metadata
+    unless the client is registered with that issuer.
+    """
+    if not isinstance(server_metadata_url, str):
+        return None
+    match = _ENTRA_SHARED_METADATA_URL_PATTERN.fullmatch(server_metadata_url)
+    if match is None:
+        return None
+    tenant_id = (
+        _ENTRA_CONSUMERS_TENANT_ID
+        if match["tenant"] == "consumers"
+        else _ENTRA_TENANT_ID_PLACEHOLDER
+    )
+    return f"{match['origin']}/{tenant_id}/v2.0"
 
 
 def _is_valid_entra_tenant_issuer(
@@ -160,12 +189,30 @@ def _create_streamlit_oauth_class(starlette_client: Any) -> type[Any]:
 
     class StreamlitStarletteOAuth2App(starlette_client.StarletteOAuth2App):  # type: ignore[misc]
         async def load_server_metadata(self) -> dict[str, Any]:
-            """Enforce S256 PKCE if supported by the provider.
+            """Load the provider metadata and enable S256 PKCE if it's supported.
 
             PKCE (Proof Key for Code Exchange) with S256 is a security best practice
             that protects against authorization code interception attacks.
+
+            Raises
+            ------
+            StreamlitAuthError
+                If Authlib (1.10+) rejects the issuer in the metadata.
             """
-            metadata = cast("dict[str, Any]", await super().load_server_metadata())
+            try:
+                metadata = cast("dict[str, Any]", await super().load_server_metadata())
+            except starlette_client.OAuthError as ex:
+                # Compare the error code because MismatchingIssuerError doesn't
+                # exist before Authlib 1.10.
+                if ex.error != "mismatching_issuer":
+                    raise
+                raise StreamlitAuthError(
+                    "The `issuer` in the document at `server_metadata_url` isn't "
+                    f'the expected issuer for the auth provider "{self.name}". If '
+                    "you trust this provider, copy the `issuer` value from that "
+                    "document and set it as `issuer` next to `server_metadata_url` "
+                    "in `.streamlit/secrets.toml`."
+                ) from ex
             # Use `or []` to handle providers that return null for this field
             if "S256" in (metadata.get("code_challenge_methods_supported") or []):
                 self.client_kwargs["code_challenge_method"] = "S256"
@@ -534,6 +581,13 @@ def _create_oauth_client(provider: str) -> tuple[Any, str]:
         provider_client_kwargs["scope"] = "openid email profile"
     if "prompt" not in provider_client_kwargs:
         provider_client_kwargs["prompt"] = "select_account"
+
+    if not provider_section.get("issuer"):
+        entra_issuer = _get_entra_shared_issuer(
+            provider_section.get("server_metadata_url")
+        )
+        if entra_issuer:
+            provider_section["issuer"] = entra_issuer
 
     oauth_class = _create_streamlit_oauth_class(starlette_client)
     oauth = oauth_class(config=_AuthlibConfig(config))
