@@ -38,6 +38,7 @@ Notes
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import subprocess
 import sys
@@ -87,67 +88,28 @@ def _is_excluded(path: str) -> bool:
     return any(excluded in path for excluded in EXCLUDED_PATHS)
 
 
-def get_changed_files(base_branch: str | None = None) -> list[str]:
-    """Get all changed files (staged, unstaged, and untracked, excluding deleted).
-
-    Args:
-        base_branch: If provided, also include files changed between this branch
-                     and HEAD (useful for getting all changes in a PR).
-
-    Note:
-        Files with spaces in their paths are excluded (not supported due to
-        space-separated output format).
-    """
-    files: set[str] = set()
-
-    # Get modified files (staged + unstaged) compared to HEAD
-    result = subprocess.run(
-        ["git", "diff", "--name-only", "HEAD", "--diff-filter=d"],
-        capture_output=True,
-        text=True,
-        cwd=REPO_ROOT,
-        check=False,
-    )
-    if result.returncode == 0:
-        files.update(f.strip() for f in result.stdout.strip().split("\n") if f.strip())
-
-    # Get untracked files (new files not yet added to git)
-    result = subprocess.run(
-        ["git", "ls-files", "--others", "--exclude-standard"],
-        capture_output=True,
-        text=True,
-        cwd=REPO_ROOT,
-        check=False,
-    )
-    if result.returncode == 0:
-        files.update(f.strip() for f in result.stdout.strip().split("\n") if f.strip())
-
-    # If base_branch is provided, also get committed changes since diverging from base
-    if base_branch:
-        # Use merge-base to find common ancestor, then diff from there to HEAD
+def _git(*args: str) -> str:
+    try:
         result = subprocess.run(
-            ["git", "merge-base", base_branch, "HEAD"],
-            capture_output=True,
-            text=True,
-            cwd=REPO_ROOT,
-            check=False,
+            ["git", *args], capture_output=True, cwd=REPO_ROOT, check=True
         )
-        if result.returncode == 0:
-            merge_base = result.stdout.strip()
-            result = subprocess.run(
-                ["git", "diff", "--name-only", merge_base, "HEAD", "--diff-filter=d"],
-                capture_output=True,
-                text=True,
-                cwd=REPO_ROOT,
-                check=False,
-            )
-            if result.returncode == 0:
-                files.update(
-                    f.strip() for f in result.stdout.strip().split("\n") if f.strip()
-                )
+    except subprocess.CalledProcessError as error:
+        details = os.fsdecode(error.stderr).strip()
+        raise RuntimeError(
+            details or f"git {args[0]} exited {error.returncode}"
+        ) from error
+    return os.fsdecode(result.stdout)
 
-    # Filter out files with spaces (not supported due to space-separated output)
-    return sorted(f for f in files if " " not in f)
+
+def get_changed_files(base_branch: str | None = None) -> list[str]:
+    """Get existing changes since HEAD or the merge base with base_branch. Include untracked files."""
+    base = "HEAD"
+    if base_branch:
+        base = _git("merge-base", "--", base_branch, "HEAD").strip()
+
+    modified = _git("diff", "--name-only", "--diff-filter=d", "-z", base, "--")
+    untracked = _git("ls-files", "--others", "--exclude-standard", "-z")
+    return sorted(set(modified.split("\0") + untracked.split("\0")) - {""})
 
 
 def get_python_files(files: list[str]) -> list[str]:
@@ -343,7 +305,11 @@ def main() -> int:
     ):
         parser.error("At least one category flag is required")
 
-    changed_files = get_changed_files(base_branch=args.base_branch)
+    try:
+        changed_files = get_changed_files(base_branch=args.base_branch)
+    except (OSError, RuntimeError) as error:
+        parser.exit(1, f"Could not find changed files: {error}\n")
+    changed_files = [path for path in changed_files if not re.search(r"\s", path)]
     if not changed_files:
         return 0
 
