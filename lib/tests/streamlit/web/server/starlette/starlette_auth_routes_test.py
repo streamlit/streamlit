@@ -325,18 +325,17 @@ def test_create_oauth_client_preserves_nested_module_not_found(
 def _create_client_for_metadata(
     monkeypatch: pytest.MonkeyPatch,
     provider: str,
-    provider_url: str,
+    metadata_url: str,
     metadata_issuer: str,
-    issuer: str | None = None,
+    **provider_settings: Any,
 ) -> Any:
     """Create a client from secrets whose metadata request returns ``metadata_issuer``."""
     provider_section: dict[str, Any] = {
         "client_id": "cid",
         "client_secret": "sec",
-        "server_metadata_url": f"{provider_url}/.well-known/openid-configuration",
+        "server_metadata_url": metadata_url,
+        **provider_settings,
     }
-    if issuer is not None:
-        provider_section["issuer"] = issuer
     auth_section = {"redirect_uri": "http://localhost:8501/oauth2callback"}
     monkeypatch.setattr(
         starlette_auth_routes,
@@ -438,29 +437,37 @@ class TestCreateOAuthClientConfig:
         assert client.client_id == "generated-cid"
 
     @pytest.mark.parametrize(
-        ("provider_url", "configured_issuer", "metadata_issuer"),
+        ("metadata_url", "provider_settings", "metadata_issuer"),
         [
             pytest.param(
-                "https://login.microsoftonline.com/common/v2.0",
-                None,
+                "https://login.microsoftonline.com/common/v2.0/.well-known/openid-configuration",
+                {},
                 "https://login.microsoftonline.com/{tenantid}/v2.0",
                 id="entra_common",
             ),
             pytest.param(
-                "https://login.microsoftonline.us/organizations/v2.0",
-                None,
+                "https://login.microsoftonline.us/organizations/v2.0/.well-known/openid-configuration",
+                {},
                 "https://login.microsoftonline.us/{tenantid}/v2.0",
                 id="entra_us_organizations",
             ),
             pytest.param(
-                "https://login.microsoftonline.com/consumers/v2.0",
-                None,
+                "https://login.partner.microsoftonline.cn/common/v2.0/.well-known/openid-configuration?appid=cid",
+                {},
+                "https://login.partner.microsoftonline.cn/{tenantid}/v2.0",
+                id="entra_china_with_query",
+            ),
+            pytest.param(
+                "https://login.microsoftonline.com/consumers/v2.0/.well-known/openid-configuration",
+                {},
                 "https://login.microsoftonline.com/9188040d-6c67-4c5b-b112-36a304b66dad/v2.0",
                 id="entra_consumers",
             ),
             pytest.param(
-                "https://login.microsoftonline.com/contoso.com/v2.0",
-                "https://login.microsoftonline.com/11111111-1111-4111-8111-111111111111/v2.0",
+                "https://login.microsoftonline.com/contoso.com/v2.0/.well-known/openid-configuration",
+                {
+                    "issuer": "https://login.microsoftonline.com/11111111-1111-4111-8111-111111111111/v2.0"
+                },
                 "https://login.microsoftonline.com/11111111-1111-4111-8111-111111111111/v2.0",
                 id="configured_issuer",
             ),
@@ -471,48 +478,82 @@ class TestCreateOAuthClientConfig:
         self,
         monkeypatch: pytest.MonkeyPatch,
         provider: str,
-        provider_url: str,
-        configured_issuer: str | None,
+        metadata_url: str,
+        provider_settings: dict[str, Any],
         metadata_issuer: str,
     ) -> None:
         """Test that a known or configured issuer passes Authlib's issuer check."""
         client = _create_client_for_metadata(
-            monkeypatch,
-            provider,
-            provider_url,
-            metadata_issuer,
-            issuer=configured_issuer,
+            monkeypatch, provider, metadata_url, metadata_issuer, **provider_settings
         )
 
         metadata = asyncio.run(client.load_server_metadata())
 
         assert metadata["issuer"] == metadata_issuer
 
+    @pytest.mark.parametrize("provider", ["default", "idp"])
+    def test_can_send_client_credentials_without_url_encoding(
+        self, monkeypatch: pytest.MonkeyPatch, provider: str
+    ) -> None:
+        """Test that `encode_client_credentials = false` sends the secret unchanged."""
+        client = _create_client_for_metadata(
+            monkeypatch,
+            provider,
+            "https://provider.example/.well-known/openid-configuration",
+            "https://provider.example",
+            client_secret="s+/c",
+            encode_client_credentials=False,
+        )
+        token_requests: list[httpx2.Request] = []
+
+        def handle_request(request: httpx2.Request) -> httpx2.Response:
+            if request.method == "GET":
+                return httpx2.Response(
+                    200,
+                    json={
+                        "issuer": "https://provider.example",
+                        "token_endpoint": "https://provider.example/token",
+                    },
+                )
+            token_requests.append(request)
+            return httpx2.Response(
+                200, json={"access_token": "token", "token_type": "Bearer"}
+            )
+
+        client.client_kwargs["transport"] = httpx2.MockTransport(handle_request)
+
+        asyncio.run(client.fetch_access_token(code="code"))
+
+        credentials = base64.b64encode(b"cid:s+/c").decode()
+        assert [r.headers["authorization"] for r in token_requests] == [
+            f"Basic {credentials}"
+        ]
+
     @pytest.mark.skipif(
         not hasattr(base_client, "MismatchingIssuerError"),
         reason="Authlib validates the metadata issuer only since 1.10",
     )
     @pytest.mark.parametrize(
-        "provider_url",
+        "metadata_url",
         [
             pytest.param(
-                "https://login.microsoftonline.com/contoso.com/v2.0",
+                "https://login.microsoftonline.com/contoso.com/v2.0/.well-known/openid-configuration",
                 id="entra_tenant_domain",
             ),
             pytest.param(
-                "https://login.microsoftonline.com.evil.example/common/v2.0",
+                "https://login.microsoftonline.com.evil.example/common/v2.0/.well-known/openid-configuration",
                 id="lookalike_host",
             ),
         ],
     )
     def test_explains_how_to_configure_mismatching_issuer(
-        self, monkeypatch: pytest.MonkeyPatch, provider_url: str
+        self, monkeypatch: pytest.MonkeyPatch, metadata_url: str
     ) -> None:
         """Test that a rejected issuer names the setting that fixes it."""
         client = _create_client_for_metadata(
             monkeypatch,
             "idp",
-            provider_url,
+            metadata_url,
             "https://login.microsoftonline.com/{tenantid}/v2.0",
         )
 

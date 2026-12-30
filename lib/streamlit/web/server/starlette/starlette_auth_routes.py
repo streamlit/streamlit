@@ -133,7 +133,7 @@ def _looks_like_provider_section(value: dict[str, Any]) -> bool:
 
 
 def _get_entra_shared_issuer(server_metadata_url: Any) -> str | None:
-    """Return the issuer of Entra's shared metadata, or None for other URLs.
+    """Return the issuer for an Entra v2.0 shared-tenant URL, or None for other URLs.
 
     The ``common``, ``organizations``, and ``consumers`` metadata have an
     issuer that differs from their URL. Authlib 1.10+ rejects such metadata
@@ -189,7 +189,7 @@ def _create_streamlit_oauth_class(starlette_client: Any) -> type[Any]:
 
     class StreamlitStarletteOAuth2App(starlette_client.StarletteOAuth2App):  # type: ignore[misc]
         async def load_server_metadata(self) -> dict[str, Any]:
-            """Enforce S256 PKCE if supported by the provider.
+            """Load the provider metadata and enable S256 PKCE if it's supported.
 
             PKCE (Proof Key for Code Exchange) with S256 is a security best practice
             that protects against authorization code interception attacks.

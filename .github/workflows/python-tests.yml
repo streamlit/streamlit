@@ -199,7 +199,9 @@ jobs:
             echo "min constraints file is up to date."
           fi
       - name: Install min dependencies (force reinstall)
-        run: uv pip install --no-config -r scripts/assets/min-constraints-gen.txt --force-reinstall
+        # Authlib is listed so that uv picks a version that supports the minimum
+        # typing-extensions version. The locked Authlib version needs a newer one.
+        run: uv pip install --no-config -r scripts/assets/min-constraints-gen.txt Authlib --force-reinstall
       - name: Make local modules visible
         run: uv pip install --editable ./lib --no-deps
       - name: Verify minimum dependency versions

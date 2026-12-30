@@ -733,6 +733,19 @@ class GenerateDefaultProviderSectionTest(unittest.TestCase):
         assert result["issuer"] == "https://issuer.example.com"
         assert result["encode_client_credentials"] is False
 
+    def test_ignores_provider_named_issuer(self):
+        """Test that an [auth.issuer] table isn't used as the default issuer."""
+        auth_section = AttrDict(
+            {
+                "client_id": "test_client_id",
+                "issuer": {"client_id": "other_id", "client_secret": "other_secret"},
+            }
+        )
+
+        result = generate_default_provider_section(auth_section)
+
+        assert result == {"client_id": "test_client_id"}
+
     def test_generates_section_with_minimal_fields(self):
         """Test generating a default provider section with only client_id."""
         auth_section = AttrDict({"client_id": "test_client_id"})
