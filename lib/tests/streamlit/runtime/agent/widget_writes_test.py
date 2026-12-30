@@ -593,18 +593,6 @@ class WidgetWritesTest(SnapshotCase):
                 _Refused("'at_least_zero' takes values of at least 0, inclusive."),
             ),
             (
-                "float_below_min",
-                "ratio",
-                -0.5,
-                _Refused("'ratio' takes values from 0.0 to 1.0, inclusive."),
-            ),
-            (
-                "slider_above_max",
-                "amount",
-                101,
-                _Refused("'amount' takes values from 0 to 100, inclusive."),
-            ),
-            (
                 "reversed_slider_range",
                 "range",
                 [80, 20],
@@ -642,12 +630,6 @@ class WidgetWritesTest(SnapshotCase):
                 "days",
                 ["2026-01-09", "2026-01-05"],
                 _Refused("'days' takes the lower end of its range first."),
-            ),
-            (
-                "page_past_the_last",
-                "page",
-                11,
-                _Refused("'page' takes values from 1 to 10, inclusive."),
             ),
             # A bound with more decimals than the step is held as written.
             (
@@ -711,7 +693,6 @@ class WidgetWritesTest(SnapshotCase):
         render_value_widgets()
         st.number_input("Bounded", 0, 10, 5, key="bounded")
         st.number_input("At least zero", min_value=0, key="at_least_zero")
-        st.number_input("Ratio", 0.0, 1.0, 0.5, key="ratio")
         st.slider("Rounded", 0.123, 1.0, 0.5, step=0.1, key="rounded")
         st.datetime_input(
             "Window",

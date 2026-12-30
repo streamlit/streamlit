@@ -32,7 +32,7 @@ from streamlit.runtime.state.session_state_proxy import (
     SessionStateProxy,
     get_session_state,
 )
-from streamlit.runtime.state.widgets import register_widget
+from streamlit.runtime.state.widgets import register_widget, reset_refused_held_value
 
 __all__ = [
     "SCRIPT_RUN_WITHOUT_ERRORS_KEY",
@@ -49,5 +49,6 @@ __all__ = [
     "WidgetKwargs",
     "get_session_state",
     "register_widget",
+    "reset_refused_held_value",
     "validate_on_change_mode",
 ]

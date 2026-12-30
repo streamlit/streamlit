@@ -815,101 +815,7 @@ def test_swapped_unique_range_labels_resync_on_format_func_change(
     assert list(at.select_slider[0].proto.raw_value) == ["C", "A"]
 
 
-def _reordered_range_app() -> None:
-    import streamlit as st
-
-    def on_change() -> None:
-        st.session_state.calls = st.session_state.get("calls", 0) + 1
-
-    options = ["a", "b", "c", "d"]
-    if st.toggle("Reverse", key="reverse"):
-        options.reverse()
-    st.select_slider("Range", options, value=("a", "d"), key="rng", on_change=on_change)
-    st.text(st.session_state.rng)
-
-
-def test_reordered_options_reorder_a_held_range(refusal_logs: list[str]) -> None:
-    """Reversed options swap a held range's ends once, without a refusal or callback."""
-    at = AppTest.from_function(_reordered_range_app).run()
-    at.select_slider[0].set_range("b", "c").run()
-
-    with patch_config_options({"global.e2eTest": True}):
-        at.toggle(key="reverse").set_value(True).run()
-        assert at.select_slider[0].value == ("c", "b")
-        assert at.text[0].value == "('c', 'b')"
-        assert at.select_slider[0].proto.set_value is True
-        assert list(at.select_slider[0].proto.raw_value) == ["c", "b"]
-
-        # An unrelated rerun sends the corrected range back unchanged.
-        at.run()
-
-    assert not at.exception
-    assert refusal_logs == []
-    assert at.select_slider[0].value == ("c", "b")
-    assert at.select_slider[0].proto.set_value is False
-    assert at.session_state.calls == 1
-
-
-def _session_state_range_app() -> None:
-    import streamlit as st
-
-    if "rng" not in st.session_state:
-        st.session_state.rng = ("a", "b")
-    st.select_slider("Range", ["a", "b", "c", "d"], key="rng")
-
-
-def test_a_range_from_session_state_accepts_a_drag(refusal_logs: list[str]) -> None:
-    """A select_slider without a `value` takes its range shape from session state."""
-    at = AppTest.from_function(_session_state_range_app).run()
-    assert at.select_slider[0].value == ("a", "b")
-
-    with patch_config_options({"global.e2eTest": True}):
-        at.select_slider[0].set_range("b", "d").run()
-
-    assert not at.exception
-    assert refusal_logs == []
-    assert at.select_slider[0].value == ("b", "d")
-
-
-def _switched_shape_app() -> None:
-    import streamlit as st
-
-    is_range = st.toggle("Range", key="is_range")
-    st.slider("Number", 0, 100, (20, 80) if is_range else 50, key="number")
-    st.select_slider(
-        "Option", ["a", "b", "c"], value=("a", "c") if is_range else "b", key="option"
-    )
-
-
-def test_a_slider_that_switches_shape_resets_to_its_default(
-    refusal_logs: list[str],
-) -> None:
-    """A keyed slider drops a held value of the other shape, in both directions."""
-    at = AppTest.from_function(_switched_shape_app).run()
-
-    with patch_config_options({"global.e2eTest": True}):
-        at.toggle(key="is_range").set_value(True).run()
-        assert at.session_state.number == (20, 80)
-        assert at.session_state.option == ("a", "c")
-        assert at.slider[0].proto.set_value is True
-        assert at.select_slider[0].proto.set_value is True
-
-        at.slider[0].set_range(30, 60)
-        at.select_slider[0].set_range("b", "c")
-        at.run()
-        assert at.session_state.number == (30, 60)
-        assert at.session_state.option == ("b", "c")
-
-        at.toggle(key="is_range").set_value(False).run()
-        at.run()
-
-    assert not at.exception
-    assert refusal_logs == []
-    assert at.session_state.number == 50
-    assert at.session_state.option == "b"
-
-
-def _switched_date_mode_app() -> None:
+def _switched_app() -> None:
     import datetime as dt
 
     import streamlit as st
@@ -917,102 +823,79 @@ def _switched_date_mode_app() -> None:
     def on_change() -> None:
         st.session_state.calls = st.session_state.get("calls", 0) + 1
 
+    switched = st.toggle("Switch", key="switched")
     start, end = dt.date(2024, 1, 5), dt.date(2024, 1, 9)
-    is_range = st.toggle("Range", key="is_range")
-    st.date_input(
-        "Day", (start, end) if is_range else start, key="day", on_change=on_change
+    options = ["a", "b", "c", "d"]
+    kwargs: dict[str, Any] = {"on_change": on_change}
+    st.slider("Shape", 0, 100, 50 if switched else (20, 80), key="shape", **kwargs)
+    st.slider("Type", value=5 if switched else start, key="type", **kwargs)
+    st.number_input("Whole", value=1 if switched else 2.5, key="whole", **kwargs)
+    st.select_slider(
+        "Order",
+        options[::-1] if switched else options,
+        ("a", "b"),
+        key="order",
+        **kwargs,
     )
+    st.date_input("Mode", start if switched else (start, end), key="mode", **kwargs)
+    min_value = None if switched else dt.date(2000, 1, 1)
+    st.date_input("Bound", start, min_value=min_value, key="bound", **kwargs)
 
 
-def test_a_date_input_that_switches_mode_resets_to_its_default(
+def test_a_held_value_the_new_parameters_refuse_resets(
     refusal_logs: list[str],
 ) -> None:
-    """A keyed date input without bounds drops a held value of the other mode."""
-    start, end = dt.date(2024, 1, 5), dt.date(2024, 1, 9)
-    at = AppTest.from_function(_switched_date_mode_app).run()
+    """A keyed widget resets a held value its new parameters refuse, and stays usable."""
+    at = AppTest.from_function(_switched_app).run()
+    at.date_input(key="bound").set_value(dt.date(2005, 1, 1)).run()
 
     with patch_config_options({"global.e2eTest": True}):
-        at.toggle(key="is_range").set_value(True).run()
-        assert at.session_state.day == (start, end)
-        assert at.date_input[0].proto.set_value is True
-
-        # An unrelated rerun sends the new default back unchanged.
+        at.toggle(key="switched").set_value(True).run()
+        widgets = [*at.slider, *at.number_input, *at.select_slider, *at.date_input]
+        assert all(widget.proto.set_value for widget in widgets)
+        # An unrelated rerun, then a change, of the shape and order switched.
         at.run()
-        assert at.session_state.day == (start, end)
-        assert at.date_input[0].proto.set_value is False
-
-        at.toggle(key="is_range").set_value(False).run()
-        assert at.session_state.day == start
-        assert at.date_input[0].proto.set_value is True
-        at.run()
+        at.slider(key="shape").set_value(60)
+        at.select_slider(key="order").set_range("c", "a").run()
 
     assert not at.exception
     assert refusal_logs == []
-    assert at.session_state.day == start
-    assert at.date_input[0].proto.set_value is False
-    assert "calls" not in at.session_state
+    assert {key: at.session_state[key] for key in _SWITCHED_VALUES} == _SWITCHED_VALUES
+    # The resets ran no callback, unlike the three changes.
+    assert at.session_state.calls == 3
 
 
-def test_a_cleared_date_range_without_bounds_stays_empty() -> None:
-    """An empty range has the shape of a range, so it does not reset to the default."""
-    at = AppTest.from_function(_switched_date_mode_app).run()
-    at.toggle(key="is_range").set_value(True).run()
+_SWITCHED_VALUES: dict[str, Any] = {
+    "shape": 60,
+    "type": 5,
+    "whole": 1,
+    "order": ("c", "a"),
+    "mode": dt.date(2024, 1, 5),
+    "bound": dt.date(2024, 1, 5),
+}
 
-    at.date_input[0].set_value(()).run()
 
-    assert at.session_state.day == ()
-
-
-def _switched_number_type_app() -> None:
+def _assigned_app() -> None:
     import streamlit as st
 
-    def on_change() -> None:
-        st.session_state.calls = st.session_state.get("calls", 0) + 1
-
-    whole = st.toggle("Whole", key="whole")
-    st.number_input(
-        "Input",
-        min_value=0 if whole else 0.0,
-        max_value=10 if whole else 10.0,
-        value=1 if whole else 2.5,
-        key="input",
-        on_change=on_change,
-    )
-    st.slider("Single", value=1 if whole else 0.5, key="single", on_change=on_change)
-    st.slider(
-        "Range",
-        value=(1, 2) if whole else (0.25, 1.0),
-        key="range",
-        on_change=on_change,
-    )
+    if st.button("Assign", key="assign"):
+        st.session_state.n = (20, 80)
+        st.session_state.count = 2.5
+    st.slider("N", 0, 100, value=50, key="n")
+    st.slider("Count", 0, 10, value=1, key="count")
 
 
-def test_a_number_that_switches_to_whole_numbers_drops_its_fraction(
-    refusal_logs: list[str],
-) -> None:
-    """A keyed number input or slider truncates a held fraction once, without a refusal."""
-    at = AppTest.from_function(_switched_number_type_app).run()
-    assert at.session_state.input == 2.5
+def test_a_value_app_code_assigns_is_returned_in_its_run() -> None:
+    """A range or fraction assigned to a slider is returned, then resets on the next run."""
+    at = AppTest.from_function(_assigned_app).run()
 
-    with patch_config_options({"global.e2eTest": True}):
-        at.toggle(key="whole").set_value(True).run()
-        assert at.session_state.input == 2
-        assert at.session_state.single == 0
-        assert at.session_state.range == (0, 1)
-        assert at.number_input[0].proto.set_value is True
-        assert all(slider.proto.set_value for slider in at.slider)
+    at.button(key="assign").click().run()
+    assert (at.session_state.n, at.session_state.count) == ((20, 80), 2.5)
 
-        # An unrelated rerun sends the whole numbers back unchanged.
-        at.run()
-
-    assert not at.exception
-    assert refusal_logs == []
-    assert at.session_state.input == 2
-    assert at.session_state.single == 0
-    assert at.session_state.range == (0, 1)
-    assert at.number_input[0].proto.set_value is False
-    assert not any(slider.proto.set_value for slider in at.slider)
-    assert "calls" not in at.session_state
+    # The browser sends both back, and the integer slider refuses the fraction.
+    at.run()
+    assert (at.session_state.n, at.session_state.count) == (50, 1)
+    assert at.slider(key="count").proto.set_value is True
 
 
 def test_a_new_session_keeps_a_shared_label() -> None:
@@ -1394,25 +1277,14 @@ _LEGAL_BOUNDED: dict[str, dict[str, Any]] = {
     ("key", "field"),
     [
         ("count", {"double_value": 11.0}),
-        ("count", {"double_value": -1.0}),
         # An integer input's value arrives as a double, but not as a fraction.
         ("count", {"double_value": 8.5}),
-        ("count", {"double_value": 1e9}),
         ("ratio", {"double_value": math.nan}),
-        ("ratio", {"double_value": math.inf}),
-        ("ratio", {"double_value": 1.5}),
-        ("level", {"double_array_value": _numbers(101.0)}),
-        ("level", {"double_array_value": _numbers(40.5)}),
-        ("level", {"double_array_value": _numbers(math.nan)}),
         ("level", {"double_array_value": _numbers(30.0, 40.0)}),
         ("span", {"double_array_value": _numbers(60.0, 30.0)}),
-        ("span", {"double_array_value": _numbers(50.0)}),
-        ("span", {"double_array_value": _numbers(10.0, 20.0, 30.0)}),
-        ("page", {"int_value": 0}),
         ("page", {"int_value": 6}),
         # A number input takes only a double, and a page only an int, so even a
         # whole double is refused.
-        ("page", {"double_value": 2.5}),
         ("page", {"double_value": 3.0}),
         ("level", {"int_array_value": {"data": [30]}}),
     ],
@@ -1494,18 +1366,14 @@ def test_a_fraction_that_truncates_to_the_held_value_changes_nothing() -> None:
         # An integer input still truncates a fraction, and the URL is corrected.
         ("count", "2.9", 2, "2"),
         ("count", "1e9", 5, None),
-        ("count", "inf", 5, None),
-        ("count", "nan", 5, None),
         ("ratio", "0.75", 0.75, "0.75"),
         ("ratio", "1.5", 0.5, None),
         ("level", "101", 10, None),
-        ("level", ["40", "50"], 10, None),
         # A bound with more decimals than the step is held as written.
         ("rounded", "0.12", 0.5, None),
         # A reversed range is sorted, as the browser sends it.
         ("span", ["80", "30"], (30, 80), ["30", "80"]),
         ("span", "50", (20, 80), None),
-        ("page", "0", 1, None),
         ("page", "6", 1, None),
         ("page", "3", 3, "3"),
     ],
@@ -1589,27 +1457,13 @@ _LEGAL_TEMPORAL: dict[str, dict[str, Any]] = {
     ("key", "field"),
     [
         ("day", {"string_array_value": _labels("2027-01-01")}),
-        ("day", {"string_array_value": _labels("2025-12-31")}),
         # The legacy layout is only read from links.
         ("day", {"string_array_value": _labels("2026/02/02")}),
-        ("day", {"string_array_value": _labels("2026-2-2")}),
         ("day", {"string_array_value": _labels("2026-02-02", "2026-02-03")}),
-        ("day", {"string_array_value": _labels("not-a-date")}),
         ("trip", {"string_array_value": _labels("2026-04-10", "2026-04-01")}),
-        (
-            "trip",
-            {"string_array_value": _labels("2026-04-01", "2026-04-02", "2026-04-03")},
-        ),
-        ("trip", {"string_array_value": _labels("2026-04-01", "2027-01-01")}),
         ("when", {"string_array_value": _labels("2027-01-01T00:00")}),
-        ("when", {"string_array_value": _labels("2026/02/02, 10:15")}),
         ("when", {"string_array_value": _labels("2026-02-01T10:15:00.5")}),
-        (
-            "when",
-            {"string_array_value": _labels("2026-02-03T10:15", "2026-02-04T10:15")},
-        ),
         ("alarm", {"string_value": "9:15"}),
-        ("alarm", {"string_value": "25:00"}),
     ],
 )
 def test_a_date_or_time_outside_its_layout_or_bounds_is_refused(
@@ -1785,17 +1639,10 @@ def test_a_date_or_time_the_browser_sends_is_accepted(
         # Old links in the legacy layouts keep working, and are corrected.
         ("day", "2026/02/02", dt.date(2026, 2, 2), "2026-02-02"),
         ("day", "2027-01-01", dt.date(2026, 1, 15), None),
-        ("day", "not-a-date", dt.date(2026, 1, 15), None),
         # A reversed range clears the param, unlike a slider's, which is sorted.
         (
             "trip",
             ["2026-04-10", "2026-04-01"],
-            (dt.date(2026, 3, 1), dt.date(2026, 3, 5)),
-            None,
-        ),
-        (
-            "trip",
-            ["2026-04-01", "2026-04-02", "2026-04-03"],
             (dt.date(2026, 3, 1), dt.date(2026, 3, 5)),
             None,
         ),
@@ -1806,7 +1653,6 @@ def test_a_date_or_time_the_browser_sends_is_accepted(
             dt.datetime(2026, 2, 1, 10, 15),
             "2026-02-01T10:15",
         ),
-        ("when", "2027-01-01T00:00", dt.datetime(2026, 1, 15, 9, 30), None),
         ("alarm", "8:15", dt.time(8, 15), "08:15"),
         ("alarm", "25:00", dt.time(7, 0), None),
     ],

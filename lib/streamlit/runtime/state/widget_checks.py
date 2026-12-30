@@ -425,7 +425,7 @@ def item_count(values: Sized, *, allowed: Collection[int]) -> Violation | None:
 def ordered(values: Sequence[Any]) -> Violation | None:
     """Check that a range lists its lower end first.
 
-    Equal ends are ordered, as in an empty range.
+    Equal ends are ordered, as in a zero-width range.
 
     Returns
     -------

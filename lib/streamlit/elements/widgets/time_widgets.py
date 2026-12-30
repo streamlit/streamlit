@@ -77,6 +77,7 @@ from streamlit.runtime.state import (
     WidgetKwargs,
     get_session_state,
     register_widget,
+    reset_refused_held_value,
     validate_on_change_mode,
     widget_checks,
 )
@@ -1238,11 +1239,10 @@ def _validate_date_value(
     parsed_values: _DateInputValues,
     has_explicit_bounds: bool,
 ) -> tuple[DateWidgetReturn, bool]:
-    """Validate current value against the widget's mode and bounds and reset if needed.
+    """Validate current value against min/max bounds and reset if needed.
 
-    A single date in range mode, or a range in single mode, always resets. The bounds
-    are only checked when has_explicit_bounds is True (user provided min_value or
-    max_value). This avoids incorrectly resetting values against computed default bounds.
+    Only validates when has_explicit_bounds is True (user provided min_value or max_value).
+    This avoids incorrectly resetting values against computed default bounds.
 
     Parameters
     ----------
@@ -1253,8 +1253,8 @@ def _validate_date_value(
         Parsed configuration containing min, max, default value, and whether the widget
         is in range mode.
     has_explicit_bounds : bool
-        Whether the user explicitly provided min_value or max_value. If False, the
-        bounds are not checked.
+        Whether the user explicitly provided min_value or max_value. If False, validation
+        is skipped to avoid resetting against computed default bounds.
 
     Returns
     -------
@@ -1265,16 +1265,7 @@ def _validate_date_value(
     """
     value_needs_reset = False
 
-    if current_value is None:
-        return current_value, value_needs_reset
-
-    if _is_date_range_session_value(current_value) != parsed_values.is_range:
-        # `value` switched between one date and a range, which keeps a keyed
-        # input's ID. The validator would refuse a held range on every rerun of a
-        # single input.
-        return _default_date_widget_return(parsed_values), True
-
-    if not has_explicit_bounds:
+    if current_value is None or not has_explicit_bounds:
         return current_value, value_needs_reset
 
     # Range Session State may be a list or tuple; single inputs are a date.
@@ -1307,7 +1298,8 @@ def _validate_date_value(
         ):
             value_needs_reset = True
     else:
-        # An empty range, or a single value that is not a date.
+        # Type mismatch: widget mode doesn't match current value type (e.g., range mode
+        # with a single date value or single mode with a tuple). Reset to match the mode.
         value_needs_reset = True
 
     if not value_needs_reset:
@@ -2517,6 +2509,16 @@ class TimeWidgetsMixin:
             clearable=(default_value is None),
         )
 
+        # A keyed input keeps its ID when its bounds change, so a removed bound
+        # can leave it holding a value outside the default bounds.
+        widget_state = reset_refused_held_value(
+            widget_state,
+            key=key,
+            serializer=serde.serialize,
+            deserializer=serde.deserialize,
+            validator=serde.validate,
+        )
+
         # Validate the current value against the new min/max bounds.
         # Only validate when user explicitly provided min_value or max_value.
         current_value, value_needs_reset = _validate_datetime_value(
@@ -3414,8 +3416,19 @@ class TimeWidgetsMixin:
             clearable=(parsed_values.value is None),
         )
 
-        # Validate the current value against the current mode and, when the user
-        # provided min_value or max_value, against the bounds.
+        # A keyed input keeps its ID when `value` switches between one date and
+        # a range, or a bound is removed, which can leave its held value in the
+        # wrong mode or outside the default bounds.
+        widget_state = reset_refused_held_value(
+            widget_state,
+            key=key,
+            serializer=serde.serialize,
+            deserializer=serde.deserialize,
+            validator=serde.validate,
+        )
+
+        # Validate the current value against the new min/max bounds.
+        # Only validate when user explicitly provided min_value or max_value.
         current_value, value_needs_reset = _validate_date_value(
             widget_state.value, parsed_values, has_explicit_bounds
         )

@@ -58,6 +58,7 @@ from streamlit.runtime.state import (
     WidgetKwargs,
     get_session_state,
     register_widget,
+    reset_refused_held_value,
     validate_on_change_mode,
     widget_checks,
 )
@@ -78,8 +79,8 @@ class NumberInputSerde:
     data_type: int
     min_value: Number
     max_value: Number
-    # Whether the author set each bound. An unset one is the JavaScript
-    # safe-number limit, which no refusal names as the widget's bound.
+    # Whether the author set each bound. A refusal names only these, not the
+    # JavaScript safe-number limit that stands in for an unset one.
     has_min: bool = True
     has_max: bool = True
 
@@ -964,7 +965,17 @@ class NumberInputMixin:
             clearable=(value is None),
         )
 
-        # Validate the current value against the new min/max bounds and type.
+        # A keyed input keeps its ID when it switches to whole numbers, which
+        # can leave it holding a fraction.
+        widget_state = reset_refused_held_value(
+            widget_state,
+            key=key,
+            serializer=serde.serialize,
+            deserializer=serde.deserialize,
+            validator=serde.validate,
+        )
+
+        # Validate the current value against the new min/max bounds.
         # If the value is no longer valid (outside bounds), reset to default.
         # This handles the case where min_value/max_value change dynamically
         # and the previously entered value is no longer within bounds.
@@ -983,23 +994,12 @@ class NumberInputMixin:
             # Value is outside new bounds - reset to default.
             value_needs_reset = True
             current_value = value
-        elif (
-            data_type == NumberInputProto.INT
-            and current_value is not None
-            and math.isfinite(current_value)
-            and int(current_value) != current_value
-        ):
-            # A keyed input keeps its ID when it switches from floats to whole
-            # numbers. The validator would refuse a held fraction on every rerun,
-            # so truncate it as the serde does.
-            value_needs_reset = True
-            current_value = int(current_value)
 
-        if value_needs_reset and key is not None:
             # Update session_state so subsequent accesses in this run
             # return the corrected value. Use reset_state_value to avoid
             # the "cannot be modified after widget instantiated" error.
-            get_session_state().reset_state_value(key, current_value)
+            if key is not None:
+                get_session_state().reset_state_value(key, current_value)
 
         if value_needs_reset or widget_state.value_changed:
             if current_value is not None:

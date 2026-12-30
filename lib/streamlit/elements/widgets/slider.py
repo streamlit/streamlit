@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from numbers import Integral, Real
 from types import MappingProxyType
@@ -66,6 +66,7 @@ from streamlit.runtime.state import (
     WidgetKwargs,
     get_session_state,
     register_widget,
+    reset_refused_held_value,
     validate_on_change_mode,
     widget_checks,
 )
@@ -250,8 +251,8 @@ class SliderSerde:
     max_value: float
 
     def deserialize_single_value(self, value: float) -> SliderScalar:
-        # NaN and infinity pass through for validate to refuse. A value that
-        # is not a number, such as text from a URL, raises a TypeError here.
+        # Pass NaN and infinity through for validate to refuse. Text from a URL
+        # raises a TypeError in math.isfinite, and URL seeding clears it.
         if not math.isfinite(value):
             return value
         if self.data_type == SliderProto.INT:
@@ -1342,23 +1343,15 @@ class SliderMixin:
             url_formatter=serde.format_for_url if data_type in TIMELIKE_TYPES else None,
         )
 
-        # `value` can switch between one value and a range, or from floats to ints,
-        # which keeps a keyed slider's ID. The validator would refuse the held
-        # value on every rerun, so reset the old shape and truncate a fraction.
-        reconciled_wire: list[float] | None = None
-        if isinstance(widget_state.value, (list, tuple)) == single_value:
-            reconciled_wire = prepared_value
-        elif data_type == SliderProto.INT:
-            held_wire = serde.serialize(widget_state.value)
-            if any(widget_checks.whole_number(v) is not None for v in held_wire):
-                reconciled_wire = held_wire
-        if reconciled_wire is not None:
-            reconciled_value = serde.deserialize(reconciled_wire)
-            if key is not None:
-                get_session_state().reset_state_value(key, reconciled_value)
-            widget_state = replace(
-                widget_state, value=reconciled_value, value_changed=True
-            )
+        # A change to `value` keeps a keyed slider's ID but can change its
+        # shape, type, or default bounds.
+        widget_state = reset_refused_held_value(
+            widget_state,
+            key=key,
+            serializer=serde.serialize,
+            deserializer=serde.deserialize,
+            validator=serde.validate,
+        )
 
         if widget_state.value_changed:
             # Min/Max bounds checks when the value is updated.

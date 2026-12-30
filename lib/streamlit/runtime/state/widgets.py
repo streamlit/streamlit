@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from streamlit.errors import (
@@ -24,6 +25,7 @@ from streamlit.errors import (
 from streamlit.runtime.scriptrunner_utils.script_run_context import (
     ThreadState,
 )
+from streamlit.runtime.state import widget_checks
 from streamlit.runtime.state.common import (
     BindOption,
     PersistStateOption,
@@ -42,6 +44,7 @@ from streamlit.runtime.state.common import (
     WidgetValuePresenter,
     user_key_from_element_id,
 )
+from streamlit.runtime.state.session_state_proxy import get_session_state
 
 if TYPE_CHECKING:
     from streamlit.runtime.scriptrunner import ScriptRunContext
@@ -274,3 +277,41 @@ def register_widget_from_metadata(
     user_key = user_key_from_element_id(widget_id)
 
     return ctx.session_state.register_widget(metadata, user_key)
+
+
+def reset_refused_held_value(
+    widget_state: RegisterWidgetResult[T],
+    *,
+    key: str | None,
+    serializer: WidgetSerializer[T],
+    deserializer: WidgetDeserializer[T],
+    validator: WidgetValidator,
+) -> RegisterWidgetResult[T]:
+    """Reset a keyed widget's held value that its validator now refuses.
+
+    A keyed widget keeps its ID when the app changes a parameter outside it,
+    such as a slider's ``value`` switching between a number and a range. The
+    browser keeps showing the held value, which can then have the wrong shape,
+    type, or bounds, so the validator would refuse it on every interaction.
+    Such a value resets to the default and is sent to the browser, without a
+    callback. A value app code assigned through ``st.session_state`` in this
+    run keeps the widget's own rules.
+    """
+    if key is None:
+        return widget_state
+    session_state = get_session_state()
+    if session_state.is_new_state_value(key):
+        return widget_state
+    value = widget_state.value
+    try:
+        refused = widget_checks.browser_refuses(
+            validator(serializer(value), value=value)
+        )
+    except Exception:
+        # A value of another type, such as a date on a numeric slider.
+        refused = True
+    if not refused:
+        return widget_state
+    default = deserializer(None)
+    session_state.reset_state_value(key, default)
+    return replace(widget_state, value=default, value_changed=True)

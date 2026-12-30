@@ -1059,6 +1059,28 @@ describe("Slider widget", () => {
       expect(slider).not.toHaveAttribute("aria-valuetext", "red")
     })
 
+    it("reads a range's shared label as the server does", () => {
+      const props = getProps({
+        default: [0, 3],
+        min: 0,
+        max: 3,
+        format: "%s",
+        type: SliderProto.Type.SELECT_SLIDER,
+        options: ["Jan", "Feb", "Jan", "Feb"],
+        rawValue: ["Feb", "Jan"],
+        setValue: true,
+      })
+
+      render(<Slider {...props} />)
+
+      // The lower end takes the first "Feb", the upper end the last "Jan".
+      const sliders = screen.getAllByRole("slider")
+      expect(sliders[0]).toHaveAttribute("value", "1")
+      expect(sliders[1]).toHaveAttribute("value", "2")
+      expect(sliders[1]).toHaveAttribute("aria-valuetext", "Jan")
+      expect(sliders[1]).not.toHaveAttribute("value", "0")
+    })
+
     it("falls back to the default option when the backend sends no rawValue", () => {
       const props = getProps({
         default: [3],
