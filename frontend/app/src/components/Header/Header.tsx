@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { type ReactElement, type ReactNode, useContext } from "react"
+import { type ReactElement, type ReactNode, type Ref, useContext } from "react"
 
 import { SIDEBAR_ELEMENT_ID } from "@streamlit/app/src/components/Sidebar/utils"
 import {
@@ -38,6 +38,8 @@ export interface HeaderProps {
   hasSidebar: boolean
   isSidebarOpen: boolean
   onToggleSidebar: () => void
+  /** Lets the parent move focus to the expand button after a collapse. */
+  expandButtonRef?: Ref<HTMLButtonElement>
   navigation?: ReactNode
   rightContent?: ReactNode
   logoComponent?: ReactNode
@@ -48,6 +50,7 @@ const Header = ({
   hasSidebar,
   isSidebarOpen,
   onToggleSidebar,
+  expandButtonRef,
   navigation,
   rightContent,
   logoComponent,
@@ -93,6 +96,7 @@ const Header = ({
               {shouldShowExpandButton && (
                 <StyledOpenSidebarButton>
                   <BaseButton
+                    ref={expandButtonRef}
                     kind={BaseButtonKind.HEADER_NO_PADDING}
                     onClick={onToggleSidebar}
                     data-testid="stExpandSidebarButton"

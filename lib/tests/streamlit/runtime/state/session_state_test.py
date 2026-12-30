@@ -7810,6 +7810,25 @@ def test_correct_disabled_param_rewrites_unparseable_url_param(
     assert ss.query_params.get("k") == expected_param
 
 
+def test_correct_disabled_param_keeps_url_when_serializer_raises() -> None:
+    """A held value the serializer cannot format leaves the URL parameter as is."""
+    ss = SessionState()
+    ss.query_params.populate_from_query_string("k=from_url")
+    labels = {"a": "A"}
+    metadata: WidgetMetadata[str] = WidgetMetadata(
+        id="w-dropped-option",
+        deserializer=lambda v: "a" if v is None else v,
+        serializer=lambda v: labels[v],
+        value_type="string_value",
+        disabled=True,
+        bind="query-params",
+    )
+
+    ss._correct_disabled_param(metadata, "k", "dropped")
+
+    assert ss.query_params.get("k") == "from_url"
+
+
 @patch(
     "streamlit.runtime.state.session_state.get_script_run_ctx",
     return_value=MockScriptRunCtx(),

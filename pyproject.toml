@@ -49,17 +49,11 @@ exclude-newer = "24 hours"
 # there; the published package still allows older pandas releases.
 override-dependencies = [
   "pandas>=3.0.0,<4",
-  # A marker on an override replaces every PyArrow requirement, so both sides
-  # are listed. Below 3.15, keep <24 so the dev lock stays on 23.0.1.
-  # snowflake-connector-python 4.8.0's pandas extra requires PyArrow <24 on
-  # Python >=3.14. The <3.15 override also covers 3.11-3.13, where that extra
-  # does not cap PyArrow. Drop the <24 side once that extra allows PyArrow >=24.
-  # On 3.15, require >=26. Earlier releases have no CPython 3.15 wheels, and
-  # the pandas extra would otherwise lock 23.0.1. E2E runs on 3.15, so
-  # regenerate st.table snapshots on this interpreter: PyArrow 26 prints
-  # list-of-dict keys in insertion order, and Python <3.15 (PyArrow 23) does not.
-  "pyarrow>=12.0.0,!=25.0.0,<24; python_version < '3.15'",
-  "pyarrow>=26,<27; python_version >= '3.15'",
+  # Keep PyArrow on a release with the CVE-2026-111497 fix (26.0.1 is the first)
+  # and CPython 3.15 wheels. snowflake-snowpark-python's modin extra requires
+  # PyArrow <24 on Python >=3.14, which would otherwise lock 23.0.1 on every
+  # Python version. Drop this once Snowpark allows PyArrow >=26.0.1.
+  "pyarrow>=26.0.1,<28",
 ]
 
 [tool.uv.sources]

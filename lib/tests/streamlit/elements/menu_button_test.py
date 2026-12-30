@@ -435,6 +435,25 @@ class TestMenuButtonSerde:
         assert result == 2
         assert isinstance(result, int)
 
+    @pytest.mark.parametrize(
+        ("ui_value", "expected_kind"),
+        [(None, None), ("a", None), ("unknown", "not_an_option")],
+        ids=["no_click", "shown_option", "unknown_option"],
+    )
+    def test_validate(self, ui_value: str | None, expected_kind: str | None) -> None:
+        """No click and a click on a shown option pass; an unknown one is refused."""
+        options = ["a", "b"]
+        formatted_options, formatted_option_to_option_index = create_mappings(options)
+        serde = MenuButtonSerde(
+            options,
+            formatted_options=formatted_options,
+            formatted_option_to_option_index=formatted_option_to_option_index,
+        )
+
+        violation = serde.validate(ui_value)
+
+        assert (violation.kind if violation else None) == expected_kind
+
 
 def test_size_is_available_on_apptest_element() -> None:
     """AppTest exposes the size of a menu button on the element proto."""

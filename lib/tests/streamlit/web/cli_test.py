@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -1044,3 +1045,11 @@ class HTTPServerIntegrationTest(unittest.TestCase):
                     response.raise_for_status()
             finally:
                 proc.kill()
+
+
+def test_python_dash_m_streamlit_sets_prog_name() -> None:
+    """``python -m streamlit`` runs the CLI with ``streamlit`` as the program name."""
+    with patch("streamlit.web.cli.main") as mock_main:
+        runpy.run_module("streamlit", run_name="__main__")
+
+    mock_main.assert_called_once_with(prog_name="streamlit")

@@ -35,8 +35,9 @@ with st.card("Monthly trends", icon=":material/trending_up:", caption="Last 12 m
 - Give sibling cards the same header fields. A missing caption takes no space, so a card without one starts its body higher than a sibling that has a caption.
 - Cards stacked in a column shorter than its neighbor stretch by default and split the extra height between them. Pass `height="content"` to keep them at their content height, for example a column of filter cards next to a chart.
 - Keep labels to about 30 characters. The label is one line and ends in an ellipsis when it doesn't fit. Put longer text in `caption` or `help`.
-- Pass `elevated=True` for a card with a drop shadow instead of an outline, and `border=False` for a card nested in another card or in `st.grid(border=True)`.
+- Pass `elevated=True` for a card with a drop shadow instead of an outline, and `border=False` for a card nested in another card or in `st.grid(border=True)`. Scrolling parents with a fixed `height` clip elevated shadows — keep those cards outlined.
 - Use `st.container(border=True)` for an untitled group and `st.metric(..., border=True)` for a single number. Next to elevated cards, use `st.metric(..., elevated=True)` so the KPI tiles match.
+- Restyle a status or accent card with `theme=` (snake_case keys); details in [Scoped themes](theme.md#scoped-themes).
 - A card label names the card; it isn't a page heading. Keep `st.subheader` for section headings above a group of cards.
 
 ## Card headers and menus
@@ -77,13 +78,18 @@ with st.card(
 
 ## KPI rows
 
-Use horizontal containers for responsive metric rows:
+Use horizontal containers for responsive metric rows. Prefer `border=True` for outlined tiles; use `elevated=True` when the surrounding cards are elevated:
 
 ```python
 with st.container(horizontal=True):
     st.metric("Revenue", "$1.2M", "-7%", border=True)
     st.metric("Users", "762k", "+12%", border=True)
     st.metric("Orders", "1.4k", "+5%", border=True)
+
+# Match elevated cards on the same dashboard
+with st.container(horizontal=True):
+    st.metric("ARR", "$4.2M", "+8%", elevated=True)
+    st.metric("Active users", "12.4k", "+3%", elevated=True)
 ```
 
 A horizontal container sizes each metric to its content and wraps metrics that don't fit onto the next line. Prefer it for up to about five metrics that all have the same parts (every metric has a `delta`, or none does; the same for `chart_data`). With more, the cards get narrow, and when the row wraps, the cards on the last line are much wider than the rest.

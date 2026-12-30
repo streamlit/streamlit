@@ -954,6 +954,7 @@ class App:
         The runtime must already be created (via _create_runtime) before this
         lifespan runs. This lifespan handles starting and stopping the runtime.
         """
+        from streamlit.deprecation_util import reset_server_deprecation_warnings
         from streamlit.web.bootstrap import prepare_streamlit_environment
 
         if self._runtime is None:
@@ -1003,6 +1004,7 @@ class App:
         finally:
             # Stop runtime
             self._runtime.stop()
+            reset_server_deprecation_warnings()
 
     def _build_starlette_app(self) -> Starlette:
         """Build the Starlette application with all routes and middleware."""

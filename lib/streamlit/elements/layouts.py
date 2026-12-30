@@ -22,6 +22,10 @@ from numbers import Integral
 from typing import TYPE_CHECKING, Any, Literal, TypeAlias, cast, overload
 
 from streamlit.delta_generator_singletons import get_dg_singleton_instance
+from streamlit.deprecation_util import (
+    make_use_container_width_warning,
+    show_deprecation_warning,
+)
 from streamlit.elements.lib import agent_spec
 from streamlit.elements.lib.layout_utils import (
     EXPANDABLE_TYPE_TO_PROTO_MAPPING,
@@ -2772,6 +2776,10 @@ class LayoutsMixin:
             raise StreamlitMissingRequiredParameterError("label")
 
         if use_container_width is not None:
+            show_deprecation_warning(
+                make_use_container_width_warning(use_container_width),
+                show_in_browser=False,
+            )
             width = "stretch" if use_container_width else "content"
 
         # Checks whether the entered button type is one of the allowed options

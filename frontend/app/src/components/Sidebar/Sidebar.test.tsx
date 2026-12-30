@@ -157,7 +157,6 @@ describe("Sidebar Component", () => {
 
         const sidebar = screen.getByTestId("stSidebar")
         expect(sidebar).toHaveAttribute("id", "stSidebar")
-        expect(sidebar).toHaveAttribute("aria-label", "Sidebar")
         expect(sidebar).toHaveAttribute("data-collapsed", expectedCollapsed)
         expect(sidebar).not.toHaveAttribute("aria-expanded")
       }
@@ -173,10 +172,9 @@ describe("Sidebar Component", () => {
         }
       )
 
-      // Collapse control is visibility:hidden until header hover.
       const collapseButton = within(
         screen.getByTestId("stSidebarCollapseButton")
-      ).getByRole("button", { hidden: true })
+      ).getByRole("button")
       expect(collapseButton).toHaveAttribute("aria-label", "Collapse sidebar")
       expect(collapseButton).toHaveAttribute("aria-expanded", "true")
       expect(collapseButton).toHaveAttribute("aria-controls", "stSidebar")
@@ -192,14 +190,13 @@ describe("Sidebar Component", () => {
         }
       )
 
-      // Avoid a focusable offscreen "Collapse sidebar" beside the header expand
-      // control (especially on small viewports where visibility stays visible).
+      // Avoid a focusable "Collapse sidebar" beside the header expand control.
       expect(
         screen.queryByTestId("stSidebarCollapseButton")
       ).not.toBeInTheDocument()
     })
 
-    it("should collapse when expanded on toggle", async () => {
+    it("requests a persisted collapse and focus handoff when Collapse sidebar is clicked", async () => {
       const mockOnToggleCollapse = vi.fn()
       const user = userEvent.setup()
 
@@ -216,23 +213,59 @@ describe("Sidebar Component", () => {
       ).getByRole("button", { name: "Collapse sidebar" })
       await user.click(collapseButton)
 
-      expect(mockOnToggleCollapse).toHaveBeenCalledWith(true)
+      // Asks the parent to return focus to the header's expand button.
+      expect(mockOnToggleCollapse).toHaveBeenCalledExactlyOnceWith(
+        true,
+        true,
+        true
+      )
     })
+
+    it.each([
+      { isCollapsed: true, expectInert: true, expectedLabel: undefined },
+      { isCollapsed: false, expectInert: false, expectedLabel: "Sidebar" },
+    ])(
+      "makes the sidebar content inert and drops the landmark name only when collapsed (isCollapsed=$isCollapsed)",
+      ({ isCollapsed, expectInert, expectedLabel }) => {
+        renderSidebar({ isCollapsed })
+
+        // inert lives on the content, not the outer section, because React
+        // Aria popups clear `inert` from the section when they close.
+        const sidebar = screen.getByTestId("stSidebar")
+        const content = screen.getByTestId("stSidebarContent")
+        expect(sidebar).not.toHaveAttribute("inert")
+        expect(content.hasAttribute("inert")).toBe(expectInert)
+        expect(sidebar.getAttribute("aria-label")).toBe(expectedLabel ?? null)
+      }
+    )
   })
 
   describe("Collapse Button Visibility", () => {
-    it("shows/hides the collapse arrow when hovering over top of sidebar", async () => {
+    it("hides the collapse button with opacity by default", () => {
+      renderSidebar({}, { navigationContext: { appPages: SAMPLE_PAGES } })
+
+      // The hover and focus reveals are CSS (:hover, :focus-within), which jsdom
+      // can't evaluate, so they're covered by the e2e tests.
+      expect(screen.getByTestId("stSidebarCollapseButton")).toHaveStyle(
+        "opacity: 0"
+      )
+    })
+
+    it("keeps the hidden collapse button reachable by keyboard", async () => {
       const user = userEvent.setup()
       renderSidebar({}, { navigationContext: { appPages: SAMPLE_PAGES } })
 
-      const collapseButton = screen.getByTestId("stSidebarCollapseButton")
+      // visibility:hidden would make the button unreachable by Tab. The
+      // reveal on focus is CSS (:focus-within), which jsdom can't evaluate, so
+      // it's covered by the e2e test.
+      expect(screen.getByTestId("stSidebarCollapseButton")).not.toHaveStyle(
+        "visibility: hidden"
+      )
 
-      // Hidden when not hovering
-      expect(collapseButton).toHaveStyle("visibility: hidden")
-
-      // Visible when hovering over header
-      await user.hover(screen.getByTestId("stSidebarHeader"))
-      expect(collapseButton).toHaveStyle("visibility: visible")
+      await user.tab()
+      expect(
+        screen.getByRole("button", { name: "Collapse sidebar" })
+      ).toHaveFocus()
     })
 
     it("removes the collapse button entirely when sidebar is locked on desktop", async () => {
