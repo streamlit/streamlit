@@ -495,11 +495,16 @@ describe("AppView element", () => {
       }),
     },
   ])(
-    "reserves the header height as scroll padding in the $name",
+    "keeps a focused widget in the $name clear of the header",
     ({ testId, overrides }) => {
       render(<AppView {...getProps(overrides())} />)
-      expect(screen.getByTestId(testId)).toHaveStyle({
-        scrollPaddingTop: mockTheme.emotion.sizes.headerHeight,
+      const widget = document.createElement("button")
+      screen.getByTestId(testId).appendChild(widget)
+
+      act(() => widget.focus())
+
+      expect(widget).toHaveStyle({
+        scrollMarginTop: mockTheme.emotion.sizes.headerHeight,
       })
     }
   )

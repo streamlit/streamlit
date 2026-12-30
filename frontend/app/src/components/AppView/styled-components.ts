@@ -109,10 +109,15 @@ export const StyledAppViewMain = styled.main<StyledAppViewMainProps>(
       overflow: disableScrolling ? "hidden" : "auto",
       alignItems: "center",
       height: `100dvh`,
-      // The header overlays the top of this scrollport. Without the padding,
-      // focus and anchor navigation can stop with the target behind it
-      // (WCAG 2.4.11).
-      scrollPaddingTop: theme.sizes.headerHeight,
+
+      // The header overlays the top of this scrollport, so keyboard focus
+      // could otherwise scroll a widget to a spot behind it (WCAG 2.4.11).
+      // Scoped to the focused element rather than set as container
+      // scroll-padding, which would also shift every programmatic
+      // scrollIntoView, such as floating toolbar repositioning.
+      "& :focus-visible": {
+        scrollMarginTop: theme.sizes.headerHeight,
+      },
 
       "&:focus": {
         outline: "none",

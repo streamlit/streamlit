@@ -14,7 +14,7 @@
 
 import re
 
-from playwright.sync_api import Locator, Page, expect
+from playwright.sync_api import FloatRect, Locator, Page, expect
 
 from e2e_playwright.conftest import wait_until
 
@@ -22,7 +22,7 @@ from e2e_playwright.conftest import wait_until
 SUBPIXEL_TOLERANCE = 1
 
 
-def _box(locator: Locator) -> dict[str, float]:
+def _box(locator: Locator) -> FloatRect:
     box = locator.bounding_box()
     assert box is not None
     return box
@@ -51,7 +51,7 @@ def test_shift_tab_keeps_focused_widget_below_header(app: Page):
 
 
 def test_heading_anchor_scrolls_directly_below_header(app: Page):
-    """The header offset is applied once, not doubled by the heading itself."""
+    """Heading anchor links land directly below the header."""
     header_bottom = _header_bottom(app)
     heading = app.locator("h2#target-heading")
 

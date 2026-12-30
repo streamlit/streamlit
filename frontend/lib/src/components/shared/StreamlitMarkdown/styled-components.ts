@@ -538,6 +538,9 @@ export const StyledLinkIcon = styled.a(({ theme }) => ({
 export const StyledHeadingWithActionElements = styled.div<{
   $truncate?: boolean
 }>(({ theme, $truncate = false }) => ({
+  "h1, h2, h3, h4, h5, h6, span": {
+    scrollMarginTop: theme.sizes.headerHeight,
+  },
   ...sharedMarkdownStyle(theme),
 
   // break-word & pretty makes most headings break in a nicer way than break-all while still
