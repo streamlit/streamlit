@@ -1,4 +1,8 @@
 # Autofix workflow makes it easy to apply automated fixes to PRs
+#
+# For a PR from a maintainer, it opens a fix PR into the PR's branch. For a PR from Dependabot or
+# streamlit-automation[bot], it uploads the fixes, and publish-bot-prs.yml pushes them to the
+# PR's branch as streamlit-automation[bot], which starts CI for the new commit.
 name: Autofix
 
 on:
@@ -20,6 +24,9 @@ jobs:
     concurrency:
       group: ${{ github.workflow }}-${{ github.ref }}-autofix
       cancel-in-progress: true
+
+    env:
+      IS_BOT_PR: ${{ contains(fromJSON('["dependabot[bot]", "streamlit-automation[bot]"]'), github.event.pull_request.user.login) }}
 
     defaults:
       run:
@@ -73,8 +80,57 @@ jobs:
           git status --porcelain
           echo "changes=$(if git diff --staged --quiet; then echo false; else echo true; fi)" >> $GITHUB_OUTPUT
 
+      - name: Package fixes for the bot PR
+        id: package
+        if: steps.git-check.outputs.changes == 'true' && env.IS_BOT_PR == 'true'
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          set -euo pipefail
+          expected_head_sha="$(git rev-parse HEAD)"
+          request_dir="${RUNNER_TEMP}/pr-push-request-pr-${PR_NUMBER}"
+          mkdir -p "$request_dir"
+
+          # automerge-bot-prs.yml trusts this author without an AI review, so AI workflows must
+          # not commit with it. Dependabot doesn't rebase its PR over other people's commits
+          # unless they contain `[dependabot skip]`.
+          git config user.name "streamlit-automation[bot]"
+          git config user.email "371909238+streamlit-automation[bot]@users.noreply.github.com"
+          git commit -m "Apply automatic fixes" -m "[dependabot skip]"
+          git bundle create "${request_dir}/changes.bundle" "${expected_head_sha}..HEAD"
+
+          jq -n \
+            --argjson pr_number "$PR_NUMBER" \
+            --arg target_branch "$HEAD_REF" \
+            --arg expected_head_sha "$expected_head_sha" \
+            --arg new_head_sha "$(git rev-parse HEAD)" \
+            '{
+              version: 1,
+              pr_number: $pr_number,
+              target_branch: $target_branch,
+              expected_head_sha: $expected_head_sha,
+              new_head_sha: $new_head_sha,
+              has_changes: true,
+              model: "none",
+              summary: "",
+              inline_replies: [],
+              resolve_thread_ids: [],
+              add_labels: []
+            }' > "${request_dir}/request.json"
+          echo "request_dir=$request_dir" >> "$GITHUB_OUTPUT"
+
+      - name: Upload publish request
+        if: steps.package.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pr-push-request-pr-${{ github.event.pull_request.number }}
+          path: ${{ steps.package.outputs.request_dir }}
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Commit changes to new branch
-        if: steps.git-check.outputs.changes == 'true' && github.event.pull_request.head.repo.full_name == github.repository
+        if: steps.git-check.outputs.changes == 'true' && env.IS_BOT_PR != 'true' && github.event.pull_request.head.repo.full_name == github.repository
         run: |
           git config user.email "core+streamlitbot-github@streamlit.io"
           git config user.name "Streamlit Bot"
@@ -85,7 +141,7 @@ jobs:
           git push --set-upstream origin "$fix_branch"
 
       - name: Create PR with autofix changes
-        if: steps.git-check.outputs.changes == 'true' && github.event.pull_request.head.repo.full_name == github.repository
+        if: steps.git-check.outputs.changes == 'true' && env.IS_BOT_PR != 'true' && github.event.pull_request.head.repo.full_name == github.repository
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HEAD_REF: ${{ github.head_ref }}

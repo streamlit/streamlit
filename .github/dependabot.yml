@@ -62,7 +62,8 @@ updates:
         # Raise this only together with rehype-katex and mermaid -- and note this
         # only stops a lone katex bump. If a mermaid or rehype-katex release (see
         # the markdown-processing group below) widens its own katex range, two
-        # copies come back; check `yarn why katex` when reviewing those.
+        # copies come back. automerge-bot-prs.yml can merge such an update without
+        # a human review, so check `yarn why katex` after it lands.
         versions: [">=0.17.0"]
       - dependency-name: "@luma.gl/*"
         # deck.gl 9.x needs luma.gl 9.x. A major bump of either side alone installs
