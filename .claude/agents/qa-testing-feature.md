@@ -129,19 +129,19 @@ Create a structured QA plan in `$QA_DIR/test-plan.md`:
    - Use `st.header()` to label each test section
    - Add `st.session_state` for interaction tracking if needed
 
-2. **Start the debug server** in a background task. The `debugging-streamlit` skill provides details on this pattern:
+2. **Start the debug server** in a background task. See the `debugging-streamlit` skill.
    ```bash
-   make debug $QA_DIR/test_app.py
+   make debug "$QA_DIR/test_app.py" DEBUG_HEADLESS=true
    ```
-   The server runs in the background and continues while you proceed with testing.
+   Keep the task running during the tests.
 
-3. **Get the App URL and session path** from the startup output:
-   - The App URL is printed on startup (e.g., `http://localhost:3001`). The port may vary (`3002+`) if other debug sessions are running.
-   - Capture the **session directory path** printed by `make debug` (e.g., `work-tmp/debug/<session>/`). Use this stable path instead of `work-tmp/debug/latest/` for log references, since `latest` is a symlink that can shift if multiple debug sessions are running.
+3. **Get the app URL and session record path** from the startup output.
+   - Wait for the app URL. The debug command prints it after the health checks pass.
+   - Use the backend and frontend log paths that the debug command prints. The directory that contains `session.json` is the session directory.
 
-4. **Verify startup** by checking logs for errors (use the session path from step 3):
+4. **Check the session logs** for errors. Use the session directory from step 3.
    ```bash
-   SESSION_DIR="<session-path-from-make-debug>"  # e.g., work-tmp/debug/1234567890/
+   SESSION_DIR="<directory-containing-session.json>"
    rg -i "error|exception" "$SESSION_DIR/backend.log"
    rg -i "error" "$SESSION_DIR/frontend.log"
    ```
