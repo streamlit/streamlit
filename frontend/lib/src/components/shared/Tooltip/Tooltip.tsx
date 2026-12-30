@@ -352,7 +352,8 @@ function Tooltip({
     if (!state.isOpen) return
 
     const onEscape = (e: KeyboardEvent): void => {
-      if (e.key === "Escape") {
+      // Escape that cancels an IME composition belongs to the input method.
+      if (e.key === "Escape" && !e.isComposing) {
         e.preventDefault()
         stateRef.current.close(true)
       }

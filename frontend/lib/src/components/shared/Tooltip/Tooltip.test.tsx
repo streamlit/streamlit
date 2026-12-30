@@ -320,6 +320,30 @@ describe("Tooltip element", () => {
     expect(event.defaultPrevented).toBe(true)
   })
 
+  it("leaves Escape that cancels an IME composition to the input method", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    renderTooltip()
+
+    await user.hover(screen.getByTestId("stTooltipHoverTarget"))
+    act(() => {
+      vi.advanceTimersByTime(0)
+    })
+
+    const event = new KeyboardEvent("keydown", {
+      key: "Escape",
+      isComposing: true,
+      bubbles: true,
+      cancelable: true,
+    })
+    act(() => {
+      document.body.dispatchEvent(event)
+      vi.advanceTimersByTime(0)
+    })
+
+    expect(event.defaultPrevented).toBe(false)
+    expect(screen.getByTestId("stTooltipContent")).toBeVisible()
+  })
+
   it("does not swallow Escape from other handlers while tooltip is open", async () => {
     const outerKeyDown = vi.fn()
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })

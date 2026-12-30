@@ -809,14 +809,16 @@ def test_sidebar_keeps_scroll_position_when_reopened_with_mouse(app: Page):
 
     # Scroll while collapsed so the Collapse button stays clickable above.
     sidebar_content.evaluate("el => { el.scrollTop = el.scrollHeight }")
-    scroll_top = sidebar_content.evaluate("el => el.scrollTop")
-    assert scroll_top > 0
+    expect(collapse_button).not_to_be_in_viewport()
 
     expand_button.click()
     wait_until(app, create_sidebar_expanded_checker(sidebar))
 
+    # Content still rendering (such as the chart) can shift the exact offset, so
+    # only check that the sidebar wasn't scrolled back to the top.
     expect(collapse_button).to_be_focused()
-    assert sidebar_content.evaluate("el => el.scrollTop") == scroll_top
+    expect(collapse_button).not_to_be_in_viewport()
+    assert sidebar_content.evaluate("el => el.scrollTop") > 0
 
 
 def test_overlay_sidebar_escape_closes_only_open_tooltip(app: Page, app_base_url: str):
