@@ -485,6 +485,25 @@ describe("AppView element", () => {
     expect(style.overflow).toEqual("auto")
   })
 
+  it.each([
+    { name: "main container", testId: "stMain", overrides: () => ({}) },
+    {
+      name: "scroll-to-bottom container",
+      testId: "stAppScrollToBottomContainer",
+      overrides: () => ({
+        elements: appRootWithBottom([createChatInputNode("123", true)]),
+      }),
+    },
+  ])(
+    "reserves the header height as scroll padding in the $name",
+    ({ testId, overrides }) => {
+      render(<AppView {...getProps(overrides())} />)
+      expect(screen.getByTestId(testId)).toHaveStyle({
+        scrollPaddingTop: mockTheme.emotion.sizes.headerHeight,
+      })
+    }
+  )
+
   describe("top padding logic", () => {
     const getMainBlockContainerStyle = (): CSSStyleDeclaration => {
       return window.getComputedStyle(

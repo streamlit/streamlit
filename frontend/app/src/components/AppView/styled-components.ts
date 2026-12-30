@@ -109,6 +109,10 @@ export const StyledAppViewMain = styled.main<StyledAppViewMainProps>(
       overflow: disableScrolling ? "hidden" : "auto",
       alignItems: "center",
       height: `100dvh`,
+      // The header overlays the top of this scrollport. Without the padding,
+      // focus and anchor navigation can stop with the target behind it
+      // (WCAG 2.4.11).
+      scrollPaddingTop: theme.sizes.headerHeight,
 
       "&:focus": {
         outline: "none",
