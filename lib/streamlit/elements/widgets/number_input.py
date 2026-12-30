@@ -978,10 +978,8 @@ class NumberInputMixin:
 
         # Validate the current value against the new min/max bounds.
         # If the value is no longer valid (outside bounds), reset to default.
-        # This handles the case where min_value/max_value change dynamically
-        # and the previously entered value is no longer within bounds.
-        # Note: `reset_refused_held_value` above resets a held value outside
-        # the bounds. This resets one assigned via `st.session_state` this run.
+        # `reset_refused_held_value` above resets a held value, so this
+        # handles a value assigned via `st.session_state` this run.
         current_value = widget_state.value
         value_needs_reset = False
 

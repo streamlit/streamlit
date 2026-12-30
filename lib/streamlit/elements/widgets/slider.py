@@ -274,14 +274,13 @@ class SliderSerde:
     ) -> Violation | None:
         """Refuse values the browser would not send.
 
-        The browser sends one value, or a range's two ends lowest first, each
-        a finite number within the bounds. ``step`` is not checked.
+        The browser sends as many values as the default has (one, or a range's
+        two ends lowest first), each a finite number within the bounds.
+        ``step`` is not checked.
         """
         if ui_value is None:
             return None
-        violation = widget_checks.item_count(
-            ui_value, allowed=(1,) if self.single_value else (2,)
-        )
+        violation = widget_checks.item_count(ui_value, allowed=(len(self.value),))
         if violation is not None:
             return violation
         for item in ui_value:

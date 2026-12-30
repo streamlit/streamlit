@@ -1156,6 +1156,15 @@ def test_slider_serde_validate(
     assert serde.validate(ui_value) == expected
 
 
+def test_slider_serde_validate_takes_the_count_from_a_one_item_list_default() -> None:
+    """``value=[20]`` renders one thumb, so the browser sends one value."""
+    serde = _make_int_serde(value=[20], single_value=False)
+    assert serde.validate(_doubles(30.0)) is None
+    assert serde.validate(_doubles(20.0, 30.0)) == Violation(
+        "bad_shape", {"item_counts": (1,)}
+    )
+
+
 def test_slider_serde_validate_reports_temporal_bounds_in_their_own_type() -> None:
     """A date slider's bounds are microseconds on the wire, but dates in a refusal."""
     serde = SliderSerde(

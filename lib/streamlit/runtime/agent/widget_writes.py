@@ -953,7 +953,7 @@ def _iso_text_to_wire(
     (keeping the seconds only when ``step`` is sub-minute) and
     `st.time_input` reads `HH:MM` or `HH:MM:SS`. Each widget's validator
     refuses any other layout, such as a value with a fraction or a space, so
-    a request in another ISO 8601 form is rewritten here with the widget's own
+    this rewrites a request in another ISO 8601 form with the widget's own
     serializer. These widgets hold no offset, so a value with one is refused
     rather than converted to some time zone.
     """

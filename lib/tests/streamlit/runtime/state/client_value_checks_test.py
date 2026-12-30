@@ -871,7 +871,7 @@ def test_a_held_value_the_new_parameters_refuse_resets(
         widgets = [*at.slider, *at.number_input, *at.select_slider]
         widgets += [*at.date_input, *at.datetime_input]
         assert all(widget.proto.set_value for widget in widgets)
-        # An unrelated rerun, then a change, of the shape and order switched.
+        # An unrelated rerun, then valid changes to the switched shape and order.
         at.run()
         at.slider(key="shape").set_value(60)
         at.select_slider(key="order").set_range("c", "a").run()
@@ -892,6 +892,20 @@ _SWITCHED_VALUES: dict[str, Any] = {
     "bound": dt.date(2024, 1, 5),
     "at": dt.datetime(2024, 1, 5, 12),
 }
+
+
+def _reversed_default_app() -> None:
+    import datetime as dt
+
+    import streamlit as st
+
+    st.date_input("Range", (dt.date(2024, 1, 9), dt.date(2024, 1, 5)), key="rng")
+
+
+def test_a_refused_default_is_not_resent() -> None:
+    """A held default the validator refuses is not reset, so a form keeps its edits."""
+    at = AppTest.from_function(_reversed_default_app).run().run()
+    assert at.date_input[0].proto.set_value is False
 
 
 def _assigned_app() -> None:
