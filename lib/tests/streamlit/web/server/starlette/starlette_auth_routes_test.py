@@ -540,27 +540,29 @@ class TestCreateOAuthClientConfig:
         reason="Authlib validates the metadata issuer only since 1.10",
     )
     @pytest.mark.parametrize(
-        "metadata_url",
+        ("metadata_url", "metadata_issuer"),
         [
             pytest.param(
                 "https://login.microsoftonline.com/contoso.com/v2.0/.well-known/openid-configuration",
+                "https://login.microsoftonline.com/11111111-1111-4111-8111-111111111111/v2.0",
                 id="entra_tenant_domain",
             ),
             pytest.param(
                 "https://login.microsoftonline.com.evil.example/common/v2.0/.well-known/openid-configuration",
+                "https://login.microsoftonline.com.evil.example/{tenantid}/v2.0",
                 id="lookalike_host",
             ),
         ],
     )
     def test_explains_how_to_configure_mismatching_issuer(
-        self, monkeypatch: pytest.MonkeyPatch, metadata_url: str
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        metadata_url: str,
+        metadata_issuer: str,
     ) -> None:
         """Test that a rejected issuer names the setting that fixes it."""
         client = _create_client_for_metadata(
-            monkeypatch,
-            "idp",
-            metadata_url,
-            "https://login.microsoftonline.com/{tenantid}/v2.0",
+            monkeypatch, "idp", metadata_url, metadata_issuer
         )
 
         with pytest.raises(StreamlitAuthError, match=r'"idp".*set it as `issuer`'):
