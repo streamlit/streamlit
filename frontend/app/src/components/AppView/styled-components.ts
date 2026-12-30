@@ -118,20 +118,22 @@ export const StyledAppViewMain = styled.main<StyledAppViewMainProps>(
       alignItems: "center",
       height: `100dvh`,
 
-      // Keep keyboard-focused widgets below the header (WCAG 2.4.11). The
-      // header overlays this scrollport, so the browser treats a widget behind
-      // it as visible and skips scrolling. Container scroll-padding would also
-      // shift every scrollIntoView call, such as floating toolbar repositioning.
-      // The sticky bottom container overlays the scrollport the same way, so
-      // the bottom margin is its measured height (zero without one).
-      // Some browsers scroll a focused text control to its caret and ignore
-      // both margins: WebKit for text and number inputs, text areas,
-      // selectboxes and multiselects, and Chromium for some text areas.
-      // Known limitation: a margin applies to every scrollable ancestor, so
-      // focus scrolling inside a short fixed-height st.container also reserves
-      // the bottom container's height, although nothing covers that
-      // container's bottom edge. Resetting it in nested containers would bring
-      // the bug back for containers that sit behind the bottom container.
+      // Keep keyboard-focused widgets clear of the header and the sticky
+      // bottom container (WCAG 2.4.11). Both overlay this scrollport, so
+      // without scroll margins the browser treats a widget behind them as
+      // visible and skips scrolling. The bottom margin is the container's
+      // measured height (zero without one). Container scroll-padding would
+      // also shift every scrollIntoView call, such as floating toolbar
+      // repositioning.
+      //
+      // Known limitations:
+      // - Some browsers scroll a focused text control to its caret and ignore
+      //   both margins: WebKit for text and number inputs, text areas,
+      //   selectboxes and multiselects; Chromium for some text areas.
+      // - A margin applies to every scrollable ancestor, so a short
+      //   fixed-height st.container also reserves the bottom container's
+      //   height. Resetting it in nested containers would bring the bug back
+      //   for containers that sit behind the bottom container.
       "& :focus-visible": {
         scrollMarginTop: theme.sizes.headerHeight,
         scrollMarginBottom: `var(${STICKY_BOTTOM_HEIGHT_PROPERTY}, 0px)`,

@@ -583,7 +583,13 @@ describe("AppView element", () => {
 
           unobserve(): void {}
 
-          disconnect(): void {}
+          disconnect(): void {
+            resizeCallbacks.forEach((callback, element) => {
+              if (callback === this.callback) {
+                resizeCallbacks.delete(element)
+              }
+            })
+          }
         }
       )
     })
@@ -637,15 +643,18 @@ describe("AppView element", () => {
       const { rerender } = render(<AppView {...props} />)
       resizeBottom(90)
       const main = screen.getByTestId("stMain")
+      const bottom = screen.getByTestId("stBottom")
       expect(main.style.getPropertyValue(BOTTOM_HEIGHT_PROPERTY)).toBe("90px")
+      expect(resizeCallbacks.has(bottom)).toBe(true)
 
       rerender(<AppView {...props} elements={appRootWithBottom([])} />)
 
       expect(screen.queryByTestId("stBottom")).not.toBeInTheDocument()
+      expect(resizeCallbacks.has(bottom)).toBe(false)
       expect(main.style.getPropertyValue(BOTTOM_HEIGHT_PROPERTY)).toBe("")
     })
 
-    it("keeps focused main-area widgets above the bottom container, but not widgets inside it", () => {
+    it("applies the bottom scroll margin to focused main-area widgets, but resets it inside the bottom container", () => {
       render(
         <AppView
           {...getProps({

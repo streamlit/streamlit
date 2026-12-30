@@ -33,30 +33,30 @@ def _box(locator: Locator) -> FloatRect:
     return box
 
 
-def _is_in_view(
+def _clears_bottom_container(
     page: Page, locator: Locator, *, check_top_edge: bool
 ) -> Callable[[], bool]:
-    """Check that the locator ends above the bottom container.
+    """Return a predicate that is true when the locator ends above stBottom.
 
-    With ``check_top_edge``, it must also start below the header.
+    With ``check_top_edge``, the locator must also start below the header.
     """
 
-    # Re-read both edges each time: the bottom container's height can change.
+    # Re-read the edges each time: the bottom container's height can change.
     def check() -> bool:
         box = _box(locator)
-        header = _box(page.get_by_test_id("stHeader"))
         bottom = _box(page.get_by_test_id("stBottom"))
-        is_above_bottom = box["y"] + box["height"] <= bottom["y"] + SUBPIXEL_TOLERANCE
-        is_below_header = (
-            box["y"] >= header["y"] + header["height"] - SUBPIXEL_TOLERANCE
-        )
-        return is_above_bottom and (is_below_header or not check_top_edge)
+        if box["y"] + box["height"] > bottom["y"] + SUBPIXEL_TOLERANCE:
+            return False
+        if not check_top_edge:
+            return True
+        header = _box(page.get_by_test_id("stHeader"))
+        return box["y"] >= header["y"] + header["height"] - SUBPIXEL_TOLERANCE
 
     return check
 
 
 def _tab_through_buttons(page: Page, *, check_top_edge: bool) -> None:
-    """Tab forward through all buttons, checking each one stays in view."""
+    """Tab forward through all buttons, checking each clears the bottom container."""
     start = page.get_by_role("button", name="Button 0", exact=True)
     start.focus()
 
@@ -64,7 +64,9 @@ def _tab_through_buttons(page: Page, *, check_top_edge: bool) -> None:
         page.keyboard.press("Tab")
         button = page.get_by_role("button", name=f"Button {i}", exact=True)
         expect(button).to_be_focused()
-        wait_until(page, _is_in_view(page, button, check_top_edge=check_top_edge))
+        wait_until(
+            page, _clears_bottom_container(page, button, check_top_edge=check_top_edge)
+        )
 
 
 @pytest.mark.parametrize(
