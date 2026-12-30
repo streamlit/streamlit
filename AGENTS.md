@@ -48,7 +48,7 @@
 Selection of `make` commands for development (run in the repo root):
 
 - `help`: Show all available make commands. [~1s]
-- `check`: Run all checks (format, lint, types, unit tests) on changed files only. Add `E2E_CHECK=true` to include E2E tests. [varies by changes]
+- `check`: Apply automatic fixes and check changed files. Set `BASE` to include committed changes since the branch split from that ref. Add `E2E_CHECK=true` to include E2E tests. [varies by changes]
 - `protobuf`: Recompile Protobufs for Python and the frontend. [~5s]
 - `autofix`: Autofix linting and formatting errors. [~30s]
 
@@ -96,7 +96,8 @@ Selection of `make` commands for development (run in the repo root):
 - Use `agent-wiki/` (gitignored, cloned on first use) to share intermediate files (specs, plans, learnings) relevant for the current PR. This is a local checkout of [streamlit.wiki](https://github.com/streamlit/streamlit.wiki.git). Files are stored in `pull-requests/<pr-number>/` and accessible at `https://issues.streamlit.app/agent_wiki_explorer?file=<relative-path>`. See `sharing-pr-agent-artifacts` skill.
 - If you fail to run a `make` command, remember to run it from the root / top-level directory.
 - Use `make debug <script.py>` to start both backend and frontend with hot-reload for debugging. The app URL will be printed on startup (default `http://localhost:3001`; `3000` is reserved for manual `make frontend-dev`; it may use `3002+` if you have other sessions running). Avoid pinning `VITE_PORT` unless you have a specific hard requirement (last resort).
-- Run `make check` after completing changes to run formatting, linting, type checking, and unit tests on all uncommitted files.
+- Run `make check` after completing changes. Use `BASE=origin/develop` to include committed changes.
+  For a stacked branch, set `BASE` to its parent.
 - The main branch of this repository is `develop`.
 - For adding new elements, widgets, or features that span backend, frontend, and protobufs, see `wiki/new-feature-guide.md`.
 

@@ -673,33 +673,41 @@ cli-smoke-tests:
 # cannot resolve; root `ty check` still checks its `streamlit.*` calls.
 # `make python-types` applies the same per-template treatment to the full set.
 .PHONY: check
-# Run all checks (format, lint, types, unit tests) on changed files only. Useful to verify the current state of the codebase before committing.
+# Apply fixes and check changed files. Set BASE to include committed changes.
+check: export CHECK_MAKE = $(MAKE)
 check:
-	@echo "=== Checking changed files ==="
-	@CHANGED=$$(uv run python scripts/get_changed_files.py --all); \
+	@select_changed() { \
+		if [ -n "$$BASE" ]; then \
+			set -- "$$@" "--base-branch=$$BASE"; \
+		fi; \
+		uv run python scripts/get_changed_files.py "$$@"; \
+	}; \
+	CHANGED=$$(select_changed --all) || exit 1; \
 	if [ -z "$$CHANGED" ]; then \
-		echo "No changed files found."; \
+		echo "No changed files. No checks ran."; \
 		exit 0; \
 	fi; \
+	FE_FILES=$$(select_changed --frontend --strip-prefix frontend/) || exit 1; \
+	FE_TESTS=$$(select_changed --frontend-tests --strip-prefix frontend/) || exit 1; \
+	PY_FILES=$$(select_changed --python) || exit 1; \
+	PY_TESTS=$$(select_changed --python-tests) || exit 1; \
+	E2E_TESTS=""; \
+	if [ "$$E2E_CHECK" = "true" ]; then \
+		E2E_TESTS=$$(select_changed --e2e --strip-prefix e2e_playwright/) || exit 1; \
+	fi; \
+	echo "Applying automatic fixes and checking the resulting changes."; \
 	echo "Changed files:"; \
 	echo "$$CHANGED" | tr ' ' '\n' | sed 's/^/  /'; \
-	echo ""
-	@# Start frontend (format, lint, knip, types, tests) in background, run Python + pre-commit + Python tests in foreground
-	@# Set FAST_CHECK=true to skip mypy, frontend-types, and unit tests
-	@# Set E2E_CHECK=true to also run changed e2e tests (in background, parallel to frontend)
-	@# Note: ty runs on all files (not just changed) because include/exclude config is ignored for single files, and ty is fast
-	@FE_OUT=$$(mktemp) || { echo "Failed to create temp file"; exit 1; }; \
+	echo ""; \
+	FE_OUT=$$(mktemp) || { echo "Failed to create temp file"; exit 1; }; \
 	E2E_OUT=""; \
-	FE_FILES=$$(uv run python scripts/get_changed_files.py --frontend --strip-prefix frontend/); \
-	FE_CHECK=$$(uv run python scripts/get_changed_files.py --frontend); \
-	FE_TESTS=$$(uv run python scripts/get_changed_files.py --frontend-tests --strip-prefix frontend/); \
 	( \
 		if [ -n "$$FE_FILES" ]; then \
-			echo "=== Frontend: format (oxfmt) ===" && \
+			echo "=== Frontend: apply formatting (Oxfmt) ===" && \
 			cd frontend && yarn exec oxfmt --config ./.oxfmtrc.json $$FE_FILES && \
 			cd .. && \
 			echo "" && \
-			echo "=== Frontend: lint (oxlint) ===" && \
+			echo "=== Frontend: apply lint fixes (Oxlint) ===" && \
 			cd frontend && yarn exec oxlint --config ./.oxlintrc.json --fix --deny-warnings --no-error-on-unmatched-pattern $$FE_FILES && \
 			cd .. && \
 			echo ""; \
@@ -707,14 +715,14 @@ check:
 			echo "No frontend files changed." && \
 			echo ""; \
 		fi && \
-		if [ -n "$$FE_CHECK" ]; then \
+		if [ -n "$$FE_FILES" ]; then \
 			echo "=== Frontend: dependency check (knip) ===" && \
-			$(MAKE) frontend-knip && \
+			"$$CHECK_MAKE" frontend-knip && \
 			echo ""; \
 		fi && \
-		if [ -n "$$FE_CHECK" ] && [ "$$FAST_CHECK" != "true" ]; then \
+		if [ -n "$$FE_FILES" ] && [ "$$FAST_CHECK" != "true" ]; then \
 			echo "=== Frontend: type check (tsc) ===" && \
-			$(MAKE) frontend-types && \
+			"$$CHECK_MAKE" frontend-types && \
 			echo ""; \
 		fi && \
 		if [ -n "$$FE_TESTS" ] && [ "$$FAST_CHECK" != "true" ]; then \
@@ -726,7 +734,6 @@ check:
 	E2E_PID=""; \
 	if [ "$$E2E_CHECK" = "true" ]; then \
 		E2E_OUT=$$(mktemp) || { echo "Failed to create E2E temp file"; exit 1; }; \
-		E2E_TESTS=$$(uv run python scripts/get_changed_files.py --e2e --strip-prefix e2e_playwright/); \
 		if [ -n "$$E2E_TESTS" ]; then \
 			( \
 				echo "=== E2E: tests (playwright) ===" && \
@@ -735,13 +742,12 @@ check:
 			) > "$$E2E_OUT" 2>&1 & E2E_PID=$$!; \
 		fi; \
 	fi; \
-	PY_FILES=$$(uv run python scripts/get_changed_files.py --python); \
 	PY_EXIT=0; \
 	if [ -n "$$PY_FILES" ]; then \
-		echo "=== Python: lint (ruff) ===" && \
+		echo "=== Python: apply lint fixes (Ruff) ===" && \
 		uv run ruff check --fix $$PY_FILES && \
 		echo "" && \
-		echo "=== Python: format (ruff) ===" && \
+		echo "=== Python: apply formatting (Ruff) ===" && \
 		uv run ruff format $$PY_FILES && \
 		echo "" && \
 		echo "=== Python: type check (ty) ===" && \
@@ -774,9 +780,8 @@ check:
 		echo "=== Python checks failed! ==="; \
 		exit 1; \
 	fi; \
-	CHANGED=$$(uv run python scripts/get_changed_files.py --all); \
 	if [ -n "$$CHANGED" ]; then \
-		echo "=== Pre-commit hooks ===" && \
+		echo "=== Pre-commit hooks (may edit files) ===" && \
 		SKIP=oxlint-frontend,oxfmt-frontend uv run pre-commit run --files $$CHANGED && \
 		echo "" || { \
 			kill $$FE_PID 2>/dev/null; \
@@ -786,7 +791,6 @@ check:
 			exit 1; \
 		}; \
 	fi; \
-	PY_TESTS=$$(uv run python scripts/get_changed_files.py --python-tests); \
 	if [ -n "$$PY_TESTS" ] && [ "$$FAST_CHECK" != "true" ]; then \
 		echo "=== Python: tests (pytest) ===" && \
 		echo "Running: $$PY_TESTS" && \
@@ -818,8 +822,8 @@ check:
 		echo "If you implemented changes in the frontend, make sure to call 'make frontend-fast' to use the up-to-date frontend build in the test."; \
 		echo "You can find test-results in ./e2e_playwright/test-results"; \
 		exit 1; \
-	fi
-	@echo "=== All checks passed! ==="
+	fi; \
+	echo "=== All checks passed after automatic fixes. ==="
 
 .PHONY: autofix
 # Autofix linting and formatting errors.
