@@ -965,11 +965,12 @@ class NumberInputMixin:
             clearable=(value is None),
         )
 
-        # A keyed input keeps its ID when it switches to whole numbers, which
-        # can leave it holding a fraction.
+        # A keyed input keeps its ID when its bounds change or it switches to
+        # whole numbers, so its held value can be out of bounds or a fraction.
         widget_state = reset_refused_held_value(
             widget_state,
             key=key,
+            bind=bind,
             serializer=serde.serialize,
             deserializer=serde.deserialize,
             validator=serde.validate,
@@ -979,10 +980,8 @@ class NumberInputMixin:
         # If the value is no longer valid (outside bounds), reset to default.
         # This handles the case where min_value/max_value change dynamically
         # and the previously entered value is no longer within bounds.
-        # Note: This is NOT redundant with the serde's validate, which checks
-        # client and URL values against the bounds the client was shown. This
-        # reconciles a value carried over from a previous rerun, or set
-        # through session state, with this run's bounds.
+        # Note: `reset_refused_held_value` above resets a held value outside
+        # the bounds. This resets one assigned via `st.session_state` this run.
         current_value = widget_state.value
         value_needs_reset = False
 

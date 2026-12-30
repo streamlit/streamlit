@@ -1348,6 +1348,7 @@ class SliderMixin:
         widget_state = reset_refused_held_value(
             widget_state,
             key=key,
+            bind=bind,
             serializer=serde.serialize,
             deserializer=serde.deserialize,
             validator=serde.validate,

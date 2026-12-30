@@ -116,8 +116,8 @@ class SelectSliderSerde(Generic[T]):
 
     @cached_property
     def _label_counts(self) -> Counter[str]:
-        # Built on the first check, so a widget whose value never changes pays
-        # nothing for it.
+        # Built on first use, so an unkeyed widget whose value never changes
+        # skips it.
         return Counter(self.formatted_options)
 
     @cached_property
@@ -714,6 +714,7 @@ class SelectSliderMixin:
         widget_state = reset_refused_held_value(
             widget_state,
             key=key,
+            bind=bind,
             serializer=serde.serialize,
             deserializer=serde.deserialize,
             validator=serde.validate,

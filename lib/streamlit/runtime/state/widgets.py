@@ -283,19 +283,19 @@ def reset_refused_held_value(
     widget_state: RegisterWidgetResult[T],
     *,
     key: str | None,
+    bind: BindOption,
     serializer: WidgetSerializer[T],
     deserializer: WidgetDeserializer[T],
     validator: WidgetValidator,
 ) -> RegisterWidgetResult[T]:
-    """Reset a keyed widget's held value that its validator now refuses.
+    """Recheck a keyed widget's held value against this run's parameters.
 
-    A keyed widget keeps its ID when the app changes a parameter outside it,
-    such as a slider's ``value`` switching between a number and a range. The
-    browser keeps showing the held value, which can then have the wrong shape,
-    type, or bounds, so the validator would refuse it on every interaction.
-    Such a value resets to the default and is sent to the browser, without a
-    callback. A value app code assigned through ``st.session_state`` in this
-    run keeps the widget's own rules.
+    A keyed widget keeps its ID when a parameter changes, such as a slider's
+    ``value`` switching between a number and a range, so its held value can
+    then have the wrong shape, type, or bounds. If the validator refuses it,
+    it resets to the default without a callback and is sent to the browser,
+    and a bound widget drops its query parameter. A value app code assigned
+    through ``st.session_state`` in this run keeps the widget's own rules.
     """
     if key is None:
         return widget_state
@@ -314,4 +314,8 @@ def reset_refused_held_value(
         return widget_state
     default = deserializer(None)
     session_state.reset_state_value(key, default)
+    if bind == "query-params":
+        # The browser leaves the URL alone for a value the server sends.
+        with session_state.query_params() as qp:
+            qp.remove_param(key)
     return replace(widget_state, value=default, value_changed=True)

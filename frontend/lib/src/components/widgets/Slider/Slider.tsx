@@ -116,7 +116,7 @@ function isSelectSlider(element: SliderProto): boolean {
  * Convert string values (formatted options) to indices for select_slider.
  * Returns the indices in the options array that correspond to the string values.
  * A label several options share resolves as the server reads it: to the first
- * such option at a range's lower end and to the last at its upper end.
+ * such option at a range's lower end and to the last everywhere else.
  */
 function stringValuesToIndices(
   stringValues: string[],
@@ -124,7 +124,8 @@ function stringValuesToIndices(
   defaultIndices: number[]
 ): number[] {
   return stringValues.map((str, i) => {
-    const index = i > 0 ? options.lastIndexOf(str) : options.indexOf(str)
+    const isLowerEnd = i === 0 && stringValues.length > 1
+    const index = isLowerEnd ? options.indexOf(str) : options.lastIndexOf(str)
     // If not found, fall back to default index for this position
     return index >= 0 ? index : (defaultIndices[i] ?? 0)
   })

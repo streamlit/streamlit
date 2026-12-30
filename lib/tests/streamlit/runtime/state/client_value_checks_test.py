@@ -826,7 +826,7 @@ def _switched_app() -> None:
     switched = st.toggle("Switch", key="switched")
     start, end = dt.date(2024, 1, 5), dt.date(2024, 1, 9)
     options = ["a", "b", "c", "d"]
-    kwargs: dict[str, Any] = {"on_change": on_change}
+    kwargs: dict[str, Any] = {"on_change": on_change, "bind": "query-params"}
     st.slider("Shape", 0, 100, 50 if switched else (20, 80), key="shape", **kwargs)
     st.slider("Type", value=5 if switched else start, key="type", **kwargs)
     st.number_input("Whole", value=1 if switched else 2.5, key="whole", **kwargs)
@@ -840,18 +840,36 @@ def _switched_app() -> None:
     st.date_input("Mode", start if switched else (start, end), key="mode", **kwargs)
     min_value = None if switched else dt.date(2000, 1, 1)
     st.date_input("Bound", start, min_value=min_value, key="bound", **kwargs)
+    moment, early = dt.datetime(2024, 1, 5, 12), dt.datetime(2000, 1, 1)
+    min_moment = None if switched else early
+    st.datetime_input("At", moment, min_value=min_moment, key="at", **kwargs)
 
 
 def test_a_held_value_the_new_parameters_refuse_resets(
     refusal_logs: list[str],
 ) -> None:
-    """A keyed widget resets a held value its new parameters refuse, and stays usable."""
-    at = AppTest.from_function(_switched_app).run()
-    at.date_input(key="bound").set_value(dt.date(2005, 1, 1)).run()
+    """A keyed widget resets a held value its new parameters refuse, and stays usable.
+
+    A bound widget also drops its query parameter, which now names a stale value.
+    """
+    at = AppTest.from_function(_switched_app)
+    at.query_params = links = {
+        "shape": ["30", "70"],
+        "type": "2024-01-06",
+        "whole": "3.5",
+        "order": ["b", "c"],
+        "mode": ["2024-01-06", "2024-01-08"],
+        "bound": "2005-01-01",
+        "at": "2005-01-01T12:00",
+    }
+    # Each widget takes its parameter as written.
+    assert at.run().query_params == links
 
     with patch_config_options({"global.e2eTest": True}):
         at.toggle(key="switched").set_value(True).run()
-        widgets = [*at.slider, *at.number_input, *at.select_slider, *at.date_input]
+        assert at.query_params == {}
+        widgets = [*at.slider, *at.number_input, *at.select_slider]
+        widgets += [*at.date_input, *at.datetime_input]
         assert all(widget.proto.set_value for widget in widgets)
         # An unrelated rerun, then a change, of the shape and order switched.
         at.run()
@@ -861,8 +879,8 @@ def test_a_held_value_the_new_parameters_refuse_resets(
     assert not at.exception
     assert refusal_logs == []
     assert {key: at.session_state[key] for key in _SWITCHED_VALUES} == _SWITCHED_VALUES
-    # The resets ran no callback, unlike the three changes.
-    assert at.session_state.calls == 3
+    # The resets ran no callback, unlike the two changes.
+    assert at.session_state.calls == 2
 
 
 _SWITCHED_VALUES: dict[str, Any] = {
@@ -872,6 +890,7 @@ _SWITCHED_VALUES: dict[str, Any] = {
     "order": ("c", "a"),
     "mode": dt.date(2024, 1, 5),
     "bound": dt.date(2024, 1, 5),
+    "at": dt.datetime(2024, 1, 5, 12),
 }
 
 
@@ -1306,7 +1325,7 @@ def test_a_value_outside_the_bounds_or_shape_is_refused(
         ("count", {"double_value": 10.0}, 10),
         ("count", {"double_value": 0.0}, 0),
         ("level", {"double_array_value": _numbers(100.0)}, 100),
-        # An empty range has equal ends.
+        # A zero-width range has equal ends.
         ("span", {"double_array_value": _numbers(50.0, 50.0)}, (50, 50)),
         ("page", {"int_value": 5}, 5),
     ],

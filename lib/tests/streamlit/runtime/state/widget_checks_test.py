@@ -751,7 +751,7 @@ def test_item_count_names_the_allowed_counts() -> None:
         ((), True),
         ((1.0,), True),
         ((20.0, 80.0), True),
-        # An empty range has equal ends.
+        # A zero-width range has equal ends.
         ((5.0, 5.0), True),
         ((80.0, 20.0), False),
         ((math.nan, 1.0), False),

@@ -1126,7 +1126,7 @@ class DateTimeInputSerde:
         """Refuse what the browser never sends.
 
         The browser sends ``[]`` or one ``YYYY-MM-DDTHH:MM`` within the bounds,
-        with ``:SS`` when ``step`` is not a whole number of minutes.
+        adding ``:SS`` for a sub-minute ``step``. Either layout passes at any step.
         """
         if ui_value is None:
             return None
@@ -2509,11 +2509,12 @@ class TimeWidgetsMixin:
             clearable=(default_value is None),
         )
 
-        # A keyed input keeps its ID when its bounds change, so a removed bound
-        # can leave it holding a value outside the default bounds.
+        # A keyed input keeps its ID when its bounds change, so its held value
+        # can fall outside the new ones.
         widget_state = reset_refused_held_value(
             widget_state,
             key=key,
+            bind=bind,
             serializer=serde.serialize,
             deserializer=serde.deserialize,
             validator=serde.validate,
@@ -3417,11 +3418,12 @@ class TimeWidgetsMixin:
         )
 
         # A keyed input keeps its ID when `value` switches between one date and
-        # a range, or a bound is removed, which can leave its held value in the
-        # wrong mode or outside the default bounds.
+        # a range or its bounds or available dates change, so its held value
+        # can be in the wrong mode or no longer selectable.
         widget_state = reset_refused_held_value(
             widget_state,
             key=key,
+            bind=bind,
             serializer=serde.serialize,
             deserializer=serde.deserialize,
             validator=serde.validate,

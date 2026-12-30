@@ -1059,19 +1059,17 @@ describe("Slider widget", () => {
       expect(slider).not.toHaveAttribute("aria-valuetext", "red")
     })
 
-    it("reads a range's shared label as the server does", () => {
-      const props = getProps({
-        default: [0, 3],
+    it("reads a shared label as the server does", () => {
+      const shared = {
         min: 0,
         max: 3,
         format: "%s",
         type: SliderProto.Type.SELECT_SLIDER,
         options: ["Jan", "Feb", "Jan", "Feb"],
-        rawValue: ["Feb", "Jan"],
         setValue: true,
-      })
-
-      render(<Slider {...props} />)
+      }
+      const range = { ...shared, default: [0, 3], rawValue: ["Feb", "Jan"] }
+      const { unmount } = render(<Slider {...getProps(range)} />)
 
       // The lower end takes the first "Feb", the upper end the last "Jan".
       const sliders = screen.getAllByRole("slider")
@@ -1079,6 +1077,12 @@ describe("Slider widget", () => {
       expect(sliders[1]).toHaveAttribute("value", "2")
       expect(sliders[1]).toHaveAttribute("aria-valuetext", "Jan")
       expect(sliders[1]).not.toHaveAttribute("value", "0")
+      unmount()
+
+      // A single value takes the last "Jan" too.
+      const single = { ...shared, default: [0], rawValue: ["Jan"] }
+      render(<Slider {...getProps(single)} />)
+      expect(screen.getByRole("slider")).toHaveAttribute("value", "2")
     })
 
     it("falls back to the default option when the backend sends no rawValue", () => {
