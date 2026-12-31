@@ -216,10 +216,7 @@ _EXPLANATIONS: Final[Mapping[ViolationKind, str]] = {
         f"reversed. {_NEVER_SENT}"
     ),
     "malformed": f"It is not in a form the widget's frontend sends. {_NEVER_SENT}",
-    "too_long": (
-        "It is longer than the widget's max_chars. The Streamlit frontend stops "
-        "input at that length."
-    ),
+    "too_long": f"It is longer than the widget's max_chars. {_NEVER_SENT}",
 }
 
 

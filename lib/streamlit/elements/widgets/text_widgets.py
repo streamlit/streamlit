@@ -83,7 +83,7 @@ def _repair_text(wire: str | None, violation: Violation) -> str | None:
     """Cut a link's text past ``max_chars``, as the browser counts it.
 
     The cut never splits a character, so the repaired text passes the check.
-    Any other violation clears the parameter.
+    For any other violation, return ``None`` so URL seeding clears the parameter.
     """
     if violation.kind == "too_long" and isinstance(wire, str):
         return browser_text.truncate_utf16(wire, violation.detail["max_chars"])
@@ -115,9 +115,9 @@ def _cut_to_max_chars(
         session_state = get_session_state()
         session_state.reset_state_value(key, cut)
         if bind == "query-params":
-            # Registration can have written the uncut text to the parameter,
-            # which must not claim text the widget no longer holds. A value at
-            # the default has no parameter.
+            # Registration may have written the uncut text to the URL
+            # parameter. Correct it to the cut text, or remove it when the cut
+            # text is the default, which a bound widget keeps out of the URL.
             with session_state.query_params() as query_params:
                 if cut == default:
                     query_params.remove_param(key)
@@ -452,10 +452,9 @@ class TextWidgetsMixin:
 
         max_chars : int or None
             The maximum number of characters that can be entered. If this is
-            ``None`` (default) or ``0``, there is no maximum. As in the
-            browser, a character outside the Basic Multilingual Plane, such as
-            most emoji, counts as two. Longer text from ``value``, Session
-            State, or a URL parameter is cut to fit.
+            ``None`` (default) or ``0``, there is no maximum. Most emoji count
+            as two characters, as browsers count them. Longer text from
+            ``value``, Session State, or a URL parameter is cut to fit.
 
         key : str, int, or None
             An optional string or integer to use as the unique key for
@@ -1177,10 +1176,9 @@ class TextWidgetsMixin:
 
         max_chars : int or None
             The maximum number of characters that can be entered. If this is
-            ``None`` (default) or ``0``, there is no maximum. As in the
-            browser, a character outside the Basic Multilingual Plane, such as
-            most emoji, counts as two. Longer text from ``value``, Session
-            State, or a URL parameter is cut to fit.
+            ``None`` (default) or ``0``, there is no maximum. Most emoji count
+            as two characters, as browsers count them. Longer text from
+            ``value``, Session State, or a URL parameter is cut to fit.
 
         key : str, int, or None
             An optional string or integer to use as the unique key for

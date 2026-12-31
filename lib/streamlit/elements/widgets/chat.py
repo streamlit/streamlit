@@ -404,8 +404,8 @@ class ChatInputSerde:
 
         The browser sends text within ``max_chars``, in UTF-16 code units, and
         sends no text only with an attached file or audio. Text of only
-        whitespace can be sent. A file or audio the widget does not accept is
-        ignored, so it does not count.
+        whitespace can be sent. The deserializer ignores a file or audio the
+        widget does not accept, so it does not count.
         """
         if ui_value is None or not ui_value.HasField("data"):
             return None
@@ -744,10 +744,9 @@ class ChatMixin:
 
         max_chars : int or None
             The maximum number of characters that can be entered. If this is
-            ``None`` (default) or ``0``, there is no maximum. As in the
-            browser, a character outside the Basic Multilingual Plane, such as
-            most emoji, counts as two. Longer text set through Session State is
-            cut to fit.
+            ``None`` (default) or ``0``, there is no maximum. Most emoji count
+            as two characters, as browsers count them. Longer text set through
+            Session State is cut to fit.
 
         max_upload_size : int or None
             The maximum allowed size of each uploaded file in megabytes.

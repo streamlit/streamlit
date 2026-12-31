@@ -1735,6 +1735,10 @@ def test_text_area():
     assert sr2.text_area[0].value == long_string
     assert sr2.text_area[1].value == "default"
 
+    # Each emoji counts as two characters, as in the browser.
+    sr2.text_area[1].input("😀" * 11)
+    assert sr2.text_area[1].value == "default"
+
     repr(sr.text_area[0])
 
 
@@ -1757,6 +1761,10 @@ def test_text_input():
     sr2 = sr.text_input[1].input(long_string).run()
 
     assert sr2.text_input[0].value == long_string
+    assert sr2.text_input[1].value == "default"
+
+    # Each emoji counts as two characters, as in the browser.
+    sr2.text_input[1].input("😀" * 11)
     assert sr2.text_input[1].value == "default"
 
     repr(sr.text_input[0])

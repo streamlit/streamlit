@@ -68,7 +68,7 @@ SaturationComponent.prototype.getContainerRenderWindow = function () {
   return renderWindow
 }
 
-/** The `hex` react-color reports for a color with no opacity. */
+/** The `hex` react-color reports for fully transparent black, such as the typed word "transparent". */
 const TRANSPARENT = "transparent"
 
 export interface BaseColorPickerProps {

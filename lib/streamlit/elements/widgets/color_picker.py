@@ -76,8 +76,8 @@ class ColorPickerSerde:
     def validate(self, ui_value: str | None, **_kwargs: Any) -> Violation | None:
         """Refuse a color the picker never sends: anything but #rgb or #rrggbb.
 
-        The author's ``value`` is accepted as written, because the browser
-        sends it back as it received it.
+        Accept the author's ``value`` as written, because the browser sends it
+        back unchanged.
         """
         # A state with no value field is unset and reads as the default.
         if ui_value is None or ui_value == self.value:
@@ -90,11 +90,12 @@ class ColorPickerSerde:
         return str(v)
 
     def deserialize(self, ui_value: str | None) -> str:
-        # Pass an invalid color through instead of returning the default: the
-        # boundary check skips unchanged values, so a default that equals the
-        # stored value would hide the refusal, and URL seeding validates the
-        # result. Only a missing value reads as the default. An empty URL
-        # parameter never gets here, because the widget is not clearable.
+        # Only a missing value reads as the default. Pass anything else
+        # through, even an invalid color, so validate sees it: the boundary
+        # check skips a value equal to the stored one, which a swapped-in
+        # default could be, and URL seeding validates the deserialized value.
+        # An empty URL parameter never gets here, because the widget is not
+        # clearable.
         if ui_value is None:
             return self.value
         # Add the "#" a link may leave out, since a URL has to escape it. A

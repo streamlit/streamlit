@@ -40,20 +40,9 @@ def utf16_length(text: str) -> int:
 
 
 def text_length(text: str, max_chars: int | None) -> Violation | None:
-    """Check text against a widget's ``max_chars``, counted as a browser counts it.
+    """Return ``too_long`` if ``text`` is longer than ``max_chars`` UTF-16 code units.
 
-    Parameters
-    ----------
-    text : str
-        The text the client sent.
-    max_chars : int or None
-        The most UTF-16 code units the widget takes. ``0`` or ``None`` means
-        no limit, as in the browser.
-
-    Returns
-    -------
-    Violation or None
-        ``too_long`` with ``max_chars``, or ``None``.
+    ``0`` or ``None`` means no limit, as in the browser.
     """
     # No character takes more than two code units, so short text needs no count.
     if not max_chars or len(text) * 2 <= max_chars:

@@ -42,6 +42,7 @@ from typing import (
 
 from streamlit import dataframe_util, util
 from streamlit.elements.heading import HeadingProtoTag
+from streamlit.elements.lib import browser_text
 from streamlit.elements.lib.layout_utils import SIZE_TO_REM_MAPPING, SpaceSize
 from streamlit.elements.lib.theme_utils import ThemeConfig, theme_override_to_mapping
 from streamlit.elements.widgets.button_group import _sent_label
@@ -3157,7 +3158,7 @@ class TextArea(Widget):
         maximum allowed characters.
         """
         # TODO: should input be setting or appending?
-        if self.max_chars and len(v) > self.max_chars:
+        if browser_text.text_length(v, self.max_chars) is not None:
             return self
         return self.set_value(v)
 
@@ -3208,7 +3209,7 @@ class TextInput(Widget):
         maximum allowed characters.
         """
         # TODO: should input be setting or appending?
-        if self.max_chars and len(v) > self.max_chars:
+        if browser_text.text_length(v, self.max_chars) is not None:
             return self
         return self.set_value(v)
 
