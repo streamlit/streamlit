@@ -63,10 +63,9 @@ _NOT_PICKER_COLOR: Final = widget_checks.malformed("a hex color as #rgb or #rrgg
 
 
 def _normalize_hex_color(color: str) -> str:
-    """Add the # prefix a hex color may leave out. An empty string is kept."""
-    if color and not color.startswith("#"):
-        return f"#{color}"
-    return color
+    """Add the # prefix a hex color may leave out. Any other text is kept."""
+    prefixed = "#" + color
+    return prefixed if _HEX_COLOR_RE.fullmatch(prefixed) else color
 
 
 @dataclass
@@ -100,7 +99,8 @@ class ColorPickerSerde:
             return self.value
         # Add the "#" a link may leave out, since a URL has to escape it. A
         # forged client "000000" then reads as the "#000000" the widget holds,
-        # which is harmless.
+        # which is harmless. Any other text stays as sent, so the browser's
+        # echo of text app code wrote, such as "red", reads as unchanged.
         return _normalize_hex_color(ui_value)
 
 
@@ -414,7 +414,9 @@ class ColorPickerMixin:
         )
 
         if widget_state.value_changed:
-            color_picker_proto.value = widget_state.value
+            # Add the "#" app code may leave out, as a link may. The browser
+            # then shows the color, and its echo passes the check.
+            color_picker_proto.value = _normalize_hex_color(widget_state.value)
             color_picker_proto.set_value = True
 
         self.dg._enqueue(

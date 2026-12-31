@@ -44,10 +44,11 @@ def text_length(text: str, max_chars: int | None) -> Violation | None:
 
     ``0`` or ``None`` means no limit, as in the browser.
     """
-    # No character takes more than two code units, so short text needs no count.
+    # A character takes one or two code units, so only text between those
+    # bounds needs a count.
     if not max_chars or len(text) * 2 <= max_chars:
         return None
-    if utf16_length(text) <= max_chars:
+    if len(text) <= max_chars and utf16_length(text) <= max_chars:
         return None
     return widget_checks.Violation(
         "too_long", MappingProxyType({"max_chars": max_chars})
@@ -67,4 +68,4 @@ def truncate_utf16(text: str, max_chars: int | None) -> str:
         units += 2 if ord(char) > 0xFFFF else 1
         if units > max_chars:
             return text[:index]
-    return text
+    return text  # pragma: no cover - the guard above returns text that fits

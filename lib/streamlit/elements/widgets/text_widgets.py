@@ -90,6 +90,26 @@ def _repair_text(wire: str | None, violation: Violation) -> str | None:
     return None
 
 
+def _cut_assigned_text(key: str | None, max_chars: int | None) -> None:
+    """Cut text app code assigned in this run before the widget registers.
+
+    Registration writes a bound widget's assigned text to its URL parameter,
+    so cutting first sends one URL update, and the browser adds one history
+    entry instead of one for the uncut text and one for the cut text.
+    """
+    if key is None or not max_chars:
+        return
+    session_state = get_session_state()
+    if not session_state.is_new_state_value(key):
+        return
+    text = session_state[key]
+    if not isinstance(text, str):
+        return
+    cut = browser_text.truncate_utf16(text, max_chars)
+    if cut != text:
+        session_state.reset_state_value(key, cut)
+
+
 def _cut_to_max_chars(
     widget_state: RegisterWidgetResult[str | None],
     *,
@@ -991,6 +1011,7 @@ class TextWidgetsMixin:
 
         serde = TextInputSerde(value, max_chars)
 
+        _cut_assigned_text(key, max_chars)
         widget_state = register_widget(
             text_input_proto.id,
             on_change_handler=on_change_callback,
@@ -1458,6 +1479,7 @@ class TextWidgetsMixin:
             text_area_proto.ignore_rerun = True
 
         serde = TextAreaSerde(value, max_chars)
+        _cut_assigned_text(key, max_chars)
         widget_state = register_widget(
             text_area_proto.id,
             on_change_handler=on_change_callback,

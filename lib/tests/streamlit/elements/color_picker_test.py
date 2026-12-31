@@ -303,10 +303,9 @@ class TestColorPickerSerde:
         ("ui_value", "expected"),
         [
             (None, "#ff0000"),
-            # An invalid color gets the "#" it lacks, if not empty, and is kept
-            # for validate to refuse.
+            # An invalid color is kept as sent, for validate to refuse.
             ("", ""),
-            ("notacolor", "#notacolor"),
+            ("notacolor", "notacolor"),
             ("##000000", "##000000"),
         ],
     )

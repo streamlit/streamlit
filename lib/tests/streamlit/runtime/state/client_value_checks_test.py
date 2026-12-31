@@ -34,6 +34,7 @@ from streamlit.dataframe_util import is_pyarrow_version_less_than
 from streamlit.proto.Components_pb2 import ArrowTable as ArrowTableProto
 from streamlit.proto.WidgetStates_pb2 import WidgetState, WidgetStates
 from streamlit.runtime.state import widget_checks
+from streamlit.runtime.state.query_params import QueryParams
 from streamlit.testing.v1 import AppTest
 from tests.testutil import patch_config_options
 
@@ -1741,6 +1742,38 @@ def test_an_empty_color_is_refused_while_the_default_is_held(
     assert "(malformed" in refusal_logs[0]
 
 
+def _written_color_app() -> None:
+    import streamlit as st
+
+    if "written" in st.session_state:
+        st.session_state.color = st.session_state.pop("written")
+    st.color_picker("Color", key="color")
+
+
+@pytest.mark.parametrize(
+    ("written", "shown"),
+    [
+        # The browser is sent the "#" app code left out, as a link may.
+        ("ff0000", "#ff0000"),
+        # Text that is no hex color is sent as written.
+        ("red", "red"),
+    ],
+)
+def test_the_echo_of_a_color_app_code_wrote_is_not_refused(
+    written: str, shown: str, refusal_logs: list[str]
+) -> None:
+    """The browser sends back the color it was given, which is never refused."""
+    at = AppTest.from_function(_written_color_app).run()
+    at.session_state["written"] = written
+    at.run()
+    assert at.color_picker[0].proto.value == shown
+
+    at._run(widget_state=forged(_widget_id(at, "color"), string_value=shown))
+
+    assert at.session_state.color == shown
+    assert refusal_logs == []
+
+
 @pytest.mark.parametrize(
     ("url_value", "expected_value", "expected_param"),
     [
@@ -2000,12 +2033,21 @@ def _bound_filled_text_app() -> None:
 def test_a_bound_widget_parameter_shows_the_cut_text() -> None:
     """The parameter of a bound widget holds the text the widget was cut to.
 
-    Registration writes text app code set to the parameter before the widget
-    cuts it, so the cut corrects the parameter too.
+    The text app code set is cut before registration writes it to the
+    parameter, so the browser gets one URL update and adds one history entry.
     """
     at = AppTest.from_function(_bound_filled_text_app).run()
-    at.button(key="fill").click().run()
+    sent: list[dict[str, Any]] = []
+    send = QueryParams._send_query_param_msg
 
+    def record(query_params: QueryParams) -> None:
+        sent.append(dict(query_params))
+        send(query_params)
+
+    with patch.object(QueryParams, "_send_query_param_msg", record):
+        at.button(key="fill").click().run()
+
+    assert sent == [{"q": "abc"}]
     assert at.text_input(key="q").value == "abc"
     assert at.query_params.get("q") == "abc"
     assert at.text_input(key="d").value == "abc"
