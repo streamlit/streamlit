@@ -556,7 +556,7 @@ class _CacheFuncHasher:
                 obj = obj.sample(n=_PANDAS_SAMPLE_SIZE, seed=_sample_seed())
 
             try:
-                self.update(h, obj.hash(seed=0).to_arrow().to_string().encode())
+                self.update(h, obj.hash(seed=0).to_numpy().tobytes())
                 return h.digest()
 
             except TypeError as ex:
@@ -583,11 +583,7 @@ class _CacheFuncHasher:
                     self.update(h, c.encode())
                     self.update(h, str(t).encode())
 
-                values_hash_bytes = (
-                    obj.hash_rows(seed=0).hash(seed=0).to_arrow().to_string().encode()
-                )
-
-                self.update(h, values_hash_bytes)
+                self.update(h, obj.hash_rows(seed=0).to_numpy().tobytes())
                 return h.digest()
 
             except TypeError as ex:

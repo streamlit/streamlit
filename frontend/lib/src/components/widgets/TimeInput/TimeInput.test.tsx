@@ -1223,6 +1223,22 @@ describe("TimeInput widget", () => {
     expect(minuteSegment).toHaveTextContent("mm")
   })
 
+  it("does not commit a partial time when an arrow key starts an empty field", async () => {
+    const user = userEvent.setup()
+    const props = getProps({ default: undefined })
+    const setStringValueSpy = vi.spyOn(props.widgetMgr, "setStringValue")
+    render(<TimeInput {...props} />)
+    setStringValueSpy.mockClear()
+
+    const [hourSegment, minuteSegment] = screen.getAllByRole("spinbutton")
+    await user.click(hourSegment)
+    await user.keyboard("{ArrowUp}")
+
+    expect(hourSegment).not.toHaveTextContent("HH")
+    expect(minuteSegment).toHaveTextContent("mm")
+    expect(setStringValueSpy).not.toHaveBeenCalled()
+  })
+
   it("clears paste error state when form is cleared", async () => {
     const user = userEvent.setup()
     const props = getProps({ formId: "form", default: "12:45" })
@@ -2341,11 +2357,7 @@ describe("required", () => {
     const segments = screen.getAllByRole("spinbutton")
     expect(segments.length).toBeGreaterThan(0)
     for (const segment of segments) {
-      if (value === null) {
-        expect(segment).not.toHaveAttribute(name)
-      } else {
-        expect(segment).toHaveAttribute(name, value)
-      }
+      expect(segment.getAttribute(name)).toBe(value)
     }
     expect(screen.getByRole("group")).not.toHaveAttribute(name)
   }

@@ -13,24 +13,28 @@ metadata:
 make debug my_app.py
 ```
 
-This starts both backend (Streamlit/Python) and frontend (Vite/React) with hot-reload. The app URL is printed on startup (default `http://localhost:3001`; `3000` is reserved for manual `make frontend-dev`; it may use `3002+` if other debug sessions are running). Avoid pinning `VITE_PORT` unless you have a specific hard requirement (last resort).
+Both Streamlit and Vite start with hot reload. The app URL appears after the backend and the frontend proxy pass their health checks. The first debug port is `3001`. Port `3000` is the default for `make frontend-dev`.
 
-**Hot-reload behavior:**
-- **Frontend**: Changes to `frontend/` code are applied within seconds.
-- **Backend**: Only changes to the **app script** trigger a rerun. Changes to the Streamlit library itself (`lib/streamlit/`) require restarting `make debug`.
+Set `DEBUG_HEADLESS=true` to start a session without opening a browser.
+
+```bash
+make debug my_app.py DEBUG_HEADLESS=true
+```
+
+Read `session.json` in the session directory for its ID, state, URL, and log paths. The `app_url` field contains a URL when `healthy` is `true`.
+
+Frontend changes trigger hot reload. Changes to the app script trigger a rerun. Stop the session with Ctrl+C. Start it again after you change the Streamlit library in `lib/streamlit/`.
 
 ## Log Files
 
-Each `make debug` run writes logs to a per-session directory under `work-tmp/debug/` and updates `work-tmp/debug/latest/` to point at the most recent session.
-Because `latest/*` is a symlink, **it can move** if multiple debug sessions are starting/stopping concurrently—prefer using the session directory path printed by `make debug` when you need stable log references.
-You can find the exact session directory in the `make debug` startup output under the `Log files` section.
+Each run writes logs to a session directory under `work-tmp/debug/`. The `latest` symlink points to the newest session. Use the session directory that `make debug` prints for a stable path.
 
 | File | Content |
 |------|---------|
 | `work-tmp/debug/latest/backend.log` | Python `print()` statements, Streamlit logs, errors |
 | `work-tmp/debug/latest/frontend.log` | Browser `console.log()`, React errors, Vite output |
 
-Logs are cleared at the start of each session and persist after exit for post-mortem analysis.
+Each session starts with empty logs. The logs remain after you stop the session.
 
 **Log size warning:** Logs can grow large during extended debugging sessions. Instead of reading entire log files, use `rg` to search for specific patterns:
 
@@ -181,12 +185,12 @@ element.screenshot(path="work-tmp/debug/dataframe.png")
 ## Troubleshooting
 
 **Port already in use / multiple sessions:**
-- `make debug` will automatically pick a free frontend port (typically in the `3001-3100` range) so multiple debug sessions can run simultaneously.
+- The debug command uses the first available frontend port from `3001` to `3100`.
 - Frontend port `3000` is reserved for manual `make frontend-dev` sessions.
-- If you have a hard requirement for a specific frontend port, you can pin it with `VITE_PORT=3002 make debug <app.py>` (last resort).
+- Set `VITE_PORT=3002 make debug <app.py>` to require a specific frontend port.
 
 **Hot-reload not working:**
-- Backend: Only the app script is watched. Changes to `lib/streamlit/` require restarting `make debug`.
+- Backend: Stop and restart `make debug` after changes in `lib/streamlit/`.
 - Frontend: Check `work-tmp/debug/latest/frontend.log` for Vite errors. TypeScript errors can break HMR.
 
 **Playwright script fails to connect:**

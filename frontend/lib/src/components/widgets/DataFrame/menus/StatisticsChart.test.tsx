@@ -171,6 +171,21 @@ describe("StatisticsChart", () => {
     )
   })
 
+  it("disables the default styles of vega-embed and vega-tooltip", async () => {
+    render(<StatisticsChart statistics={numericStats} />)
+
+    await waitFor(() => {
+      expect(mockEmbed).toHaveBeenCalledWith(
+        expect.any(HTMLElement),
+        expect.anything(),
+        expect.objectContaining({
+          defaultStyle: false,
+          tooltip: { disableDefaultStyle: true, theme: "custom" },
+        })
+      )
+    })
+  })
+
   it("declares the schema of the installed vega-lite major version", async () => {
     render(<StatisticsChart statistics={numericStats} />)
 

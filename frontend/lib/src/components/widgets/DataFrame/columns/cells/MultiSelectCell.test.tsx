@@ -19,7 +19,13 @@ import {
   GridCellKind,
   type Item,
 } from "@glideapps/glide-data-grid"
-import { cleanup, render, screen, within } from "@testing-library/react"
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
@@ -538,6 +544,48 @@ describe("Multi Select Editor", () => {
     // (stopPropagation prevents the control from receiving the click)
     expect(mockCellOnChange).not.toHaveBeenCalled()
   })
+
+  it("keeps touches on pill labels from reaching the select control", () => {
+    const mockCell = getMockCell({ data: { values: ["option1"] } })
+    const Editor = getEditor(mockCell)
+    const handleTouchEnd = vi.fn()
+
+    render(
+      <div onTouchEnd={handleTouchEnd}>
+        <Editor isHighlighted={false} value={mockCell} onChange={vi.fn()} />
+      </div>
+    )
+
+    fireEvent.touchEnd(screen.getByText("Option 1"))
+    expect(handleTouchEnd).not.toHaveBeenCalled()
+
+    fireEvent.touchEnd(screen.getByRole("combobox"))
+    expect(handleTouchEnd).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    { description: "hides", readonly: true, isShown: false },
+    { description: "shows", readonly: false, isShown: true },
+  ])(
+    "$description the pill remove button when readonly is $readonly",
+    ({ readonly, isShown }) => {
+      const mockCell = getMockCell({
+        readonly,
+        data: { values: ["option1"] },
+      })
+      const Editor = getEditor(mockCell)
+
+      render(
+        <Editor isHighlighted={false} value={mockCell} onChange={vi.fn()} />
+      )
+
+      expect(screen.getByText("Option 1")).toBeVisible()
+      // Role queries skip elements that are hidden with CSS.
+      expect(
+        screen.queryAllByRole("button", { name: "Remove Option 1" })
+      ).toHaveLength(isShown ? 1 : 0)
+    }
+  )
 
   it("still allows removing pills via the remove button after text selection enhancement", async () => {
     const user = userEvent.setup()

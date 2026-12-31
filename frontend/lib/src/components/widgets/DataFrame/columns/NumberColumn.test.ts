@@ -826,6 +826,7 @@ async function enterIntoNumberEditor(
   }
   if (blur) {
     await user.tab()
+    // oxlint-disable-next-line vitest/no-conditional-expect -- Only check focus after blur.
     expect(input).not.toHaveFocus()
   }
 

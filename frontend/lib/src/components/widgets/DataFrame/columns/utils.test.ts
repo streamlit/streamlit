@@ -326,6 +326,23 @@ describe("toSafeString", () => {
   ])("converts %s to a valid string: %s", (input, expected) => {
     expect(toSafeString(input)).toEqual(expected)
   })
+
+  it("uses JSON for objects that cannot be converted to a string", () => {
+    // Objects without a prototype have no toString method.
+    const data = Object.assign(Object.create(null) as object, {
+      foo: "bar",
+      big: BigInt(5),
+    })
+
+    expect(toSafeString(data)).toBe('{"foo":"bar","big":5}')
+  })
+
+  it("shows the value type when neither string nor JSON conversion works", () => {
+    const circular = Object.create(null) as Record<string, unknown>
+    circular.self = circular
+
+    expect(toSafeString(circular)).toBe("[object]")
+  })
 })
 
 describe("toSafeBoolean", () => {
@@ -460,11 +477,20 @@ describe("toGlideColumn", () => {
   })
 })
 
-function getTodayIsoDate(): string {
-  return new Date().toISOString().split("T")[0]
-}
+// Inputs without a date, such as "10:30", use the current UTC date. The tests
+// set a fixed date so that the results stay the same past midnight.
+const TODAY = "2024-03-15"
 
 describe("toSafeDate", () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date(`${TODAY}T12:00:00.000Z`))
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   it.each([
     // valid date object
     [new Date("2023-04-25"), new Date("2023-04-25")],
@@ -503,11 +529,11 @@ describe("toSafeDate", () => {
     // valid date string with timezone
     ["2023-04-25T10:30:00.000+02:00", new Date("2023-04-25T08:30:00.000Z")],
     // valid time string
-    ["10:30", new Date(getTodayIsoDate() + "T10:30:00.000Z")],
+    ["10:30", new Date(`${TODAY}T10:30:00.000Z`)],
     // valid time string with milliseconds
-    ["10:30:25.123", new Date(getTodayIsoDate() + "T10:30:25.123Z")],
+    ["10:30:25.123", new Date(`${TODAY}T10:30:25.123Z`)],
     // valid time string with seconds
-    ["10:30:25", new Date(getTodayIsoDate() + "T10:30:25.000Z")],
+    ["10:30:25", new Date(`${TODAY}T10:30:25.000Z`)],
     // valid month string
     ["Jan 2023", new Date("2023-01-01T00:00:00.000Z")],
     // valid month string with day
@@ -524,6 +550,10 @@ describe("toSafeDate", () => {
     ["1671951600", new Date("2022-12-25T07:00:00.000Z")],
   ])("converts input %s to the correct date %s", (input, expectedOutput) => {
     expect(toSafeDate(input)).toEqual(expectedOutput)
+  })
+
+  it("returns undefined for objects that cannot be converted to a number", () => {
+    expect(toSafeDate(Object.create(null))).toBeUndefined()
   })
 })
 
@@ -662,6 +692,12 @@ describe("getLinkDisplayValueFromRegex", () => {
       new RegExp(".*meal=(.*)"),
       "https://example.com/feedme?meal=fish+%26+chips%3A+%C2%A39",
       "fish & chips: £9",
+    ],
+    // The match is not valid percent-encoding, so it cannot be decoded.
+    [
+      new RegExp("sale=(.*)"),
+      "https://example.com?sale=100%",
+      "https://example.com?sale=100%",
     ],
   ])(
     "extracts display value from %s with href %s to be %s",

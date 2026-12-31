@@ -26,9 +26,10 @@ import {
 } from "~lib/components/widgets/DataFrame/columns/utils"
 import {
   convertTimestampToSeconds,
+  format as formatArrowCell,
   getArrowTimeUnit,
 } from "~lib/dataframes/arrowFormatUtils"
-import { isDurationType } from "~lib/dataframes/arrowTypeUtils"
+import { isDecimalType, isDurationType } from "~lib/dataframes/arrowTypeUtils"
 import type { DataFrameCell, Quiver } from "~lib/dataframes/Quiver"
 import { isNullOrUndefined, notNullOrUndefined } from "~lib/util/utils"
 
@@ -202,6 +203,9 @@ export function supportsStatistics(columnKind: string): boolean {
  *
  * Duration cells store Arrow ticks; NumberColumn displays seconds, so
  * numeric statistics use the same conversion.
+ *
+ * Decimal cells store an unscaled integer (`1.50` is stored as 150). Apply the
+ * scale for every column kind, as `getCellFromArrow` does for the grid cells.
  */
 function toStatisticsValue(
   cell: Pick<DataFrameCell, "content" | "contentType" | "field">,
@@ -218,6 +222,9 @@ function toStatisticsValue(
       cell.content,
       getArrowTimeUnit(cell.field, TimeUnit.NANOSECOND)
     )
+  }
+  if (isDecimalType(cell.contentType) && notNullOrUndefined(cell.content)) {
+    return formatArrowCell(cell.content, cell.contentType)
   }
   return cell.content
 }

@@ -34,8 +34,11 @@ import {
   openMenu,
 } from "@streamlit/app/src/components/MainMenu/mainMenuTestHelpers"
 import { MetricsManager } from "@streamlit/app/src/MetricsManager"
+import ScreenCastRecorder from "@streamlit/app/src/util/ScreenCastRecorder"
 import {
+  type AppConnectionManager,
   ConnectionManager,
+  type ConnectionManagerProps,
   ConnectionState,
   DefaultStreamlitEndpoints,
   type ErrorDetails,
@@ -591,6 +594,194 @@ describe("App", () => {
       "data-test-script-state",
       ScriptRunState.COMPILATION_ERROR
     )
+  })
+
+  it("closes the script compile error dialog once the script runs again", () => {
+    renderApp(getProps())
+    sendForwardMessage(
+      "sessionEvent",
+      SessionEvent.create({
+        scriptCompilationException: Exception.create({
+          message: "invalid syntax",
+        }),
+      })
+    )
+    expect(screen.getByRole("dialog")).toHaveTextContent("invalid syntax")
+
+    sendForwardMessage("sessionStatusChanged", {
+      runOnSave: false,
+      scriptIsRunning: false,
+    })
+    expect(screen.getByRole("dialog")).toHaveTextContent("invalid syntax")
+
+    sendForwardMessage("sessionStatusChanged", {
+      runOnSave: false,
+      scriptIsRunning: true,
+    })
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+  })
+
+  it("does not fade stale elements while an element is in fullscreen", async () => {
+    const user = userEvent.setup()
+    const staleStyle = { opacity: getDefaultTheme().emotion.opacities.stale }
+    renderApp(getProps())
+    sendNewSession(NEW_SESSION_JSON, { scriptRunId: "run_1", fragmentIds: [] })
+    sendForwardMessage(
+      "delta",
+      {
+        type: "newElement",
+        newElement: {
+          type: "imgs",
+          imgs: { imgs: [{ url: "/media/cat.png", alt: "cat" }] },
+        },
+      },
+      { deltaPath: [0, 0] }
+    )
+    await screen.findByRole("img", { name: "cat" })
+
+    // A new run makes the image stale until the run sends it again.
+    sendNewSession(NEW_SESSION_JSON, { scriptRunId: "run_2", fragmentIds: [] })
+    sendForwardMessage("sessionStatusChanged", {
+      runOnSave: false,
+      scriptIsRunning: true,
+    })
+    const container = screen.getByTestId("stElementContainer")
+    expect(container).toHaveAttribute("data-stale", "true")
+    expect(container).toHaveStyle(staleStyle)
+
+    await user.click(screen.getByRole("button", { name: /^Fullscreen/ }))
+    expect(container).toHaveAttribute("data-stale", "true")
+    expect(container).not.toHaveStyle(staleStyle)
+
+    await user.click(screen.getByRole("button", { name: /^Close fullscreen/ }))
+    expect(container).toHaveStyle(staleStyle)
+  })
+
+  it("disables a form's submit button while a file in that form uploads", async () => {
+    renderApp(getProps())
+    act(() => {
+      getMockConnectionManagerProp("connectionStateChanged")(
+        ConnectionState.CONNECTED
+      )
+    })
+    sendNewSession(NEW_SESSION_JSON)
+    ;["form_a", "form_b"].forEach((formId, index) => {
+      sendForwardMessage(
+        "delta",
+        {
+          type: "addBlock",
+          addBlock: { form: { formId }, allowEmpty: true },
+        } as unknown as DeltaWithElement,
+        { deltaPath: [0, index] }
+      )
+      sendForwardMessage(
+        "delta",
+        {
+          type: "newElement",
+          newElement: {
+            type: "button",
+            button: {
+              id: `submit_${formId}`,
+              label: `Submit ${formId}`,
+              formId,
+              isFormSubmitter: true,
+            },
+          },
+        },
+        { deltaPath: [0, index, 0] }
+      )
+    })
+    const submitA = await screen.findByRole("button", {
+      name: "Submit form_a",
+    })
+    const submitB = await screen.findByRole("button", {
+      name: "Submit form_b",
+    })
+    expect(submitA).toBeEnabled()
+
+    const pendingUpload = Promise.withResolvers<void>()
+    const endpoints = getStoredValue<ReturnType<typeof mockEndpoints>>(
+      DefaultStreamlitEndpoints
+    )
+    vi.mocked(endpoints.uploadFileUploaderFile).mockReturnValue(
+      pendingUpload.promise
+    )
+    let upload: Promise<void> | undefined
+    act(() => {
+      upload = getStoredValue<FileUploadClient>(FileUploadClient).uploadFile(
+        { id: "uploader", formId: "form_a" },
+        "/upload/file1",
+        new File([""], "file1.txt")
+      )
+    })
+    expect(submitA).toBeDisabled()
+    expect(submitB).toBeEnabled()
+
+    await act(async () => {
+      pendingUpload.resolve()
+      await upload
+    })
+    expect(submitA).toBeEnabled()
+  })
+
+  describe("backend overrides", () => {
+    it("applies a connection state reported while the connection manager is created", () => {
+      const consoleErrorSpy = vi
+        .spyOn(console, "error")
+        .mockImplementation(() => {})
+
+      try {
+        renderApp({
+          ...getProps(),
+          createConnectionManager: props => {
+            props.connectionStateChanged(ConnectionState.CONNECTING)
+            return new ConnectionManager(props)
+          },
+        })
+
+        expect(screen.getByTestId("stApp")).toHaveAttribute(
+          "data-test-connection-state",
+          ConnectionState.CONNECTING
+        )
+        // React reports a flushSync call during mount through console.error.
+        expect(consoleErrorSpy).not.toHaveBeenCalled()
+      } finally {
+        consoleErrorSpy.mockRestore()
+      }
+    })
+
+    it("uses the host's connection manager and endpoints", () => {
+      const endpoints = mockEndpoints()
+      const connectionManager: AppConnectionManager = {
+        isConnected: vi.fn(() => true),
+        getBaseUriParts: vi.fn(() => new URL("http://localhost/")),
+        sendMessage: vi.fn(),
+        incrementMessageCacheRunCount: vi.fn(),
+        advertiseMessageHashes: vi.fn(() => []),
+        disconnect: vi.fn(),
+        onHeartbeatSent: vi.fn(),
+        onHeartbeatAckReceived: vi.fn(),
+      }
+      const createEndpoints = vi.fn(() => endpoints)
+      const createConnectionManager = vi.fn(
+        (_props: ConnectionManagerProps) => connectionManager
+      )
+
+      renderApp({ ...getProps(), createConnectionManager, createEndpoints })
+
+      expect(ConnectionManager).not.toHaveBeenCalled()
+      expect(DefaultStreamlitEndpoints).not.toHaveBeenCalled()
+      expect(createEndpoints).toHaveBeenCalledTimes(1)
+      expect(createConnectionManager).toHaveBeenCalledTimes(1)
+
+      const props = createConnectionManager.mock.calls[0][0]
+      expect(props.endpoints).toBe(endpoints)
+
+      act(() => {
+        props.connectionStateChanged(ConnectionState.CONNECTED)
+      })
+      expect(connectionManager.sendMessage).toHaveBeenCalled()
+    })
   })
 
   describe("streamlit server version changes", () => {
@@ -2296,6 +2487,40 @@ describe("App", () => {
       ).toBe(true)
     })
 
+    const navigateHistory = (url: string): void => {
+      window.history.pushState({}, "", url)
+      act(() => {
+        window.dispatchEvent(new PopStateEvent("popstate"))
+      })
+    }
+
+    it("ignores history navigation before the first session", () => {
+      renderApp(getProps())
+      const connectionManager = getMockConnectionManager()
+
+      navigateHistory("/?param=1")
+      expect(connectionManager.sendMessage).not.toHaveBeenCalled()
+
+      // The same navigation reruns the app once a page is known.
+      sendNewSession(CURRENT_NEW_SESSION_JSON)
+      navigateHistory("/?param=1")
+      expect(connectionManager.sendMessage).toHaveBeenCalledTimes(1)
+    })
+
+    it("does not rerun an active page for anchor-only history navigation", () => {
+      renderApp(getProps())
+      sendNewSession(CURRENT_NEW_SESSION_JSON)
+      sendForwardMessage("navigation", THIS_NAVIGATION_JSON)
+      const connectionManager = getMockConnectionManager()
+
+      navigateHistory("/#section")
+      expect(connectionManager.sendMessage).not.toHaveBeenCalled()
+
+      // An anchor does not suppress the rerun when the query string changes.
+      navigateHistory("/?param=1#section")
+      expect(connectionManager.sendMessage).toHaveBeenCalledTimes(1)
+    })
+
     it("does not set isHistoryNavigation on ordinary widget reruns", async () => {
       renderApp(getProps())
 
@@ -2360,6 +2585,31 @@ describe("App", () => {
           "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsrounded/home/default/24px.svg",
       })
     })
+
+    it.each([
+      { initialSidebarWidth: { pixelWidth: 400 }, expectedWidth: "400px" },
+      { initialSidebarWidth: undefined, expectedWidth: "300px" },
+    ])(
+      "opens the sidebar at $expectedWidth for initialSidebarWidth=$initialSidebarWidth",
+      ({ initialSidebarWidth, expectedWidth }) => {
+        window.localStorage.removeItem("sidebarWidth")
+        renderApp(getProps())
+        sendNewSession(NEW_SESSION_JSON)
+        sendForwardMessage("pageConfigChanged", { initialSidebarWidth })
+        sendForwardMessage(
+          "delta",
+          {
+            type: "newElement",
+            newElement: { type: "text", text: { body: "in sidebar" } },
+          },
+          { deltaPath: [1, 0] }
+        )
+
+        expect(screen.getByTestId("stSidebar")).toHaveStyle({
+          width: expectedWidth,
+        })
+      }
+    )
 
     it("shows the About dialog from the menu and hides About once cleared", async () => {
       const user = userEvent.setup()
@@ -2977,6 +3227,42 @@ describe("App", () => {
         connectionManager.sendMessage.mock.calls[0][0].rerunScript.contextInfo
           .colorScheme
       ).toBe("dark")
+    })
+
+    it("sends the query string a bound widget wrote before React applies it", () => {
+      window.history.pushState({}, "", "/?q=42")
+      renderApp(getProps())
+
+      const widgetStateManager =
+        getStoredValue<WidgetStateManager>(WidgetStateManager)
+      const connectionManager = getMockConnectionManager()
+      widgetStateManager.registerQueryParamBinding(
+        "slider",
+        "q",
+        "double_array_value",
+        [10],
+        false,
+        "repeated"
+      )
+
+      // act() applies the state update from the URL write only when its
+      // callback returns, so the rerun sent inside it sees the update still
+      // pending, as when the rerun timer runs first (WebKit).
+      act(() => {
+        widgetStateManager.setDoubleArrayValue("slider", [43], {
+          formId: undefined,
+          fragmentId: undefined,
+          fromUser: true,
+          triggerRerun: false,
+        })
+        widgetStateManager.sendUpdateWidgetsMessage(undefined)
+      })
+
+      expect(window.location.search).toBe("?q=43")
+      expect(
+        // @ts-expect-error - sendMessage is not typed as a vitest mock
+        connectionManager.sendMessage.mock.calls[0][0].rerunScript.queryString
+      ).toBe("q=43")
     })
 
     it("does not send a rerun when the websocket has no base URI", () => {
@@ -5749,6 +6035,31 @@ describe("App", () => {
         logErrorSpy.mockRestore()
       }
     })
+
+    it("does not run a script-finished handler after it is removed", async () => {
+      const appRef: { current: App | null } = { current: null }
+      render(
+        <RootStyleProvider theme={getDefaultTheme()}>
+          <WindowDimensionsProvider>
+            <App {...getProps()} ref={appRef} />
+          </WindowDimensionsProvider>
+        </RootStyleProvider>
+      )
+      const removedHandler = vi.fn()
+      const keptHandler = vi.fn()
+      act(() => {
+        appRef.current?.addScriptFinishedHandler(removedHandler)
+        appRef.current?.addScriptFinishedHandler(keptHandler)
+        appRef.current?.removeScriptFinishedHandler(removedHandler)
+      })
+
+      sendScriptFinished(ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY)
+
+      await waitFor(() => {
+        expect(keptHandler).toHaveBeenCalledTimes(1)
+      })
+      expect(removedHandler).not.toHaveBeenCalled()
+    })
   })
 
   describe("authRedirect handling", () => {
@@ -8369,6 +8680,183 @@ describe("App", () => {
       ).not.toBeInTheDocument()
     })
 
+    it("does not offer to clear caches while disconnected", async () => {
+      const user = userEvent.setup()
+      const logErrorSpy = vi.spyOn(LOG, "error").mockImplementation(() => {})
+      try {
+        renderApp(getProps())
+        sendNewSession({
+          ...NEW_SESSION_JSON,
+          config: {
+            ...NEW_SESSION_JSON.config,
+            toolbarMode: Config.ToolbarMode.DEVELOPER,
+          },
+        })
+        const connectionManager = getMockConnectionManager(false)
+
+        await user.keyboard("c")
+
+        expect(logErrorSpy).toHaveBeenCalledWith(
+          "Cannot clear cache: disconnected from server"
+        )
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+        expect(connectionManager.sendMessage).not.toHaveBeenCalled()
+      } finally {
+        logErrorSpy.mockRestore()
+      }
+    })
+
+    it.each([
+      {
+        allowRunOnSave: true,
+        expectedMessages: ["setRunOnSave", "rerunScript"],
+      },
+      { allowRunOnSave: false, expectedMessages: [] },
+    ])(
+      "sends $expectedMessages for the 'a' shortcut after a file change when allowRunOnSave=$allowRunOnSave",
+      async ({ allowRunOnSave, expectedMessages }) => {
+        const user = userEvent.setup()
+        renderApp(getProps())
+        const connectionManager = getMockConnectionManager(true)
+        act(() => {
+          getMockConnectionManagerProp("connectionStateChanged")(
+            ConnectionState.CONNECTED
+          )
+        })
+        sendNewSession({
+          ...NEW_SESSION_JSON,
+          config: { ...NEW_SESSION_JSON.config, allowRunOnSave },
+        })
+        sendForwardMessage("sessionStatusChanged", {
+          runOnSave: false,
+          scriptIsRunning: false,
+        })
+        sendForwardMessage("sessionEvent", { type: "scriptChangedOnDisk" })
+        expect(screen.getByRole("button", { name: "Rerun" })).toBeVisible()
+        vi.mocked(connectionManager.sendMessage).mockClear()
+
+        await user.keyboard("a")
+
+        // Run-on-save must be updated first, because the server does not process
+        // further messages until the rerun completes.
+        expect(
+          vi
+            .mocked(connectionManager.sendMessage)
+            .mock.calls.map(([message]) => message.type)
+        ).toEqual(expectedMessages)
+      }
+    )
+
+    it("starts a recording named after the script from the main menu", async () => {
+      const user = userEvent.setup()
+      const isSupportedSpy = vi
+        .spyOn(ScreenCastRecorder, "isSupportedBrowser")
+        .mockReturnValue(true)
+      try {
+        const props = getProps()
+        renderApp(props)
+        sendNewSession({ ...NEW_SESSION_JSON, name: "my_script" })
+        await openMenu()
+        expect(props.screenCast.startRecording).not.toHaveBeenCalled()
+
+        await user.click(
+          screen.getByRole("menuitem", { name: "Record screen" })
+        )
+
+        expect(
+          props.screenCast.startRecording
+        ).toHaveBeenCalledExactlyOnceWith(
+          expect.stringMatching(
+            /^streamlit-my_script-\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-\d{2}$/
+          )
+        )
+      } finally {
+        isSupportedSpy.mockRestore()
+      }
+    })
+
+    describe("Print", () => {
+      let prevWindowParent: Window
+      let printSpy: MockInstance<typeof window.print>
+
+      beforeEach(() => {
+        prevWindowParent = window.parent
+        printSpy = vi.spyOn(window, "print").mockImplementation(() => {})
+      })
+
+      afterEach(() => {
+        window.parent = prevWindowParent
+        Reflect.deleteProperty(window, "iFrameResizer")
+        printSpy.mockRestore()
+      })
+
+      const clickPrint = async (): Promise<void> => {
+        const user = userEvent.setup()
+        sendNewSession(NEW_SESSION_JSON)
+        // Printing waits until the script is not running.
+        sendForwardMessage("sessionStatusChanged", {
+          runOnSave: false,
+          scriptIsRunning: false,
+        })
+        await openMenu()
+        await user.click(screen.getByRole("menuitem", { name: "Print" }))
+      }
+
+      it("prints the iframe that contains the app", async () => {
+        const parentDocument = document.implementation.createHTMLDocument()
+        // @ts-expect-error - parent is typed as Window, not a partial
+        window.parent = { postMessage: vi.fn(), document: parentDocument }
+        renderApp(getProps())
+
+        const embeddingClass = Array.from(
+          screen.getByTestId("stApp").classList
+        ).find(name => name.startsWith("stAppEmbeddingId-"))
+        const frameDocument = document.implementation.createHTMLDocument()
+        frameDocument.body.innerHTML = `<div class="${embeddingClass}"></div>`
+        const framePrint = vi.fn()
+        const frameWindow: Record<string, unknown> = {
+          document: frameDocument,
+          print: framePrint,
+        }
+        frameWindow.window = frameWindow
+        const appFrame = parentDocument.createElement("iframe")
+        // jsdom leaves contentWindow null for iframes in detached documents.
+        Object.defineProperty(appFrame, "contentDocument", {
+          value: frameDocument,
+          configurable: true,
+        })
+        Object.defineProperty(appFrame, "contentWindow", {
+          value: frameWindow,
+          configurable: true,
+        })
+        parentDocument.body.appendChild(appFrame)
+
+        await clickPrint()
+
+        expect(framePrint).toHaveBeenCalledTimes(1)
+        expect(printSpy).not.toHaveBeenCalled()
+      })
+
+      it("prints its own window when the embedding page is cross-origin", async () => {
+        const readParentDocument = vi.fn(() => {
+          throw new DOMException("Blocked a frame", "SecurityError")
+        })
+        // @ts-expect-error - parent is typed as Window, not a partial
+        window.parent = {
+          postMessage: vi.fn(),
+          get document() {
+            return readParentDocument()
+          },
+        }
+        renderApp(getProps())
+
+        await clickPrint()
+
+        expect(readParentDocument).toHaveBeenCalled()
+        expect(printSpy).toHaveBeenCalledTimes(1)
+      })
+    })
+
     it("stops screencast recording when Escape is released", async () => {
       const user = userEvent.setup()
       const props = getProps()
@@ -8508,6 +8996,26 @@ describe("App", () => {
         type: "WEBSOCKET_DISCONNECTED",
         attemptingToReconnect: true,
       })
+    })
+
+    it("offers the previous session id for reconnecting only after a disconnect", () => {
+      renderApp(getProps())
+      const getLastSessionId = getMockConnectionManagerProp("getLastSessionId")
+      act(() => {
+        getMockConnectionManagerProp("connectionStateChanged")(
+          ConnectionState.CONNECTED
+        )
+      })
+      sendNewSession(NEW_SESSION_JSON)
+      expect(getLastSessionId()).toBeUndefined()
+
+      act(() => {
+        getMockConnectionManagerProp("connectionStateChanged")(
+          ConnectionState.PINGING_SERVER
+        )
+      })
+
+      expect(getLastSessionId()).toBe("sessionId")
     })
 
     it("correctly sets the data-test-connection-state attribute", () => {
@@ -9853,6 +10361,21 @@ describe("App", () => {
       expect(sendUpdateWidgetsMessageSpy).toHaveBeenCalled()
     })
 
+    it("attaches host-provided app metadata to metrics from the next run on", () => {
+      prepareHostCommunicationManager()
+      const setMetadataSpy = vi.spyOn(
+        getStoredValue<MetricsManager>(MetricsManager),
+        "setMetadata"
+      )
+      const metadata = { hostedAt: "community", creatorId: "creator" }
+
+      fireWindowPostMessage({ type: "SET_METADATA", metadata })
+      expect(setMetadataSpy).not.toHaveBeenCalled()
+
+      sendNewSession(NEW_SESSION_JSON)
+      expect(setMetadataSpy).toHaveBeenCalledExactlyOnceWith(metadata)
+    })
+
     describe("blocks error dialogs when the host config option is set", () => {
       it("blocks script compile error dialog", () => {
         const hostCommunicationMgr = prepareHostCommunicationManager({
@@ -10188,6 +10711,36 @@ describe("App", () => {
           expect(pushStateSpy).toHaveBeenLastCalledWith({}, "", mainPageUrl)
         }
       )
+
+      it.each([
+        { loadedPath: "/foo", mainPageUrl: "/foo" },
+        { loadedPath: "/foo/", mainPageUrl: "/foo/" },
+        // Loading a subpage doesn't tell which form the host serves.
+        { loadedPath: "/foo/page2", mainPageUrl: "/foo/" },
+      ])(
+        "returns to $mainPageUrl if the page was loaded at $loadedPath",
+        ({ loadedPath, mainPageUrl }) => {
+          window.history.replaceState({}, "", loadedPath)
+          renderAppAtBasePath("/foo")
+          window.history.replaceState({}, "", "/foo/page2")
+
+          navigateTo("page_script_hash")
+
+          expect(pushStateSpy).toHaveBeenLastCalledWith({}, "", mainPageUrl)
+        }
+      )
+
+      it("keeps the loaded path without a trailing slash when MAIN_PAGE_BASE_URL has one", () => {
+        window.history.replaceState({}, "", "/foo")
+        renderAppAtBasePath("/backend")
+        globalThis.__mockStreamlitConfig.MAIN_PAGE_BASE_URL =
+          "https://example.com/foo/"
+        window.history.replaceState({}, "", "/foo/page2")
+
+        navigateTo("page_script_hash")
+
+        expect(pushStateSpy).toHaveBeenLastCalledWith({}, "", "/foo")
+      })
 
       it("puts other pages below a base path that ends in an HTML file", () => {
         renderAppAtBasePath("/app.html")

@@ -21,12 +21,10 @@ import {
   useContext,
   useId,
   useMemo,
-  useState,
+  useRef,
 } from "react"
 
-import { getContrast, getLuminance, lighten } from "color2k"
-
-import type { Block as BlockProto } from "@streamlit/protobuf"
+import type { Block as BlockProto, ThemeOverride } from "@streamlit/protobuf"
 import { isNullOrEmptyString, notNullOrUndefined } from "@streamlit/utils"
 
 import {
@@ -34,23 +32,21 @@ import {
   FlexContextProvider,
 } from "~lib/components/core/Layout/FlexContext"
 import { Direction } from "~lib/components/core/Layout/utils"
+import { ScopedThemeProvider } from "~lib/components/core/ScopedThemeProvider"
 import ThemeProvider from "~lib/components/core/ThemeProvider"
 import { DefaultButtonSizeContext } from "~lib/components/shared/BaseButton/DefaultButtonSizeContext"
 import { DynamicIcon } from "~lib/components/shared/Icon/DynamicIcon"
 import StreamlitMarkdown from "~lib/components/shared/StreamlitMarkdown/StreamlitMarkdown"
-import { ToolbarBesideBoundaryContext } from "~lib/components/shared/Toolbar/BesideToolbar"
 import { ToolbarBesideContext } from "~lib/components/shared/Toolbar/Toolbar"
+import { ToolbarScrollBoundary } from "~lib/components/shared/Toolbar/ToolbarScrollBoundary"
 import { Placement } from "~lib/components/shared/Tooltip/Tooltip"
 import TooltipIcon, {
   getHelpTooltipAriaLabel,
 } from "~lib/components/shared/TooltipIcon/TooltipIcon"
 import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
 import { useLabelTitleTooltip } from "~lib/hooks/useLabelTitleTooltip"
-import {
-  computeDerivedColors,
-  hasLightBackgroundColor,
-} from "~lib/theme/getColors"
-import type { EmotionTheme } from "~lib/theme/types"
+import { getElevatedSurfaceTheme } from "~lib/theme/getElevatedSurfaceTheme"
+import type { ThemeOverrideSurfaceFlags } from "~lib/theme/resolveThemeOverride"
 
 import {
   StyledCard,
@@ -84,47 +80,19 @@ export interface CardProps {
   headerExtras: ReactNode
   /** Rendered body, which holds the card's own content. */
   body: ReactNode
+  /**
+   * The card's theme override. The backend always sends it, even when empty;
+   * without it, the card keeps the surrounding theme.
+   */
+  themeOverride?: ThemeOverride.$Properties | null
 }
 
-/** How much lighter an elevated card is than its surroundings in dark themes. */
-const ELEVATED_DARK_LIGHTEN_AMOUNT = 0.05
-
-/**
- * Dark-theme surface colors for an elevated card and its contents.
- *
- * `StyledCard` paints the lightened `bgColor`, and charts inside adapt to it.
- * A nested elevated card lightens again. Other surfaces keep their contrast:
- * - `secondaryBg` (input fills and other secondary surfaces) takes the
- *   surrounding background, so the focus border keeps 3:1 against inputs.
- * - Code blocks take the darker of their own and the surrounding background,
- *   so they stay visible and syntax comments keep 4.5:1. A code background
- *   that is lighter than its surroundings stays if the surrounding background
- *   would leave the code text below 4.5:1.
- * - The dataframe header background is unchanged.
- */
-function createElevatedDarkCardTheme(theme: EmotionTheme): EmotionTheme {
-  const { colors } = theme
-  const isCodeBackgroundDarker =
-    getLuminance(colors.codeBackgroundColor) < getLuminance(colors.bgColor)
-  const canUseSurroundingForCode =
-    getContrast(colors.codeTextColor, colors.bgColor) >= 4.5
-  const codeBackgroundColor =
-    isCodeBackgroundDarker || !canUseSurroundingForCode
-      ? colors.codeBackgroundColor
-      : colors.bgColor
-  const surfaceColors = {
-    ...colors,
-    bgColor: lighten(colors.bgColor, ELEVATED_DARK_LIGHTEN_AMOUNT),
-    secondaryBg: colors.bgColor,
-    codeBackgroundColor,
-  }
-  return {
-    ...theme,
-    colors: { ...surfaceColors, ...computeDerivedColors(surfaceColors) },
-  }
+interface CardContentProps extends Omit<CardProps, "themeOverride"> {
+  /** Surface styles the card paints, and which surface colors its scoped theme sets. */
+  scopedSurface?: ThemeOverrideSurfaceFlags
 }
 
-const Card = ({
+const CardContent = ({
   element,
   hasFixedHeight,
   hasStretchHeight,
@@ -134,15 +102,25 @@ const Card = ({
   isStale,
   headerExtras,
   body,
-}: CardProps): ReactElement => {
+  scopedSurface,
+}: CardContentProps): ReactElement => {
   const { label, icon, caption, help, border, elevated } = element
   const theme = useEmotionTheme()
+  // Colors the scope sets win over dark-theme elevation derivations: an
+  // explicit background skips elevation altogether, while explicit input or
+  // code fills stay untouched as the card surface lightens.
+  const setsBackgroundColor = scopedSurface?.setsBackgroundColor === true
+  const setsSecondaryBg = scopedSurface?.setsSecondaryBackgroundColor === true
+  const setsCodeBackground = scopedSurface?.setsCodeBackgroundColor === true
   const cardTheme = useMemo(
     () =>
-      elevated && !hasLightBackgroundColor(theme)
-        ? createElevatedDarkCardTheme(theme)
-        : theme,
-    [elevated, theme]
+      setsBackgroundColor
+        ? theme
+        : getElevatedSurfaceTheme(theme, elevated, {
+            secondaryBg: setsSecondaryBg,
+            codeBackgroundColor: setsCodeBackground,
+          }),
+    [elevated, setsBackgroundColor, setsSecondaryBg, setsCodeBackground, theme]
   )
   const parentContext = useContext(FlexContext)
   const baseId = useId()
@@ -157,21 +135,17 @@ const Card = ({
   const { titleRef: captionRef, labelTextRef: captionTextRef } =
     useLabelTitleTooltip(hasCaption, caption)
 
-  // Body toolbars sit beside their element so they can't cover the header. A
-  // fixed-height card limits them to its scroll body, so a bar hides once its
-  // element scrolls out. Other cards pass an outer card's limit through.
-  const parentBoundary = useContext(ToolbarBesideBoundaryContext)
-  const [scrollBoundary, setScrollBoundary] = useState<HTMLElement | null>(
-    null
-  )
+  const scrollBodyRef = useRef<HTMLDivElement>(null)
 
   const bodyContent = (
     // Clear any inherited compact default (for example a card nested in
     // another card's header_extras) so body widgets keep their normal size.
     <DefaultButtonSizeContext.Provider value={undefined}>
+      {/* Body toolbars sit beside their element so they can't cover the header. */}
       <ToolbarBesideContext.Provider value={true}>
-        <ToolbarBesideBoundaryContext.Provider
-          value={hasFixedHeight ? scrollBoundary : parentBoundary}
+        <ToolbarScrollBoundary
+          isScrollable={hasFixedHeight}
+          scrollContainerRef={scrollBodyRef}
         >
           <FlexContextProvider
             direction={Direction.VERTICAL}
@@ -184,7 +158,7 @@ const Card = ({
           >
             {body}
           </FlexContextProvider>
-        </ToolbarBesideBoundaryContext.Provider>
+        </ToolbarScrollBoundary>
       </ToolbarBesideContext.Provider>
     </DefaultButtonSizeContext.Provider>
   )
@@ -268,11 +242,13 @@ const Card = ({
         hasBorder={border}
         isElevated={elevated}
         isStale={isStale}
+        paintsBackground={scopedSurface?.applyBackgroundColor === true}
+        paintsText={scopedSurface?.applyTextColor === true}
       >
         {headerContent}
         {hasFixedHeight ? (
           <StyledCardScrollBody
-            ref={setScrollBoundary}
+            ref={scrollBodyRef}
             data-testid="stCardScrollBody"
           >
             {bodyContent}
@@ -282,6 +258,21 @@ const Card = ({
         )}
       </StyledCard>
     </ThemeProvider>
+  )
+}
+
+/**
+ * Wraps `CardContent` in `ScopedThemeProvider` so it derives any elevated
+ * surface from the card's scoped theme.
+ */
+const Card = ({ themeOverride, ...props }: CardProps): ReactElement => {
+  if (themeOverride === null || themeOverride === undefined) {
+    return <CardContent {...props} />
+  }
+  return (
+    <ScopedThemeProvider override={themeOverride}>
+      {surface => <CardContent {...props} scopedSurface={surface} />}
+    </ScopedThemeProvider>
   )
 }
 

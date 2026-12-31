@@ -70,6 +70,76 @@ describe("focusLeave helpers", () => {
     expect(isFocusInsideWidget(outside, { field, popover })).toBe(false)
   })
 
+  it("counts focus in an excluded portal as inside the widget", () => {
+    const portal = document.createElement("div")
+    portal.className = "stDateInputHeaderPickerPopover"
+    const item = document.createElement("button")
+    portal.appendChild(item)
+    document.body.appendChild(portal)
+    const options = { field: null, popover: null }
+
+    expect(
+      isFocusInsideWidget(item, {
+        ...options,
+        excludeSelectors: [".stDateInputHeaderPickerPopover"],
+      })
+    ).toBe(true)
+    expect(
+      isFocusInsideWidget(item, {
+        ...options,
+        excludeSelectors: [".stDateInputQuickSelectPopover"],
+      })
+    ).toBe(false)
+    expect(isFocusInsideWidget(null, options)).toBe(false)
+  })
+
+  it.each([
+    { label: "a key other than Tab", key: "Enter", hasField: true },
+    { label: "Tab without a field", key: "Tab", hasField: false },
+  ])("does not leave the preview on $label", async ({ key, hasField }) => {
+    const field = document.createElement("div")
+    const day = document.createElement("span")
+    day.setAttribute("data-type", "day")
+    field.appendChild(day)
+    document.body.appendChild(field)
+    const leave = { immediate: vi.fn(), afterFocusSettles: vi.fn() }
+
+    expect(
+      handlePassivePreviewFieldTab(
+        { key, shiftKey: false, target: day },
+        {
+          field: hasField ? field : null,
+          calendarButton: null,
+          popover: null,
+          segmentSelector: "[data-type]",
+        },
+        leave
+      )
+    ).toBe(false)
+    await flushRaf()
+    expect(leave.immediate).not.toHaveBeenCalled()
+    expect(leave.afterFocusSettles).not.toHaveBeenCalled()
+  })
+
+  it("ignores a secondary-button press in the popover", () => {
+    const popover = document.createElement("div")
+    document.body.appendChild(popover)
+    const ref: RefObject<HTMLElement | null> = { current: popover }
+    const { result } = renderHook(() => usePopoverInteractionFlag(true, ref))
+
+    // jsdom has no PointerEvent, so `fireEvent.pointerDown` drops `button`.
+    const pressButton = (button: number): void => {
+      fireEvent(
+        popover,
+        new MouseEvent("pointerdown", { bubbles: true, button })
+      )
+    }
+    pressButton(2)
+    expect(result.current.current).toBe(false)
+    pressButton(0)
+    expect(result.current.current).toBe(true)
+  })
+
   it("handles passive preview Tab leave paths", async () => {
     const field = document.createElement("div")
     const first = document.createElement("span")

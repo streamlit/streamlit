@@ -77,6 +77,7 @@ from streamlit.runtime.state import (
     WidgetKwargs,
     get_session_state,
     register_widget,
+    reset_refused_held_value,
     validate_on_change_mode,
     widget_checks,
 )
@@ -161,12 +162,10 @@ _DEFAULT_MIN_BOUND_TIME: Final = time(hour=0, minute=0)
 # minute-granular steps strip seconds during normalization.
 _DEFAULT_MAX_BOUND_TIME: Final = time(hour=23, minute=59, second=59)
 
-# The layouts the browser sends, which the serdes' `validate` reads. `[0-9]`
-# rather than `\d`, which also matches the digits of other scripts. Each is
-# matched in full, so a trailing newline is refused too. The hour stops at 23
-# because Python 3.14's `fromisoformat` reads hour 24 as midnight, which the
-# browser never sends. Seconds come with a `step` that is not a whole number of
-# minutes, and are accepted for any `step`.
+# The browser's wire layouts, which `validate` matches in full, so a trailing
+# newline is refused. `[0-9]` keeps out other scripts' digits, which `\d`
+# matches, and hours stop at 23, because Python 3.14's `fromisoformat` also
+# reads hour 24. Seconds are optional at any `step`.
 _ISO_DATE_RE: Final = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _ISO_HOUR: Final = r"(?:[01][0-9]|2[0-3])"
 _ISO_TIME_RE: Final = re.compile(rf"{_ISO_HOUR}:[0-9]{{2}}(?::[0-9]{{2}})?")
@@ -1126,8 +1125,8 @@ class DateTimeInputSerde:
         """Refuse what the browser never sends.
 
         The browser sends ``[]`` or one ``YYYY-MM-DDTHH:MM`` within the bounds,
-        with ``:SS`` when ``step`` is not a whole number of minutes, and never
-        empties a required input.
+        adding ``:SS`` for a sub-minute ``step``. Either layout passes at any
+        step. A required input is never emptied.
         """
         if not ui_value:
             # None and `[]` read as the default, so they are empty only without one.
@@ -1141,10 +1140,11 @@ class DateTimeInputSerde:
         return widget_checks.within(parsed, self.min, self.max)
 
     def deserialize(self, ui_value: list[str] | None) -> datetime | None:
-        # Never swaps an invalid value for the default, which often equals the
-        # stored value: the boundary check validates only a changed value.
-        # The legacy layout is read for URL values, which URL seeding
-        # validates after serializing them again.
+        # Pass an invalid value through instead of returning the default. The
+        # boundary check skips unchanged values, so a default that equals the
+        # stored value would hide the refusal.
+        # URL values may use the legacy layout, and URL seeding validates
+        # them after serializing them again.
         if ui_value is None or len(ui_value) == 0:
             return self.value
         # Prefer seconds when present so sub-minute steps round-trip.
@@ -1191,12 +1191,12 @@ class TimeInputSerde:
         return parsed if isinstance(parsed, widget_checks.Violation) else None
 
     def deserialize(self, ui_value: str | None) -> time | None:
-        # Never swaps an invalid value for the default, which often equals the
-        # stored value: the boundary check validates only a changed value.
+        # Pass an invalid value through instead of returning the default. The
+        # boundary check skips unchanged values, so a default that equals the
+        # stored value would hide the refusal.
         if ui_value is None:
             return self.value
         # Try HH:MM:SS first (sub-minute step), fall back to HH:MM for backward compat.
-        # Text in neither layout raises a ValueError.
         # TODO(query-params): URL values that don't align to the step
         # (e.g., ?time=14:37 with step=900) are accepted as-is.
         # Consider snapping to the nearest valid step for consistency
@@ -1204,7 +1204,11 @@ class TimeInputSerde:
         try:
             parsed = datetime.strptime(ui_value, "%H:%M:%S").time()
         except ValueError:
-            parsed = datetime.strptime(ui_value, "%H:%M").time()
+            try:
+                parsed = datetime.strptime(ui_value, "%H:%M").time()
+            except ValueError:
+                # Leave the value out of the message, which a log line may quote.
+                raise ValueError("Unable to parse the time.") from None
         # Strip seconds when step is minute-granular so the returned value is
         # consistent regardless of how the value arrived (query-param, session state).
         if not _step_includes_seconds(self.step):
@@ -1413,10 +1417,13 @@ class DateInputSerde:
         """Refuse what the browser never sends.
 
         The browser sends ``YYYY-MM-DD`` dates within the bounds that
-        ``enabled_dates`` and ``disabled_dates`` leave available: none or one,
-        or for a range none, its start, or both ends in order. Dates between a
-        range's ends may be unavailable. A required input gets a date, or a
-        range with both ends.
+        ``enabled_dates`` and ``disabled_dates`` leave available:
+
+        - A single input sends no date or one date.
+        - A range sends no date, its start, or both ends in order.
+
+        Dates between a range's ends may be unavailable. A required input gets
+        a date, or a range with both ends.
         """
         # An unset value reads as the default, and `[]` as no date even with a
         # default. A range is empty until both ends are set, as in the browser.
@@ -1450,8 +1457,9 @@ class DateInputSerde:
         return widget_checks.ordered(dates)
 
     def deserialize(self, ui_value: Any) -> DateWidgetReturn:
-        # Never swaps an invalid value for the default, which often equals the
-        # stored value: the boundary check validates only a changed value.
+        # Pass an invalid value through instead of returning the default. The
+        # boundary check skips unchanged values, so a default that equals the
+        # stored value would hide the refusal.
         # Text in neither layout raises a ValueError. The legacy layout is
         # read for URL values, which URL seeding validates after serializing
         # them again.
@@ -2521,6 +2529,17 @@ class TimeWidgetsMixin:
             clearable=(default_value is None),
         )
 
+        # A keyed input keeps its ID when its bounds change, so its held value
+        # can fall outside the new ones.
+        widget_state = reset_refused_held_value(
+            widget_state,
+            key=key,
+            bind=bind,
+            serializer=serde.serialize,
+            deserializer=serde.deserialize,
+            validator=serde.validate,
+        )
+
         # Validate the current value against the new min/max bounds.
         # Only validate when user explicitly provided min_value or max_value.
         current_value, value_needs_reset = _validate_datetime_value(
@@ -3423,6 +3442,18 @@ class TimeWidgetsMixin:
             clearable=(parsed_values.value is None),
         )
 
+        # A keyed input keeps its ID when `value` switches between one date and
+        # a range or its bounds or available dates change, so its held value
+        # can be in the wrong mode or no longer selectable.
+        widget_state = reset_refused_held_value(
+            widget_state,
+            key=key,
+            bind=bind,
+            serializer=serde.serialize,
+            deserializer=serde.deserialize,
+            validator=serde.validate,
+        )
+
         # Validate the current value against the new min/max bounds.
         # Only validate when user explicitly provided min_value or max_value.
         current_value, value_needs_reset = _validate_date_value(
@@ -3446,9 +3477,9 @@ class TimeWidgetsMixin:
                 with get_session_state().query_params() as qp:
                     qp.remove_param(str(key))
 
-        # Push set_value whenever the browser's value differs from the resolved
-        # one, such as a date the serde read in the legacy YYYY/MM/DD layout
-        # (same pattern as button_group label changes).
+        # Defensive check: re-sync the browser whenever what it sent differs from
+        # the serialized resolved value (same pattern as button_group label
+        # changes).
         correct_serialization = serde.serialize(current_value)
         frontend_out_of_sync = (
             widget_state.incoming_serialized_values is not None

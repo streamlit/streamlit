@@ -1,0 +1,48 @@
+name: Download workflow artifact
+description: Download an artifact from this run and retry through the GitHub API if needed.
+
+inputs:
+  name:
+    description: Artifact name
+    required: true
+  path:
+    description: New directory for the downloaded files
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Create temporary directory
+      id: staging
+      shell: bash
+      run: |
+        staging=$(mktemp -d "$RUNNER_TEMP/workflow-artifact.XXXXXX")
+        echo "path=$staging" >> "$GITHUB_OUTPUT"
+    - name: Download from this run
+      id: download
+      continue-on-error: true
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: ${{ inputs.name }}
+        path: ${{ steps.staging.outputs.path }}/first
+    - name: Wait before retrying the download
+      if: steps.download.outcome == 'failure'
+      shell: bash
+      run: sleep 5
+    - name: Retry through the GitHub API
+      if: steps.download.outcome == 'failure'
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: ${{ inputs.name }}
+        path: ${{ steps.staging.outputs.path }}/retry
+        github-token: ${{ github.token }}
+        run-id: ${{ github.run_id }}
+    - name: Move the verified files into place
+      env:
+        SOURCE: ${{ format('{0}/{1}', steps.staging.outputs.path, steps.download.outcome == 'success' && 'first' || 'retry') }}
+        DESTINATION: ${{ inputs.path }}
+      shell: bash
+      run: |
+        mkdir -p "$(dirname "$DESTINATION")"
+        test ! -e "$DESTINATION"
+        mv -- "$SOURCE" "$DESTINATION"

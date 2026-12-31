@@ -972,6 +972,18 @@ class TestMultiSelectSerde:
 
         assert (violation.kind if violation else None) == expected
 
+    def test_validate_accepts_unset_value(self) -> None:
+        """The unset form resets to the default, so it is never refused."""
+        options = ["a", "b"]
+        formatted_options, formatted_option_to_option_index = create_mappings(options)
+        serde = MultiSelectSerde(
+            options,
+            formatted_options=formatted_options,
+            formatted_option_to_option_index=formatted_option_to_option_index,
+        )
+
+        assert serde.validate(None, previous=["a"]) is None
+
 
 def test_multiselect_preserves_selection_when_options_expand():
     """Test that valid selections are preserved when options are expanded."""

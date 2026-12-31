@@ -596,6 +596,10 @@ def generate_default_provider_section(auth_section: AttrDict) -> dict[str, Any]:
         default_provider_section["server_metadata_url"] = auth_section.get(
             "server_metadata_url"
         )
+    issuer = auth_section.get("issuer")
+    # Skip tables, because [auth.issuer] configures a provider named "issuer".
+    if issuer and isinstance(issuer, str):
+        default_provider_section["issuer"] = issuer
     if auth_section.get("client_kwargs"):
         default_provider_section["client_kwargs"] = cast(
             "AttrDict", auth_section.get("client_kwargs", AttrDict({}))

@@ -20,7 +20,7 @@ import io
 from typing import TYPE_CHECKING, Any, Final, cast
 
 from streamlit.deprecation_util import (
-    make_deprecated_name_warning,
+    make_use_container_width_warning,
     show_deprecation_warning,
 )
 from streamlit.elements.lib import agent_spec
@@ -49,9 +49,9 @@ _DEFAULT_SAVEFIG_OPTIONS: Final[dict[str, Any]] = {
     "format": "png",
 }
 
-_SAVEFIG_KWARGS_DEPRECATION: Final[str] = """
+_SAVEFIG_KWARGS_DEPRECATION: Final[str] = """\
 Passing Matplotlib `savefig` keyword arguments to `st.pyplot` is
-deprecated and will be removed in a future version.
+deprecated and will be removed in a future release.
 
 `st.pyplot` already uses `bbox_inches="tight"` and `dpi=200` by
 default. For other `savefig` options (for example `transparent=True`
@@ -184,7 +184,7 @@ class PyplotMixin:
 
             .. deprecated::
                 Passing ``savefig`` keyword arguments to ``st.pyplot`` is
-                deprecated and will be removed in a future version.
+                deprecated and will be removed in a future release.
                 ``st.pyplot`` already uses ``bbox_inches="tight"`` and
                 ``dpi=200`` by default. For other ``savefig`` options, save the
                 figure yourself and display it with ``st.image``.
@@ -232,14 +232,7 @@ class PyplotMixin:
 
         if use_container_width is not None:
             show_deprecation_warning(
-                make_deprecated_name_warning(
-                    "use_container_width",
-                    "width",
-                    "2025-12-31",
-                    "For `use_container_width=True`, use `width='stretch'`. "
-                    "For `use_container_width=False`, use `width='content'`.",
-                    include_st_prefix=False,
-                ),
+                make_use_container_width_warning(use_container_width),
                 show_in_browser=False,
             )
 

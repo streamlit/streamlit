@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { screen, within } from "@testing-library/react"
+import { fireEvent, screen, within } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 
 import { mockEndpoints } from "@streamlit/lib"
@@ -179,6 +179,60 @@ describe("TopNavSection", () => {
       expect(handlePageChange).toHaveBeenCalledWith("page_b")
     })
 
+    it("moves focus up with ArrowUp and wraps from the first item to the last", async () => {
+      const handlePageChange = vi.fn()
+      const user = userEvent.setup()
+      renderWithContexts(
+        <TopNavSection
+          {...getDefaultProps({
+            sections: [
+              [
+                page("page_a", "Page A"),
+                page("page_b", "Page B"),
+                page("page_c", "Page C"),
+              ],
+            ],
+            handlePageChange,
+          })}
+        />
+      )
+      await openPopover(user)
+      expect(screen.getByRole("menuitem", { name: "Page A" })).toHaveFocus()
+
+      await user.keyboard("{ArrowUp}")
+      expect(screen.getByRole("menuitem", { name: "Page C" })).toHaveFocus()
+
+      await user.keyboard("{ArrowUp}")
+      expect(screen.getByRole("menuitem", { name: "Page B" })).toHaveFocus()
+
+      expect(handlePageChange).not.toHaveBeenCalled()
+      expect(screen.getByRole("menu")).toBeVisible()
+    })
+
+    it("closes the open menu when its trigger is clicked again", async () => {
+      const handlePageChange = vi.fn()
+      const user = userEvent.setup()
+      renderWithContexts(
+        <TopNavSection
+          {...getDefaultProps({
+            sections: TWO_PAGE_SECTION,
+            handlePageChange,
+          })}
+        />
+      )
+      const trigger = screen.getByRole("button", { name: "Section 1" })
+
+      await user.click(trigger)
+      expect(screen.getByRole("menu")).toBeVisible()
+      expect(trigger).toHaveAttribute("aria-expanded", "true")
+
+      await user.click(trigger)
+      expect(screen.queryByRole("menu")).not.toBeInTheDocument()
+      expect(trigger).toHaveAttribute("aria-expanded", "false")
+      expect(trigger).toHaveFocus()
+      expect(handlePageChange).not.toHaveBeenCalled()
+    })
+
     it("closes with Escape, Tab, and Shift+Tab and routes focus", async () => {
       const user = userEvent.setup()
       renderWithContexts(
@@ -265,6 +319,34 @@ describe("TopNavSection", () => {
       await user.keyboard("{Enter}")
       expect(handlePageChange).not.toHaveBeenCalled()
     })
+
+    it.each(["internal page", "external page"])(
+      "blocks a programmatic click on the %s when widgets are disabled",
+      async pageName => {
+        const handlePageChange = vi.fn()
+        const user = userEvent.setup()
+        renderWithContexts(
+          <TopNavSection
+            {...getDefaultProps({
+              sections: MIXED_SECTIONS,
+              handlePageChange,
+              widgetsDisabled: true,
+            })}
+          />
+        )
+        await openPopover(user)
+
+        // Assistive technology can dispatch a click despite pointer-events: none.
+        // eslint-disable-next-line testing-library/prefer-user-event -- userEvent does not report whether the default action was prevented.
+        const wasNotPrevented = fireEvent.click(
+          screen.getByRole("menuitem", { name: new RegExp(pageName) })
+        )
+
+        expect(wasNotPrevented).toBe(false)
+        expect(handlePageChange).not.toHaveBeenCalled()
+        expect(screen.getByRole("menu")).toBeVisible()
+      }
+    )
 
     it("exposes menu ARIA and named overflow groups", async () => {
       const user = userEvent.setup()

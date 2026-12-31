@@ -172,7 +172,7 @@ def malformed(expected: str) -> Violation:
     return Violation("malformed", MappingProxyType({"expected": expected}))
 
 
-# Reports that carry no fact about the widget share one Violation each.
+# These reports are the same for every widget, so each shares one Violation.
 _NOT_FINITE: Final = malformed("a finite number")
 _NOT_WHOLE: Final = malformed("a whole number")
 _UNORDERED: Final = Violation("bad_shape", MappingProxyType({"order": True}))
@@ -413,7 +413,8 @@ def within(value: Any, min_value: Any, max_value: Any) -> Violation | None:
     -------
     Violation or None
         ``out_of_range`` with the ``min_value`` and ``max_value``, or ``None``.
-        A value that compares with nothing, such as NaN, is out of range.
+        A value that compares with nothing, such as NaN, fails any bound, but
+        passes when both bounds are ``None``.
     """
     if (min_value is None or min_value <= value) and (
         max_value is None or value <= max_value
@@ -459,7 +460,7 @@ def item_count(values: Sized, *, allowed: Collection[int]) -> Violation | None:
 def ordered(values: Sequence[Any]) -> Violation | None:
     """Check that a range lists its lower end first.
 
-    Equal ends are ordered, as in an empty range.
+    Equal ends are ordered, as in a zero-width range.
 
     Returns
     -------
@@ -525,17 +526,14 @@ def check_client_value(
         Whether the latest run that covered the widget registered it. A widget
         registering in the current run is rendered.
     compare_wire : bool
-        How an unchanged value is recognized, and how strictly the validator
-        checks a changed one.
+        How an unchanged value is recognized.
 
         - ``False``, for a browser session: "unchanged" means the deserialized
           value equals ``previous``.
         - ``True``, for the agent API: "unchanged" means the wire form equals
           ``stored_state``. This is stricter: a value the deserializer converts
           onto the stored one, such as ``2.5`` for an integer input holding
-          ``2``, still reaches the validator. The validator gets
-          ``exact=True``, so it checks the author's constraints as written,
-          without the allowance a browser needs for its rounding.
+          ``2``, still reaches the validator.
 
         A ``state`` with no value field reads as the default without a
         conversion, so it is compared deserialized either way.
@@ -593,16 +591,12 @@ def check_client_value(
     if metadata.disabled:
         return CheckResult(_DISABLED, value)
 
-    # The widget's own rules. The agent API, which compares on the wire, gets
-    # no allowance for the browser's rounding either, so nothing it sends is
-    # corrected silently.
+    # The widget's own rules.
     violation: Violation | None = None
     validator = metadata.validator
     if validator is not None:
         try:
-            violation = validator(
-                ui_value, previous=previous, value=value, exact=compare_wire
-            )
+            violation = validator(ui_value, previous=previous, value=value)
         except Exception as exc:
             # Omit the exception message because it may quote the client value.
             frame = traceback.extract_tb(exc.__traceback__)[-1]

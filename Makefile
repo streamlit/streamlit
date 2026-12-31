@@ -54,8 +54,9 @@ help:
 all: init frontend
 
 .PHONY: all-dev
-# Install all dependencies and editable Streamlit, but do not build the frontend.
+# Install all dependencies, editable Streamlit, and the type declarations for lint, but do not build the frontend.
 all-dev: init
+	cd frontend && yarn workspace @streamlit/utils run build:types
 	uv run pre-commit install
 	@# Clone wiki repo for agent artifacts if not present
 	@if [ ! -d "agent-wiki" ]; then \
@@ -300,192 +301,21 @@ frontend-fast:
 frontend-dev:
 	cd frontend/ ; yarn start
 
-# The backend startup loop detects the last numeric port from either the INFO
-# "server started on" or DEBUG "Starting uvicorn runner on" log line,
-# keeping the last match because dev mode may retry ports.
-# Vite exits when another dev server runs for the same project unless it gets
-# --bypass-lock, which concurrent debug sessions on different ports need.
-# Keep comments outside the backslash-continued recipe so Bash parses one command.
 .PHONY: debug
-# Start Streamlit and Vite dev server for debugging. Use via `make debug my-script.py`.
+# Start Streamlit and Vite. Use make debug <script.py>. Set DEBUG_HEADLESS=true to skip the browser.
 debug:
-	@SCRIPT=$$(echo $(filter-out $@,$(MAKECMDGOALS))); \
-	if [[ -z "$$SCRIPT" ]]; then \
-		echo "Error: Please specify a Streamlit script"; \
-		echo "Usage: make debug <script.py>"; \
-		exit 1; \
-	fi; \
-	if [[ ! -f "$$SCRIPT" ]]; then \
-		echo "Error: Script '$$SCRIPT' not found"; \
-		exit 1; \
-	fi; \
-	if [[ ! -f "frontend/utils/dist/streamlit-utils.es.js" ]]; then \
-		echo "Frontend workspace build artifacts are missing. Building required frontend packages..."; \
-		( \
-			cd frontend && \
-			yarn workspaces foreach --all --exclude @streamlit/app --exclude @streamlit/lib --topological --parallel run build \
-		) || exit 1; \
-	fi; \
-	DEBUG_ROOT="$$(pwd)/work-tmp/debug"; \
-	mkdir -p "$$DEBUG_ROOT"; \
-	SCRIPT_SAFE_NAME="$$(basename "$$SCRIPT" | sed 's/[^[:alnum:]._-]/_/g')"; \
-	SESSION_STAMP="$$(date +%Y%m%d-%H%M%S)-$$SCRIPT_SAFE_NAME-$$$$"; \
-	DEBUG_DIR="$$DEBUG_ROOT/$$SESSION_STAMP"; \
-	mkdir -p "$$DEBUG_DIR"; \
-	ln -sfn "$$DEBUG_DIR" "$$DEBUG_ROOT/latest"; \
-	> "$$DEBUG_DIR/backend.log"; \
-	> "$$DEBUG_DIR/frontend.log"; \
-	BACKEND_PID=""; \
-	FRONTEND_PID=""; \
-	BACKEND_PORT=""; \
-	FRONTEND_PORT=""; \
-	REQUESTED_BACKEND_PORT="$${STREAMLIT_SERVER_PORT:-}"; \
-	if [[ -n "$$REQUESTED_BACKEND_PORT" ]]; then \
-		echo "Error: STREAMLIT_SERVER_PORT is not supported by make debug."; \
-		echo "Reason: global.developmentMode=true forbids manual server.port overrides."; \
-		echo "Unset STREAMLIT_SERVER_PORT and rerun make debug."; \
-		exit 1; \
-	fi; \
-	if [[ -n "$$VITE_PORT" ]]; then \
-		if [[ ! "$$VITE_PORT" =~ ^[0-9]+$$ ]] || (( $$VITE_PORT < 1 || $$VITE_PORT > 65535 )); then \
-			echo "Error: VITE_PORT must be an integer between 1 and 65535."; \
-			exit 1; \
-		fi; \
-		FRONTEND_PORT=$$VITE_PORT; \
-		if lsof -nP -iTCP:$$FRONTEND_PORT -sTCP:LISTEN > /dev/null 2>&1; then \
-			echo "Error: Requested VITE_PORT=$$FRONTEND_PORT is already in use."; \
-			exit 1; \
-		fi; \
-	else \
-		for candidate_port in $$(seq 3001 3100); do \
-			if ! lsof -nP -iTCP:$$candidate_port -sTCP:LISTEN > /dev/null 2>&1; then \
-				FRONTEND_PORT=$$candidate_port; \
-				break; \
-			fi; \
-		done; \
-	fi; \
-	if [[ -z "$$FRONTEND_PORT" ]]; then \
-		echo "Error: Could not find a free frontend port in range 3001-3100."; \
-		exit 1; \
-	fi; \
-	cleanup() { \
-		echo ""; \
-		echo "Stopping servers... logs saved to $$DEBUG_DIR/"; \
-		if [[ -n "$$FRONTEND_PID" ]]; then \
-			pkill -P "$$FRONTEND_PID" 2>/dev/null || true; \
-			kill "$$FRONTEND_PID" 2>/dev/null || true; \
-			wait "$$FRONTEND_PID" 2>/dev/null || true; \
-		fi; \
-		if [[ -n "$$BACKEND_PID" ]]; then \
-			pkill -P "$$BACKEND_PID" 2>/dev/null || true; \
-			kill "$$BACKEND_PID" 2>/dev/null || true; \
-			wait "$$BACKEND_PID" 2>/dev/null || true; \
-		fi; \
-	}; \
-	trap cleanup EXIT; \
-	VITE_PORT="$$FRONTEND_PORT" uv run streamlit run "$$SCRIPT" \
-		--server.headless=true \
-		--server.runOnSave=true \
-		--browser.gatherUsageStats=false \
-		--global.developmentMode=true \
-		>> "$$DEBUG_DIR/backend.log" 2>&1 & \
-	BACKEND_PID=$$!; \
-	echo ""; \
-	echo "Starting debug session: $$SCRIPT"; \
-	BACKEND_READY=false; \
-	for i in $$(seq 1 60); do \
-		if ! kill -0 "$$BACKEND_PID" > /dev/null 2>&1; then \
-			echo "Error: Streamlit backend exited before startup completed. Check $$DEBUG_DIR/backend.log"; \
-			exit 1; \
-		fi; \
-		DETECTED_BACKEND_PORT=$$(awk '/[Ss]erver started on|Starting uvicorn runner on/ { n=split($$NF, a, ":"); port=a[n] } END { if (port ~ /^[0-9]+$$/) print port }' "$$DEBUG_DIR/backend.log"); \
-		if [[ -n "$$DETECTED_BACKEND_PORT" ]]; then \
-			BACKEND_PORT=$$DETECTED_BACKEND_PORT; \
-		fi; \
-		if [[ -n "$$BACKEND_PORT" ]] && curl -fsS "http://localhost:$$BACKEND_PORT/_stcore/health" > /dev/null 2>&1; then \
-			BACKEND_READY=true; \
-			break; \
-		fi; \
-		sleep 1; \
-	done; \
-	if [[ -z "$$BACKEND_PORT" ]]; then \
-		echo "Error: Could not determine backend port for debug session. Check $$DEBUG_DIR/backend.log"; \
-		exit 1; \
-	fi; \
-	if [[ "$$BACKEND_READY" == "false" ]]; then \
-		echo "Error: Streamlit backend did not become healthy on port $$BACKEND_PORT. Check $$DEBUG_DIR/backend.log"; \
-		exit 1; \
-	fi; \
-	if lsof -nP -iTCP:$$FRONTEND_PORT -sTCP:LISTEN > /dev/null 2>&1; then \
-		if [[ -n "$$VITE_PORT" ]]; then \
-			echo "Error: Requested VITE_PORT=$$FRONTEND_PORT became unavailable before frontend startup."; \
-		else \
-			echo "Error: Selected frontend port $$FRONTEND_PORT became unavailable before frontend startup."; \
-		fi; \
-		echo "Please rerun make debug."; \
-		exit 1; \
-	fi; \
-	( \
-		cd frontend && \
-		DEBUG_TO_CONSOLE=1 \
-		DEV_SERVER_BACKEND_URL="http://localhost:$$BACKEND_PORT" \
-		VITE_PORT="$$FRONTEND_PORT" yarn start -- --strictPort --bypass-lock \
-	) >> "$$DEBUG_DIR/frontend.log" 2>&1 & \
-	FRONTEND_PID=$$!; \
-	BACKEND_READY=true; \
-	FRONTEND_READY=false; \
-	PROXY_READY=false; \
-	for i in $$(seq 1 60); do \
-		if ! kill -0 "$$BACKEND_PID" > /dev/null 2>&1; then \
-			echo "Error: Streamlit backend exited before startup completed. Check $$DEBUG_DIR/backend.log"; \
-			exit 1; \
-		fi; \
-		if [[ "$$FRONTEND_READY" == "false" ]] && ! kill -0 "$$FRONTEND_PID" > /dev/null 2>&1; then \
-			echo "Error: Frontend dev server exited before startup completed. Check $$DEBUG_DIR/frontend.log"; \
-			exit 1; \
-		fi; \
-		if [[ "$$BACKEND_READY" == "false" ]] && curl -fsS "http://localhost:$$BACKEND_PORT/_stcore/health" > /dev/null 2>&1; then \
-			BACKEND_READY=true; \
-		fi; \
-		if [[ "$$FRONTEND_READY" == "false" ]] && curl -fsS "http://localhost:$$FRONTEND_PORT" > /dev/null 2>&1; then \
-			FRONTEND_READY=true; \
-		fi; \
-		if [[ "$$PROXY_READY" == "false" ]] && curl -fsS "http://localhost:$$FRONTEND_PORT/_stcore/health" > /dev/null 2>&1; then \
-			PROXY_READY=true; \
-		fi; \
-		if [[ "$$BACKEND_READY" == "true" ]] && [[ "$$FRONTEND_READY" == "true" ]] && [[ "$$PROXY_READY" == "true" ]]; then \
-			break; \
-		fi; \
-		sleep 1; \
-	done; \
-	echo ""; \
-	if [[ "$$BACKEND_READY" == "false" ]] || [[ "$$FRONTEND_READY" == "false" ]] || [[ "$$PROXY_READY" == "false" ]]; then \
-		echo "Warning: Servers may not have started correctly. Check log files."; \
-		echo ""; \
-	fi; \
-	echo "  App URL:      http://localhost:$$FRONTEND_PORT"; \
-	echo "  Backend URL:  http://localhost:$$BACKEND_PORT"; \
-	echo "  Proxy target: http://localhost:$$FRONTEND_PORT -> http://localhost:$$BACKEND_PORT"; \
-	echo ""; \
-	echo "  Log files:"; \
-	echo "    $$DEBUG_DIR/backend.log  - Streamlit/Python output"; \
-	echo "    $$DEBUG_DIR/frontend.log - Vite/browser console output"; \
-	echo "    $$DEBUG_ROOT/latest      - Symlink to latest debug session"; \
-	echo ""; \
-	echo "Press Ctrl+C to stop."; \
-	echo ""; \
-	wait
+	@uv run --locked python scripts/debug_session.py "$(filter-out $@,$(MAKECMDGOALS))"
 
 .PHONY: frontend-lint
 # Lint and check formatting of frontend files.
 frontend-lint:
-	cd frontend/ ; yarn formatCheck
-	cd frontend/ ; yarn lint
+	cd frontend && yarn run format-and-lint:check
 
 .PHONY: frontend-types
 # Run the frontend type checker.
 frontend-types:
-	cd frontend/ ; yarn workspaces foreach --all --parallel run typecheck
+	@# The root config lists only some workspaces.
+	cd frontend && yarn exec tsc --build --noEmit */tsconfig.json
 
 .PHONY: frontend-format
 # Format frontend files.
@@ -672,52 +502,56 @@ cli-smoke-tests:
 # cannot resolve; root `ty check` still checks its `streamlit.*` calls.
 # `make python-types` applies the same per-template treatment to the full set.
 .PHONY: check
-# Run all checks (format, lint, types, unit tests) on changed files only. Useful to verify the current state of the codebase before committing.
+# Apply fixes and check changed files. Set BASE to include committed changes.
+check: export CHECK_MAKE = $(MAKE)
 check:
-	@echo "=== Checking changed files ==="
-	@CHANGED=$$(uv run python scripts/get_changed_files.py --all); \
+	@select_changed() { \
+		if [ -n "$$BASE" ]; then \
+			set -- "$$@" "--base-branch=$$BASE"; \
+		fi; \
+		uv run python scripts/get_changed_files.py "$$@"; \
+	}; \
+	CHANGED=$$(select_changed --all) || exit 1; \
 	if [ -z "$$CHANGED" ]; then \
-		echo "No changed files found."; \
+		echo "No changed files. No checks ran."; \
 		exit 0; \
 	fi; \
+	FE_FILES=$$(select_changed --frontend --strip-prefix frontend/) || exit 1; \
+	FE_TESTS=$$(select_changed --frontend-tests --strip-prefix frontend/) || exit 1; \
+	PY_FILES=$$(select_changed --python) || exit 1; \
+	PY_TESTS=$$(select_changed --python-tests) || exit 1; \
+	E2E_TESTS=""; \
+	if [ "$$E2E_CHECK" = "true" ]; then \
+		E2E_TESTS=$$(select_changed --e2e --strip-prefix e2e_playwright/) || exit 1; \
+	fi; \
+	echo "Applying automatic fixes and checking the resulting changes."; \
 	echo "Changed files:"; \
 	echo "$$CHANGED" | tr ' ' '\n' | sed 's/^/  /'; \
-	echo ""
-	@# Start frontend (format, lint, knip, types, tests) in background, run Python + pre-commit + Python tests in foreground
-	@# Set FAST_CHECK=true to skip mypy, frontend-types, and unit tests
-	@# Set E2E_CHECK=true to also run changed e2e tests (in background, parallel to frontend)
-	@# Note: ty runs on all files (not just changed) because include/exclude config is ignored for single files, and ty is fast
-	@FE_OUT=$$(mktemp) || { echo "Failed to create temp file"; exit 1; }; \
+	echo ""; \
+	FE_OUT=$$(mktemp) || { echo "Failed to create temp file"; exit 1; }; \
 	E2E_OUT=""; \
-	FE_FILES=$$(uv run python scripts/get_changed_files.py --frontend --strip-prefix frontend/); \
-	FE_CHECK=$$(uv run python scripts/get_changed_files.py --frontend); \
-	FE_TESTS=$$(uv run python scripts/get_changed_files.py --frontend-tests --strip-prefix frontend/); \
 	( \
 		if [ -n "$$FE_FILES" ]; then \
-			echo "=== Frontend: format (oxfmt) ===" && \
+			echo "=== Frontend: apply formatting (Oxfmt) ===" && \
 			cd frontend && yarn exec oxfmt --config ./.oxfmtrc.json $$FE_FILES && \
 			cd .. && \
 			echo "" && \
-			echo "=== Frontend: lint (oxlint) ===" && \
-			cd frontend && yarn exec oxlint --config ./.oxlintrc.json --fix --deny-warnings $$FE_FILES && \
-			cd .. && \
-			echo "" && \
-			echo "=== Frontend: lint (eslint) ===" && \
-			cd frontend && yarn exec eslint --fix $$FE_FILES && \
+			echo "=== Frontend: apply lint fixes (Oxlint) ===" && \
+			cd frontend && yarn exec oxlint --config ./.oxlintrc.json --fix --deny-warnings --no-error-on-unmatched-pattern $$FE_FILES && \
 			cd .. && \
 			echo ""; \
 		else \
 			echo "No frontend files changed." && \
 			echo ""; \
 		fi && \
-		if [ -n "$$FE_CHECK" ]; then \
+		if [ -n "$$FE_FILES" ]; then \
 			echo "=== Frontend: dependency check (knip) ===" && \
-			$(MAKE) frontend-knip && \
+			"$$CHECK_MAKE" frontend-knip && \
 			echo ""; \
 		fi && \
-		if [ -n "$$FE_CHECK" ] && [ "$$FAST_CHECK" != "true" ]; then \
+		if [ -n "$$FE_FILES" ] && [ "$$FAST_CHECK" != "true" ]; then \
 			echo "=== Frontend: type check (tsc) ===" && \
-			$(MAKE) frontend-types && \
+			"$$CHECK_MAKE" frontend-types && \
 			echo ""; \
 		fi && \
 		if [ -n "$$FE_TESTS" ] && [ "$$FAST_CHECK" != "true" ]; then \
@@ -729,7 +563,6 @@ check:
 	E2E_PID=""; \
 	if [ "$$E2E_CHECK" = "true" ]; then \
 		E2E_OUT=$$(mktemp) || { echo "Failed to create E2E temp file"; exit 1; }; \
-		E2E_TESTS=$$(uv run python scripts/get_changed_files.py --e2e --strip-prefix e2e_playwright/); \
 		if [ -n "$$E2E_TESTS" ]; then \
 			( \
 				echo "=== E2E: tests (playwright) ===" && \
@@ -738,13 +571,12 @@ check:
 			) > "$$E2E_OUT" 2>&1 & E2E_PID=$$!; \
 		fi; \
 	fi; \
-	PY_FILES=$$(uv run python scripts/get_changed_files.py --python); \
 	PY_EXIT=0; \
 	if [ -n "$$PY_FILES" ]; then \
-		echo "=== Python: lint (ruff) ===" && \
+		echo "=== Python: apply lint fixes (Ruff) ===" && \
 		uv run ruff check --fix $$PY_FILES && \
 		echo "" && \
-		echo "=== Python: format (ruff) ===" && \
+		echo "=== Python: apply formatting (Ruff) ===" && \
 		uv run ruff format $$PY_FILES && \
 		echo "" && \
 		echo "=== Python: type check (ty) ===" && \
@@ -777,9 +609,8 @@ check:
 		echo "=== Python checks failed! ==="; \
 		exit 1; \
 	fi; \
-	CHANGED=$$(uv run python scripts/get_changed_files.py --all); \
 	if [ -n "$$CHANGED" ]; then \
-		echo "=== Pre-commit hooks ===" && \
+		echo "=== Pre-commit hooks (may edit files) ===" && \
 		SKIP=oxlint-frontend,oxfmt-frontend uv run pre-commit run --files $$CHANGED && \
 		echo "" || { \
 			kill $$FE_PID 2>/dev/null; \
@@ -789,7 +620,6 @@ check:
 			exit 1; \
 		}; \
 	fi; \
-	PY_TESTS=$$(uv run python scripts/get_changed_files.py --python-tests); \
 	if [ -n "$$PY_TESTS" ] && [ "$$FAST_CHECK" != "true" ]; then \
 		echo "=== Python: tests (pytest) ===" && \
 		echo "Running: $$PY_TESTS" && \
@@ -821,8 +651,8 @@ check:
 		echo "If you implemented changes in the frontend, make sure to call 'make frontend-fast' to use the up-to-date frontend build in the test."; \
 		echo "You can find test-results in ./e2e_playwright/test-results"; \
 		exit 1; \
-	fi
-	@echo "=== All checks passed! ==="
+	fi; \
+	echo "=== All checks passed after automatic fixes. ==="
 
 .PHONY: autofix
 # Autofix linting and formatting errors.

@@ -14,8 +14,15 @@
  * limitations under the License.
  */
 
-import { memo, type ReactElement, type ReactNode, useEffect } from "react"
+import {
+  memo,
+  type ReactElement,
+  type ReactNode,
+  useEffect,
+  useRef,
+} from "react"
 
+import { ToolbarScrollBoundary } from "~lib/components/shared/Toolbar/ToolbarScrollBoundary"
 import type { WidgetStateManager } from "~lib/WidgetStateManager"
 
 import { StyledForm } from "./styled-components"
@@ -27,9 +34,7 @@ export interface Props {
   children?: ReactNode
   widgetMgr: WidgetStateManager
   border: boolean
-  // TODO(lawilby): This prop drill-down can be removed once
-  // we are using a portal to render the toolbars. But we want to
-  // do a patch to reduce the impact on existing usages of st.form.
+  /** `auto` makes the form a scroll container, so toolbars inside sit beside their element. */
   overflow?: React.CSSProperties["overflow"]
   /** Whether the form fills its parent and grows to fit taller content. */
   isStretchHeight?: boolean
@@ -52,15 +57,23 @@ function Form(props: Props): ReactElement {
     widgetMgr.setFormSubmitBehaviors(formId, clearOnSubmit, enterToSubmit)
   }, [widgetMgr, formId, clearOnSubmit, enterToSubmit])
 
+  const formRef = useRef<HTMLDivElement>(null)
+
   return (
     <StyledForm
+      ref={formRef}
       className="stForm"
       data-testid="stForm"
       border={border}
       overflow={overflow}
       isStretchHeight={isStretchHeight}
     >
-      {children}
+      <ToolbarScrollBoundary
+        isScrollable={overflow === "auto"}
+        scrollContainerRef={formRef}
+      >
+        {children}
+      </ToolbarScrollBoundary>
     </StyledForm>
   )
 }

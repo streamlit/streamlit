@@ -17,7 +17,7 @@
 import { GridCellKind } from "@glideapps/glide-data-grid"
 import { act, renderHook, waitFor } from "@testing-library/react"
 import { Field, Utf8 } from "apache-arrow"
-import { describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import type { DataframeChunkResponsePayload } from "@streamlit/protobuf"
 
@@ -389,6 +389,97 @@ describe("useLazyDataLoader", () => {
       expect(result.current.getCellContent([0, 2]).kind).toBe(
         GridCellKind.Loading
       )
+    })
+  })
+
+  it("returns an error cell when a chunk has fewer rows than its page", () => {
+    const { client } = makeClient(() => Promise.resolve({}))
+    // The seeded chunk has 2 rows, but a page of 4 rows is expected.
+    const { result } = renderLoader(client, 4)
+
+    expect(result.current.getCellContent([0, 3])).toMatchObject({
+      isError: true,
+      errorDetails: expect.stringContaining("Row index is out of range: 3"),
+    })
+    expect(isErrorCell(result.current.getCellContent([0, 1]))).toBe(false)
+  })
+
+  describe("request scheduling", () => {
+    const flushRequests = (): Promise<void> =>
+      act(async () => {
+        await vi.runAllTimersAsync()
+      })
+
+    beforeEach(() => {
+      vi.useFakeTimers()
+    })
+
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it("does not request a chunk again while it is in flight", async () => {
+      const { client, request } = makeClient(() => new Promise(() => {}))
+      const { result } = renderLoader(client)
+
+      result.current.getCellContent([0, 2])
+      await flushRequests()
+      expect(request).toHaveBeenCalledTimes(1)
+
+      expect(result.current.getCellContent([0, 2]).kind).toBe(
+        GridCellKind.Loading
+      )
+      await flushRequests()
+      expect(request).toHaveBeenCalledTimes(1)
+    })
+
+    it("shows an error cell when the server returns an empty chunk", async () => {
+      const { client } = makeClient(() =>
+        Promise.resolve({ sourceId: SOURCE_ID, offset: PAGE_SIZE })
+      )
+      const { result } = renderLoader(client)
+
+      result.current.getCellContent([0, 2])
+      await flushRequests()
+
+      expect(result.current.getCellContent([0, 2])).toMatchObject({
+        isError: true,
+        errorDetails: "Received an empty chunk from the server.",
+      })
+      // Rows of the loaded chunk are not affected.
+      expect(isErrorCell(result.current.getCellContent([0, 0]))).toBe(false)
+    })
+
+    it("only requests the visible chunks that are not loaded", async () => {
+      const { client, request } = makeClient(() => new Promise(() => {}))
+      const { result } = renderLoader(client, PAGE_SIZE, 6)
+
+      // Rows 0-3 span the seeded chunk 0 and the missing chunk 1, while
+      // chunk 2 stays off-screen.
+      result.current.onVisibleRegionChanged({
+        x: 0,
+        y: 0,
+        width: 1,
+        height: 4,
+      })
+      await flushRequests()
+
+      expect(request.mock.calls.map(call => call[0].offset)).toEqual([2])
+    })
+
+    it("does not request chunks when the source has no rows", async () => {
+      const { client, request } = makeClient(() => new Promise(() => {}))
+      const { result } = renderLoader(client, PAGE_SIZE, 0)
+
+      result.current.onVisibleRegionChanged({
+        x: 0,
+        y: 2,
+        width: 1,
+        height: 2,
+      })
+      await flushRequests()
+
+      expect(request).not.toHaveBeenCalled()
     })
   })
 })

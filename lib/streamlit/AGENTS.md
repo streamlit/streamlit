@@ -14,7 +14,7 @@ not applicable to scripts and e2e tests.
 
 - Browser hosts such as stlite run Streamlit on Emscripten builds of CPython (Pyodide), which can't start threads. `env_util.IS_EMSCRIPTEN` is true there. Some hosts also install Streamlit without `click`.
 - Code that starts a thread (`threading.Thread`, `threading.Timer`, `ThreadPoolExecutor`) needs a fallback gated on `env_util.IS_EMSCRIPTEN`, such as `call_later` on the running event loop or running the work inline, unless it never runs there (for example, CLI-only code). List the module and its reason in `_THREAD_STARTING_MODULES` in `lib/tests/streamlit/emscripten_test.py`, and test the fallback with the `emscripten_without_threads` fixture.
-- `import streamlit`, loading the config, and `prepare_streamlit_environment` must not import `click`, unless a `STREAMLIT_*` environment variable needs converting. Outside CLI modules such as `web/cli.py`, import it inside the function that needs it. `test_runtime_does_not_import_click` checks this.
+- `import streamlit`, loading the config, and `prepare_streamlit_environment` must not import `click`, unless a `STREAMLIT_*` environment variable needs converting. On Emscripten without `click`, config skips those variables with a warning. Outside CLI modules such as `web/cli.py`, import it inside the function that needs it. `test_runtime_does_not_import_click` checks this.
 
 ## Logging
 
@@ -57,7 +57,8 @@ as the only signal. If you show one of those, also log the same message.
   `refresh_mode="background"`, JSON keys dropped, `st.echo` cannot read the
   source file). Use `st.exception(StreamlitAPIWarning)` when the in-app stack
   should point at user code.
-- **Deprecations:** use `show_deprecation_warning()`, which already logs.
+- **Deprecations:** use `show_deprecation_warning()`, which already warns in the
+  terminal. Say "in a future release" instead of a removal date.
 
 ## Element self-containment
 

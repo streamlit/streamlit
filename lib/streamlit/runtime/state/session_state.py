@@ -1994,6 +1994,7 @@ class SessionState:
             self._pending_resync.discard(widget_id)
             client_value_refused = True
 
+        previous_metadata = self._get_widget_metadata(widget_id)
         self._set_widget_metadata(metadata)
         # Registering is rendering: the run sends the widget to the browser,
         # even if it later replaces it or is interrupted.
@@ -2096,7 +2097,10 @@ class SessionState:
                 ):
                     serialized = metadata.serializer(widget_value)
                     self.query_params.set_corrected_value(
-                        user_key, serialized, metadata.value_type
+                        user_key,
+                        serialized,
+                        metadata.value_type,
+                        url_formatter=metadata.url_formatter,
                     )
                     restored_bound_value = True
                 elif (
@@ -2106,10 +2110,16 @@ class SessionState:
                 ):
                     serialized = metadata.serializer(widget_value)
                     if not self.query_params.stored_param_matches_corrected_value(
-                        user_key, serialized, metadata.value_type
+                        user_key,
+                        serialized,
+                        metadata.value_type,
+                        url_formatter=metadata.url_formatter,
                     ):
                         self.query_params.set_corrected_value(
-                            user_key, serialized, metadata.value_type
+                            user_key,
+                            serialized,
+                            metadata.value_type,
+                            url_formatter=metadata.url_formatter,
                         )
             elif (
                 user_key in self._new_session_state
@@ -2181,6 +2191,7 @@ class SessionState:
             widget_value_changed,
             incoming_serialized_value=incoming_serialized_value,
             incoming_serialized_values=incoming_serialized_values,
+            previous_metadata=previous_metadata,
         )
 
     def _check_unregistered_client_value(
@@ -2256,7 +2267,10 @@ class SessionState:
             return
         if not self._url_param_matches(metadata, user_key, serialized):
             self.query_params.set_corrected_value(
-                user_key, serialized, metadata.value_type
+                user_key,
+                serialized,
+                metadata.value_type,
+                url_formatter=metadata.url_formatter,
             )
 
     def _url_param_matches(
@@ -2503,7 +2517,10 @@ class SessionState:
             return  # No correction needed
 
         self.query_params.set_corrected_value(
-            user_key, serialized_value, metadata.value_type
+            user_key,
+            serialized_value,
+            metadata.value_type,
+            url_formatter=metadata.url_formatter,
         )
 
     def __contains__(self, key: str) -> bool:

@@ -47,7 +47,7 @@ const Particles: FC<React.PropsWithChildren<Props>> = ({
   const particleTypes = useMemo(
     () =>
       range(numParticles).map(() =>
-        // eslint-disable-next-line react-hooks/purity -- intentional randomness for particle variety
+        // eslint-disable-next-line react/purity -- intentional randomness for particle variety
         Math.floor(Math.random() * numParticleTypes)
       ),
     [numParticles, numParticleTypes]
@@ -59,7 +59,7 @@ const Particles: FC<React.PropsWithChildren<Props>> = ({
     <StyledParticles className={className} data-testid={className}>
       {particleTypes.map((particleType, i) => (
         <ParticleComponent
-          // eslint-disable-next-line @eslint-react/no-array-index-key
+          // eslint-disable-next-line react/no-array-index-key
           key={scriptRunId + i}
           particleType={particleType}
           resourceCrossOriginMode={resourceCrossOriginMode}

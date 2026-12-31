@@ -208,10 +208,10 @@ Expand/collapse chrome and collapsed-state behavior only. Author widgets rendere
 
 | Criterion | Level | Status | Notes |
 | --------- | ----- | ------ | ----- |
-| 2.1.1 Keyboard | A | Library gap | Above the `sm` breakpoint, **Collapse** uses `visibility: hidden` until pointer hover (`StyledCollapseSidebarButton` / `showSidebarCollapse`); there is no keyboard shortcut to collapse. On small viewports the control stays visible. **Expand** remains keyboard-operable from the header when collapsed. |
-| 2.4.3 Focus Order | A | Library gap | Collapsed sidebar uses `transform: translateX(...)` with `min/max-width: 0` but is not marked `inert` / `aria-hidden`, so Tab and assistive technology can still reach focusable descendants while the sidebar is off-screen (`StyledSidebar`). |
+| 2.1.1 Keyboard | A | Library meets | At or above the `md` breakpoint, **Collapse** is transparent (`opacity: 0`) until pointer hover over the sidebar or keyboard focus on the button, so it stays in the tab order (`StyledCollapseSidebarButton`); below `md`, where the sidebar is an overlay, and on touch-only devices (`hover: none`), it is always visible. Activating **Expand** moves focus to **Collapse**, and activating **Collapse** (or pressing Escape on an overlay sidebar) moves focus back to **Expand** in the header. There is no keyboard shortcut to collapse on desktop. |
+| 2.4.3 Focus Order | A | Library meets | A collapsed sidebar's content is `inert`, so its descendants leave the tab order and the accessibility tree (`StyledSidebarContent`), and the section keeps its `aria-label="Sidebar"` only while expanded. An open overlay sidebar (below `md`) behaves like a modal drawer. Activating **Expand** moves focus to **Collapse**. While the overlay is open, the covered page is unreachable: the header and main area are `inert` and the skip link is not rendered. Toasts stack above the overlay and stay reachable. Escape closes it, unless a popup already handled the key, an `st.dialog` is open, or an element is fullscreen. At or above `md` the sidebar is non-modal and stays in the page's tab order. |
 | 4.1.2 Name, Role, Value | A | Library meets | Sidebar `aria-label="Sidebar"`; collapse `aria-label="Collapse sidebar"` with `aria-expanded` / `aria-controls`; expand `aria-label="Expand sidebar"`. |
-| 2.4.7 Focus Visible | AA | Library meets | When the collapse control is shown, soft muted focus is drawn; contrast fails **1.4.11** — see [1.4.11](#1411-non-text-contrast). Hover-gated reachability is scored under **2.1.1**, not here. |
+| 2.4.7 Focus Visible | AA | Library meets | When the collapse control is shown, soft muted focus is drawn; contrast fails **1.4.11** — see [1.4.11](#1411-non-text-contrast). Keyboard focus reveals the control (scored under **2.1.1**). |
 | 2.5.8 Target Size | AA | Library meets | Collapse / expand share `headerItemHeight` sizing at the default root. |
 
 ### Page navigation
@@ -318,9 +318,7 @@ Defaults and shell chrome that fall short of a scored criterion today. Sorted Le
 
 ### Level A
 
-- **2.1.1 Sidebar collapse control is hover-revealed.** Above the `sm` breakpoint the collapse control uses `visibility: hidden` until pointer hover (`StyledCollapseSidebarButton` / `showSidebarCollapse`); there is no keyboard shortcut to collapse. Expand from the header remains available when collapsed. See [Sidebar chrome](#sidebar-chrome).
 - **2.1.1 Sidebar nav section headers are pointer-only.** `NavSection` renders `StyledSidebarNavSectionHeader` as a `<header onClick={onToggle}>` with no button role, tab stop, or key handler, so keyboard users cannot expand or collapse a section. See [Page navigation](#page-navigation).
-- **2.4.3 Collapsed sidebar stays in the tab and assistive-technology order.** Collapsed chrome uses `translateX` off-screen without `inert` / `aria-hidden` on the sidebar section, so Tab and assistive technology can still reach focusable descendants while the sidebar is off-screen. See [Sidebar chrome](#sidebar-chrome).
 - **4.1.2 Sidebar nav section toggles lack name/role/state.** The same `NavSection` headers have no button role and no `aria-expanded`; `isExpanded` only drives styling and whether children render. See [Page navigation](#page-navigation).
 - **4.1.2 `st.toast` alertdialog has no accessible name.** React Aria `useToast` sets `aria-labelledby` to a title id that `StreamlitToastItem` never mounts; close-button “Close” does not name the toast. See [Toast / skills nudge](#toast--skills-nudge).
 

@@ -104,11 +104,20 @@ const MOCK_TIME_COLUMN_TEMPLATE: BaseColumnProps = {
   },
 }
 
-function getTodayIsoDate(): string {
-  return new Date().toISOString().split("T")[0]
-}
+// Inputs without a date, such as "10:30", use the current UTC date. The tests
+// set a fixed date so that the results stay the same past midnight.
+const TODAY = "2024-03-15"
 
 const EXAMPLE_DATE = new Date("2023-04-25T10:30:00.000Z")
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date(`${TODAY}T12:00:00.000Z`))
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+})
 
 describe("DateTimeColumn", () => {
   it("creates a valid column instance", () => {
@@ -147,11 +156,11 @@ describe("DateTimeColumn", () => {
     // valid date string with timezone
     ["2023-04-25T10:30:00.000+02:00", "2023-04-25T08:30:00.000"],
     // valid time string
-    ["10:30", getTodayIsoDate() + "T10:30:00.000"],
+    ["10:30", `${TODAY}T10:30:00.000`],
     // valid time string with milliseconds
-    ["10:30:25.123", getTodayIsoDate() + "T10:30:25.123"],
+    ["10:30:25.123", `${TODAY}T10:30:25.123`],
     // valid time string with seconds
-    ["10:30:25", getTodayIsoDate() + "T10:30:25.000"],
+    ["10:30:25", `${TODAY}T10:30:25.000`],
     // valid month string
     ["Jan 2023", "2023-01-01T00:00:00.000"],
     // valid month string with day
@@ -333,6 +342,33 @@ describe("DateTimeColumn", () => {
     )
   })
 
+  it.each([
+    {
+      option: "timezone",
+      expectedDetails: "Failed to adjust to the provided timezone: 5",
+    },
+    {
+      option: "format",
+      expectedDetails: "Failed to format the date for rendering with: 5",
+    },
+  ])(
+    "returns an error cell for dates when $option is not a string",
+    ({ option, expectedDetails }) => {
+      const mockColumn = DateTimeColumn({
+        ...MOCK_DATETIME_COLUMN_TEMPLATE,
+        columnTypeOptions: { [option]: 5 },
+      })
+
+      expect(mockColumn.getCell(EXAMPLE_DATE)).toMatchObject({
+        isError: true,
+        data: "2023-04-25T10:30:00.000Z",
+        errorDetails: expect.stringContaining(expectedDetails),
+      })
+      // Empty cells have no date to adjust or format.
+      expect(isErrorCell(mockColumn.getCell(null))).toBe(false)
+    }
+  )
+
   it("keeps a zero UTC offset on empty cells", () => {
     const mockColumn = DateTimeColumn({
       ...MOCK_DATETIME_COLUMN_TEMPLATE,
@@ -513,11 +549,11 @@ describe("DateColumn", () => {
     // valid date string with timezone
     ["2023-04-25T10:30:00.000+02:00", "2023-04-25"],
     // valid time string
-    ["10:30", getTodayIsoDate()],
+    ["10:30", TODAY],
     // valid time string with milliseconds
-    ["10:30:25.123", getTodayIsoDate()],
+    ["10:30:25.123", TODAY],
     // valid time string with seconds
-    ["10:30:25", getTodayIsoDate()],
+    ["10:30:25", TODAY],
     // valid month string
     ["Jan 2023", "2023-01-01"],
     // valid month string with day

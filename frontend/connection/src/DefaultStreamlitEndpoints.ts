@@ -36,7 +36,7 @@ import { parseUriIntoBaseParts } from "./utils"
 
 const LOG = getLogger("DefaultStreamlitEndpoints")
 
-interface Props {
+export interface StreamlitEndpointsProps {
   getServerUri: () => URL | undefined
   csrfEnabled: boolean
   sendClientError: (
@@ -76,7 +76,7 @@ export class DefaultStreamlitEndpoints implements StreamlitEndpoints {
 
   private staticConfigUrl: string | null
 
-  public constructor(props: Props) {
+  public constructor(props: StreamlitEndpointsProps) {
     this.getServerUri = props.getServerUri
     this.csrfEnabled = props.csrfEnabled
     this.sendClientError = props.sendClientError

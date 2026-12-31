@@ -81,6 +81,9 @@ gh run view {RUN_ID} --json jobs --jq '.jobs[] | select(.conclusion == "failure"
 gh run view {RUN_ID} --json jobs --jq '.jobs[] | select(.conclusion == "failure") | {name: .name, steps: [.steps[] | select(.conclusion == "failure") | .name]}'
 ```
 
+If `js-unit-tests` reports a failed frontend check or test shard, inspect the
+failed `js-static-checks` or `js-test-shards` job for the cause.
+
 ### 5. Download & Analyze Logs
 
 **Primary method:**
@@ -109,8 +112,8 @@ gh run view {RUN_ID} --log-failed 2>&1 | grep -B 5 -A 10 -iE "error|fail|excepti
 # Python tests - pytest summary
 gh run view {RUN_ID} --log-failed 2>&1 | grep -E -A 50 "FAILED|ERROR|short test summary"
 
-# TypeScript/ESLint errors
-gh run view {RUN_ID} --log-failed 2>&1 | grep -E -B 2 -A 5 "error TS|error  "
+# TypeScript and Oxlint errors
+gh run view {RUN_ID} --log-failed 2>&1 | grep -E -B 2 -A 5 "error TS[0-9]+|: (error|warning) |[×⚠]"
 
 # E2E snapshot mismatches
 gh run view {RUN_ID} --log-failed 2>&1 | grep -E -B 2 -A 5 "Missing snapshot for|Snapshot mismatch for"
@@ -183,7 +186,7 @@ Analyzing: [TYPE] Javascript Unit Tests → Run type checks
 
 Category: TYPE
 Workflow: js-tests.yml
-Job:      js-unit-tests (ID: 12345678)
+Job:      js-static-checks (ID: 12345678)
 Step:     Run type checks
 
 Error snippet:

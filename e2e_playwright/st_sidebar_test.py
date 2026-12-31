@@ -16,11 +16,14 @@ import math
 from collections.abc import Callable
 from typing import cast
 
+import pytest
 from playwright.sync_api import Locator, Page, expect
 
-from e2e_playwright.conftest import ImageCompareFunction, wait_until
+from e2e_playwright.conftest import ImageCompareFunction, build_app_url, wait_until
 from e2e_playwright.shared.app_utils import (
     check_top_level_class,
+    get_selectbox,
+    goto_app,
 )
 from e2e_playwright.shared.vega_utils import get_vega_graphics_document
 
@@ -519,3 +522,336 @@ def test_sidebar_stays_open_on_custom_component_popover_click_mobile(app: Page):
 
     # Sidebar should remain expanded (not collapse due to click on portal-like element)
     expect(sidebar).to_have_attribute("data-collapsed", "false")
+
+
+def test_sidebar_can_be_collapsed_and_expanded_with_keyboard(app: Page):
+    """Test that the keyboard reaches the collapse button and that a collapsed
+    sidebar stays out of the Tab order, including after a main-area popup closes.
+    """
+    sidebar = app.get_by_test_id("stSidebar")
+    expect(sidebar).to_have_attribute("data-collapsed", "false")
+    sidebar_content = app.get_by_test_id("stSidebarContent")
+    expect(sidebar_content).not_to_have_attribute("inert", "")
+
+    # The collapse button stays transparent until the pointer hovers the sidebar
+    # or the button gets focus.
+    collapse_container = app.get_by_test_id("stSidebarCollapseButton")
+    collapse_button = collapse_container.get_by_role("button", name="Collapse sidebar")
+    expect(collapse_container).to_have_css("opacity", "0")
+
+    # Tab past the skip link to the collapse button, which focus reveals. Firefox
+    # also stops on the sidebar's scrollable area first, so don't assume a count.
+    for _ in range(4):
+        app.keyboard.press("Tab")
+        if collapse_button.evaluate("el => el === document.activeElement"):
+            break
+    expect(collapse_button).to_be_focused()
+    expect(collapse_container).to_have_css("opacity", "1")
+
+    app.keyboard.press("Enter")
+    wait_until(app, create_sidebar_collapsed_checker(sidebar))
+    expect(sidebar_content).to_have_attribute("inert", "")
+    # The empty off-screen section isn't exposed as a Sidebar landmark.
+    expect(app.get_by_role("region", name="Sidebar")).to_have_count(0)
+
+    # Focus moves to the expand button instead of falling back to the page body.
+    expand_button = app.get_by_test_id("stExpandSidebarButton")
+    expect(expand_button).to_be_focused()
+
+    # The widgets of the off-screen sidebar are skipped going forward ...
+    for _ in range(3):
+        app.keyboard.press("Tab")
+        expect(sidebar.locator(":focus")).to_have_count(0)
+
+    # ... and still after a main-area selectbox opens and closes. Its dropdown
+    # makes React Aria hide the rest of the page and restore it on close.
+    get_selectbox(app, "Main select").get_by_role("combobox").click()
+    dropdown = app.get_by_test_id("stSelectboxVirtualDropdown")
+    expect(dropdown).to_be_visible()
+    app.keyboard.press("Escape")
+    expect(dropdown).not_to_be_visible()
+    expect(sidebar_content).to_have_attribute("inert", "")
+
+    # ... and backward (the sidebar precedes the header in DOM order).
+    expand_button.focus()
+    app.keyboard.press("Shift+Tab")
+    expect(app.get_by_test_id("stSkipToContent")).to_be_focused()
+
+    expand_button.focus()
+    app.keyboard.press("Enter")
+    wait_until(app, create_sidebar_expanded_checker(sidebar))
+    expect(sidebar_content).not_to_have_attribute("inert", "")
+    expect(app.get_by_role("region", name="Sidebar")).to_have_count(1)
+
+    # Opening the sidebar moves focus to the collapse button, which stays on
+    # screen while focused. It hides again once focus moves on.
+    expect(collapse_button).to_be_focused()
+    expect(collapse_container).to_have_css("opacity", "1")
+    app.keyboard.press("Tab")
+    expect(collapse_container).to_have_css("opacity", "0")
+    # The desktop sidebar sits beside the page, which stays reachable.
+    expect(app.get_by_test_id("stMain")).not_to_have_attribute("inert", "")
+
+    # Collapse with the mouse, then expand with the keyboard. The hover reveal
+    # doesn't outlast the pointer leaving, even though Firefox sends no mouseout
+    # once the sidebar is inert.
+    app.get_by_test_id("stSidebarHeader").hover()
+    expect(collapse_container).to_have_css("opacity", "1")
+    collapse_button.click()
+    wait_until(app, create_sidebar_collapsed_checker(sidebar))
+    app.mouse.move(800, 400)
+    expand_button.focus()
+    app.keyboard.press("Enter")
+    wait_until(app, create_sidebar_expanded_checker(sidebar))
+    app.keyboard.press("Tab")
+    expect(collapse_container).to_have_css("opacity", "0")
+
+
+def test_sidebar_collapse_button_stays_hidden_after_opening_with_mouse(app: Page):
+    """Test that opening the sidebar with the mouse focuses Collapse without
+    revealing it once the pointer leaves. That focus doesn't match
+    `:focus-visible`, unlike keyboard focus.
+    """
+    sidebar = app.get_by_test_id("stSidebar")
+    expand_button = app.get_by_test_id("stExpandSidebarButton")
+    collapse_container = app.get_by_test_id("stSidebarCollapseButton")
+    collapse_button = collapse_container.get_by_role("button", name="Collapse sidebar")
+
+    collapse_button.click()
+    wait_until(app, create_sidebar_collapsed_checker(sidebar))
+    expect(expand_button).to_be_focused()
+    expand_button.click()
+    wait_until(app, create_sidebar_expanded_checker(sidebar))
+    app.mouse.move(800, 400)
+
+    expect(collapse_button).to_be_focused()
+    expect(collapse_container).to_have_css("opacity", "0")
+
+
+def test_sidebar_collapse_button_always_visible_and_inert_when_collapsed_on_overlay(
+    app: Page,
+):
+    """Test that the collapse button doesn't depend on hover where the sidebar is
+    an overlay, and that the collapsed overlay is out of the Tab order.
+    """
+    sidebar = app.get_by_test_id("stSidebar")
+
+    # The sidebar collapses when the window narrows to a phone width.
+    app.set_viewport_size({"width": 400, "height": 800})
+    wait_until(app, create_sidebar_collapsed_checker(sidebar))
+    expect(app.get_by_test_id("stSidebarContent")).to_have_attribute("inert", "")
+
+    # Tab: skip link, then the expand button. No sidebar widget gets focus.
+    app.keyboard.press("Tab")
+    app.keyboard.press("Tab")
+    expect(app.get_by_test_id("stExpandSidebarButton")).to_be_focused()
+    expect(sidebar.locator(":focus")).to_have_count(0)
+
+    # The sidebar overlays the page at tablet widths. Keep the pointer outside
+    # it and expand with the keyboard, so only the viewport rule can reveal
+    # the collapse button.
+    app.set_viewport_size({"width": 700, "height": 800})
+    app.get_by_test_id("stExpandSidebarButton").focus()
+    app.keyboard.press("Enter")
+    wait_until(app, create_sidebar_expanded_checker(sidebar))
+    app.mouse.move(695, 795)
+    collapse_container = app.get_by_test_id("stSidebarCollapseButton")
+    # Opening the sidebar focuses the button, which would also reveal it. Tab away
+    # so only the viewport rule applies.
+    app.keyboard.press("Tab")
+    expect(collapse_container.get_by_role("button")).not_to_be_focused()
+    expect(collapse_container).to_have_css("opacity", "1")
+
+
+def test_overlay_sidebar_takes_focus_and_closes_on_escape(app: Page):
+    """Test that an open overlay sidebar behaves like a modal drawer: focus moves
+    into it, the page behind it is unreachable, and Escape closes it.
+    """
+    sidebar = app.get_by_test_id("stSidebar")
+    main = app.get_by_test_id("stMain")
+    header = app.get_by_test_id("stHeader")
+    skip_link = app.get_by_test_id("stSkipToContent")
+    expand_button = app.get_by_test_id("stExpandSidebarButton")
+    collapse_button = app.get_by_test_id("stSidebarCollapseButton").get_by_role(
+        "button", name="Collapse sidebar"
+    )
+
+    app.set_viewport_size({"width": 400, "height": 800})
+    wait_until(app, create_sidebar_collapsed_checker(sidebar))
+    expect(main).not_to_have_attribute("inert", "")
+    expect(skip_link).to_have_count(1)
+
+    expand_button.focus()
+    app.keyboard.press("Enter")
+    wait_until(app, create_sidebar_expanded_checker(sidebar))
+
+    # Focus moves into the sidebar and the page behind it is out of reach.
+    expect(collapse_button).to_be_focused()
+    expect(main).to_have_attribute("inert", "")
+    expect(header).to_have_attribute("inert", "")
+    # The skip link would target the inert main area, so it isn't rendered.
+    expect(skip_link).to_have_count(0)
+    for _ in range(14):
+        app.keyboard.press("Tab")
+        expect(main.locator(":focus")).to_have_count(0)
+        expect(main).not_to_be_focused()
+        expect(header.locator(":focus")).to_have_count(0)
+
+    # Escape closes a popup inside the sidebar without closing the sidebar, and
+    # the page stays unreachable afterward.
+    sidebar.get_by_test_id("stDateInput").first.get_by_role("spinbutton").first.click()
+    calendar = app.get_by_test_id("stDateInputCalendar")
+    expect(calendar).to_be_visible()
+    app.keyboard.press("Escape")
+    expect(calendar).not_to_be_visible()
+    expect(sidebar).to_have_attribute("data-collapsed", "false")
+    expect(main).to_have_attribute("inert", "")
+
+    # Escape then closes the sidebar and hands focus back to Expand.
+    app.keyboard.press("Escape")
+    wait_until(app, create_sidebar_collapsed_checker(sidebar))
+    expect(expand_button).to_be_focused()
+    expect(main).not_to_have_attribute("inert", "")
+    expect(header).not_to_have_attribute("inert", "")
+    expect(skip_link).to_have_count(1)
+
+
+def test_overlay_sidebar_keeps_page_inert_after_selectbox_closes(
+    app: Page, app_base_url: str
+):
+    """Test that closing a selectbox inside an open overlay sidebar doesn't make
+    the page behind it reachable again. React Aria hides the siblings of the
+    sidebar while the dropdown is open and clears `inert` on them when it closes.
+    """
+    goto_app(app, build_app_url(app_base_url, query={"sidebar_select": "1"}))
+    sidebar = app.get_by_test_id("stSidebar")
+    main = app.get_by_test_id("stMain")
+    header = app.get_by_test_id("stHeader")
+    skip_link = app.get_by_test_id("stSkipToContent")
+    collapse_button = app.get_by_test_id("stSidebarCollapseButton").get_by_role(
+        "button", name="Collapse sidebar"
+    )
+
+    app.set_viewport_size({"width": 400, "height": 800})
+    wait_until(app, create_sidebar_collapsed_checker(sidebar))
+    app.get_by_test_id("stExpandSidebarButton").focus()
+    app.keyboard.press("Enter")
+    wait_until(app, create_sidebar_expanded_checker(sidebar))
+
+    # Scroll the selectbox into view first: a scroll while its dropdown is open
+    # closes the dropdown.
+    combobox = get_selectbox(sidebar, "Sidebar select").get_by_role("combobox")
+    combobox.scroll_into_view_if_needed()
+    combobox.click()
+    dropdown = app.get_by_test_id("stSelectboxVirtualDropdown")
+    expect(dropdown).to_be_visible()
+    app.keyboard.press("Escape")
+    expect(dropdown).not_to_be_visible()
+
+    expect(sidebar).to_have_attribute("data-collapsed", "false")
+    expect(main).to_have_attribute("inert", "")
+    expect(header).to_have_attribute("inert", "")
+    expect(skip_link).to_have_count(0)
+    # Focus can't reach the page or a skip link, which couldn't move focus into
+    # the inert main area.
+    collapse_button.focus()
+    app.keyboard.press("Shift+Tab")
+    expect(main.locator(":focus")).to_have_count(0)
+    expect(main).not_to_be_focused()
+    expect(header.locator(":focus")).to_have_count(0)
+
+
+def test_overlay_sidebar_reopens_with_collapse_button_in_view(app: Page):
+    """Test that reopening a scrolled sidebar with the keyboard scrolls the
+    focused Collapse button into view instead of leaving it off-screen.
+    """
+    sidebar = app.get_by_test_id("stSidebar")
+    expand_button = app.get_by_test_id("stExpandSidebarButton")
+    collapse_button = app.get_by_test_id("stSidebarCollapseButton").get_by_role(
+        "button", name="Collapse sidebar"
+    )
+
+    app.set_viewport_size({"width": 400, "height": 500})
+    wait_until(app, create_sidebar_collapsed_checker(sidebar))
+    expand_button.focus()
+    app.keyboard.press("Enter")
+    wait_until(app, create_sidebar_expanded_checker(sidebar))
+
+    # Scroll the sidebar to the bottom so the Collapse button is out of view.
+    sidebar_content = app.get_by_test_id("stSidebarContent")
+    sidebar_content.evaluate("el => { el.scrollTop = el.scrollHeight }")
+    expect(collapse_button).not_to_be_in_viewport()
+
+    app.keyboard.press("Escape")
+    wait_until(app, create_sidebar_collapsed_checker(sidebar))
+    expect(expand_button).to_be_focused()
+    app.keyboard.press("Enter")
+    wait_until(app, create_sidebar_expanded_checker(sidebar))
+
+    expect(collapse_button).to_be_focused()
+    expect(collapse_button).to_be_in_viewport()
+
+
+def test_sidebar_keeps_scroll_position_when_reopened_with_mouse(app: Page):
+    """Test that expanding a scrolled sidebar with the mouse keeps its scroll
+    position. Only a keyboard open scrolls back to the top.
+    """
+    sidebar = app.get_by_test_id("stSidebar")
+    expand_button = app.get_by_test_id("stExpandSidebarButton")
+    collapse_button = app.get_by_test_id("stSidebarCollapseButton").get_by_role(
+        "button", name="Collapse sidebar"
+    )
+    sidebar_content = app.get_by_test_id("stSidebarContent")
+
+    app.set_viewport_size({"width": 1280, "height": 400})
+    collapse_button.click()
+    wait_until(app, create_sidebar_collapsed_checker(sidebar))
+    expect(expand_button).to_be_focused()
+
+    # Scroll while collapsed so the Collapse button stays clickable above.
+    sidebar_content.evaluate("el => { el.scrollTop = el.scrollHeight }")
+    expect(sidebar_content).not_to_have_js_property("scrollTop", 0)
+
+    expand_button.click()
+    wait_until(app, create_sidebar_expanded_checker(sidebar))
+
+    # Content still rendering (such as the chart) can shift the exact offset, so
+    # only check that the sidebar wasn't scrolled back to the top.
+    expect(collapse_button).to_be_focused()
+    expect(collapse_button).not_to_be_in_viewport()
+
+
+def test_overlay_sidebar_escape_closes_only_open_tooltip(app: Page, app_base_url: str):
+    """Test that Escape on an open help tooltip closes the tooltip and leaves the
+    overlay sidebar open. A second Escape closes the sidebar.
+    """
+    goto_app(app, build_app_url(app_base_url, query={"sidebar_help": "1"}))
+    sidebar = app.get_by_test_id("stSidebar")
+    tooltip_content = app.get_by_test_id("stTooltipContent")
+
+    app.set_viewport_size({"width": 400, "height": 800})
+    wait_until(app, create_sidebar_collapsed_checker(sidebar))
+    app.get_by_test_id("stExpandSidebarButton").focus()
+    app.keyboard.press("Enter")
+    wait_until(app, create_sidebar_expanded_checker(sidebar))
+
+    sidebar.get_by_test_id("stTextInput").get_by_test_id("stTooltipIcon").hover()
+    expect(tooltip_content).to_be_visible()
+
+    app.keyboard.press("Escape")
+    expect(tooltip_content).not_to_be_attached()
+    expect(sidebar).to_have_attribute("data-collapsed", "false")
+
+    app.keyboard.press("Escape")
+    wait_until(app, create_sidebar_collapsed_checker(sidebar))
+
+
+@pytest.mark.only_browser("chromium")
+@pytest.mark.browser_context_args(
+    has_touch=True, is_mobile=True, viewport={"width": 1024, "height": 768}
+)
+def test_sidebar_collapse_button_always_visible_on_touch_only_devices(app: Page):
+    """Test that the collapse button is always visible on a touch-only device, even
+    at a width above the overlay breakpoint, where it can't be revealed by hover.
+    """
+    expect(app.get_by_test_id("stSidebarCollapseButton")).to_have_css("opacity", "1")

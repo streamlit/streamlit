@@ -33,8 +33,8 @@
   "customizations": {
     "vscode": {
       "extensions": [
-        "dbaeumer.vscode-eslint",
         "oxc.oxc-vscode",
+        "TypeScriptTeam.native-preview",
         "ms-python.mypy-type-checker",
         "ms-python.python",
         "ms-python.debugpy",
@@ -98,17 +98,13 @@
           "lib/build/**": true
         },
         "makefile.configureOnOpen": false,
-        "eslint.workingDirectories": [
-          {
-            "mode": "auto"
-          }
-        ],
-        "eslint.lintTask.enable": true,
         "editor.codeActionsOnSave": {
           "source.fixAll": "always",
           "source.fixAll.oxc": "always"
         },
         "editor.formatOnSaveMode": "file",
+        "oxc.configPath": "frontend/.oxlintrc.json",
+        "oxc.path.tsgolint": "frontend/node_modules/.bin",
         "oxc.fmt.configPath": "frontend/.oxfmtrc.json",
         "vitest.maximumConfigs": 5,
         "mypy-type-checker.importStrategy": "fromEnvironment",
@@ -145,8 +141,8 @@
             "args": ["-c", "make frontend-dev"]
           }
         },
-        "typescript.tsdk": "frontend/node_modules/typescript/lib",
-        "typescript.enablePromptUseWorkspaceTsdk": true,
+        "js/ts.experimental.useTsgo": true,
+        "js/ts.tsdk.path": "./frontend/node_modules/typescript",
         "git.branchProtection": ["develop"]
       }
     }

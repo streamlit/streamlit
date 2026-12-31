@@ -107,7 +107,7 @@ this design does not optimize for them.
 
 ### Non-goals
 
-- Custom fill colors, shadow settings, and outline styles. Theming is a follow-up.
+- Separate fill, shadow, or outline style parameters. Use `theme=` for per-card colors.
 - Clickable, selectable, or collapsible cards.
 - Replacing `st.metric` for KPI tiles.
 - Compact density for widgets other than buttons
@@ -134,6 +134,7 @@ st.card(
     key: Key | None = None,
     border: bool | None = None,
     elevated: bool = False,
+    theme: ThemeConfig | None = None,
     width: "stretch" | "content" | int = "stretch",
     height: "stretch" | "content" | int = "stretch",
 ) -> CardContainer
@@ -154,6 +155,7 @@ bordered group, use `st.container(border=True)`.
 | `help` | A help icon beside the label that shows a tooltip, as in `st.metric` and widget labels. |
 | `key` | Same as `st.container`: a stable identity and the `st-key-<key>` CSS class. The card is not a widget, so the key registers no widget state and writes nothing to session state. |
 | `border`, `elevated` | Choose the surface. See [Surface](#surface). |
+| `theme` | A partial theme for this card and everything inside it. Same mapping as `st.container(theme=...)`. See the scoped container themes spec. |
 | `width`, `height` | Same values as `st.container`, except `height` defaults to `"stretch"`. |
 
 The card is the body, so `with card:` and `card.line_chart(...)` write to it. `with`
@@ -403,12 +405,19 @@ lighter shade in dark themes. The frontend computes both from the theme:
 The shadow is the `card` elevation token next to `tooltip`, `popover`, `toolbar`, and
 `sidebar`.
 
+`st.metric` takes the same surface with `elevated: bool = False`
+([#18477](https://github.com/streamlit/streamlit/issues/18477)), so KPI tiles match
+elevated cards. Its `border` keeps the `False` default, so `elevated=True` alone gives a
+shadow without an outline and `border=True, elevated=True` gives both. An elevated metric
+uses the corner radius and padding of `st.metric(border=True)`, and in dark themes its
+sparkline uses the raised surface colors.
+
 There is no `background` parameter. A light-theme elevated card paints the theme's
 background color, so a fill that differs from the page, such as white cards on a gray
-page, is not supported yet. It comes from a scoped container theme, a follow-up.
+page, comes from `theme=` (scoped themes), not a dedicated parameter.
 
 `border` is an optional boolean and `elevated` is a boolean. A single color value
-wouldn't work in both light and dark mode, so per-card colors come with scoped themes.
+wouldn't work in both light and dark mode, so per-card colors come from `theme=`.
 Third-party components that don't use Streamlit's theme may not adapt.
 
 ### Sizing
@@ -577,12 +586,12 @@ dark mode. `elevated=True` swaps the outline for a shadow and, in dark themes, a
 background, which is the look requested in
 [#12301](https://github.com/streamlit/streamlit/issues/12301). The tinted-page fill in
 [#10531](https://github.com/streamlit/streamlit/issues/10531) and
-[#12418](https://github.com/streamlit/streamlit/issues/12418) needs a scoped container
-theme.
+[#12418](https://github.com/streamlit/streamlit/issues/12418) needs `st.card(theme=...)` or a
+scoped container theme.
 
 A `background` parameter next to `border` and `elevated` is not in v1. The three together
 are confusing, and an elevated card in dark mode needs a lighter fill than the page
-anyway. A different fill comes from a scoped container theme.
+anyway. A different fill comes from `st.card(theme=...)` or a scoped container theme.
 
 An adaptive default (transparent in light mode, raised in dark mode) would make cards
 differ from bordered metrics and containers on the same page. It would also need a third
@@ -729,7 +738,7 @@ block, so nothing needs reserving now.
 
 ### Surface follow-ups
 
-- **Background color.** A scoped container theme sets a different card fill, such as
+- **Background color.** `st.card(theme=...)` or a scoped container theme sets a different card fill, such as
   white cards on a gray page. A
   `background` parameter, if added, must mean the same thing as
   `st.container(background=...)` in
@@ -739,9 +748,7 @@ block, so nothing needs reserving now.
 - **Card theme.** `st.card(theme=...)` takes the same mapping as
   `st.container(theme=...)` in
   [#16290](https://github.com/streamlit/streamlit/pull/16290), for brand or status colors such as a red
-  `border_color` on an alerting panel. Until then, wrap the card in a themed container.
-- **Elevated metric tiles.** `st.metric` takes the same elevation, so KPI tiles match
-  elevated cards.
+  `border_color` on an alerting panel. Shipped; see the scoped container themes spec.
 
 ### Interaction
 

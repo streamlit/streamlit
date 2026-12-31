@@ -14,7 +14,13 @@
  * limitations under the License.
  */
 
-import { Duration, Field, TimeUnit } from "apache-arrow"
+import {
+  Decimal,
+  DecimalBuilder,
+  Duration,
+  Field,
+  TimeUnit,
+} from "apache-arrow"
 import { describe, expect, it } from "vitest"
 
 import {
@@ -80,6 +86,35 @@ function durationArrowType(unit: TimeUnit): ArrowType {
       metadata: null,
     },
   }
+}
+
+/** Builds a decimal128 column with Arrow cell values from unscaled integers. */
+function makeDecimalQuiver(
+  unscaledValues: (bigint | null)[],
+  scale: number
+): Quiver {
+  const decimalType = new Decimal(scale, 38, 128)
+  const builder = new DecimalBuilder({ type: decimalType, nullValues: [null] })
+  for (const unscaled of unscaledValues) {
+    // Little-endian two's complement 32-bit words.
+    builder.append(
+      unscaled === null
+        ? null
+        : Uint32Array.from({ length: 4 }, (_, i) =>
+            Number(BigInt.asUintN(32, unscaled >> BigInt(32 * i)))
+          )
+    )
+  }
+  const vector = builder.finish().toVector()
+  const arrowField = new Field("decimal", decimalType, true)
+  return makeMockQuiver(row => vector.get(row), unscaledValues.length, false, {
+    contentType: {
+      type: DataFrameCellType.DATA,
+      arrowField,
+      pandasType: undefined,
+    },
+    field: arrowField,
+  })
 }
 
 describe("statisticsUtils", () => {
@@ -258,6 +293,36 @@ describe("statisticsUtils", () => {
       expect(stats.avgLength).toBe(0)
     })
 
+    it("counts numbers, bigints, and booleans by their string form", () => {
+      const stats = computeTextStatistics(
+        ["1", 1, BigInt(1), true, null],
+        false
+      )
+
+      expect(stats).toMatchObject({
+        count: 4,
+        empty: 1,
+        unique: 2,
+        minLength: 1,
+        maxLength: 4,
+        avgLength: 1.75,
+        topValues: [
+          { value: "1", count: 3, percentage: 75 },
+          { value: "true", count: 1, percentage: 25 },
+        ],
+      })
+    })
+
+    it("skips objects without counting them as values or as empty", () => {
+      const stats = computeTextStatistics(["a", { b: 1 }, ["c"]], false)
+
+      expect(stats.count).toBe(1)
+      expect(stats.empty).toBe(0)
+      expect(stats.topValues).toEqual([
+        { value: "a", count: 1, percentage: 100 },
+      ])
+    })
+
     it("limits top values to 5", () => {
       const values = [
         "a",
@@ -369,6 +434,23 @@ describe("statisticsUtils", () => {
         "3 hours"
       )
     })
+
+    it.each([
+      { seconds: 21 * 24 * 60 * 60, expected: "3 weeks" },
+      { seconds: 7 * 24 * 60 * 60, expected: "1 week" },
+      { seconds: 45 * 60, expected: "45 minutes" },
+      { seconds: 60, expected: "1 minute" },
+      { seconds: 59, expected: "59 seconds" },
+      { seconds: 0, expected: "0 seconds" },
+    ])(
+      "describes a range of $seconds seconds as $expected",
+      ({ seconds, expected }) => {
+        const start = Date.UTC(2023, 0, 1)
+        const values = [new Date(start), new Date(start + seconds * 1000)]
+
+        expect(computeDateTimeStatistics(values, false).range).toBe(expected)
+      }
+    )
 
     it("preserves timezone parameter in statistics", () => {
       const values = [new Date("2023-01-01"), new Date("2023-01-02")]
@@ -561,6 +643,61 @@ describe("statisticsUtils", () => {
       expect(() => computeStatistics("text", data, 0)).not.toThrow()
       expect(computeStatistics("text", data, 0)).toBeNull()
     })
+
+    it.each([
+      {
+        name: "number column",
+        kind: "number",
+        unscaled: [BigInt(150), BigInt(250), BigInt(350)],
+        scale: 2,
+        expected: { count: 3, min: 1.5, max: 3.5, mean: 2.5, sum: 7.5 },
+      },
+      {
+        name: "number column with negative and null values",
+        kind: "number",
+        unscaled: [BigInt(-150), null, BigInt(225)],
+        scale: 2,
+        expected: { count: 2, nullCount: 1, min: -1.5, max: 2.25, sum: 0.75 },
+      },
+      {
+        // 0.25 and 0.75, whose unscaled integers exceed MAX_SAFE_INTEGER.
+        name: "number column with unscaled integers beyond the safe integer range",
+        kind: "number",
+        unscaled: [
+          BigInt("2500000000000000000000000000"),
+          BigInt("7500000000000000000000000000"),
+        ],
+        scale: 28,
+        expected: { count: 2, min: 0.25, max: 0.75, mean: 0.5, sum: 1 },
+      },
+      {
+        name: "text column",
+        kind: "text",
+        unscaled: [BigInt(150), BigInt(150), BigInt(250)],
+        scale: 2,
+        expected: {
+          count: 3,
+          empty: 0,
+          topValues: [
+            { value: "1.5", count: 2 },
+            { value: "2.5", count: 1 },
+          ],
+        },
+      },
+      {
+        name: "date column with fractional epoch seconds",
+        kind: "date",
+        unscaled: [BigInt("170406720050")],
+        scale: 2,
+        expected: { count: 1, min: Date.UTC(2024, 0, 1, 0, 0, 0, 500) },
+      },
+    ])(
+      "applies the decimal scale for a $name",
+      ({ kind, unscaled, scale, expected }) => {
+        const data = makeDecimalQuiver(unscaled, scale)
+        expect(computeStatistics(kind, data, 0)).toMatchObject(expected)
+      }
+    )
   })
 
   describe("formatNumber", () => {

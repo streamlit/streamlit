@@ -65,6 +65,7 @@ from streamlit.runtime.state import (
     WidgetCallback,
     WidgetKwargs,
     register_widget,
+    reset_refused_held_value,
     validate_on_change_mode,
     widget_checks,
 )
@@ -115,17 +116,19 @@ class SelectSliderSerde(Generic[T]):
 
     @cached_property
     def _label_counts(self) -> Counter[str]:
-        # Built on the first check, so a widget whose value never changes pays
-        # nothing for it.
+        # Built on first use, so an unkeyed widget whose value never changes
+        # skips it.
         return Counter(self.formatted_options)
 
     @cached_property
-    def _label_indexes(self) -> dict[str, list[int]]:
-        # The positions of the options that show each label, built lazily like
-        # the counts.
-        indexes: dict[str, list[int]] = {}
+    def _first_indexes(self) -> dict[str, int]:
+        # The first option that shows each label. `formatted_option_to_index`
+        # holds the last one, which is the same unless options share a label.
+        if len(self.formatted_option_to_index) == len(self.formatted_options):
+            return self.formatted_option_to_index
+        indexes: dict[str, int] = {}
         for index, label in enumerate(self.formatted_options):
-            indexes.setdefault(label, []).append(index)
+            indexes.setdefault(label, index)
         return indexes
 
     @property
@@ -138,7 +141,7 @@ class SelectSliderSerde(Generic[T]):
         """Refuse a label a client was not shown, or a value of the wrong shape.
 
         A single slider sends one label. A range sends two, its lower end
-        first, and may repeat a label, as both ends of an empty range do.
+        first, and may repeat a label when both ends show it.
         """
         if ui_value is None:
             return None
@@ -155,7 +158,7 @@ class SelectSliderSerde(Generic[T]):
         # for any of them: the range is ordered if some choice of options is.
         low, high = ui_value
         order = widget_checks.ordered(
-            [min(self._label_indexes[low]), max(self._label_indexes[high])]
+            [self._first_indexes[low], self.formatted_option_to_index[high]]
         )
         return order or violation
 
@@ -233,10 +236,15 @@ class SelectSliderSerde(Generic[T]):
         if ui_value is None:
             return self._get_default(is_range=is_range)
 
-        # Look up each string value. An unknown label keeps no index.
+        # Look up each string value. An unknown label keeps no index. A label
+        # several options share names the last of them, except at a range's
+        # lower end, which takes the first, so any range that `validate`
+        # accepts deserializes in order.
         results: list[tuple[int | None, T | str]] = []
-        for s in ui_value:
+        for position, s in enumerate(ui_value):
             idx = self.formatted_option_to_index.get(s)
+            if idx is not None and is_range and position == 0:
+                idx = self._first_indexes[s]
             if idx is not None and idx < len(self.options):
                 results.append((idx, self.options[idx]))
             else:
@@ -701,6 +709,16 @@ class SelectSliderMixin:
             )
         else:
             widget_state = maybe_coerce_enum(widget_state, options, opt)
+        # A keyed slider keeps its ID when `value` switches between one option
+        # and a range, or reordered options reverse its held range.
+        widget_state = reset_refused_held_value(
+            widget_state,
+            key=key,
+            bind=bind,
+            serializer=serde.serialize,
+            deserializer=serde.deserialize,
+            validator=serde.validate,
+        )
 
         # Validate the current value against the new options.
         # If the value is no longer valid (not in options), reset to default.
@@ -739,19 +757,11 @@ class SelectSliderMixin:
         serialized_value: list[str] | None = None
         # A format_func change, such as a language switch, leaves the browser
         # showing the held value's old labels, which the server would refuse on
-        # the next run. Ignore order-only swaps caused by deserialize() sorting
-        # a range with a shared label (e.g. ["jan", "mar"] -> ["mar", "jan"]),
-        # since resending swapped labels collapses the browser's first-match
-        # lookup, while still resyncing when format_func swaps unique labels.
+        # the next run.
         labels_changed = False
         if widget_state.incoming_serialized_values is not None:
             serialized_value = serde.serialize(current_value)
-            incoming_values = widget_state.incoming_serialized_values
-            if incoming_values != serialized_value:
-                is_shared_label_swap = sorted(incoming_values) == sorted(
-                    serialized_value
-                ) and any(serde._label_counts[label] > 1 for label in serialized_value)
-                labels_changed = not is_shared_label_swap
+            labels_changed = widget_state.incoming_serialized_values != serialized_value
 
         if value_needs_reset or widget_state.value_changed or labels_changed:
             if serialized_value is None:

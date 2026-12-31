@@ -92,6 +92,38 @@ describe("EditingState class", () => {
     expect(editingState.getCell(0, NUM_OF_ROWS)).toEqual(MOCK_TEXT_CELL_1)
   })
 
+  it("keeps other edits when clearing a cell in a row without edits", () => {
+    const editingState = new EditingState(3)
+    editingState.setCell(0, 0, MOCK_TEXT_CELL_1)
+
+    editingState.clearCell(0, 1)
+
+    expect(editingState.getCell(0, 0)).toEqual(MOCK_TEXT_CELL_1)
+    expect(editingState.getCell(0, 1)).toBeUndefined()
+  })
+
+  it("ignores edits to an added row that does not exist", () => {
+    const NUM_OF_ROWS = 3
+    const editingState = new EditingState(NUM_OF_ROWS)
+
+    editingState.setCell(0, NUM_OF_ROWS, MOCK_TEXT_CELL_1)
+
+    expect(editingState.getNumRows()).toBe(NUM_OF_ROWS)
+    expect(editingState.toJson([])).toBe(
+      '{"edited_rows":{},"added_rows":[],"deleted_rows":[]}'
+    )
+  })
+
+  it("only shifts the original index of rows after a deleted row", () => {
+    const editingState = new EditingState(5)
+    editingState.deleteRows([1, 3])
+
+    // Rows 0, 2, and 4 of the source data are left.
+    expect(
+      [0, 1, 2].map(row => editingState.getOriginalRowIndex(row))
+    ).toEqual([0, 2, 4])
+  })
+
   it("iterates over edited cells and allows clearing during iteration", () => {
     const NUM_OF_ROWS = 3
     const editingState = new EditingState(NUM_OF_ROWS)

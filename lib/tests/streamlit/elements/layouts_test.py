@@ -21,6 +21,7 @@ from parameterized import parameterized
 
 import streamlit as st
 from streamlit.elements.dialog_decorator import dialog_decorator
+from streamlit.elements.layouts import _TabsSerde
 from streamlit.elements.lib.mutable_status_container import StatusContainer
 from streamlit.errors import (
     FragmentHandledException,
@@ -37,6 +38,7 @@ from streamlit.errors import (
 from streamlit.proto.Block_pb2 import Block as BlockProto
 from streamlit.proto.ButtonLikeSize_pb2 import ButtonLikeSize as ButtonLikeSizeProto
 from streamlit.proto.GapSize_pb2 import GapSize
+from streamlit.proto.NewSession_pb2 import CustomThemeConfig
 from streamlit.proto.RootContainer_pb2 import RootContainer
 from streamlit.proto.WidgetStates_pb2 import WidgetState, WidgetStates
 from streamlit.runtime.scriptrunner_utils.script_run_context import ThreadState
@@ -947,6 +949,35 @@ class ContainerTest(DeltaGeneratorTestCase):
         """Test that invalid height values raise an error"""
         with pytest.raises(StreamlitAPIException):
             st.container(height=invalid_height)
+
+    @parameterized.expand([(None,), ({},)])
+    def test_container_without_theme_sets_empty_theme_override(
+        self, theme: dict[str, str] | None
+    ) -> None:
+        """The theme message is always present, so the frontend tree is stable."""
+        st.container(theme=theme)
+        block = self.get_delta_from_queue().add_block
+
+        assert block.HasField("theme")
+        assert block.theme.ByteSize() == 0
+
+    def test_container_theme_is_serialized(self) -> None:
+        """Serializes theme values onto the block."""
+        st.container(theme={"base": "dark", "primary_color": "#ff4b4b"})
+        block = self.get_delta_from_queue().add_block
+
+        assert block.theme.base == CustomThemeConfig.DARK
+        assert block.theme.values.primary_color == "#ff4b4b"
+
+    def test_container_invalid_theme_raises_without_registering_key(self) -> None:
+        """An invalid theme raises on the call and leaves the key free to reuse."""
+        with pytest.raises(StreamlitValueError):
+            st.container(key="themed", theme={"primary_color": "green"})
+
+        st.container(key="themed", theme={"primary_color": "#ff4b4b"})
+        block = self.get_delta_from_queue().add_block
+
+        assert block.theme.values.primary_color == "#ff4b4b"
 
     @parameterized.expand(
         [
@@ -3419,3 +3450,17 @@ def test_status_update_without_script_run_ctx_skips_enqueue() -> None:
     assert status._current_state == "complete"
     assert status._current_expanded is False
     assert status._current_proto.expandable.label == "Done"
+
+
+@pytest.mark.parametrize(
+    ("ui_value", "expected_kind"),
+    [(None, None), ("Two", None), ("Three", "not_an_option")],
+    ids=["unset", "shown_label", "unknown_label"],
+)
+def test_tabs_serde_validate(ui_value: str | None, expected_kind: str | None) -> None:
+    """The unset form and a shown label pass; a label that names no tab is refused."""
+    serde = _TabsSerde(default_label="One", labels=["One", "Two"])
+
+    violation = serde.validate(ui_value)
+
+    assert (violation.kind if violation else None) == expected_kind

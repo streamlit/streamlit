@@ -818,6 +818,21 @@ def test_select_slider_serde_serialize(
     assert serde.serialize(value) == expected
 
 
+def test_select_slider_serde_serialize_sequence_when_format_func_rejects_it() -> None:
+    """A sequence ``format_func`` cannot label is serialized item by item."""
+    labels = {"a": "A", "b": "B"}
+    serde: SelectSliderSerde[str] = SelectSliderSerde(
+        ["a", "b"],
+        formatted_options=["A", "B"],
+        formatted_option_to_index={"A": 0, "B": 1},
+        default_indices=[0],
+        # Raises KeyError for the tuple itself, but not for its items.
+        format_func=lambda option: labels[option],
+    )
+
+    assert serde.serialize(("a", "b")) == ["A", "B"]
+
+
 def test_select_slider_serde_deserialize_none_returns_single_default() -> None:
     """deserialize(None) returns the single-value default for a non-range serde."""
     serde: SelectSliderSerde[str] = SelectSliderSerde(
@@ -966,6 +981,43 @@ def test_select_slider_serde_validate_orders_a_shared_label_by_any_option(
     ui_value = WidgetState(string_array_value={"data": labels}).string_array_value.data
 
     assert serde.validate(ui_value) == expected
+
+
+@pytest.mark.parametrize(
+    ("labels", "expected"),
+    [
+        (["jan", "mar"], ("jan1", "mar1")),
+        (["jan", "jan"], ("jan1", "jan2")),
+        (["mar", "jan"], ("mar1", "jan2")),
+        (["jan"], "jan2"),
+    ],
+)
+def test_select_slider_serde_deserialize_reads_a_shared_label_range_in_order(
+    labels: list[str], expected: str | tuple[str, str]
+) -> None:
+    """A range's lower end takes the first option with a shared label, any other end the last."""
+    serde: SelectSliderSerde[str] = SelectSliderSerde(
+        ["jan1", "feb1", "mar1", "jan2"],
+        formatted_options=["jan", "feb", "mar", "jan"],
+        formatted_option_to_index={"jan": 3, "feb": 1, "mar": 2},
+        default_indices=[0, 2] if len(labels) == 2 else [0],
+    )
+
+    assert serde.deserialize(labels) == expected
+
+
+def test_select_slider_serde_repair_declines_ambiguous_label() -> None:
+    """A label several options share is not replaced, so URL seeding clears it."""
+    serde: SelectSliderSerde[str] = SelectSliderSerde(
+        ["a", "x1", "x2"],
+        formatted_options=["a", "X", "X"],
+        formatted_option_to_index={"a": 0, "X": 2},
+        default_indices=[0],
+    )
+    violation = serde.validate(["X"])
+
+    assert violation == Violation("ambiguous_option", {"positions": (0,)})
+    assert serde.repair(["X"], violation) is None
 
 
 def test_select_slider_serde_deserialize_range_sorts_ascending() -> None:

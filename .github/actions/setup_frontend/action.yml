@@ -1,0 +1,38 @@
+name: Setup frontend
+description: Install locked frontend dependencies, generate frontend protobufs, and build the workspace packages that tests and static checks need.
+
+inputs:
+  build_test_dependencies:
+    description: Generate protobufs and build the frontend test dependencies.
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    - name: Enable Yarn
+      run: corepack enable yarn
+      shell: bash
+    - name: Set up Node
+      uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      with:
+        node-version-file: .nvmrc
+        cache: yarn
+        cache-dependency-path: frontend/yarn.lock
+    - name: Install frontend dependencies
+      run: make frontend-init
+      shell: bash
+    - name: Generate frontend protobufs
+      if: inputs.build_test_dependencies == 'true'
+      run: make protobuf-frontend
+      shell: bash
+    # Some workspaces read other workspaces from `dist`. For example, `connection`
+    # reads `@streamlit/utils` from `utils/dist`. Exclude `@streamlit/lib` because
+    # `app` reads it from source. Exclude `@streamlit/protobuf` because the previous
+    # step generates it.
+    - name: Build frontend test dependencies
+      if: inputs.build_test_dependencies == 'true'
+      working-directory: frontend
+      run: >-
+        yarn workspaces foreach --recursive --topological --from @streamlit/lib
+        --exclude @streamlit/lib --exclude @streamlit/protobuf run build
+      shell: bash

@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import type { ReactElement } from "react"
+
 import {
   act,
   cleanup,
@@ -25,9 +27,19 @@ import { userEvent } from "@testing-library/user-event"
 import { setInteractionModality, useFocusVisible } from "react-aria"
 
 import { FLOATING_OVERLAY_PORTAL_ID } from "~lib/components/core/Portal/constants"
+import { useFloatingOverlay } from "~lib/hooks/useFloatingOverlay"
+import type * as FloatingOverlayModule from "~lib/hooks/useFloatingOverlay"
 import { render } from "~lib/test_util"
 
 import Tooltip, { Placement, type TooltipProps } from "./Tooltip"
+
+vi.mock("~lib/hooks/useFloatingOverlay", async importOriginal => {
+  const actual = await importOriginal<typeof FloatingOverlayModule>()
+  return {
+    ...actual,
+    useFloatingOverlay: vi.fn(actual.useFloatingOverlay),
+  }
+})
 
 const getProps = (
   propOverrides: Partial<TooltipProps> = {}
@@ -298,6 +310,52 @@ describe("Tooltip element", () => {
     expect(screen.queryByTestId("stTooltipContent")).not.toBeInTheDocument()
   })
 
+  it("marks Escape as handled so an enclosing overlay can ignore it", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    renderTooltip()
+
+    await user.hover(screen.getByTestId("stTooltipHoverTarget"))
+    act(() => {
+      vi.advanceTimersByTime(0)
+    })
+    expect(screen.getByTestId("stTooltipContent")).toBeVisible()
+
+    const event = new KeyboardEvent("keydown", {
+      key: "Escape",
+      bubbles: true,
+      cancelable: true,
+    })
+    act(() => {
+      document.body.dispatchEvent(event)
+    })
+
+    expect(event.defaultPrevented).toBe(true)
+  })
+
+  it("leaves Escape that cancels an IME composition to the input method", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    renderTooltip()
+
+    await user.hover(screen.getByTestId("stTooltipHoverTarget"))
+    act(() => {
+      vi.advanceTimersByTime(0)
+    })
+
+    const event = new KeyboardEvent("keydown", {
+      key: "Escape",
+      isComposing: true,
+      bubbles: true,
+      cancelable: true,
+    })
+    act(() => {
+      document.body.dispatchEvent(event)
+      vi.advanceTimersByTime(0)
+    })
+
+    expect(event.defaultPrevented).toBe(false)
+    expect(screen.getByTestId("stTooltipContent")).toBeVisible()
+  })
+
   it("does not swallow Escape from other handlers while tooltip is open", async () => {
     const outerKeyDown = vi.fn()
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
@@ -514,6 +572,104 @@ describe("Tooltip element", () => {
 
       expect(trigger).toHaveFocus()
       expect(screen.queryByTestId("stTooltipContent")).not.toBeInTheDocument()
+    })
+  })
+
+  describe("when the trigger is out of view", () => {
+    let referenceHidden = true
+    let isPositioned = true
+
+    beforeEach(async () => {
+      referenceHidden = true
+      isPositioned = true
+      const actual = await vi.importActual<typeof FloatingOverlayModule>(
+        "~lib/hooks/useFloatingOverlay"
+      )
+      vi.mocked(useFloatingOverlay).mockImplementation(options => ({
+        ...actual.useFloatingOverlay(options),
+        // Floating UI only reports visibility once it positions an open tooltip.
+        isPositioned: options.open && isPositioned,
+        middlewareData: options.open ? { hide: { referenceHidden } } : {},
+      }))
+      // The close check skips zero-size triggers, which is all of them in jsdom.
+      vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(
+        new DOMRect(0, 0, 100, 20)
+      )
+    })
+
+    afterEach(() => {
+      vi.mocked(useFloatingOverlay).mockReset()
+      vi.restoreAllMocks()
+    })
+
+    /**
+     * Opens the tooltip with keyboard focus while its trigger is reported
+     * hidden. Returns a setter that updates the reported visibility and
+     * rerenders.
+     */
+    const renderAndFocus = (): ((hidden: boolean) => void) => {
+      const ui = (): ReactElement => (
+        <Tooltip {...getProps()}>
+          <button type="button">trigger</button>
+        </Tooltip>
+      )
+      const { rerender } = render(ui())
+      act(() => {
+        setInteractionModality("keyboard")
+        screen.getByRole("button", { name: "trigger" }).focus()
+      })
+      act(() => {
+        vi.advanceTimersByTime(0)
+      })
+      return hidden => {
+        referenceHidden = hidden
+        rerender(ui())
+      }
+    }
+
+    it("stays open when keyboard focus lands before the trigger scrolls into view", () => {
+      const setHidden = renderAndFocus()
+      expect(screen.getByTestId("stTooltipContent")).toBeVisible()
+
+      setHidden(false)
+      expect(screen.getByTestId("stTooltipContent")).toBeVisible()
+    })
+
+    it("closes when the trigger scrolls out of view after being shown", () => {
+      const setHidden = renderAndFocus()
+      setHidden(false)
+
+      setHidden(true)
+      expect(screen.queryByTestId("stTooltipContent")).not.toBeInTheDocument()
+    })
+
+    it("stays open when keyboard focus reopens it before the trigger scrolls into view", () => {
+      const setHidden = renderAndFocus()
+      setHidden(false)
+      const trigger = screen.getByRole("button", { name: "trigger" })
+      act(() => {
+        trigger.blur()
+      })
+      act(() => {
+        vi.advanceTimersByTime(500)
+      })
+      expect(screen.queryByTestId("stTooltipContent")).not.toBeInTheDocument()
+
+      // Floating UI keeps its last result, so the reopened tooltip first
+      // reports the old "visible" value before it positions again.
+      isPositioned = false
+      setHidden(false)
+      act(() => {
+        setInteractionModality("keyboard")
+        trigger.focus()
+      })
+      act(() => {
+        vi.advanceTimersByTime(0)
+      })
+      isPositioned = true
+      setHidden(true)
+
+      expect(screen.getByTestId("stTooltipContent")).toBeVisible()
     })
   })
 

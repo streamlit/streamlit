@@ -382,6 +382,85 @@ describe("ElementNodeRenderer Block Component", () => {
       expect(config).toBe(ElementContainerConfig.DEFAULT)
       expect(config.minStretchWidth).toBe(MinStretchWidth.NONE)
     })
+
+    it("should keep overflow visible for an elevated metric without chartData", async () => {
+      const scriptRunId = "SCRIPT_RUN_ID"
+      const node = createMetricNode(scriptRunId, { elevated: true })
+      const props = getProps({ node })
+      renderWithContexts(<ElementNodeRenderer {...props} />, {
+        scriptRunContext: { scriptRunId },
+      })
+
+      await waitFor(() =>
+        expect(screen.queryByTestId("stSkeleton")).toBeNull()
+      )
+
+      const lastCall = mockElementContainer.mock.calls.at(-1)
+      if (!lastCall) throw new Error("Expected ElementContainer to be called")
+      const config = lastCall[0].config
+      expect(config.styleOverrides).toEqual({ overflow: "visible" })
+      expect(config.minStretchWidth).toBe(MinStretchWidth.NONE)
+    })
+
+    it("should use LARGE_OVERFLOW_VISIBLE config for an elevated metric with chartData", async () => {
+      const scriptRunId = "SCRIPT_RUN_ID"
+      const node = createMetricNode(scriptRunId, {
+        elevated: true,
+        chartData: [1, 2, 3],
+        chartType: MetricProto.ChartType.LINE,
+      })
+      const props = getProps({ node })
+      renderWithContexts(<ElementNodeRenderer {...props} />, {
+        scriptRunContext: { scriptRunId },
+      })
+
+      await waitFor(() =>
+        expect(screen.queryByTestId("stSkeleton")).toBeNull()
+      )
+
+      const lastCall = mockElementContainer.mock.calls.at(-1)
+      if (!lastCall) throw new Error("Expected ElementContainer to be called")
+      expect(lastCall[0].config).toBe(
+        ElementContainerConfig.LARGE_OVERFLOW_VISIBLE
+      )
+    })
+
+    it.each([
+      [false, false, MinStretchWidth.FIT_CONTENT, undefined],
+      [false, true, MinStretchWidth.FIT_CONTENT, { overflow: "visible" }],
+      [true, false, MinStretchWidth.NONE, undefined],
+      [true, true, MinStretchWidth.NONE, { overflow: "visible" }],
+    ])(
+      "keeps the content width in a horizontal container only with wrap=false (wrap=%s, elevated=%s)",
+      async (wrap, elevated, minStretchWidth, styleOverrides) => {
+        const scriptRunId = "SCRIPT_RUN_ID"
+        const node = createMetricNode(scriptRunId, { elevated })
+        renderWithContexts(
+          <FlexContext.Provider
+            value={{
+              direction: Direction.HORIZONTAL,
+              isInHorizontalLayout: true,
+              isInRoot: false,
+              isInContentWidthContainer: false,
+              parentWidth: undefined,
+              isDirectlyInColumn: false,
+              wrap,
+            }}
+          >
+            <ElementNodeRenderer {...getProps({ node })} />
+          </FlexContext.Provider>,
+          { scriptRunContext: { scriptRunId } }
+        )
+
+        await waitFor(() =>
+          expect(screen.queryByTestId("stSkeleton")).toBeNull()
+        )
+
+        const config = mockElementContainer.mock.calls.at(-1)?.[0].config
+        expect(config?.minStretchWidth).toBe(minStretchWidth)
+        expect(config?.styleOverrides).toEqual(styleOverrides)
+      }
+    )
   })
 
   describe("render Alert", () => {
@@ -550,24 +629,35 @@ describe("ElementNodeRenderer Block Component", () => {
       expect(lastCall?.[0].config).toBe(ElementContainerConfig.FULL_WIDTH)
     })
 
-    it("should use fit-content config when no widthConfig is set (horizontal layout)", () => {
-      const scriptRunId = "SCRIPT_RUN_ID"
-      const node = createElementNode(scriptRunId, "markdown", {
-        body: "**bold text**",
-      })
-      const props = getProps({ node })
-      render(
-        <FlexContext.Provider value={horizontalFlexContext}>
-          <ElementNodeRenderer {...props} />
-        </FlexContext.Provider>
-      )
+    it.each([
+      [true, { width: "fit-content" }],
+      [
+        false,
+        {
+          width: "fit-content",
+          flex: "9999 0 8rem",
+          maxWidth: "fit-content",
+        },
+      ],
+    ])(
+      "should use fit-content config when no widthConfig is set (horizontal layout, wrap=%s)",
+      (wrap, styleOverrides) => {
+        const scriptRunId = "SCRIPT_RUN_ID"
+        const node = createElementNode(scriptRunId, "markdown", {
+          body: "**bold text**",
+        })
+        const props = getProps({ node })
+        render(
+          <FlexContext.Provider value={{ ...horizontalFlexContext, wrap }}>
+            <ElementNodeRenderer {...props} />
+          </FlexContext.Provider>
+        )
 
-      expect(screen.getByTestId("stElementContainer")).toBeVisible()
-      const lastCall = mockElementContainer.mock.calls.at(-1)
-      expect(lastCall?.[0].config?.styleOverrides).toEqual({
-        width: "fit-content",
-      })
-    })
+        expect(screen.getByTestId("stElementContainer")).toBeVisible()
+        const lastCall = mockElementContainer.mock.calls.at(-1)
+        expect(lastCall?.[0].config?.styleOverrides).toEqual(styleOverrides)
+      }
+    )
 
     it("should use DEFAULT config when widthConfig is set", () => {
       const scriptRunId = "SCRIPT_RUN_ID"
@@ -874,6 +964,52 @@ describe("ElementNodeRenderer Block Component", () => {
       "renders %s with the expected container config",
       async (type, proto, config) => {
         expect(await renderAndGetContainerConfig(type, proto)).toBe(config)
+      }
+    )
+
+    it.each([
+      [true, ElementContainerConfig.DEFAULT],
+      [false, ElementContainerConfig.FIT_CONTENT_ELEMENT],
+    ])(
+      "keeps the content width of a datetime input only with wrap=false (wrap=%s)",
+      async (wrap, expectedConfig) => {
+        const config = await renderAndGetContainerConfig(
+          "dateTimeInput",
+          widgetProto,
+          {},
+          {
+            direction: Direction.HORIZONTAL,
+            isInHorizontalLayout: true,
+            isDirectlyInColumn: false,
+            isInRoot: false,
+            isInContentWidthContainer: false,
+            wrap,
+          }
+        )
+        expect(config).toBe(expectedConfig)
+      }
+    )
+
+    it.each([
+      [true, { width: "100%" }],
+      [false, { width: "100%", minWidth: "min(8rem, 100%)" }],
+    ])(
+      "sets a minimum width for custom components v1 only with wrap=false (wrap=%s)",
+      async (wrap, styleOverrides) => {
+        const config = await renderAndGetContainerConfig(
+          "componentInstance",
+          {},
+          {},
+          {
+            direction: Direction.HORIZONTAL,
+            isInHorizontalLayout: true,
+            isDirectlyInColumn: false,
+            isInRoot: false,
+            isInContentWidthContainer: false,
+            wrap,
+          }
+        )
+        expect(config?.styleOverrides).toEqual(styleOverrides)
       }
     )
 

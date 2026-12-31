@@ -28,7 +28,6 @@ from parameterized import parameterized
 
 import streamlit as st
 from streamlit.elements.lib.js_number import JSNumber
-from streamlit.elements.widgets import slider as slider_module
 from streamlit.elements.widgets.slider import (
     _MAX_SAFE_DAY,
     _MIN_SAFE_DAY,
@@ -50,6 +49,7 @@ from streamlit.errors import (
 from streamlit.proto.LabelVisibility_pb2 import LabelVisibility
 from streamlit.proto.Slider_pb2 import Slider as SliderProto
 from streamlit.proto.WidgetStates_pb2 import WidgetState
+from streamlit.runtime.state.query_params import parse_url_param
 from streamlit.runtime.state.widget_checks import Violation
 from streamlit.runtime.state.widgets import register_widget_from_metadata
 from streamlit.testing.v1.app_test import AppTest
@@ -1156,6 +1156,15 @@ def test_slider_serde_validate(
     assert serde.validate(ui_value) == expected
 
 
+def test_slider_serde_validate_takes_the_count_from_a_one_item_list_default() -> None:
+    """``value=[20]`` renders one thumb, so the browser sends one value."""
+    serde = _make_int_serde(value=[20], single_value=False)
+    assert serde.validate(_doubles(30.0)) is None
+    assert serde.validate(_doubles(20.0, 30.0)) == Violation(
+        "bad_shape", {"item_counts": (1,)}
+    )
+
+
 def test_slider_serde_validate_reports_temporal_bounds_in_their_own_type() -> None:
     """A date slider's bounds are microseconds on the wire, but dates in a refusal."""
     serde = SliderSerde(
@@ -1184,161 +1193,170 @@ def test_slider_serde_deserialize_passes_through_in_range_value() -> None:
 
 
 @pytest.mark.parametrize(
-    ("step", "precision"),
+    ("sent", "expected"),
     [
-        # React Aria counts the point, so 0.1 rounds to two places.
-        (0.1, 2),
-        (0.01, 3),
-        (0.25, 3),
-        (2.5, 2),
-        (0.000001, 7),
-        (0.1 + 0.2, 18),
-        # JavaScript writes these in exponent notation.
-        (1e-7, 8),
-        (1.5e-7, 10),
-        # A whole step, which JavaScript writes without a point, never rounds.
-        (1.0, 0),
-        (100.0, 0),
-        (1, 0),
-        (86_400_000_000, 0),
+        # A browser commits each bound itself, also where React Aria rounds it
+        # to the step's precision, so a rounded bound is out of range.
+        (0.12, Violation("out_of_range", {"min_value": 0.123, "max_value": 0.9996})),
+        (1.0, Violation("out_of_range", {"min_value": 0.123, "max_value": 0.9996})),
+        (0.123, None),
+        (0.9996, None),
     ],
 )
-def test_step_precision_matches_react_aria(step: float, precision: int) -> None:
-    """The decimal places the frontend's slider rounds a committed value to."""
-    assert slider_module._step_precision(step) == precision
-
-
-@pytest.mark.parametrize(
-    ("min_value", "max_value", "step", "expected"),
-    [
-        # The values the frontend's Slider commits at each end, recorded with
-        # React Aria in a vitest.
-        (0.123, 1.0, 0.1, (0.12, 1.0)),
-        (0.0001, 1.0, 0.01, (0.0, 1.0)),
-        (-0.126, 1.0, 0.1, (-0.13, 1.0)),
-        (0.0, 0.9996, 0.1, (0.0, 1.0)),
-        (0.0051, 0.1051, 0.1, (0.0051, 0.11)),
-        (0.0, 2.49, 2.5, (0.0, 2.5)),
-        # Bounds on the step's grid commit as they are.
-        (0.0, 1.0, 0.1, (0.0, 1.0)),
-        (0.125, 1.0, 0.1, (0.125, 1.0)),
-        (0.0, 100.0, 1.0, (0.0, 100.0)),
-        # A span that passes the largest double once scaled keeps its bounds
-        # instead of overflowing.
-        (0.0, 1e306, 0.5, (0.0, 1e306)),
-        (-1e308, 1e308, 0.1, (-1e308, 1e308)),
-    ],
-)
-def test_browser_bounds(
-    min_value: float, max_value: float, step: float, expected: tuple[float, float]
+def test_a_float_slider_holds_values_to_the_bounds_as_written(
+    sent: float, expected: Violation | None
 ) -> None:
-    """React Aria rounds a clamped thumb to the step's precision, past a bound."""
-    assert slider_module._browser_bounds(min_value, max_value, step) == expected
-
-
-def _rounding_serde(
-    min_value: float, max_value: float, *, single_value: bool = True
-) -> SliderSerde:
-    """A float slider with a 0.1 step, whose bounds may have more decimals."""
-    return SliderSerde(
-        value=[0.5] if single_value else [0.5, 0.9],
+    """Bounds with more decimals than the step get no rounding allowance."""
+    serde = SliderSerde(
+        value=[0.5],
         data_type=SliderProto.FLOAT,
-        single_value=single_value,
+        single_value=True,
         orig_tz=None,
-        min_value=min_value,
-        max_value=max_value,
-        step=0.1,
+        min_value=0.123,
+        max_value=0.9996,
     )
 
-
-@pytest.mark.parametrize(
-    ("bounds", "single_value", "sent", "expected"),
-    [
-        # The browser commits each bound rounded to the step's precision.
-        ((0.123, 1.0), True, [0.12], 0.123),
-        ((0.0, 0.9996), True, [1.0], 0.9996),
-        ((0.123, 0.9996), False, [0.12, 0.92], (0.123, 0.92)),
-        ((0.123, 1.0), True, [0.5], 0.5),
-        # React Aria rounds both thumbs when it renders, so a thumb moved onto
-        # the other one commits the same rounded value: End on the lower thumb
-        # of (0.0, 0.9996), and Home on the upper thumb of (0.123, 0.5).
-        ((0.0, 0.9996), False, [1.0, 1.0], (0.9996, 0.9996)),
-        ((0.123, 0.5), False, [0.12, 0.12], (0.123, 0.123)),
-    ],
-)
-def test_a_bound_the_browser_rounds_is_accepted_and_read_as_the_bound(
-    bounds: tuple[float, float], single_value: bool, sent: list[float], expected: Any
-) -> None:
-    """A correct browser is never refused, and the app never sees a value past a bound."""
-    serde = _rounding_serde(*bounds, single_value=single_value)
-
-    assert serde.validate(_doubles(*sent)) is None
-    assert serde.deserialize(sent) == expected
-
-
-@pytest.mark.parametrize(
-    ("bounds", "sent"),
-    [
-        ((0.123, 1.0), 0.11),
-        ((0.123, 1.0), -1.0),
-        ((0.0, 0.9996), 1.01),
-        # With this min, the browser's top end is 0.92, so 1.0 is never sent.
-        ((0.123, 0.9996), 1.0),
-    ],
-)
-def test_a_value_past_what_the_browser_rounds_to_is_refused(
-    bounds: tuple[float, float], sent: float
-) -> None:
-    """Only the browser's own rounding is accepted, and the refusal names the bounds."""
-    serde = _rounding_serde(*bounds)
-
-    assert serde.validate(_doubles(sent)) == Violation(
-        "out_of_range", {"min_value": bounds[0], "max_value": bounds[1]}
-    )
+    assert serde.validate(_doubles(sent)) == expected
     assert serde.deserialize([sent]) == sent
 
 
 @pytest.mark.parametrize(
-    ("bounds", "sent"),
+    ("data_type", "value", "expected"),
     [
-        ((0.123, 1.0), [0.12]),
-        ((0.0, 0.9996), [1.0]),
-        ((0.123, 0.9996), [0.12, 0.92]),
+        (SliderProto.DATE, date(2024, 2, 1), "2024-02-01"),
+        (SliderProto.DATE, date(1969, 7, 20), "1969-07-20"),
+        (SliderProto.TIME, time(9, 30), "09:30"),
+        (SliderProto.TIME, time(9, 30, 15, 500000), "09:30:15"),
+        (SliderProto.DATETIME, datetime(2024, 3, 1, 12, 30), "2024-03-01T12:30"),
+        (
+            SliderProto.DATETIME,
+            datetime(2024, 3, 1, 12, 30, 15, 250000),
+            "2024-03-01T12:30:15",
+        ),
+        # The slider shows a timezone-aware value's wall-clock time, and the
+        # frontend writes it without an offset.
+        (
+            SliderProto.DATETIME,
+            datetime(2024, 3, 1, 12, 30, tzinfo=ZoneInfo("Asia/Kolkata")),
+            "2024-03-01T12:30",
+        ),
+    ],
+    ids=[
+        "date",
+        "date_before_epoch",
+        "time",
+        "time_with_seconds",
+        "datetime",
+        "datetime_with_seconds",
+        "datetime_with_timezone",
     ],
 )
-def test_an_exact_check_has_no_rounding_band(
-    bounds: tuple[float, float], sent: list[float]
+def test_slider_serde_format_for_url_writes_frontend_iso(
+    data_type: int, value: date | time | datetime, expected: str
 ) -> None:
-    """The agent API holds a value to the bounds as written, so it is never moved."""
-    serde = _rounding_serde(*bounds, single_value=len(sent) == 1)
-
-    assert serde.validate(_doubles(*sent), exact=True) == Violation(
-        "out_of_range", {"min_value": bounds[0], "max_value": bounds[1]}
+    """Timelike wire values format as the frontend's ISO strings, which parse back."""
+    serde = SliderSerde(
+        value=[0],
+        data_type=data_type,
+        single_value=True,
+        orig_tz=getattr(value, "tzinfo", None),
+        min_value=0,
+        max_value=0,
     )
-    # The bounds themselves are accepted.
-    exact_values = [[bound] for bound in bounds] if len(sent) == 1 else [bounds]
-    for values in exact_values:
-        assert serde.validate(_doubles(*values), exact=True) is None
+    wire_value = serde.serialize(value)
+
+    assert serde.format_for_url(wire_value) == [expected]
+    # URL seeding parses it back to the value without fractional seconds.
+    micros = wire_value[0]
+    assert parse_url_param(expected, "double_array_value") == [
+        micros - micros % 1_000_000
+    ]
 
 
-def test_an_integer_slider_has_no_rounding_band() -> None:
-    """A whole step never rounds, so the bounds are exact."""
-    serde = _make_int_serde(value=[20], min_value=10, max_value=100)
-
-    assert serde.validate(_doubles(9.0)) == Violation(
-        "out_of_range", {"min_value": 10, "max_value": 100}
+@pytest.mark.parametrize(
+    ("slider_args", "new_value", "expected_param"),
+    [
+        (
+            "value=(date(2024, 1, 1), date(2024, 12, 31))",
+            "(date(2024, 2, 1), date(2024, 9, 1))",
+            ["2024-02-01", "2024-09-01"],
+        ),
+        ("time(0, 0), time(23, 59), value=time(8, 0)", "time(9, 30)", "09:30"),
+        (
+            "datetime(2024, 1, 1), datetime(2024, 12, 31), value=datetime(2024, 1, 1)",
+            "datetime(2024, 3, 1, 12, 30, 15)",
+            "2024-03-01T12:30:15",
+        ),
+        ("0, 100, value=50", "42", "42"),
+    ],
+    ids=["date_range", "time", "datetime", "int"],
+)
+def test_apptest_bound_slider_writes_session_state_value_to_url(
+    slider_args: str, new_value: str, expected_param: str | list[str]
+) -> None:
+    """A value set in session state reaches a bound slider's URL as the frontend writes it."""
+    script = (
+        "from datetime import date, datetime, time\n"
+        "import streamlit as st\n"
+        'if st.button("Set"):\n'
+        f"    st.session_state.q = {new_value}\n"
+        f'st.slider("Slider", {slider_args}, key="q", bind="query-params")\n'
     )
+    at = AppTest.from_string(script).run()
+    at.button[0].click().run()
+
+    assert not at.exception
+    assert at.query_params["q"] == expected_param
+
+
+@pytest.mark.parametrize(
+    ("slider_args", "held_value", "url_value", "expected_value", "expected_param"),
+    [
+        (
+            "date(2024, 1, 1), date(2024, 12, 31)",
+            None,
+            "2024-02-01T06:00",
+            date(2024, 2, 1),
+            "2024-02-01",
+        ),
+        ("0, 100", None, "5.5", 5, "5"),
+        # A disabled slider ignores the URL and keeps its session state value.
+        (
+            "date(2024, 1, 1), date(2024, 12, 31), disabled=True",
+            date(2024, 2, 1),
+            "2024-03-01",
+            date(2024, 2, 1),
+            "2024-02-01",
+        ),
+    ],
+    ids=["date", "int", "disabled_date"],
+)
+def test_apptest_bound_slider_corrects_url_value(
+    slider_args: str,
+    held_value: date | None,
+    url_value: str,
+    expected_value: date | int,
+    expected_param: str,
+) -> None:
+    """The server rewrites truncated or ignored URL values in the slider's format."""
+    script = (
+        "from datetime import date\n"
+        "import streamlit as st\n"
+        f'st.slider("Slider", {slider_args}, key="q", bind="query-params")\n'
+    )
+    at = AppTest.from_string(script)
+    if held_value is not None:
+        at.session_state["q"] = held_value
+    at.query_params["q"] = url_value
+    at.run()
+
+    assert not at.exception
+    assert at.slider[0].value == expected_value
+    assert at.query_params["q"] == expected_param
 
 
 class SliderEdgeCasesTest(DeltaGeneratorTestCase):
     """Tests for slider parameter validation edge cases."""
-
-    def test_huge_float_bounds_render(self) -> None:
-        """Bounds too far apart for the rounding band still render and read values."""
-        assert st.slider("the label", 0.0, 1e306, 0.5, step=0.5) == 0.5
-
-        c = self.get_delta_from_queue().new_element.slider
-        assert c.max == 1e306
 
     def test_overlong_value_sequence_raises(self):
         """A list or tuple longer than two items raises StreamlitValueError."""

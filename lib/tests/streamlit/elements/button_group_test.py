@@ -342,6 +342,17 @@ class TestButtonGroupSerde:
             {"options": ("Apple", "Banana", "Cherry"), "positions": (1,)},
         )
 
+    def test_multi_select_validate_accepts_unset_value(self) -> None:
+        """The unset form resets to the default, so it is never refused."""
+        serde = _MultiSelectButtonGroupSerde[str](
+            ["a", "b"],
+            formatted_options=["a", "b"],
+            formatted_option_to_option_index={"a": 0, "b": 1},
+            default_option_indices=[1],
+        )
+
+        assert serde.validate(None) is None
+
     def test_single_select_deserialize_stale_value_session_fallback_beats_default(self):
         """Session-state fallback takes priority over configured default for stale values.
 

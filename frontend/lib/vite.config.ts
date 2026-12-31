@@ -17,7 +17,6 @@
 /// <reference types="vitest/config" />
 import react from "@vitejs/plugin-react-swc"
 import { defineConfig } from "vite"
-import dts from "vite-plugin-dts"
 
 import path from "path"
 
@@ -36,21 +35,6 @@ export default defineConfig({
       jsxImportSource: "@emotion/react",
       plugins: [["@swc/plugin-emotion", {}]],
     }),
-    // Skip DTS generation in dev mode - types resolve from source via tsconfig paths
-    ...(!DEV_WATCH
-      ? [
-          dts({
-            insertTypesEntry: true,
-            // Keep declaration emit on a separate tsconfig so normal typechecking can
-            // still resolve sibling workspace source without pulling those files into
-            // the build root under TypeScript 6.
-            tsconfigPath: path.resolve(
-              import.meta.dirname,
-              "tsconfig.build.json"
-            ),
-          }),
-        ]
-      : []),
   ],
   build: {
     outDir: "dist",

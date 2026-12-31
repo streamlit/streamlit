@@ -15,9 +15,14 @@
  */
 
 export { ConnectionManager } from "./ConnectionManager"
+export type {
+  AppConnectionManager,
+  ConnectionManagerProps,
+} from "./ConnectionManager"
 export { ConnectionState } from "./ConnectionState"
 export { IS_DEV_ENV } from "./constants"
 export { DefaultStreamlitEndpoints } from "./DefaultStreamlitEndpoints"
+export type { StreamlitEndpointsProps } from "./DefaultStreamlitEndpoints"
 export { mockEndpoints } from "./testUtils"
 export * from "./types"
 export { isHostConfigBypassEnabled, parseUriIntoBaseParts } from "./utils"

@@ -26,6 +26,7 @@ import { userEvent } from "@testing-library/user-event"
 
 import { Dataframe as DataframeProto } from "@streamlit/protobuf"
 
+import type { BackendOperationClient } from "~lib/BackendOperationClient"
 import { DATAFRAME_PORTAL_ID } from "~lib/components/core/Portal/constants"
 import { ToolbarBesideContext } from "~lib/components/shared/Toolbar/Toolbar"
 import { Quiver } from "~lib/dataframes/Quiver"
@@ -67,6 +68,10 @@ vi.mock("native-file-system-adapter", () => ({}))
 import DataFrame, { type DataFrameProps } from "./DataFrame"
 import { DEBOUNCE_TIME_MS as TOOLTIP_DEBOUNCE_TIME_MS } from "./hooks/useTooltips"
 import { DEBOUNCE_TIME_MS } from "./hooks/useWidgetState"
+import {
+  DATAFRAME_PRINT_SLOT_CLASS,
+  DATAFRAME_PRINT_TABLE_CLASS,
+} from "./printClassNames"
 
 const getProps = (
   data: Uint8Array,
@@ -1524,6 +1529,152 @@ describe("DataFrame widget", () => {
     expect(dataEditorRemeasureColumnsMock).toHaveBeenCalledExactlyOnceWith(
       CompactSelection.fromSingleSelection(1)
     )
+  })
+
+  it("requests the chunk of the visible rows of a lazy dataframe", async () => {
+    const requestDataframeChunk = vi.fn(() => new Promise(() => {}))
+    renderWithContexts(
+      <DataFrame
+        {...getProps(TEN_BY_TEN)}
+        element={DataframeProto.create({
+          editingMode: DataframeProto.EditingMode.READ_ONLY,
+          lazyData: {
+            sourceId: "lazy-source",
+            pageSize: 10,
+            rowCount: 100,
+            initialChunk: { data: TEN_BY_TEN },
+          },
+        })}
+      />,
+      {
+        backendOperationContext: {
+          backendOperationClient: {
+            requestDataframeChunk,
+          } as unknown as BackendOperationClient,
+        },
+      }
+    )
+    expect(requestDataframeChunk).not.toHaveBeenCalled()
+
+    act(() => {
+      invokeDataEditorCallback("onVisibleRegionChanged", {
+        x: 0,
+        y: 22,
+        width: 3,
+        height: 5,
+      })
+    })
+
+    await waitFor(() => {
+      expect(requestDataframeChunk).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          sourceId: "lazy-source",
+          offset: 20,
+          limit: 10,
+        })
+      )
+    })
+  })
+
+  describe("printing", () => {
+    const firePrintEvent = (type: "beforeprint" | "afterprint"): void => {
+      fireEvent(window, new Event(type))
+    }
+
+    const queryPrintTable = (): HTMLTableElement | null =>
+      screen.queryByTestId<HTMLTableElement>(DATAFRAME_PRINT_TABLE_CLASS)
+
+    const getPrintedRows = (): (string | null)[][] =>
+      Array.from(queryPrintTable()?.tBodies[0].rows ?? [], row =>
+        Array.from(row.cells, cell => cell.textContent)
+      )
+
+    const getGridRow = (row: number): (string | undefined)[] =>
+      getEditorColumns().map(
+        (_, col) => (getCell(col, row) as { displayData?: string }).displayData
+      )
+
+    it("adds a table with all rows only while printing", () => {
+      render(<DataFrame {...props} />)
+      expect(queryPrintTable()).not.toBeInTheDocument()
+
+      firePrintEvent("beforeprint")
+      expect(getPrintedRows()).toHaveLength(10)
+      expect(getPrintedRows()[0]).toEqual(getGridRow(0))
+      expect(queryPrintTable()).not.toHaveAttribute("aria-label")
+
+      firePrintEvent("afterprint")
+      expect(queryPrintTable()).not.toBeInTheDocument()
+    })
+
+    it("prints only the rows that are visible in the grid", () => {
+      render(<DataFrame {...props} />)
+
+      act(() => {
+        invokeDataEditorCallback("onVisibleRegionChanged", {
+          x: 0,
+          y: 3,
+          width: 3,
+          height: 2,
+        })
+      })
+      firePrintEvent("beforeprint")
+
+      expect(getPrintedRows()).toEqual([getGridRow(3), getGridRow(4)])
+    })
+
+    it("names the printed table with the alt text", () => {
+      render(
+        <DataFrame
+          {...props}
+          element={DataframeProto.create({
+            arrowData: { data: TEN_BY_TEN },
+            editingMode: DataframeProto.EditingMode.READ_ONLY,
+            alt: " Top customers ",
+          })}
+        />
+      )
+
+      firePrintEvent("beforeprint")
+
+      expect(queryPrintTable()).toHaveAttribute("aria-label", "Top customers")
+    })
+
+    it.each([
+      {
+        description: "an empty dataframe",
+        element: <DataFrame {...getProps(EMPTY)} />,
+      },
+      {
+        description: "a dataframe in a closed expander",
+        element: (
+          <details>
+            <DataFrame {...props} />
+          </details>
+        ),
+      },
+    ])("does not print a table for $description", ({ element }) => {
+      render(element)
+
+      firePrintEvent("beforeprint")
+
+      expect(queryPrintTable()).not.toBeInTheDocument()
+    })
+
+    it("stops handling print events after unmount", () => {
+      const { container, unmount } = render(<DataFrame {...props} />)
+      const slot = container.querySelector(`.${DATAFRAME_PRINT_SLOT_CLASS}`)
+      expect(slot).not.toBeNull()
+
+      firePrintEvent("beforeprint")
+      expect(slot).not.toBeEmptyDOMElement()
+
+      unmount()
+      expect(slot).toBeEmptyDOMElement()
+
+      firePrintEvent("beforeprint")
+      expect(slot).toBeEmptyDOMElement()
+    })
   })
 
   describe("resizing", () => {

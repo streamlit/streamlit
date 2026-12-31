@@ -83,7 +83,7 @@ function useTimeout(
           ? timeoutMsRef.current
           : timeoutMsOverride
       if (ms !== null) {
-        // eslint-disable-next-line no-restricted-globals -- This hook is the centralized wrapper around setTimeout.
+        // eslint-disable-next-line eslint-core/no-restricted-globals -- This hook is the centralized wrapper around setTimeout.
         timeoutRef.current = setTimeout(() => {
           callbackRef.current()
         }, ms)

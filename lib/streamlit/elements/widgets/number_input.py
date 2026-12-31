@@ -58,6 +58,7 @@ from streamlit.runtime.state import (
     WidgetKwargs,
     get_session_state,
     register_widget,
+    reset_refused_held_value,
     validate_on_change_mode,
     widget_checks,
 )
@@ -79,8 +80,8 @@ class NumberInputSerde:
     min_value: Number
     max_value: Number
     required: bool = False
-    # Whether the author set each bound. An unset one is the JavaScript
-    # safe-number limit, which no refusal names as the widget's bound.
+    # Whether the author set each bound. A refusal names only these, not the
+    # JavaScript safe-number limit that stands in for an unset one.
     has_min: bool = True
     has_max: bool = True
 
@@ -98,8 +99,8 @@ class NumberInputSerde:
             # only without a default.
             return widget_checks.filled(self.value, required=self.required)
         # Refuse NaN and infinity as malformed before the bounds check, which
-        # would report them as out of range. An integer input can receive a
-        # double such as 2.5, because a number input accepts either field.
+        # would report them as out of range. An integer input also receives its
+        # value as a double, so refuse a fraction such as 2.5.
         violation = widget_checks.finite(ui_value)
         if violation is None and self.data_type == NumberInputProto.INT:
             violation = widget_checks.whole_number(ui_value)
@@ -129,8 +130,9 @@ class NumberInputSerde:
         return v
 
     def deserialize(self, ui_value: Number | None) -> Number | None:
-        # Never swaps an invalid value for the default, which often equals the
-        # stored value: the boundary check validates only a changed value.
+        # Pass an invalid value through instead of returning the default. The
+        # boundary check skips unchanged values, so a default that equals the
+        # stored value would hide the refusal.
         # URL seeding validates the result.
         val: Number | None = ui_value if ui_value is not None else self.value
         if (
@@ -138,7 +140,7 @@ class NumberInputSerde:
             and val is not None
             and math.isfinite(val)
         ):
-            # A URL value of 2.9 still seeds 2.
+            # A URL value of 2.9 seeds 2; validate refuses a client's fraction.
             val = int(val)
         return val
 
@@ -971,14 +973,21 @@ class NumberInputMixin:
             clearable=(value is None),
         )
 
+        # A keyed input keeps its ID when its bounds change or it switches to
+        # whole numbers, so its held value can be out of bounds or a fraction.
+        widget_state = reset_refused_held_value(
+            widget_state,
+            key=key,
+            bind=bind,
+            serializer=serde.serialize,
+            deserializer=serde.deserialize,
+            validator=serde.validate,
+        )
+
         # Validate the current value against the new min/max bounds.
         # If the value is no longer valid (outside bounds), reset to default.
-        # This handles the case where min_value/max_value change dynamically
-        # and the previously entered value is no longer within bounds.
-        # Note: This is NOT redundant with the serde's validate, which checks
-        # client and URL values against the bounds the client was shown. This
-        # reconciles a value carried over from a previous rerun, or set
-        # through session state, with this run's bounds.
+        # `reset_refused_held_value` above resets a held value, so this
+        # handles a value assigned via `st.session_state` this run.
         current_value = widget_state.value
         value_needs_reset = False
 

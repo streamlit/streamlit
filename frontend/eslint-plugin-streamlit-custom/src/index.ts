@@ -15,18 +15,24 @@
  */
 
 import enforceMemo from "./enforce-memo"
+import noAccessStateInSetState from "./no-access-state-in-setstate"
 import noAriaHiddenWithFocusableChildren from "./no-aria-hidden-with-focusable-children"
 import noForceReflowAccess from "./no-force-reflow-access"
 import noHardcodedThemeValues from "./no-hardcoded-theme-values"
+import noMissingContextDisplayName from "./no-missing-context-display-name"
+import noNestedLazyComponentDeclarations from "./no-nested-lazy-component-declarations"
 import useStrictNullEqualityChecks from "./use-strict-null-equality-checks"
 
 export default {
   rules: {
     "enforce-memo": enforceMemo,
+    "no-access-state-in-setstate": noAccessStateInSetState,
     "no-force-reflow-access": noForceReflowAccess,
     "no-aria-hidden-with-focusable-children":
       noAriaHiddenWithFocusableChildren,
     "no-hardcoded-theme-values": noHardcodedThemeValues,
+    "no-missing-context-display-name": noMissingContextDisplayName,
+    "no-nested-lazy-component-declarations": noNestedLazyComponentDeclarations,
     "use-strict-null-equality-checks": useStrictNullEqualityChecks,
   },
 }

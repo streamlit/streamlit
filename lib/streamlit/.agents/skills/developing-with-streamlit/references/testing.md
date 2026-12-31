@@ -149,6 +149,8 @@ at.get_by_key("filters")  # unique key, any type
 
 Pills and segmented-control `.options` keep a leading icon (`":material/map: Map"`). `set_value` takes a raw option or a label from `.options` and raises `AppTestError` for anything else.
 
+`at.multiselect`, `at.select_slider`, and `at.feedback` don't raise for a value outside the options, or past `max_selections`. `.run()` drops the value, the widget keeps its previous one, and `at.exception` stays empty. Assert on the widget's value to catch a typo in the test.
+
 `st.tabs(..., key=)` stores that key on the tab container, not on the panels in `at.tabs`. Use `at.get_by_key("sections")`. `at.tabs("sections")` raises `KeyError`.
 
 `at.card` nodes expose `label`, `icon`, `caption_text`, and `help_text` for the card header. `caption` and `help` are the collections of `st.caption` and `st.help` elements inside the card.

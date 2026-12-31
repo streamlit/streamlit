@@ -31,8 +31,10 @@ from streamlit.errors import (
     StreamlitInvalidParameterTypeError,
     StreamlitInvalidWidthError,
     StreamlitMissingRequiredParameterError,
+    StreamlitValueError,
 )
 from streamlit.proto.Block_pb2 import Block as BlockProto
+from streamlit.proto.NewSession_pb2 import CustomThemeConfig
 from streamlit.runtime.scriptrunner_utils.script_run_context import get_script_run_ctx
 from tests.delta_generator_test_case import DeltaGeneratorTestCase
 
@@ -241,6 +243,56 @@ class CardTest(DeltaGeneratorTestCase):
         st.card("Revenue")
 
         assert self._card_block().id == ""
+
+    @parameterized.expand([(None,), ({},)])
+    def test_card_without_theme_sets_empty_theme_override(
+        self, theme: dict[str, str] | None
+    ) -> None:
+        """The theme message is always present, so the frontend tree is stable."""
+        st.card("Revenue", theme=theme)
+        block = self._card_block()
+
+        assert block.HasField("theme")
+        assert block.theme.ByteSize() == 0
+
+    def test_card_theme_is_serialized(self) -> None:
+        """Serializes theme values onto the card block."""
+        st.card(
+            "Revenue",
+            elevated=True,
+            theme={
+                "base": "dark",
+                "primary_color": "#ff4b4b",
+                "chart_categorical_colors": ["#112233", "#445566"],
+            },
+        )
+        block = self._card_block()
+
+        assert block.WhichOneof("type") == "card"
+        assert block.card.elevated
+        assert block.theme.base == CustomThemeConfig.DARK
+        assert block.theme.values.primary_color == "#ff4b4b"
+        assert list(block.theme.values.chart_categorical_colors) == [
+            "#112233",
+            "#445566",
+        ]
+
+    def test_card_invalid_theme_raises_without_registering_key(self) -> None:
+        """An invalid theme raises on the call and leaves the key free to reuse."""
+        with pytest.raises(StreamlitValueError):
+            st.card("Revenue", key="themed", theme={"primary_color": "green"})
+
+        st.card("Revenue", key="themed", theme={"primary_color": "#ff4b4b"})
+        block = self._card_block()
+
+        assert block.theme.values.primary_color == "#ff4b4b"
+
+    def test_card_body_and_header_extras_carry_no_theme(self) -> None:
+        """Only the card block carries the theme; its slots inherit it."""
+        st.card("Revenue", theme={"primary_color": "#ff4b4b"})
+
+        for index in (1, 2):
+            assert not self.get_delta_from_queue(index).add_block.HasField("theme")
 
     def test_icon_whitespace_is_unset(self) -> None:
         """A whitespace-only icon counts as no icon."""

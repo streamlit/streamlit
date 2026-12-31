@@ -16,8 +16,9 @@ import re
 
 from playwright.sync_api import FloatRect, Locator, Page, expect
 
-from e2e_playwright.conftest import ImageCompareFunction
+from e2e_playwright.conftest import ImageCompareFunction, wait_for_app_run
 from e2e_playwright.shared.app_utils import (
+    click_toggle,
     expect_help_tooltip,
     expect_markdown,
     get_element_by_key,
@@ -274,6 +275,109 @@ def test_surfaces(app: Page):
     assert heights["frameless"] < heights["outlined"]
     # The transparent border of an elevated card keeps its size.
     assert abs(heights["outlined"] - heights["elevated"]) < 1
+
+
+def _surface(card: Locator) -> dict[str, str]:
+    surface: dict[str, str] = card.evaluate(
+        """el => {
+            const style = getComputedStyle(el)
+            return {
+                padding: style.paddingTop,
+                radius: style.borderTopLeftRadius,
+                shadow: style.boxShadow,
+            }
+        }"""
+    )
+    return surface
+
+
+def test_themed_cards(app: Page):
+    outlined_card = _card(app, "themed_outlined")
+    outlined = _surface(outlined_card)
+    expect(outlined_card).to_have_css("background-color", "rgb(255, 247, 230)")
+    expect(outlined_card).to_have_css("color", "rgb(59, 47, 30)")
+
+    # A background color the scope sets is painted as is, even when elevated.
+    elevated_card = _card(app, "themed_elevated")
+    expect(elevated_card).to_have_css("background-color", "rgb(26, 26, 46)")
+    assert _surface(elevated_card)["shadow"] != "none"
+
+    # A card without border and elevation that paints a background is inset
+    # like an outlined card.
+    borderless_card = _card(app, "themed_borderless")
+    expect(borderless_card).to_have_css("background-color", "rgb(236, 253, 245)")
+    borderless = _surface(borderless_card)
+    assert borderless["padding"] == outlined["padding"] != "0px"
+    assert borderless["radius"] == outlined["radius"] != "0px"
+
+    # A scope that sets no surface color keeps the elevated card's fill.
+    expect(_card(app, "themed_primary_only")).to_have_css(
+        "background-color", "rgb(255, 255, 255)"
+    )
+
+    # The card's contents use the scoped theme, and a card without a theme
+    # keeps the page's primary color.
+    primary = _card(app, "themed_primary_only").get_by_role("button", name="Primary")
+    expect(primary).to_have_css("background-color", "rgb(21, 128, 61)")
+    scoped = _card(app, "themed_outlined").get_by_role("button", name="Primary")
+    expect(scoped).to_have_css("background-color", "rgb(194, 65, 12)")
+    plain = _card(app, "themed_toggled").get_by_role("button", name="Primary")
+    expect(plain).to_have_css("background-color", "rgb(197, 57, 72)")
+
+    # Per-card themes in a grid: cards of different heights stay equally tall.
+    grid_cards = [
+        _card(app, f"themed_grid_{name}") for name in ("healthy", "degraded", "down")
+    ]
+    heights = [_box(card)["height"] for card in grid_cards]
+    assert max(heights) - min(heights) < 1, heights
+    for card, background in zip(
+        grid_cards,
+        ["rgb(236, 253, 245)", "rgb(255, 247, 237)", "rgb(254, 242, 242)"],
+        strict=True,
+    ):
+        expect(card).to_have_css("background-color", background)
+
+    # The header extras and the chart inside a themed card use its theme.
+    extras = _card(app, "themed_extras")
+    action = extras.get_by_role("button", name="Action")
+    expect(action).to_have_css("background-color", "rgb(21, 128, 61)")
+    bars = "svg.marks path[aria-roledescription='bar']"
+    expect(extras.locator(bars)).to_have_count(6)
+    for color in ("#7c3aed", "#0e7490"):
+        expect(extras.locator(f"{bars}[fill='{color}']")).to_have_count(3)
+
+    # An elevated dark card lightens its own surface, but input and code fills
+    # the scope sets are kept.
+    dark = _card(app, "themed_elevated_dark_fills")
+    expect(dark.get_by_test_id("stCode").locator("pre")).to_have_css(
+        "background-color", "rgb(107, 58, 29)"
+    )
+    expect(dark.get_by_test_id("stTextInputRootElement")).to_have_css(
+        "background-color", "rgb(74, 29, 107)"
+    )
+
+
+def test_adding_a_card_theme_keeps_the_contents_mounted(app: Page):
+    card = _card(app, "themed_toggled")
+    field = card.get_by_role("textbox", name="Kept input")
+    field.fill("typed")
+    field.press("Tab")
+    wait_for_app_run(app)
+    expect(card).not_to_have_css("background-color", "rgb(255, 247, 230)")
+    # A remounted textbox would lose this marker.
+    field.evaluate("el => { el.dataset.mounted = 'yes' }")
+
+    click_toggle(app, "Theme the card")
+
+    expect(card).to_have_css("background-color", "rgb(255, 247, 230)")
+    expect(field).to_have_attribute("data-mounted", "yes")
+    expect(field).to_have_value("typed")
+
+    click_toggle(app, "Theme the card")
+
+    expect(card).not_to_have_css("background-color", "rgb(255, 247, 230)")
+    expect(field).to_have_attribute("data-mounted", "yes")
+    expect(field).to_have_value("typed")
 
 
 def test_card_sizing(app: Page):
@@ -539,6 +643,9 @@ def test_card_snapshots(themed_app: Page, assert_snapshot: ImageCompareFunction)
     assert_snapshot(
         get_element_by_key(themed_app, "sidebar_surfaces"), name="st_card-sidebar"
     )
+    themed = get_element_by_key(themed_app, "themed_cards")
+    expect(_card(themed_app, "themed_base_dark")).to_be_visible()
+    assert_snapshot(themed, name="st_card-themed")
 
     # The table header and code block stay readable on the elevated fill.
     elevated = _card(themed_app, "elevated_contents")

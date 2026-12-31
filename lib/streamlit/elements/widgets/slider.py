@@ -18,8 +18,6 @@ import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
-from decimal import Decimal
-from functools import cached_property
 from numbers import Integral, Real
 from types import MappingProxyType
 from typing import (
@@ -68,6 +66,7 @@ from streamlit.runtime.state import (
     WidgetKwargs,
     get_session_state,
     register_widget,
+    reset_refused_held_value,
     validate_on_change_mode,
     widget_checks,
 )
@@ -235,81 +234,6 @@ def _micros_to_datetime(micros: int, orig_tz: tzinfo | None) -> datetime:
     return utc_dt.replace(tzinfo=orig_tz)
 
 
-# Past this many decimal places, 10**places is not exact in a double, so the
-# frontend's rounding cannot be mirrored. Only a step below 1e-21 gets there.
-_MAX_MIRRORED_PRECISION: Final = 22
-
-
-def _step_precision(step: float) -> int:
-    """The decimal places the frontend's slider rounds a value to for ``step``.
-
-    React Aria (``roundToStepPrecision``) counts the characters after the
-    decimal point of ``step.toString()``, the point included, so a step of
-    ``0.1`` rounds to 2 places, and a whole step does not round. JavaScript
-    writes a step below 1e-6 as ``1e-7`` or ``1.5e-7``, and then the count is
-    the exponent plus the mantissa's length.
-    """
-    # Python and JavaScript write a double with the same shortest digits.
-    digits = Decimal(repr(abs(step))).normalize().as_tuple()
-    exponent = int(digits.exponent)
-    if exponent >= 0:
-        return 0
-    # The decimal point's position in the digits, as JavaScript places it.
-    point = len(digits.digits) + exponent
-    if point > -6:
-        return 1 - exponent
-    mantissa_length = 1 if len(digits.digits) == 1 else len(digits.digits) + 1
-    return -math.floor(math.log10(abs(step))) + mantissa_length
-
-
-def _round_to_precision(value: float, precision: int) -> float:
-    """Round as React Aria does: ``Math.round(value * 10**p) / 10**p``.
-
-    A value whose scaled form is not finite stays that way, as in JavaScript.
-    """
-    scale = float(10**precision)
-    scaled = value * scale
-    if not math.isfinite(scaled):
-        return scaled
-    rounded = math.floor(scaled)
-    # Math.round rounds a half up, toward positive infinity.
-    if scaled - rounded >= 0.5:
-        rounded += 1
-    return rounded / scale
-
-
-def _browser_bounds(
-    min_value: float, max_value: float, step: float
-) -> tuple[float, float]:
-    """The lowest and highest values the frontend's slider commits.
-
-    React Aria clamps a thumb to the bounds and then rounds it to the step's
-    precision (``snapValueToStep``). A bound with more decimal places is
-    therefore committed rounded, which can fall just outside it:
-    ``min_value=0.123`` with ``step=0.1`` commits ``0.12``. At the top it
-    clamps to ``min_value + n * step``, with ``n`` from a rounded quotient,
-    which can pass ``max_value`` too: ``max_value=0.9996`` commits ``1.0``.
-    This mirrors that arithmetic, which is the same in Python. React Aria
-    snaps a range's second thumb relative to the first, which this doesn't
-    mirror, so a few edge configurations (a bound with more decimals than the
-    step, both thumbs parked together) can still commit a value outside these
-    bounds, which is then refused and keeps the previous value.
-    """
-    precision = _step_precision(step)
-    if precision == 0 or precision > _MAX_MIRRORED_PRECISION:
-        return min_value, max_value
-    low = _round_to_precision(min_value, precision)
-    steps = _round_to_precision((max_value - min_value) / step, precision)
-    if not math.isfinite(steps):
-        # Bounds this far apart pass the largest double once scaled, where
-        # the browser's rounding has no meaning, so the bounds stay exact.
-        return min_value, max_value
-    high = _round_to_precision(min_value + math.floor(steps) * step, precision)
-    if not (math.isfinite(low) and math.isfinite(high)):
-        return min_value, max_value
-    return min(min_value, low), max(max_value, high)
-
-
 class SliderDefaultValues(TypedDict):
     min_value: SliderScalar
     max_value: SliderScalar
@@ -325,25 +249,12 @@ class SliderSerde:
     orig_tz: tzinfo | None
     min_value: float
     max_value: float
-    # The step the browser rounds to, as the proto sends it.
-    step: float = 1.0
-
-    @cached_property
-    def _browser_range(self) -> tuple[float, float]:
-        return _browser_bounds(self.min_value, self.max_value, self.step)
 
     def deserialize_single_value(self, value: float) -> SliderScalar:
-        # NaN and infinity pass through for validate to refuse. A value that
-        # is not a number, such as text from a URL, raises a TypeError here.
+        # Pass NaN and infinity through for validate to refuse. Text from a URL
+        # raises a TypeError in math.isfinite, and URL seeding clears it.
         if not math.isfinite(value):
             return value
-        if self.data_type == SliderProto.FLOAT:
-            # The browser commits a bound rounded to the step's precision,
-            # which can fall just past it. The user chose that bound.
-            if value < self.min_value and value >= self._browser_range[0]:
-                return self.min_value
-            if value > self.max_value and value <= self._browser_range[1]:
-                return self.max_value
         if self.data_type == SliderProto.INT:
             return int(value)
         if self.data_type == SliderProto.DATETIME:
@@ -359,37 +270,28 @@ class SliderSerde:
         return value
 
     def validate(
-        self,
-        ui_value: Sequence[float] | None,
-        *,
-        exact: bool = False,
-        **_kwargs: Any,
+        self, ui_value: Sequence[float] | None, **_kwargs: Any
     ) -> Violation | None:
         """Refuse values the browser would not send.
 
-        The browser sends one value, or a range's two ends lowest first, each
-        a finite number within the bounds. A bound may arrive rounded to the
-        step's precision, just past it, which the deserializer reads as the
-        bound, unless ``exact`` holds the value to the bounds as written.
-        ``step`` is not checked otherwise.
+        The browser sends as many values as the default has (one, or a range's
+        two ends lowest first), each a finite number within the bounds.
+        Values off the ``step`` grid pass, since links and defaults can hold them.
         """
         if ui_value is None:
             return None
-        violation = widget_checks.item_count(
-            ui_value, allowed=(1,) if self.single_value else (2,)
-        )
+        violation = widget_checks.item_count(ui_value, allowed=(len(self.value),))
         if violation is not None:
             return violation
-        low, high = (self.min_value, self.max_value) if exact else self._browser_range
         for item in ui_value:
             violation = widget_checks.finite(item)
             if violation is None and self.data_type == SliderProto.INT:
                 violation = widget_checks.whole_number(item)
             if violation is not None:
                 return violation
-            if widget_checks.within(item, low, high) is not None:
-                # Dates and times are microseconds on the wire, so the bounds
-                # are reported in the slider's own type.
+            if widget_checks.within(item, self.min_value, self.max_value) is not None:
+                # Dates and times travel as microseconds, so convert the bounds
+                # to the slider's Python type for the violation.
                 return widget_checks.Violation(
                     "out_of_range",
                     MappingProxyType(
@@ -402,7 +304,7 @@ class SliderSerde:
         return widget_checks.ordered(ui_value)
 
     def repair(self, wire: list[float], violation: Violation) -> list[float] | None:
-        """Sort a link's reversed range, as the browser sends it.
+        """Sort a reversed range from a link into the order the browser sends.
 
         Any other violation clears the parameter.
         """
@@ -411,8 +313,9 @@ class SliderSerde:
         return None
 
     def deserialize(self, ui_value: list[float] | None) -> Any:
-        # Never swaps an invalid value for the default, which often equals the
-        # stored value: the boundary check validates only a changed value.
+        # Pass an invalid value through instead of returning the default. The
+        # boundary check skips unchanged values, so a default that equals the
+        # stored value would hide the refusal.
         # URL seeding validates the result.
         # TODO(query-params): URL values that don't align to the step (e.g.,
         # ?val=0.15 with step=0.1) are accepted as-is. Consider snapping to the
@@ -442,6 +345,26 @@ class SliderSerde:
             return [_datetime_to_micros(val) for val in processed_value]
         # For numeric types, ensure they are floats if not already
         return [float(val) for val in processed_value]
+
+    def format_for_url(self, wire_value: list[float]) -> list[str]:
+        """Format date, time, or datetime wire values as ISO strings for the URL.
+
+        Only date, time, and datetime sliders register this formatter; numeric
+        sliders write their numbers as text. Matches ``microsToIsoString`` in
+        the frontend: ``YYYY-MM-DD``, ``HH:MM``, or ``YYYY-MM-DDTHH:MM``, with
+        ``:SS`` only for non-zero seconds and without fractional seconds. URL
+        seeding parses these back.
+        """
+        formatted: list[str] = []
+        for micros in wire_value:
+            dt = _micros_to_datetime(int(micros), None)
+            if self.data_type == SliderProto.DATE:
+                formatted.append(dt.date().isoformat())
+            else:
+                timespec = "minutes" if dt.second == 0 else "seconds"
+                moment = dt.time() if self.data_type == SliderProto.TIME else dt
+                formatted.append(moment.isoformat(timespec=timespec))
+        return formatted
 
 
 class SliderMixin:
@@ -1397,7 +1320,6 @@ class SliderMixin:
             # Proto min/max are doubles (dates/times become microsecond floats).
             min_value=slider_proto.min,
             max_value=slider_proto.max,
-            step=slider_proto.step,
         )
 
         widget_state = register_widget(
@@ -1417,6 +1339,18 @@ class SliderMixin:
             # Sliders always have a value (no empty/cleared state in the UI),
             # so disallow empty URL params (e.g., ?key=).
             clearable=False,
+            url_formatter=serde.format_for_url if data_type in TIMELIKE_TYPES else None,
+        )
+
+        # A change to `value` keeps a keyed slider's ID but can change its
+        # shape, type, or default bounds.
+        widget_state = reset_refused_held_value(
+            widget_state,
+            key=key,
+            bind=bind,
+            serializer=serde.serialize,
+            deserializer=serde.deserialize,
+            validator=serde.validate,
         )
 
         if widget_state.value_changed:
@@ -1471,7 +1405,9 @@ class SliderMixin:
                 action="value",
                 value_schema=value_item
                 if single_value
-                else agent_spec.range_of(value_item),
+                # As many values as a list default has, such as one for `[5]`.
+                else agent_spec.list_of(value_item)
+                | {"minItems": len(serde.value), "maxItems": len(serde.value)},
                 label=label,
                 min_value=described_bounds[0],
                 max_value=described_bounds[1],

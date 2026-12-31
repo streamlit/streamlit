@@ -35,11 +35,10 @@ covers:
     ``max_chars``, in a layout its frontend sends, a range of the right
     length in order, and not empty for a ``required`` widget.
   - Only a value whose wire form equals the stored one skips the validator,
-    so a value the widget would convert, such as ``2.5`` for an integer input
-    holding ``2``, is refused rather than corrected. The unset form, which
-    ``null`` sends unless it clears a widget, reads as the default without a
-    conversion, so it is compared after deserializing: ``null`` to an empty
-    required widget changes nothing.
+    so ``2.5`` for an integer input holding ``2`` still reaches it, although
+    both read as ``2``. The unset form, which ``null`` sends unless it clears
+    a widget, reads as the default without a conversion, so it is compared
+    after deserializing: ``null`` to an empty required widget changes nothing.
   - Unlike a browser session, a request is also refused for a label several
     options share, unless it is unchanged.
   - A value that is unchanged is left out of the ``WidgetStates``, so
@@ -272,9 +271,9 @@ def _ambiguous_option(violation: Violation, sent: _Sent) -> AgentRequestError:
 
 
 def _too_many_items(violation: Violation, sent: _Sent) -> AgentRequestError:
-    # Range ``maxItems`` is rejected earlier in ``_check_json_type``, and
-    # single-select widgets encode as one-item lists, so only
-    # ``st.multiselect`` reaches ``too_many_items`` here.
+    # Ranges report ``bad_shape`` from their own validators, and single-select
+    # widgets encode as one-item lists, so only ``st.multiselect`` reaches
+    # ``too_many_items`` here.
     max_items = violation.detail.get("max_items")
     return AgentRequestError(
         "invalid_value",
@@ -294,8 +293,8 @@ def _duplicate_items(violation: Violation, sent: _Sent) -> AgentRequestError:
 def _bound_text(bound: Any) -> str:
     """A bound as a request would send it: ISO text for a date or time.
 
-    A time of day is written to the minute unless it has seconds, as
-    `st.datetime_input` takes `YYYY-MM-DDTHH:MM`.
+    A time of day without seconds or microseconds is written to the minute,
+    as `st.datetime_input` takes `YYYY-MM-DDTHH:MM`.
     """
     if isinstance(bound, (dt.datetime, dt.time)) and not (
         bound.second or bound.microsecond
@@ -411,10 +410,8 @@ def _check_with_widget(
     stored value, so a write the widget would drop is refused before anything
     runs. The comparison is on the wire: a value counts as unchanged only if it
     equals the stored value serialized, so a value the deserializer would
-    convert onto the stored one still reaches the widget's validator. The
-    validator then checks the author's constraints as written, without the
-    allowance a browser needs for its rounding. Unlike a browser session, the
-    agent API also refuses a label several options share.
+    convert onto the stored one still reaches the widget's validator. Unlike a
+    browser session, the agent API also refuses a label several options share.
 
     Parameters
     ----------
@@ -991,7 +988,7 @@ def _iso_text_to_wire(
     (keeping the seconds only when ``step`` is sub-minute) and
     `st.time_input` reads `HH:MM` or `HH:MM:SS`. Each widget's validator
     refuses any other layout, such as a value with a fraction or a space, so
-    a request in another ISO 8601 form is rewritten here with the widget's own
+    this rewrites a request in another ISO 8601 form with the widget's own
     serializer. These widgets hold no offset, so a value with one is refused
     rather than converted to some time zone.
     """

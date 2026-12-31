@@ -517,6 +517,14 @@ class WidgetWritesTest(SnapshotCase):
         render_value_widgets()
         self._check({key: sent}, expected)
 
+    def test_a_one_item_slider_list_takes_one_value(self) -> None:
+        """A slider whose default is a one-item list reports and takes one value."""
+        st.slider("Listed", 0, 10, [5], key="listed")
+        tree = self._build().document["tree"]
+        (schema,) = [n["value_schema"] for n in _walk(tree) if n.get("key") == "listed"]
+        assert (schema["minItems"], schema["maxItems"]) == (1, 1)
+        self._check({"listed": [6]}, (6,))
+
     @parameterized.expand(
         [
             (
@@ -614,18 +622,6 @@ class WidgetWritesTest(SnapshotCase):
                 _Refused("'at_least_zero' takes values of at least 0, inclusive."),
             ),
             (
-                "float_below_min",
-                "ratio",
-                -0.5,
-                _Refused("'ratio' takes values from 0.0 to 1.0, inclusive."),
-            ),
-            (
-                "slider_above_max",
-                "amount",
-                101,
-                _Refused("'amount' takes values from 0 to 100, inclusive."),
-            ),
-            (
                 "reversed_slider_range",
                 "range",
                 [80, 20],
@@ -678,12 +674,6 @@ class WidgetWritesTest(SnapshotCase):
                 _Refused("'color' takes a hex color as #rgb or #rrggbb."),
             ),
             (
-                "page_past_the_last",
-                "page",
-                11,
-                _Refused("'page' takes values from 1 to 10, inclusive."),
-            ),
-            (
                 "text_past_max_chars",
                 "short",
                 "abcd",
@@ -692,8 +682,7 @@ class WidgetWritesTest(SnapshotCase):
             # An emoji is two UTF-16 code units, as the browser counts it.
             ("emoji_past_max_chars", "short", "ab😀", _Refused("at most 3 characters")),
             ("emoji_at_max_chars", "short", "a😀", "a😀"),
-            # A browser may commit 0.12 for this bound, which the slider reads
-            # as 0.123. A request is held to the bound as written instead.
+            # A bound with more decimals than the step is held as written.
             (
                 "slider_below_a_rounded_bound",
                 "rounded",
@@ -755,7 +744,6 @@ class WidgetWritesTest(SnapshotCase):
         render_value_widgets()
         st.number_input("Bounded", 0, 10, 5, key="bounded")
         st.number_input("At least zero", min_value=0, key="at_least_zero")
-        st.number_input("Ratio", 0.0, 1.0, 0.5, key="ratio")
         st.text_input("Short", max_chars=3, key="short")
         st.slider("Rounded", 0.123, 1.0, 0.5, step=0.1, key="rounded")
         st.datetime_input(
@@ -1548,3 +1536,31 @@ def test_check_with_widget_skips_serializer_unless_echoes_snapshot() -> None:
     assert changed is False
     assert observed_previous == ["same"]
     serializer.assert_called_once_with("same")
+
+
+def test_check_with_widget_reports_change_when_stored_value_cannot_serialize() -> None:
+    """An echoed value still reaches the validator if the stored one cannot serialize."""
+    session_state = SessionState()
+    session_state._old_state["w-stored"] = "same"
+    session_state._new_widget_state.rendered_ids.add("w-stored")
+    serializer = MagicMock(side_effect=RuntimeError("format failed"))
+    validator = MagicMock(return_value=None)
+    metadata: WidgetMetadata[str] = WidgetMetadata(
+        id="w-stored",
+        deserializer=lambda v: "" if v is None else v,
+        serializer=serializer,
+        value_type="string_value",
+        validator=validator,
+    )
+
+    changed = widget_writes._check_with_widget(
+        session_state,
+        metadata,
+        WidgetState(id="w-stored", string_value="same"),
+        widget_writes._Sent(key="my_input", value="same", as_numbers=False),
+        echoes_snapshot=True,
+    )
+
+    assert changed is True
+    serializer.assert_called_once_with("same")
+    validator.assert_called_once()

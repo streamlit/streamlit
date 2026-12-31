@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from streamlit.errors import (
@@ -24,6 +25,7 @@ from streamlit.errors import (
 from streamlit.runtime.scriptrunner_utils.script_run_context import (
     ThreadState,
 )
+from streamlit.runtime.state import widget_checks
 from streamlit.runtime.state.common import (
     BindOption,
     PersistStateOption,
@@ -36,11 +38,13 @@ from streamlit.runtime.state.common import (
     WidgetKwargs,
     WidgetMetadata,
     WidgetSerializer,
+    WidgetUrlFormatter,
     WidgetUrlRepairer,
     WidgetValidator,
     WidgetValuePresenter,
     user_key_from_element_id,
 )
+from streamlit.runtime.state.session_state_proxy import get_session_state
 
 if TYPE_CHECKING:
     from streamlit.runtime.scriptrunner import ScriptRunContext
@@ -69,6 +73,7 @@ def register_widget(
     disabled: bool = False,
     validator: WidgetValidator | None = None,
     url_repairer: WidgetUrlRepairer | None = None,
+    url_formatter: WidgetUrlFormatter | None = None,
     accepted_value_fields: frozenset[ValueFieldName] | None = None,
 ) -> RegisterWidgetResult[T]:
     """Register a widget with Streamlit, and return its current value.
@@ -149,6 +154,12 @@ def register_widget(
         the serde's ``repair`` method. It gets the wire value and the
         violation, and returns the repaired wire value or None. If None, URL
         seeding clears every parameter the validator refuses.
+    url_formatter : WidgetUrlFormatter or None
+        How the server writes a bound widget's value to its URL parameter,
+        usually the serde's ``format_for_url`` method. It gets the serialized
+        value and returns the parameter's value or values, matching what the
+        frontend writes. If None, the server writes the serialized value as
+        text.
     accepted_value_fields : frozenset of ValueFieldName or None
         The ``WidgetState`` fields a client may send the value in, for a widget
         whose frontend uses more than one, such as a Components v1 component.
@@ -239,6 +250,7 @@ def register_widget(
         disabled=disabled,
         validator=validator,
         url_repairer=url_repairer,
+        url_formatter=url_formatter,
         accepted_value_fields=accepted_value_fields,
     )
     return register_widget_from_metadata(metadata, ctx)
@@ -265,3 +277,68 @@ def register_widget_from_metadata(
     user_key = user_key_from_element_id(widget_id)
 
     return ctx.session_state.register_widget(metadata, user_key)
+
+
+def reset_refused_held_value(
+    widget_state: RegisterWidgetResult[T],
+    *,
+    key: str | None,
+    bind: BindOption,
+    serializer: WidgetSerializer[T],
+    deserializer: WidgetDeserializer[T],
+    validator: WidgetValidator,
+) -> RegisterWidgetResult[T]:
+    """Reset a keyed widget whose held value this run's parameters refuse.
+
+    A keyed widget keeps its ID when a parameter changes, such as a slider's
+    ``value`` switching between a number and a range, so its held value can
+    then have the wrong shape, type, or bounds. This resets that value to the
+    default without a callback, sends it to the browser, and drops a bound
+    query parameter. It skips a value app code assigned through
+    ``st.session_state``, which each widget handles itself: one assigned in
+    this run, and one outside the bounds the previous run refused too. It
+    also keeps an empty value, which ``required`` refuses only as a change.
+    """
+    if key is None:
+        return widget_state
+    session_state = get_session_state()
+    if session_state.is_new_state_value(key):
+        return widget_state
+    value = widget_state.value
+    refusal = _refusal(validator, serializer, value)
+    if refusal is None or refusal == "empty_required":
+        # A required widget can hold an empty value, such as one app code
+        # assigned or one held before `required` turned on.
+        return widget_state
+    previous = widget_state.previous_metadata
+    if refusal == "out_of_range" and (
+        previous is None or _refusal(previous.validator, previous.serializer, value)
+    ):
+        # A client value was within the previous bounds, so this one came from
+        # app code, such as a date outside a date input's implicit bounds.
+        return widget_state
+    default = deserializer(None)
+    if value == default:
+        # Skip a refused default, such as a reversed date range, which the server
+        # would otherwise resend on every run, overwriting a value staged in a form.
+        return widget_state
+    session_state.reset_state_value(key, default)
+    if bind == "query-params":
+        # The browser leaves the URL alone for a value the server sends.
+        with session_state.query_params() as qp:
+            qp.remove_param(key)
+    return replace(widget_state, value=default, value_changed=True)
+
+
+def _refusal(
+    validator: WidgetValidator | None, serializer: WidgetSerializer[T], value: T
+) -> str | None:
+    """The kind of violation a client sending ``value`` is refused for, if any."""
+    if validator is None:
+        return None
+    try:
+        violation = validator(serializer(value), value=value)
+    except Exception:
+        # A value of another type, such as a date on a numeric slider.
+        return "unreadable"
+    return violation.kind if widget_checks.browser_refuses(violation) else None

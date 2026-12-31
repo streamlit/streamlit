@@ -6,6 +6,7 @@
     "declaration": true,
     "outDir": "dist",
     "rootDir": "src",
+    // Use built declarations for sibling packages to keep their source outside rootDir.
     "paths": {
       "src/*": ["./src/*"],
       "~lib/*": ["./src/*"],

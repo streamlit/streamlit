@@ -420,4 +420,85 @@ describe("useButtonColumnInteractions", () => {
     expect(result.current.buttonActionMenu).toBeUndefined()
     expect(setStringTriggerValue).not.toHaveBeenCalled()
   })
+
+  describe("with an open action menu", () => {
+    const BUTTON_WIDGETS: Record<string, string> = {
+      button_column: "widget-id",
+    }
+
+    /** Renders a button column next to one without a widget and opens the menu. */
+    const renderWithOpenMenu = (): {
+      result: { current: ReturnType<typeof useButtonColumnInteractions> }
+      rerender: (props: {
+        buttonClickWidgets: Record<string, string>
+        disabled: boolean
+      }) => void
+      setStringTriggerValue: ReturnType<typeof vi.fn>
+    } => {
+      const column = createButtonColumn()
+      const columnWithoutWidget = createButtonColumn({
+        name: "other_column",
+        indexNumber: 1,
+      })
+      const { setStringTriggerValue, widgetMgr } = createWidgetMgr()
+
+      const { result, rerender } = renderHook(
+        ({ buttonClickWidgets, disabled }) =>
+          useButtonColumnInteractions({
+            element: createElement(buttonClickWidgets),
+            widgetMgr,
+            columns: [column, columnWithoutWidget],
+            getCellContent: () => column.getCell(["View", "Delete"]),
+            getOriginalIndex: row => row,
+            theme: MOCK_THEME,
+            disabled,
+          }),
+        {
+          initialProps: {
+            buttonClickWidgets: BUTTON_WIDGETS,
+            disabled: false,
+          },
+        }
+      )
+
+      act(() => result.current.onCellClicked([0, 0], createCellClickedEvent()))
+      expect(result.current.buttonActionMenu).toBeDefined()
+
+      return { result, rerender, setStringTriggerValue }
+    }
+
+    it.each([
+      { description: "left of the first column", col: -1 },
+      { description: "right of the last column", col: 2 },
+      { description: "in a button column without a widget", col: 1 },
+    ])("closes the menu on a click $description", ({ col }) => {
+      const { result, setStringTriggerValue } = renderWithOpenMenu()
+      const event = createCellClickedEvent()
+
+      act(() => result.current.onCellClicked([col, 0], event))
+
+      expect(result.current.buttonActionMenu).toBeUndefined()
+      expect(event.preventDefault).not.toHaveBeenCalled()
+      expect(setStringTriggerValue).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      {
+        description: "the dataframe was disabled",
+        props: { buttonClickWidgets: BUTTON_WIDGETS, disabled: true },
+      },
+      {
+        description: "the button widget was removed",
+        props: { buttonClickWidgets: {}, disabled: false },
+      },
+    ])("closes the menu without a trigger when $description", ({ props }) => {
+      const { result, rerender, setStringTriggerValue } = renderWithOpenMenu()
+
+      rerender(props)
+      act(() => result.current.handleMenuSelectAction("Delete"))
+
+      expect(result.current.buttonActionMenu).toBeUndefined()
+      expect(setStringTriggerValue).not.toHaveBeenCalled()
+    })
+  })
 })

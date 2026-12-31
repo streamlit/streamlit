@@ -185,15 +185,11 @@ class WidgetValidator(Protocol):
         *,
         previous: Any = None,
         value: Any = None,
-        exact: bool = False,
     ) -> Violation | None:
         """Return a violation for one changed client value, or None.
 
         ``ui_value`` is the unpacked wire value, ``value`` is that value after
         the widget's deserializer, and ``previous`` is the stored value.
-        ``exact`` holds the value to the author's constraints as written,
-        without the allowance a browser needs, such as the bound a float
-        slider rounds to. The agent API sets it.
         """
 
 
@@ -201,6 +197,11 @@ class WidgetValidator(Protocol):
 # refused, usually a serde's `repair` method. It returns the repaired wire value,
 # which URL seeding validates again, or None when the value cannot be repaired.
 WidgetUrlRepairer: TypeAlias = Callable[[Any, "Violation"], Any]
+
+
+# Formats a bound widget's serialized value as the value(s) of its URL
+# parameter, usually a serde's `format_for_url` method.
+WidgetUrlFormatter: TypeAlias = Callable[[Any], str | list[str]]
 
 
 # Optional hook that allows a widget to customize how its value should be
@@ -300,6 +301,12 @@ class WidgetMetadata(Generic[T]):
     # a parameter.
     url_repairer: WidgetUrlRepairer | None = field(default=None, repr=False)
 
+    # How the server writes a bound widget's value to its URL parameter, so the
+    # URL matches what the frontend writes, such as a date slider's ISO dates
+    # instead of its microsecond timestamps. None writes the serialized value
+    # as text.
+    url_formatter: WidgetUrlFormatter | None = field(default=None, repr=False)
+
     # The wire fields a client may send. None means only `value_type`. Only a
     # widget whose frontend sends more than one field sets it, such as a
     # Components v1 component, which may send JSON, bytes, or an Arrow table.
@@ -343,12 +350,16 @@ class RegisterWidgetResult(Generic[T_co]):
         labels (not re-derived from the deserialized ``value``), callers can
         detect that a stored selection's formatted label changed between runs
         even when the deserialized value is unchanged.
+    previous_metadata : WidgetMetadata or None
+        The widget's metadata from its previous registration, or ``None`` if
+        this session registers it for the first time.
     """
 
     value: T_co
     value_changed: bool
     incoming_serialized_value: str | None = None
     incoming_serialized_values: list[str] | None = None
+    previous_metadata: WidgetMetadata[Any] | None = None
 
     @classmethod
     def failure(

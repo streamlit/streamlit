@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import random
+from decimal import Decimal
 
 import numpy as np
 import pandas as pd
@@ -144,6 +145,21 @@ st.container(key="categorical-statistics-test").dataframe(
         "_index": st.column_config.Column(width="small"),
         "text_col": st.column_config.TextColumn("Text", width="small"),
         "bool_col": st.column_config.CheckboxColumn("Boolean", width="small"),
+    },
+    width="content",
+)
+
+st.header("Decimal column statistics")
+
+# The 18 decimal places of the first value set the scale of the whole column, so the
+# unscaled integers exceed JavaScript's safe integer range.
+st.container(key="decimal-statistics-test").dataframe(
+    pd.DataFrame(
+        {"price": [Decimal("1.500000000000000000"), Decimal("2.50"), Decimal("3.50")]}
+    ),
+    column_config={
+        "_index": st.column_config.Column(width="small"),
+        "price": st.column_config.Column("Price", width="small"),
     },
     width="content",
 )

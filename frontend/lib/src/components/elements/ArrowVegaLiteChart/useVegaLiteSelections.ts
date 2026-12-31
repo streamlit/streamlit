@@ -317,7 +317,7 @@ export const useVegaLiteSelections = (
         isDiscreteInputTask = true
         // Keep the marker through microtasks queued by this input event, but
         // never let it classify a later task as part of the same action.
-        // eslint-disable-next-line no-restricted-globals -- This task marker is local to the imperative Vega event lifecycle.
+        // eslint-disable-next-line eslint-core/no-restricted-globals -- This task marker is local to the imperative Vega event lifecycle.
         discreteInputResetTimerId = setTimeout(clearDiscreteInput, 0)
       }
 
@@ -471,7 +471,7 @@ export const useVegaLiteSelections = (
         clearDebouncedSelection(name)
         const debouncedSelection: DebouncedSelection = {
           value,
-          // eslint-disable-next-line no-restricted-globals -- Selection signals are scheduled outside React's lifecycle.
+          // eslint-disable-next-line eslint-core/no-restricted-globals -- Selection signals are scheduled outside React's lifecycle.
           timerId: setTimeout(() => {
             if (debouncedSelections.get(name) !== debouncedSelection) {
               return

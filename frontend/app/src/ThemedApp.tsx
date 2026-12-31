@@ -24,15 +24,17 @@ import {
   WindowDimensionsProvider,
 } from "@streamlit/lib"
 
-import AppWithScreencast from "./App"
+import AppWithScreencast, { type BackendOverrides } from "./App"
 import { useThemeManager } from "./util/useThemeManager"
 
-interface ThemedAppProps {
+interface ThemedAppProps extends BackendOverrides {
   streamlitExecutionStartedAt: number
 }
 
 const ThemedApp = ({
   streamlitExecutionStartedAt,
+  createConnectionManager,
+  createEndpoints,
 }: ThemedAppProps): JSX.Element => {
   const [themeManager, fontFaces, fontSources] = useThemeManager()
   const { activeTheme } = themeManager
@@ -49,6 +51,8 @@ const ThemedApp = ({
           <AppWithScreencast
             theme={themeManager}
             streamlitExecutionStartedAt={streamlitExecutionStartedAt}
+            createConnectionManager={createConnectionManager}
+            createEndpoints={createEndpoints}
           />
         </PortalProvider>
       </WindowDimensionsProvider>
