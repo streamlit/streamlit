@@ -179,6 +179,39 @@ describe("StreamlitToastItem", () => {
     expect(closeButton).toBeInTheDocument()
   })
 
+  it("names the toast and describes it with the message", () => {
+    renderWithQueue()
+    act(() => {
+      toastQueue.add({ body: "Saved your changes" }, { timeout: undefined })
+    })
+
+    const toast = screen.getByRole("alertdialog", { name: "Notification" })
+    expect(toast).toHaveAccessibleDescription("Saved your changes")
+    // The name must point at an element that exists.
+    const labelledBy = toast.getAttribute("aria-labelledby") ?? ""
+    expect(document.getElementById(labelledBy)).toBeInTheDocument()
+  })
+
+  it("announces only the message through a live region", () => {
+    simulateOverflow()
+    renderWithQueue()
+    act(() => {
+      toastQueue.add({ body: LONG_MESSAGE }, { timeout: undefined })
+    })
+
+    const toast = screen.getByTestId("stToast")
+    const liveRegion = within(toast).getByRole("alert")
+    expect(liveRegion).toHaveTextContent(LONG_MESSAGE)
+    expect(liveRegion).toHaveAttribute("aria-atomic", "true")
+    // Controls are not announced with the message.
+    expect(
+      within(liveRegion).queryByRole("button", { name: "view more" })
+    ).not.toBeInTheDocument()
+    expect(
+      within(liveRegion).queryByRole("button", { name: "Close" })
+    ).not.toBeInTheDocument()
+  })
+
   it("has correct test id and class name", () => {
     renderWithQueue()
     act(() => {

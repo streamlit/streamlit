@@ -23,7 +23,10 @@ import {
 } from "react"
 
 import { Close } from "@emotion-icons/material-rounded"
-import type { QueuedToast } from "react-aria-components/Toast"
+import {
+  type QueuedToast,
+  UNSTABLE_ToastContent as ToastContent,
+} from "react-aria-components/Toast"
 
 import { isNullOrEmptyString } from "@streamlit/utils"
 
@@ -36,6 +39,7 @@ import {
   StyledCloseButton,
   StyledMessageWrapper,
   StyledToast,
+  StyledToastTitle,
   StyledToastWrapper,
   StyledViewButton,
 } from "./styled-components"
@@ -68,6 +72,10 @@ export function StreamlitToastItem({
 
   return (
     <StyledToast toast={toast} data-testid="stToast" className="stToast">
+      {/* Gives the toast a stable accessible name; the body is its description. */}
+      <StyledToastTitle slot="title" elementType="span">
+        Notification
+      </StyledToastTitle>
       <StyledToastWrapper>
         {!isNullOrEmptyString(icon) && (
           <DynamicIcon
@@ -77,13 +85,18 @@ export function StreamlitToastItem({
           />
         )}
         <StyledMessageWrapper>
-          <StyledClampedText
-            ref={textRef}
-            clamped={isOverflowing && !expanded}
-            data-testid="stToastText"
-          >
-            <StreamlitMarkdown source={body} allowHTML={false} isToast />
-          </StyledClampedText>
+          {/* The live region: its content is announced when the toast appears. */}
+          <ToastContent>
+            <StyledClampedText
+              ref={textRef}
+              slot="description"
+              elementType="div"
+              clamped={isOverflowing && !expanded}
+              data-testid="stToastText"
+            >
+              <StreamlitMarkdown source={body} allowHTML={false} isToast />
+            </StyledClampedText>
+          </ToastContent>
           {isOverflowing && (
             <StyledViewButton
               data-testid="stToastViewButton"

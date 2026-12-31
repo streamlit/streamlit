@@ -136,6 +136,37 @@ def test_expanded_toast_rendering(
     assert_snapshot(long_toast, name="toast-expanded")
 
 
+def test_toast_has_accessible_name_and_live_region(app: Page):
+    """Test that a toast is named, described by its message, and announced."""
+    toast = app.get_by_test_id("stToast").filter(
+        has_text="This is a default toast message"
+    )
+    expect(toast).to_have_role("alertdialog")
+    expect(toast).to_have_accessible_name("Notification")
+    expect(toast).to_have_accessible_description("This is a default toast message")
+
+    # Only the message is in the live region, so controls aren't announced with it.
+    live_region = toast.get_by_role("alert")
+    expect(live_region).to_have_text("This is a default toast message")
+    expect(live_region.get_by_role("button")).to_have_count(0)
+
+
+def test_toast_view_more_button_shows_focus_ring(app: Page):
+    """Test that the View more button has a visible, unclipped keyboard focus ring."""
+    long_toast = app.get_by_test_id("stToast").filter(has_text="Random toast message")
+    # Hovering pauses the auto-dismiss timers while the test interacts.
+    long_toast.hover()
+    view_more = long_toast.get_by_test_id("stToastViewButton")
+    expect(view_more).to_be_visible()
+    expect(view_more).to_have_css("box-shadow", "none")
+
+    # Tab, rather than call focus(), so :focus-visible applies.
+    long_toast.focus()
+    app.keyboard.press("Tab")
+    expect(view_more).to_be_focused()
+    expect(view_more).not_to_have_css("box-shadow", "none")
+
+
 @pytest.mark.skip_browser("firefox")  # Firefox runs into sub-pixel height flakiness
 def test_toast_with_material_icon_rendering(
     themed_app: Page, assert_snapshot: ImageCompareFunction
