@@ -58,8 +58,9 @@ def text_length(text: str, max_chars: int | None) -> Violation | None:
 def truncate_utf16(text: str, max_chars: int | None) -> str:
     """Cut text to at most ``max_chars`` UTF-16 code units, as a browser counts them.
 
-    ``0`` or ``None`` means no limit, as in the browser. The cut never splits a
-    character, so ``text_length`` accepts the result.
+    ``0`` or ``None`` means no limit, as in the browser. The cut keeps whole
+    code points, so ``text_length`` accepts the result, but it can split an
+    emoji made of several, such as a flag.
     """
     if not max_chars or text_length(text, max_chars) is None:
         return text

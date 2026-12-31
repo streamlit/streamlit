@@ -1742,35 +1742,51 @@ def test_an_empty_color_is_refused_while_the_default_is_held(
     assert "(malformed" in refusal_logs[0]
 
 
-def _written_color_app() -> None:
+def _written_color_app(disabled: bool, hidden: bool) -> None:
     import streamlit as st
 
     if "written" in st.session_state:
         st.session_state.color = st.session_state.pop("written")
-    st.color_picker("Color", key="color")
+        if hidden:
+            st.stop()
+    st.color_picker(
+        "Color",
+        key="color",
+        disabled=disabled,
+        on_change=lambda: st.session_state.update(calls=1),
+    )
 
 
 @pytest.mark.parametrize(
-    ("written", "shown"),
+    ("written", "held", "disabled", "hidden"),
     [
-        # The browser is sent the "#" app code left out, as a link may.
-        ("ff0000", "#ff0000"),
-        # Text that is no hex color is sent as written.
-        ("red", "red"),
+        # Session State gets the "#" app code left out, as a link may, also
+        # when the widget first renders a run after the one that wrote it.
+        ("ff0000", "#ff0000", False, False),
+        ("ff0000", "#ff0000", True, False),
+        ("ff0000", "#ff0000", False, True),
+        # Text that is no hex color is held as written.
+        ("red", "red", True, False),
     ],
 )
-def test_the_echo_of_a_color_app_code_wrote_is_not_refused(
-    written: str, shown: str, refusal_logs: list[str]
+def test_the_echo_of_a_color_app_code_wrote_reads_as_unchanged(
+    written: str, held: str, disabled: bool, hidden: bool, refusal_logs: list[str]
 ) -> None:
-    """The browser sends back the color it was given, which is never refused."""
-    at = AppTest.from_function(_written_color_app).run()
+    """The browser sends back the color it was given: no refusal, no callback."""
+    at = AppTest.from_function(
+        _written_color_app, kwargs={"disabled": disabled, "hidden": hidden}
+    ).run()
     at.session_state["written"] = written
     at.run()
-    assert at.color_picker[0].proto.value == shown
+    if hidden:
+        at.run()
+    assert at.session_state.color == held
+    assert at.color_picker[0].proto.value == held
 
-    at._run(widget_state=forged(_widget_id(at, "color"), string_value=shown))
+    at._run(widget_state=forged(_widget_id(at, "color"), string_value=held))
 
-    assert at.session_state.color == shown
+    assert at.session_state.color == held
+    assert "calls" not in at.session_state
     assert refusal_logs == []
 
 
@@ -2052,6 +2068,50 @@ def test_a_bound_widget_parameter_shows_the_cut_text() -> None:
     assert at.query_params.get("q") == "abc"
     assert at.text_input(key="d").value == "abc"
     assert "d" not in at.query_params
+
+    # Text held from an earlier run is cut after registration, which corrects
+    # the parameter.
+    at.session_state["q"] = "uvwxyz"
+    at.run()
+    assert at.text_input(key="q").value == "uvw"
+    assert at.query_params.get("q") == "uvw"
+
+
+def _unbinding_app() -> None:
+    import streamlit as st
+
+    if "written" in st.session_state:
+        st.session_state.q, st.session_state.color = st.session_state.pop("written")
+    bind = "query-params" if st.session_state.get("bound", True) else None
+    st.text_input("Q", max_chars=3, key="q", disabled=True, bind=bind)
+    st.color_picker("Color", key="color", disabled=True, bind=bind)
+
+
+def test_a_value_fixed_before_registration_skips_the_old_binding() -> None:
+    """Unbinding a disabled widget while app code writes it publishes nothing.
+
+    The cut text and the color with its "#" never reach the URL parameter of
+    the binding the widget had in the previous run.
+    """
+    at = AppTest.from_function(_unbinding_app).run()
+    at.session_state["written"] = ("ab", "#00f")
+    at.run()
+    assert at.query_params == {"q": "ab", "color": "#00f"}
+    at.session_state["written"] = ("abcdef", "ff0000")
+    at.session_state["bound"] = False
+    sent: list[dict[str, Any]] = []
+    send = QueryParams._send_query_param_msg
+
+    def record(query_params: QueryParams) -> None:
+        sent.append(dict(query_params))
+        send(query_params)
+
+    with patch.object(QueryParams, "_send_query_param_msg", record):
+        at.run()
+
+    assert not any(p.get("q") == "abc" or p.get("color") == "#ff0000" for p in sent)
+    assert at.text_input(key="q").value == "abc"
+    assert at.color_picker(key="color").value == "#ff0000"
 
 
 def _dynamic_format_func_app() -> None:

@@ -46,6 +46,7 @@ from streamlit.runtime.state import (
     WidgetArgs,
     WidgetCallback,
     WidgetKwargs,
+    get_session_state,
     register_widget,
     validate_on_change_mode,
     widget_checks,
@@ -63,9 +64,26 @@ _NOT_PICKER_COLOR: Final = widget_checks.malformed("a hex color as #rgb or #rrgg
 
 
 def _normalize_hex_color(color: str) -> str:
-    """Add the # prefix a hex color may leave out. Any other text is kept."""
+    """Add the ``#`` a hex color may leave out, and return other text unchanged."""
     prefixed = "#" + color
     return prefixed if _HEX_COLOR_RE.fullmatch(prefixed) else color
+
+
+def _prefix_held_color(key: str | None) -> None:
+    """Add the ``#`` a hex color app code wrote to Session State leaves out.
+
+    Call it before the element ID registers. Session State, a bound parameter,
+    and the browser then all hold the color the browser echoes back, so the
+    echo reads as unchanged, and the plain Session State write leaves the URL
+    parameter of the previous run's binding alone. Only app code can leave the
+    ``#`` out: the deserializer adds it to a client's or a link's color.
+    """
+    if key is None:
+        return
+    session_state = get_session_state()
+    color = session_state.get_filtered_value(key)
+    if isinstance(color, str) and (prefixed := _normalize_hex_color(color)) != color:
+        session_state[key] = prefixed
 
 
 @dataclass
@@ -89,18 +107,13 @@ class ColorPickerSerde:
         return str(v)
 
     def deserialize(self, ui_value: str | None) -> str:
-        # Only a missing value reads as the default. Pass anything else
-        # through, even an invalid color, so validate sees it: the boundary
-        # check skips a value equal to the stored one, which a swapped-in
-        # default could be, and URL seeding validates the deserialized value.
-        # An empty URL parameter never gets here, because the widget is not
-        # clearable.
+        # Only a missing value reads as the default. Any other text passes
+        # through for validate to refuse, since a swapped-in default could
+        # equal the stored value, which skips the check. The browser's echo of
+        # text app code wrote, such as "red", then reads as unchanged.
         if ui_value is None:
             return self.value
-        # Add the "#" a link may leave out, since a URL has to escape it. A
-        # forged client "000000" then reads as the "#000000" the widget holds,
-        # which is harmless. Any other text stays as sent, so the browser's
-        # echo of text app code wrote, such as "red", reads as unchanged.
+        # A link may leave out the "#", since a URL has to escape it.
         return _normalize_hex_color(ui_value)
 
 
@@ -341,6 +354,7 @@ class ColorPickerMixin:
 
         layout_config = create_layout_config(width=width, allow_content_width=True)
 
+        _prefix_held_color(key)
         element_id = compute_and_register_element_id(
             "color_picker",
             user_key=key,
@@ -414,9 +428,7 @@ class ColorPickerMixin:
         )
 
         if widget_state.value_changed:
-            # Add the "#" app code may leave out, as a link may. The browser
-            # then shows the color, and its echo passes the check.
-            color_picker_proto.value = _normalize_hex_color(widget_state.value)
+            color_picker_proto.value = widget_state.value
             color_picker_proto.set_value = True
 
         self.dg._enqueue(

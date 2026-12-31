@@ -82,7 +82,7 @@ def _validate_text(ui_value: str | None, max_chars: int | None) -> Violation | N
 def _repair_text(wire: str | None, violation: Violation) -> str | None:
     """Cut a link's text past ``max_chars``, as the browser counts it.
 
-    The cut never splits a character, so the repaired text passes the check.
+    The cut keeps whole code points, so the repaired text passes the check.
     For any other violation, return ``None`` so URL seeding clears the parameter.
     """
     if violation.kind == "too_long" and isinstance(wire, str):
@@ -95,7 +95,9 @@ def _cut_assigned_text(key: str | None, max_chars: int | None) -> None:
 
     Registration writes a bound widget's assigned text to its URL parameter,
     so cutting first sends one URL update, and the browser adds one history
-    entry instead of one for the uncut text and one for the cut text.
+    entry instead of one for the uncut text and one for the cut text. Call it
+    before the element ID registers, so the cut is a plain Session State write,
+    which leaves the URL parameter of the previous run's binding alone.
     """
     if key is None or not max_chars:
         return
@@ -107,7 +109,7 @@ def _cut_assigned_text(key: str | None, max_chars: int | None) -> None:
         return
     cut = browser_text.truncate_utf16(text, max_chars)
     if cut != text:
-        session_state.reset_state_value(key, cut)
+        session_state[key] = cut
 
 
 def _cut_to_max_chars(
@@ -120,10 +122,12 @@ def _cut_to_max_chars(
 ) -> RegisterWidgetResult[str | None]:
     """Cut text app code wrote past ``max_chars``, and tell the browser to show it.
 
-    Only app code can put such text here: the boundary check refuses it from a
-    client, and URL seeding cuts a link's text. Session state holds the cut
-    text too, so the browser's echo of it reads as unchanged and fires no
-    ``on_change``.
+    ``_cut_assigned_text`` already cut text assigned in this run. This cuts text
+    session state held from an earlier run, such as text assigned before the
+    widget first rendered, or text AppTest wrote between runs. A client or a
+    link cannot put such text here: the boundary check refuses it, and URL
+    seeding cuts it. Session state holds the cut text too, so the browser's
+    echo of it reads as unchanged and fires no ``on_change``.
     """
     text = widget_state.value
     if text is None:
@@ -902,6 +906,7 @@ class TextWidgetsMixin:
         # placeholder, validate, autocomplete) stay out of the hash.
         identity_validate_regex, _ = _parse_text_input_validate(validate)
 
+        _cut_assigned_text(key, max_chars)
         element_id = compute_and_register_element_id(
             "text_input",
             user_key=key,
@@ -1011,7 +1016,6 @@ class TextWidgetsMixin:
 
         serde = TextInputSerde(value, max_chars)
 
-        _cut_assigned_text(key, max_chars)
         widget_state = register_widget(
             text_input_proto.id,
             on_change_handler=on_change_callback,
@@ -1423,6 +1427,7 @@ class TextWidgetsMixin:
 
         value = str(value) if value is not None else None
 
+        _cut_assigned_text(key, max_chars)
         element_id = compute_and_register_element_id(
             "text_area",
             user_key=key,
@@ -1479,7 +1484,6 @@ class TextWidgetsMixin:
             text_area_proto.ignore_rerun = True
 
         serde = TextAreaSerde(value, max_chars)
-        _cut_assigned_text(key, max_chars)
         widget_state = register_widget(
             text_area_proto.id,
             on_change_handler=on_change_callback,
