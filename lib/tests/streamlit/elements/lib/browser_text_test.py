@@ -47,11 +47,9 @@ def test_text_length(text: str, max_chars: int | None, fits: bool) -> None:
 
 
 # Strings and their length in UTF-16 code units, which the browser counts as
-# `value.length` and the server as `utf16_length`. The frontend's parity tables
-# check the same strings: `MAX_CHARS_PARITY` in
-# frontend/lib/src/hooks/useOnInputChange.test.ts and
-# frontend/lib/src/components/widgets/ChatInput/ChatInput.test.tsx. Change all
-# three together.
+# `value.length` and the server as `utf16_length`. The frontend's tests check
+# the same strings, from `MAX_CHARS_PARITY` in frontend/lib/src/test_util.tsx.
+# Change both together.
 _MAX_CHARS_PARITY: Final = [
     pytest.param("abcde", 5, id="ascii"),
     # 漢字のテスト, in the Basic Multilingual Plane.

@@ -1057,8 +1057,8 @@ class ChatInputSerdeTest(DeltaGeneratorTestCase):
         else:
             assert violation == Violation("too_long", {"max_chars": max_chars})
 
-    def test_validate_accepts_a_submission_without_text(self) -> None:
-        """A submission with only files carries no text to count."""
+    def test_validate_accepts_a_state_without_a_message(self) -> None:
+        """A state without a ``data`` field holds no message, so nothing is checked."""
         serde = ChatInputSerde(accept_files=True, max_chars=2)
 
         assert serde.validate(ChatInputValueProto()) is None
@@ -1066,15 +1066,15 @@ class ChatInputSerdeTest(DeltaGeneratorTestCase):
 
     @parameterized.expand(
         [
-            ("no_attachment", True, True, {}, False),
+            ("no_attachment", True, True, None, False),
             # The browser always sends the file state, empty when no file
             # uploaded, such as one it rejected.
-            ("empty_file_state", True, False, {"file_state": True}, False),
-            ("accepted_file", True, False, {"file": True}, True),
-            ("accepted_audio", False, True, {"audio": True}, True),
+            ("empty_file_state", True, False, "file_state", False),
+            ("accepted_file", True, False, "file", True),
+            ("accepted_audio", False, True, "audio", True),
             # A file or audio the widget does not accept is ignored.
-            ("ignored_file", False, True, {"file": True}, False),
-            ("ignored_audio", True, False, {"audio": True}, False),
+            ("ignored_file", False, True, "file", False),
+            ("ignored_audio", True, False, "audio", False),
         ]
     )
     def test_validate_refuses_empty_text_without_an_attachment(
@@ -1082,17 +1082,17 @@ class ChatInputSerdeTest(DeltaGeneratorTestCase):
         _name: str,
         accept_files: bool,
         accept_audio: bool,
-        attached: dict[str, bool],
+        attachment: str | None,
         accepted: bool,
     ) -> None:
         """The browser sends no text only with a file or audio it accepts."""
         serde = ChatInputSerde(accept_files=accept_files, accept_audio=accept_audio)
         value = ChatInputValueProto(data="")
-        if attached.get("file_state"):
+        if attachment == "file_state":
             value.file_uploader_state.SetInParent()
-        if attached.get("file"):
+        elif attachment == "file":
             value.file_uploader_state.uploaded_file_info.add(file_id="f", name="a.txt")
-        if attached.get("audio"):
+        elif attachment == "audio":
             value.audio_file_info.file_id = "a"
 
         violation = serde.validate(value)

@@ -40,13 +40,12 @@ _COMMON_TYPED_CHARACTERS = (
 )
 
 
-# Text exactly `MAX_CHARS_PARITY_LIMIT` UTF-16 code units long, made of astral
-# emoji and combining sequences. `max_chars` counts that unit in the browser
-# (`value.length`) and on the server (`browser_text.utf16_length`). The unit
-# tables that pin each side's count are `_MAX_CHARS_PARITY` in
+# Texts of exactly 8 UTF-16 code units, the parity widgets' `max_chars`, made
+# of astral emoji and combining sequences. `max_chars` counts that unit in the
+# browser (`value.length`) and on the server (`browser_text.utf16_length`). The
+# unit tables that pin each side's count are `_MAX_CHARS_PARITY` in
 # lib/tests/streamlit/elements/lib/browser_text_test.py and `MAX_CHARS_PARITY`
-# in frontend/lib/src/hooks/useOnInputChange.test.ts.
-MAX_CHARS_PARITY_LIMIT: Final = 8
+# in frontend/lib/src/test_util.tsx.
 MAX_CHARS_PARITY_TEXTS: Final = (
     # A family: woman, zero-width joiner, woman, zero-width joiner, girl.
     "\U0001f469\u200d\U0001f469\u200d\U0001f467",

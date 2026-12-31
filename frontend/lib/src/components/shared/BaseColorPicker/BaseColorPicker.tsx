@@ -126,9 +126,8 @@ const BaseColorPicker = (props: BaseColorPickerProps): React.ReactElement => {
   // (allowing the user to click and drag). this.props.onChange is only called
   // when the ColorPicker popover is closed.
   const onColorChange = useCallback((color: ColorResult): void => {
-    // react-color's hex field accepts "transparent", which is not a hex
-    // color: the widget's value is always #rrggbb, and the server refuses
-    // anything else. Keep the previous color instead.
+    // react-color's hex field accepts "transparent", but the server takes only
+    // #rgb or #rrggbb, so keep the previous color.
     if (color.hex === TRANSPARENT) {
       return
     }

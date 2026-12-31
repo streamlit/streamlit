@@ -31,7 +31,6 @@ import pytest
 
 from streamlit.components.v1 import component_arrow
 from streamlit.dataframe_util import is_pyarrow_version_less_than
-from streamlit.proto.Common_pb2 import ChatInputValue
 from streamlit.proto.Components_pb2 import ArrowTable as ArrowTableProto
 from streamlit.proto.WidgetStates_pb2 import WidgetState, WidgetStates
 from streamlit.runtime.state import widget_checks
@@ -1563,11 +1562,7 @@ def test_an_empty_chat_message_is_refused(key: str, text: str, submitted: bool) 
     """The browser never sends a message with no text and no attachment."""
     at = AppTest.from_function(_empty_chat_app).run()
 
-    at._run(
-        widget_state=forged(
-            _widget_id(at, key), chat_input_value=ChatInputValue(data=text)
-        )
-    )
+    at._run(widget_state=forged(_widget_id(at, key), chat_input_value={"data": text}))
 
     assert not at.exception
     assert at.session_state.get("calls", []) == (["chat"] if submitted else [])

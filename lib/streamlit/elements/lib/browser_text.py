@@ -68,10 +68,8 @@ def text_length(text: str, max_chars: int | None) -> Violation | None:
 def truncate_utf16(text: str, max_chars: int | None) -> str:
     """Cut text to at most ``max_chars`` UTF-16 code units, as a browser counts them.
 
-    ``0`` or ``None`` means no limit, as in the browser. Text within the limit
-    is returned as is, after the length check ``text_length`` makes, so most
-    calls cost one comparison. A character is never split, so the result is
-    valid text that ``text_length`` accepts.
+    ``0`` or ``None`` means no limit, as in the browser. The cut never splits a
+    character, so ``text_length`` accepts the result.
     """
     if not max_chars or text_length(text, max_chars) is None:
         return text

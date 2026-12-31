@@ -414,9 +414,7 @@ class ChatInputSerde:
         return browser_text.text_length(ui_value.data, self.max_chars)
 
     def _has_attachment(self, ui_value: ChatInputValueProto) -> bool:
-        has_files = ui_value.HasField("file_uploader_state") and bool(
-            ui_value.file_uploader_state.uploaded_file_info
-        )
+        has_files = bool(ui_value.file_uploader_state.uploaded_file_info)
         return (self.accept_files and has_files) or (
             self.accept_audio and ui_value.HasField("audio_file_info")
         )
@@ -430,10 +428,9 @@ class ChatInputSerde:
         text = ui_value.data
         if not self.accept_files and not self.accept_audio:
             return text
-        # Popping consumes the upload records, also for a submit the boundary
-        # check then refuses, such as text past max_chars. Nothing could read
-        # them later: the browser never resends a submit, so keeping them would
-        # only hold the files until the session ends.
+        # Pop the upload records even for a submit the validator then refuses:
+        # the browser never resends a submit, so keeping them would only hold
+        # the files until the session ends.
         uploaded_files = _pop_upload_files(ui_value.file_uploader_state)
         for file in uploaded_files:
             if self.allowed_types and not isinstance(file, DeletedFile):
@@ -1200,10 +1197,9 @@ class ChatMixin:
             # the actual widget state here, but only inserting the provided value
             # into the chat input field. The user needs to submit the value in
             # order for the chat input to reflect the value in the backend state.
-            # The browser writes this text into the field without its max_chars
-            # check, and a submit sends it as a new message, which validate
-            # refuses past max_chars. So the text is cut to the limit here, as
-            # text_input and text_area cut text app code wrote.
+            # The browser fills the field with this text without checking
+            # max_chars, and validate would refuse it on submit, so cut it to
+            # the limit, as text_input and text_area do.
             chat_input_proto.value = browser_text.truncate_utf16(
                 widget_state.value, max_chars
             )

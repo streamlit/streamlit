@@ -40,6 +40,7 @@ import {
   createDirectoryFiles,
   createFileWithPath,
   createTestFile,
+  MAX_CHARS_PARITY,
   render,
   renderWithContexts,
 } from "~lib/test_util"
@@ -181,30 +182,6 @@ function useStatefulWaveformControllerMock(): WaveformController {
     cancel: vi.fn(() => setState("idle")),
   }
 }
-
-/**
- * Strings and their length in UTF-16 code units, which the browser counts as
- * `value.length` and the server as `browser_text.utf16_length`. The same
- * strings are in `_MAX_CHARS_PARITY` in
- * lib/tests/streamlit/elements/lib/browser_text_test.py, which checks the
- * server's count, and in `MAX_CHARS_PARITY` in useOnInputChange.test.ts.
- * Change all three together.
- */
-const MAX_CHARS_PARITY: [name: string, text: string, units: number][] = [
-  ["ascii", "abcde", 5],
-  // 漢字のテスト, in the Basic Multilingual Plane.
-  ["cjk", "\u6f22\u5b57\u306e\u30c6\u30b9\u30c8", 6],
-  // Three grinning faces, each a surrogate pair.
-  ["astral_emoji", "\u{1F600}\u{1F600}\u{1F600}", 6],
-  // "e" and a combining acute accent, twice.
-  ["combining_marks", "e\u0301e\u0301", 4],
-  // A family: woman, zero-width joiner, woman, zero-width joiner, girl.
-  ["zwj_sequence", "\u{1F469}\u200D\u{1F469}\u200D\u{1F467}", 8],
-  // The German flag, two regional indicator symbols.
-  ["flag", "\u{1F1E9}\u{1F1EA}", 4],
-  ["line_breaks", "a\nb\nc", 5],
-  ["mixed", "a\u{1F600}e\u0301\n\u6f22", 7],
-]
 
 describe("ChatInput widget", () => {
   afterEach(() => {

@@ -100,17 +100,16 @@ def _cut_to_max_chars(
 ) -> RegisterWidgetResult[str | None]:
     """Cut text app code wrote past ``max_chars``, and tell the browser to show it.
 
-    The cut counts UTF-16 code units, as the browser does, and never splits a
-    character. Session state then holds the cut text too, and the browser's
-    echo of it reads as unchanged, so no ``on_change`` fires. A client cannot
-    send such text, because the boundary check refuses it, and URL seeding
-    cuts a link's text, so only text app code wrote is cut here.
+    Only app code can put such text here: the boundary check refuses it from a
+    client, and URL seeding cuts a link's text. Session state holds the cut
+    text too, so the browser's echo of it reads as unchanged and fires no
+    ``on_change``.
     """
     text = widget_state.value
     if text is None:
         return widget_state
     cut = browser_text.truncate_utf16(text, max_chars)
-    if len(cut) == len(text):
+    if cut == text:
         return widget_state
     if key is not None:
         session_state = get_session_state()
@@ -928,9 +927,9 @@ class TextWidgetsMixin:
             effective_validate
         )
 
-        # A default past max_chars is cut before the browser shows it, as text
-        # app code writes is after registration. The element ID above hashes
-        # the default as written.
+        # Cut a default past max_chars before the browser shows it, as
+        # _cut_to_max_chars cuts text app code writes. The element ID above
+        # hashes the default as written.
         if value is not None:
             value = browser_text.truncate_utf16(value, max_chars)
 
@@ -1424,8 +1423,8 @@ class TextWidgetsMixin:
             required=required,
         )
 
-        # A default past max_chars is cut before the browser shows it, as in
-        # text_input. The element ID above hashes the default as written.
+        # Cut a default past max_chars before the browser shows it, as
+        # text_input does. The element ID above hashes the default as written.
         if value is not None:
             value = browser_text.truncate_utf16(value, max_chars)
 

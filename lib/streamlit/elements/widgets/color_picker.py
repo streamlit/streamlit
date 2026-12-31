@@ -59,9 +59,6 @@ if TYPE_CHECKING:
 # Compiled regex for validating hex colors (#RGB or #RRGGBB format)
 _HEX_COLOR_RE = re.compile(r"^#(?:[0-9a-fA-F]{3}){1,2}$")
 
-# The colors the picker sends, matched in full: `$` in `_HEX_COLOR_RE` also
-# matches before a trailing newline, which the picker never sends.
-_PICKER_COLOR: Final = re.compile(r"#(?:[0-9a-fA-F]{3}){1,2}")
 _NOT_PICKER_COLOR: Final = widget_checks.malformed("a hex color as #rgb or #rrggbb")
 
 
@@ -82,26 +79,27 @@ class ColorPickerSerde:
         The author's ``value`` is accepted as written, because the browser
         sends it back as it received it.
         """
-        # A state with no value field is unset and reads as the default. An
-        # empty string is a value the picker never sends, so it is refused.
+        # A state with no value field is unset and reads as the default.
         if ui_value is None or ui_value == self.value:
             return None
-        return None if _PICKER_COLOR.fullmatch(ui_value) else _NOT_PICKER_COLOR
+        # `fullmatch` refuses a trailing newline, which `$` alone allows and the
+        # picker never sends.
+        return None if _HEX_COLOR_RE.fullmatch(ui_value) else _NOT_PICKER_COLOR
 
     def serialize(self, v: str) -> str:
         return str(v)
 
     def deserialize(self, ui_value: str | None) -> str:
-        # Converts a value, but never swaps an invalid one for the default:
-        # validate refuses what a client may not send, and URL seeding
-        # validates the result. Only a missing value reads as the default, so
-        # an empty string is kept for validate to refuse. An empty URL
+        # Pass an invalid color through instead of returning the default: the
+        # boundary check skips unchanged values, so a default that equals the
+        # stored value would hide the refusal, and URL seeding validates the
+        # result. Only a missing value reads as the default. An empty URL
         # parameter never gets here, because the widget is not clearable.
         if ui_value is None:
             return self.value
-        # A URL value may leave out the "#", which a link has to escape. A
-        # client value gets it too, so a forged "000000" reads as unchanged
-        # while the widget holds "#000000". That changes nothing.
+        # Add the "#" a link may leave out, since a URL has to escape it. A
+        # forged client "000000" then reads as the "#000000" the widget holds,
+        # which is harmless.
         return _normalize_hex_color(ui_value)
 
 
