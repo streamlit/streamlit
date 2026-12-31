@@ -161,10 +161,11 @@ export const StyledMessageWrapper = styled.div(({ theme }) => ({
   // Align text to the center of the icon when only 1 line.
   justifyContent: "center",
   overflow: "hidden",
-  // Room inside the clipping box for the View more/less focus ring, offset by
-  // an equal negative margin so the layout is unchanged.
-  padding: theme.spacing.twoXS,
-  margin: `calc(-1 * ${theme.spacing.twoXS})`,
+  // Keeps the focus rings of controls inside (View more/less, skills nudge
+  // actions) from being clipped by overflow: hidden. The equal negative margin
+  // leaves the layout unchanged.
+  padding: theme.sizes.focusRingWidth,
+  margin: `-${theme.sizes.focusRingWidth}`,
   minHeight: "100%",
   fontSize: theme.fontSizes.sm,
   lineHeight: theme.lineHeights.base,

@@ -192,7 +192,7 @@ describe("StreamlitToastItem", () => {
     expect(document.getElementById(labelledBy)).toBeInTheDocument()
   })
 
-  it("announces only the message through a live region", () => {
+  it("puts only the message in an atomic live region", () => {
     simulateOverflow()
     renderWithQueue()
     act(() => {
