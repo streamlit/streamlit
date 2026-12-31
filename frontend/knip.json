@@ -10,7 +10,6 @@
     "@playwright/cli",
     "@swc/plugin-emotion",
     "eslint-plugin-streamlit-custom",
-    "protobufjs",
     "protobufjs-cli"
   ],
   "workspaces": {
