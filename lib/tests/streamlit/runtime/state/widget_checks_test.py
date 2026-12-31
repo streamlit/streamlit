@@ -538,6 +538,9 @@ def test_e2e_tests_log_every_refusal_at_warning(
         ("duplicate_items", logging.WARNING),
         ("out_of_range", logging.DEBUG),
         ("unavailable", logging.DEBUG),
+        # max_chars is part of a keyed widget's identity, so no rerun lowers it
+        # under the user.
+        ("too_long", logging.WARNING),
         ("bad_shape", logging.WARNING),
         ("malformed", logging.WARNING),
     ],
@@ -545,7 +548,7 @@ def test_e2e_tests_log_every_refusal_at_warning(
 def test_option_and_bound_kinds_log_at_their_level(
     records: list[logging.LogRecord], kind: ViolationKind, level: int
 ) -> None:
-    """A sync race can change options or bounds, but not a value's shape."""
+    """A sync race can change options or bounds, but not a shape or max_chars."""
     log_violation(_ID, Violation(kind), warned=set())
 
     assert [r.levelno for r in records] == [level]

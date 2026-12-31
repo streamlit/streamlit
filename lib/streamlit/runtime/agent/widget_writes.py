@@ -31,8 +31,9 @@ covers:
   - Each encoded state then passes the check a browser value passes
     (``widget_checks.check_client_value``): the widget's wire field, its
     deserializer, ``disabled``, and its own validator. The validator decides
-    whether a value is one of its options, within its bounds, in a layout
-    its frontend sends, and a range of the right length in order.
+    whether a value is one of its options, within its bounds and
+    ``max_chars``, in a layout its frontend sends, and a range of the right
+    length in order.
   - Only a value whose wire form equals the stored one skips the validator,
     so ``2.5`` for an integer input holding ``2`` still reaches it, although
     both read as ``2``. The unset form, which ``null`` sends unless it clears
@@ -54,11 +55,8 @@ last snapshot's ``ElementState``, because the snapshot is the document the
 client wrote against. The widget registry supplies the codec (each widget's
 wire type, serializer, and deserializer) and the widget's own checks, which
 decide which values it accepts. A refusal names the constraint, such as the
-options or the bounds.
-
-A text or chat input's `max_chars` and a malformed color are left to the
-widget, which cuts the text or resets the color for browsers and agents
-alike. #16203 tracks the constraints still enforced only in the browser.
+options, the bounds, or ``max_chars``. #16203 tracks the constraints still
+enforced only in the browser.
 """
 
 from __future__ import annotations
@@ -342,6 +340,15 @@ def _malformed(violation: Violation, sent: _Sent) -> AgentRequestError:
     return AgentRequestError("invalid_value", f"{sent.key!r} takes {expected}.")
 
 
+def _too_long(violation: Violation, sent: _Sent) -> AgentRequestError:
+    return AgentRequestError(
+        "invalid_value",
+        f"{sent.key!r} takes at most {violation.detail.get('max_chars')} "
+        "characters, as its `max_chars` says. A character outside the Basic "
+        "Multilingual Plane, such as most emoji, counts as two.",
+    )
+
+
 # How each violation the shared check reports is refused. Only the option
 # messages quote what was sent: options are not secrets, and the client holds
 # the value. The others name the constraint, never the sent value, which may be
@@ -360,6 +367,7 @@ _VIOLATION_ERRORS: Final[
     "unavailable": _unavailable,
     "bad_shape": _bad_shape,
     "malformed": _malformed,
+    "too_long": _too_long,
 }
 
 
@@ -1164,15 +1172,8 @@ def _encode_trigger(
                 f"The element with key {key!r} is fired with a string `value`, "
                 "the text to submit.",
             )
-        # The browser sends an empty prompt only with attachments, which a
-        # request cannot carry, so empty text is refused. Whitespace-only text
-        # is sendable in the browser, so it is accepted.
-        if not payload:
-            raise AgentRequestError(
-                "invalid_value",
-                f"The element with key {key!r} cannot be fired with empty text: "
-                "send the text to submit.",
-            )
+        # Empty text is refused by the widget's own check, as for a browser,
+        # which sends it only with an attachment that a request cannot carry.
         state.chat_input_value.data = payload
     else:  # pragma: no cover - a trigger's description matches its wire type
         raise AgentRequestError("not_a_trigger", f"{key!r} is not a trigger.")
