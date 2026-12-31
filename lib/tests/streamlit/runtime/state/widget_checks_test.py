@@ -557,6 +557,7 @@ def test_e2e_tests_log_every_refusal_at_warning(
         ("too_many_items", logging.DEBUG),
         ("duplicate_items", logging.WARNING),
         ("out_of_range", logging.DEBUG),
+        ("unavailable", logging.DEBUG),
         # max_chars is part of a keyed widget's identity, so no rerun lowers it
         # under the user.
         ("too_long", logging.WARNING),

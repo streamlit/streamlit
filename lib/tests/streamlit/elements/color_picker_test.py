@@ -299,14 +299,22 @@ class ColorPickerTest(DeltaGeneratorTestCase):
 class TestColorPickerSerde:
     """Tests for the ColorPickerSerde serializer/deserializer."""
 
-    def test_invalid_value_passes_through_for_validate_to_refuse(self) -> None:
-        """An invalid color is normalized but never replaced by the default."""
-        serde = ColorPickerSerde("#000000")
-
-        assert serde.deserialize("notacolor") == "#notacolor"
-        assert serde.validate("#notacolor") == Violation(
-            "malformed", {"expected": "a hex color as #rgb or #rrggbb"}
-        )
+    @pytest.mark.parametrize(
+        ("ui_value", "expected"),
+        [
+            (None, "#ff0000"),
+            # An invalid color gets the "#" it lacks, if not empty, and is kept
+            # for validate to refuse.
+            ("", ""),
+            ("notacolor", "#notacolor"),
+            ("##000000", "##000000"),
+        ],
+    )
+    def test_deserialize_never_swaps_in_the_default(
+        self, ui_value: str | None, expected: str
+    ) -> None:
+        """Only a missing value reads as the default."""
+        assert ColorPickerSerde("#ff0000").deserialize(ui_value) == expected
 
     @pytest.mark.parametrize(
         ("ui_value", "is_valid"),
@@ -328,8 +336,9 @@ class TestColorPickerSerde:
     def test_validate(self, ui_value: str | None, is_valid: bool) -> None:
         """#rgb or #rrggbb in either case, as the picker sends them."""
         serde = ColorPickerSerde("#000000")
+        refused = Violation("malformed", {"expected": "a hex color as #rgb or #rrggbb"})
 
-        assert (serde.validate(ui_value) is None) is is_valid
+        assert serde.validate(ui_value) == (None if is_valid else refused)
 
     def test_validate_accepts_the_authors_value_as_written(self) -> None:
         """The browser sends the author's value back as it received it."""
@@ -344,13 +353,6 @@ class TestColorPickerSerde:
 
         assert serde.deserialize("00ff00") == "#00ff00"
 
-    def test_only_a_missing_value_reads_as_the_default(self) -> None:
-        """An empty string is kept, without a "#", for validate to refuse."""
-        serde = ColorPickerSerde("#ff0000")
-
-        assert serde.deserialize(None) == "#ff0000"
-        assert serde.deserialize("") == ""
-
     def test_serialize_deserialize_round_trip(self) -> None:
         """Test that serialize/deserialize round-trips correctly."""
         serde = ColorPickerSerde("#000000")
@@ -360,12 +362,6 @@ class TestColorPickerSerde:
         deserialized = serde.deserialize(serialized)
 
         assert deserialized == original
-
-    def test_double_hash_passes_through(self) -> None:
-        """A double hash (##000000) is kept for validate to refuse."""
-        serde = ColorPickerSerde("#ff0000")
-
-        assert serde.deserialize("##000000") == "##000000"
 
 
 class ColorPickerOnChangeModeTest(DeltaGeneratorTestCase):
@@ -413,29 +409,3 @@ class ColorPickerOnChangeModeTest(DeltaGeneratorTestCase):
 
         c = self.get_delta_from_queue(1).new_element.color_picker
         assert c.ignore_rerun is True
-
-
-@pytest.mark.parametrize(
-    ("text", "is_color"),
-    [
-        ("#fff", True),
-        ("#FFF", True),
-        ("#a1B2c3", True),
-        ("#ffffff\n", False),
-        ("red", False),
-        ("ffffff", False),
-        ("#ffff", False),
-        ("##fff", False),
-        ("", False),
-    ],
-)
-def test_validate_accepts_only_the_colors_the_picker_sends(
-    text: str, is_color: bool
-) -> None:
-    """#rgb and #rrggbb in either case, matched in full."""
-    violation = ColorPickerSerde("#000000").validate(text)
-    assert (violation is None) is is_color
-    if not is_color:
-        assert violation == Violation(
-            "malformed", {"expected": "a hex color as #rgb or #rrggbb"}
-        )
