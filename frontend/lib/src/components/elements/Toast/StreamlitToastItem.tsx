@@ -85,7 +85,7 @@ export function StreamlitToastItem({
           />
         )}
         <StyledMessageWrapper>
-          {/* Live region for the message only, so screen readers don't announce the toast's controls with it. */}
+          {/* Keep View more/less and Close outside the live region so they aren't announced with the message. */}
           <ToastContent>
             <StyledClampedText
               ref={textRef}

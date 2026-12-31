@@ -187,7 +187,7 @@ describe("StreamlitToastItem", () => {
 
     const toast = screen.getByRole("alertdialog", { name: "Notification" })
     expect(toast).toHaveAccessibleDescription("Saved your changes")
-    // The name must point at an element that exists.
+    // Verify aria-labelledby resolves to a rendered element.
     const labelledBy = toast.getAttribute("aria-labelledby") ?? ""
     expect(document.getElementById(labelledBy)).toBeInTheDocument()
   })
@@ -203,7 +203,7 @@ describe("StreamlitToastItem", () => {
     const liveRegion = within(toast).getByRole("alert")
     expect(liveRegion).toHaveTextContent(LONG_MESSAGE)
     expect(liveRegion).toHaveAttribute("aria-atomic", "true")
-    // Controls are not announced with the message.
+    // Keep toast controls outside the live region so screen readers don't announce them.
     expect(
       within(liveRegion).queryByRole("button", { name: "view more" })
     ).not.toBeInTheDocument()
