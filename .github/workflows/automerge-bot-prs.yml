@@ -1,5 +1,5 @@
-# Takes Dependabot PRs, and the `bot-pr` PRs that streamlit-automation[bot] opens (see
-# publish-bot-prs.yml), from CI to merged.
+# Takes the PRs that Dependabot and streamlit-automation[bot] (see publish-bot-prs.yml)
+# open against develop from CI to merged.
 #
 # Each run takes one step per PR, and a later run picks up from there:
 # 1. Merge the open [snapshots] PR into the PR's branch.
@@ -117,7 +117,7 @@ jobs:
             });
             const botPrs = openPrs.filter(
               (pr) =>
-                (pr.user.login === dependabotLogin || (pr.user.login === appLogin && hasLabel(pr, 'bot-pr'))) &&
+                [dependabotLogin, appLogin].includes(pr.user.login) &&
                 !pr.draft &&
                 pr.base.ref === 'develop'
             );

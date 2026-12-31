@@ -395,7 +395,7 @@ jobs:
 
             core.setOutput('title', title);
             core.setOutput('body', body);
-            core.setOutput('labels', [changeLabel, impactLabel, 'bot-pr'].join(','));
+            core.setOutput('labels', [changeLabel, impactLabel].join(','));
 
       - name: Request PR
         if: inputs.dry_run != true

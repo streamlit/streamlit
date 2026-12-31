@@ -83,7 +83,7 @@ jobs:
           branch: ${{ steps.create-branch.outputs.branch_name }}
           title: "[chore] Update Browserslist DB"
           body: Automated PR to update Browserslist database via update-browserslist-db.
-          labels: change:chore,impact:internal,bot-pr
+          labels: change:chore,impact:internal
 
       - name: Write step summary
         env:

@@ -324,7 +324,7 @@ jobs:
 
             ---
             *This is an automated test coverage improvement by `${{ env.MODEL }}`.*
-          labels: change:other,impact:internal,bot-pr
+          labels: change:other,impact:internal
 
       - name: Write step summary
         env:
@@ -432,7 +432,7 @@ jobs:
 
             ---
             *This is an automated test coverage improvement by `${{ env.MODEL }}`.*
-          labels: change:other,impact:internal,bot-pr
+          labels: change:other,impact:internal
 
       - name: Write step summary
         env:

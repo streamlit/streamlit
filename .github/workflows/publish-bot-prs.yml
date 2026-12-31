@@ -271,11 +271,11 @@ jobs:
             const appLogin = 'streamlit-automation[bot]';
             // autofix.yml only pushes formatter and lockfile fixes, so those get no PR comments.
             const commentsOnPr = WORKFLOW_PATH !== '.github/workflows/autofix.yml';
-            // Bot workflows may set only change:*, impact:*, bot-pr, and update-snapshots.
+            // Bot workflows may set only change:*, impact:*, and update-snapshots.
             // This workflow adds the autofix trigger label itself.
             const isAllowedBotPrLabel = (label) =>
               typeof label === 'string' &&
-              (/^(change|impact):[a-z-]+$/.test(label) || ['bot-pr', 'update-snapshots'].includes(label));
+              (/^(change|impact):[a-z-]+$/.test(label) || label === 'update-snapshots');
             const allowedPrPushLabels = new Set(['update-snapshots', 'ai-final-review']);
             const allowedBotPrefixes = ['github-actions', 'copilot', 'cursor', 'greptile', 'graphite'];
             const isAllowedBotLogin = (login) => {
@@ -381,7 +381,7 @@ jobs:
                 problems.push('the body must be a string of at most 65,000 characters');
               }
               if (!Array.isArray(request.labels) || !request.labels.every(isAllowedBotPrLabel)) {
-                problems.push(`labels must be change:*, impact:*, bot-pr, or update-snapshots: ${JSON.stringify(request.labels)}`);
+                problems.push(`labels must be change:*, impact:*, or update-snapshots: ${JSON.stringify(request.labels)}`);
               }
               const prefix = request.supersedes_branch_prefix;
               if (typeof prefix !== 'string' || (prefix && (prefix.length < 8 || !request.branch.startsWith(prefix)))) {
@@ -466,7 +466,6 @@ jobs:
                   if (
                     old.number < pr.number &&
                     old.user.login === appLogin &&
-                    old.labels.some((label) => label.name === 'bot-pr') &&
                     old.head.ref.startsWith(request.supersedes_branch_prefix) &&
                     old.head.repo?.full_name === `${owner}/${repo}`
                   ) {
@@ -483,7 +482,7 @@ jobs:
               }
 
               // `autofix` starts autofix.yml, which has this workflow push formatter fixes to the
-              // branch. A label added with GITHUB_TOKEN wouldn't start it. For `bot-pr` PRs,
+              // branch. A label added with GITHUB_TOKEN wouldn't start it. For PRs into develop,
               // automerge-bot-prs.yml requests the AI final review once CI passed.
               await github.rest.issues.addLabels({
                 owner,

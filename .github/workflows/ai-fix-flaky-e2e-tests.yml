@@ -249,7 +249,7 @@ jobs:
 
             ---
             *This is an automated flaky test fix by `${{ env.MODEL }}`.*
-          labels: change:other,impact:internal,bot-pr
+          labels: change:other,impact:internal
 
       - name: Write step summary
         env:

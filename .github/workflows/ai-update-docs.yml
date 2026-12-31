@@ -299,7 +299,7 @@ jobs:
 
             ---
             *This is an automated documentation update by `${{ env.MODEL }}`.*
-          labels: change:docs,impact:internal,bot-pr
+          labels: change:docs,impact:internal
 
       - name: Write step summary
         env:
