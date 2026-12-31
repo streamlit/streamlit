@@ -1919,6 +1919,8 @@ def test_programmatic_chat_text_is_cut_to_max_chars(
     chat = at.chat_input[0]
     assert chat.proto.set_value is True
     assert chat.proto.value == pushed
+    # AppTest reports the text the browser was given.
+    assert chat.value == pushed
 
     # The user presses Enter on the text the browser was given.
     with patch_config_options({"global.e2eTest": True}):

@@ -405,7 +405,9 @@ class ChatInputSerde:
         The browser sends text within ``max_chars``, in UTF-16 code units, and
         sends no text only with an attached file or audio. Text of only
         whitespace can be sent. The deserializer ignores a file or audio the
-        widget does not accept, so it does not count.
+        widget does not accept, so it does not count. An accepted one counts
+        even when the server no longer holds its upload, because the browser
+        did send it.
         """
         if ui_value is None or not ui_value.HasField("data"):
             return None
@@ -1187,9 +1189,10 @@ class ChatMixin:
         else:
             chat_input_proto.submit_mode = ChatInputProto.SubmitMode.SUBMIT_MODE_SUBMIT
 
+        value = widget_state.value
         # Only plain str values are pushed to the frontend. ChatInputValue is the
         # deserialized submit/return form and is not a valid programmatic set_value.
-        if widget_state.value_changed and isinstance(widget_state.value, str):
+        if widget_state.value_changed and isinstance(value, str):
             # Support for programmatically setting the text in the chat input
             # via session state. Since chat input has a trigger state,
             # it works a bit differently to other widgets. We are not changing
@@ -1199,9 +1202,8 @@ class ChatMixin:
             # The browser fills the field with this text without checking
             # max_chars, and validate would refuse it on submit, so cut it to
             # the limit, as text_input and text_area do.
-            chat_input_proto.value = browser_text.truncate_utf16(
-                widget_state.value, max_chars
-            )
+            value = browser_text.truncate_utf16(value, max_chars)
+            chat_input_proto.value = value
             chat_input_proto.set_value = True
 
             session_state = get_session_state()
@@ -1211,7 +1213,7 @@ class ChatMixin:
                 session_state.reset_state_value(key, None)
 
         if ctx:
-            save_for_app_testing(ctx, element_id, widget_state.value)
+            save_for_app_testing(ctx, element_id, value)
         # Match the set_value guard so one-shot only fires when a str was pushed.
         has_one_shot = widget_state.value_changed and isinstance(
             widget_state.value, str
