@@ -4905,11 +4905,11 @@ wheels = [
 
 [[package]]
 name = "types-protobuf"
-version = "7.37.0.20261223"
+version = "7.37.0.20261227"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/19/89/8d984449a3182363eba7c688de26ffb0449920234b58f985c241db58b37c/types_protobuf-7.37.0.20261223.tar.gz", hash = "sha256:e4d65ce1f6d5aba47c99c62f8ea3c79b39896e4a61ffd53e650f1bb5174f7e7a", size = 72513, upload-time = "2026-12-23T07:58:23.979Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/0d/6f/2e8a78fac77d9185baa38433f15d4882bc31c01377c5e873867764d6130f/types_protobuf-7.37.0.20261227.tar.gz", hash = "sha256:6d1478cd9d961d04e5933623f4f9d9f47076a88590e49ae34fcd7e4a36fb51ae", size = 72185, upload-time = "2026-12-27T07:55:31.168Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/2d/e8/00e2a749855d8ecdc7da88cab20622ace71a5a985fc465cdc1160c606a30/types_protobuf-7.37.0.20261223-py3-none-any.whl", hash = "sha256:07d61ccf1e2e2ffcb4ae9b1a1062209b84dc74b0596731470a8cd6595f4f3f4d", size = 90710, upload-time = "2026-12-23T07:58:22.757Z" },
+    { url = "https://files.pythonhosted.org/packages/ff/9e/2ef8f0dbb720feb8878b72694b097822bc49213348ee2956e637c891e3d7/types_protobuf-7.37.0.20261227-py3-none-any.whl", hash = "sha256:1ee0f0ff11c320ee7427c581fd06fed15f88068518e6ec247f74524e47f36fb6", size = 90448, upload-time = "2026-12-27T07:55:29.894Z" },
 ]
 
 [[package]]
