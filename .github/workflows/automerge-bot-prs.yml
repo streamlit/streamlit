@@ -33,8 +33,8 @@ name: Automerge Bot PRs
 
 on:
   schedule:
-    # Every 15 minutes, off the busy quarter-hour marks.
-    - cron: "7,22,37,52 * * * *"
+    # Every 30 minutes, off the busy full and half hours.
+    - cron: "7,37 * * * *"
   workflow_dispatch:
     inputs:
       dry_run:
