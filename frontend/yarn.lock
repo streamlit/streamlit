@@ -3832,7 +3832,7 @@ __metadata:
     vite: "npm:^8.4.6"
     vitest: "npm:^5.1.2"
     vitest-fetch-mock: "npm:^0.4.5"
-    wavesurfer.js: "npm:^8.1.6"
+    wavesurfer.js: "npm:^8.1.7"
     xxhashjs: "npm:^0.2.2"
   peerDependencies:
     react: ^17.0.0 || ^18.0.0
@@ -15091,10 +15091,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"wavesurfer.js@npm:^8.1.6":
-  version: 8.1.6
-  resolution: "wavesurfer.js@npm:8.1.6"
-  checksum: 10c0/1b7e91d5d52b4525801367e2f171b329219687a986424c6e6fd08c2cf97518ad586b7ca087a4e52002b281964c06ffe64d405cfbea0ec5b9fca658bd0b79214f
+"wavesurfer.js@npm:^8.1.7":
+  version: 8.1.7
+  resolution: "wavesurfer.js@npm:8.1.7"
+  checksum: 10c0/6c325caec53ac9becd6926b1bc2c473ea251b68c1e6fe92788b0b9ea6a78fe202b15d3da33d3427371b279c8d3b4abc311e76e735fc8c17b28c808cff5e3d850
   languageName: node
   linkType: hard
 
