@@ -633,4 +633,8 @@ def test_text_area_required_marker_and_error_rendering(
     field.fill("")
     field.blur()
     expect(widget.get_by_test_id("stTextAreaErrorIcon")).to_be_visible()
+    # The rerun can briefly shorten the page, which clamps the scroll offset. The
+    # widget then lands on a different fractional position, and its snapshot is
+    # 1px shorter in Firefox. Scroll explicitly to get a deterministic position.
+    widget.evaluate("el => el.scrollIntoView({block: 'start', behavior: 'instant'})")
     assert_snapshot(widget, name="st_text_area-required_error")

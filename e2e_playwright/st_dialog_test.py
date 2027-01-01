@@ -950,8 +950,12 @@ def test_dialog_with_rerun_closes_even_if_button_is_clicked_multiple_times(app: 
         # simulate clicking the button multiple times in fast succession
         for _ in range(5):
             counter += 1
+            # Nothing has closed the dialog before the first click, so a slow first
+            # click means that the dialog is still opening. Under load, WebKit can
+            # need more than a second until the button is stable.
+            click_timeout = 10000 if counter == 1 else 1000
             try:
-                button.click(timeout=1000, no_wait_after=True)
+                button.click(timeout=click_timeout, no_wait_after=True)
             except PlaywrightTimeoutError:
                 # the dialog closed and the button does not exist anymore, so
                 # do not try to click it again
