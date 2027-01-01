@@ -129,7 +129,7 @@
     "vega-interpreter": "^2.3.5",
     "vega-lite": "6.5.0",
     "vfile": "^6.0.0",
-    "wavesurfer.js": "^8.1.6",
+    "wavesurfer.js": "^8.1.7",
     "xxhashjs": "^0.2.2"
   },
   "peerDependencies": {
