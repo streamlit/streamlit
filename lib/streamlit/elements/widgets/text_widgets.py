@@ -102,6 +102,10 @@ def _cut_assigned_text(key: str | None, max_chars: int | None) -> None:
     if key is None or not max_chars:
         return
     session_state = get_session_state()
+    # Text held from an earlier run waits for `_cut_to_max_chars`. `max_chars`
+    # is part of the element ID, so after it changes, the key still maps to the
+    # old ID here, and writing that text back would carry it into the new
+    # widget instead of resetting it.
     if not session_state.is_new_state_value(key):
         return
     text = session_state[key]

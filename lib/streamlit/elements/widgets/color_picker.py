@@ -81,6 +81,10 @@ def _prefix_held_color(key: str | None) -> None:
     if key is None:
         return
     session_state = get_session_state()
+    # This also reads a color held from an earlier run, such as one written
+    # while the widget did not render. The element ID is not known yet, so when
+    # an app moves a key from another widget to this picker, a bare hex string
+    # that widget held is prefixed and kept instead of the default.
     color = session_state.get_filtered_value(key)
     if isinstance(color, str) and (prefixed := _normalize_hex_color(color)) != color:
         session_state[key] = prefixed

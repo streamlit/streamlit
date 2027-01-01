@@ -474,6 +474,23 @@ describe("ColorPicker no-op interactions", () => {
     expect(sendRerunBackMsg).not.toHaveBeenCalled()
   })
 
+  it("does not commit or rerun when transparent is typed", async () => {
+    const user = userEvent.setup()
+    const { sendRerunBackMsg, setStringValueSpy } = renderWithRerunSpy()
+
+    const colorBlock = screen.getByTestId("stColorPickerBlock")
+    await user.click(colorBlock)
+    const colorInput = screen.getByRole("textbox")
+    await user.tripleClick(colorInput)
+    await user.keyboard("{backspace}")
+    await user.type(colorInput, "transparent")
+    await user.click(colorBlock)
+    await flushScheduledRerun()
+
+    expect(setStringValueSpy).not.toHaveBeenCalled()
+    expect(sendRerunBackMsg).not.toHaveBeenCalled()
+  })
+
   it("still commits and reruns when the color changes", async () => {
     const user = userEvent.setup()
     const { sendRerunBackMsg, setStringValueSpy } = renderWithRerunSpy()
