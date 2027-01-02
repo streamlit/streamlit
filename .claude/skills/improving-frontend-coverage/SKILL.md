@@ -30,7 +30,7 @@ Read `coverage-summary.json` to find files with:
 2. Core components in `lib/src/components/`
 3. Utility functions in `utils/src/`
 
-Skip: >97% coverage, auto-generated, `.d.ts`, test files.
+Skip: auto-generated, `.d.ts`, test files.
 
 **Step 3: Implement tests (in subagent)**
 
@@ -67,7 +67,7 @@ Once all tests pass and coverage target is met:
 
 **DO test:** Conditional rendering, user interactions, prop variations, error handling, accessibility, edge cases (null, empty, max values).
 
-**DON'T test:** Pass-through props, styling, library internals, implementation details, already well-covered code.
+**DON'T test:** Pass-through props, styling, library internals, implementation details, code that existing tests already cover.
 
 **Coverage exclusions:** Use `/* istanbul ignore next */` sparingly for code that genuinely doesn't need testing. Always include a reason (e.g., `/* istanbul ignore next -- defensive */`):
 - Browser-specific branches that can't run in jsdom (`/* istanbul ignore next -- browser-only */`)
@@ -77,5 +77,6 @@ Once all tests pass and coverage target is met:
 ## Notes
 
 - Quality > coverage numbers - skip tests that don't catch real bugs
+- Target is 99%+ line coverage per `frontend/AGENTS.md`
 - Test files: co-located as `<Component>.test.tsx`
 - Use `/checking-changes` after implementing tests

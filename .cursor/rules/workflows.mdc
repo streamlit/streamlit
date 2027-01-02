@@ -188,7 +188,7 @@ runner's system Python.
 | `ai-fix-nightly.yml` | Failed `nightly.yml` run or manual | AI-powered nightly failure triage: reruns transient failures, opens a fix PR for real breakages |
 | `ai-fix-develop-ci.yml` | All watched push runs for a `develop` commit finished and at least one failed, or manual | AI-powered triage of failed CI for commits merged into `develop`: reruns transient failures, opens a fix PR for real breakages |
 | `ai-fix-ci-annotations.yml` | Weekly (Thursdays) or manual | Opens a PR to fix annotations from the latest successful `py-unit-tests (max)` and `js-static-checks` jobs on `develop` |
-| `ai-test-coverage.yml` | Weekly (Wednesdays) or manual | AI-powered test coverage improvement for frontend and Python |
+| `ai-test-coverage.yml` | Weekly (Wednesdays) or manual | AI-powered test coverage improvement for frontend and Python. Skips a suite whose latest `develop` coverage is at least 99%. Manual runs can change this with `coverage_threshold` |
 
 ### Maintenance & Updates
 

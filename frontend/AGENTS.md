@@ -173,7 +173,7 @@ Run from the repo root (requires Node major version from `.nvmrc`):
 
 ### Key Principles
 
-- Coverage: Implement both unit and integration tests (using RTL where applicable).
+- Coverage: Implement both unit and integration tests (using RTL where applicable). We aim for 99%+ line coverage of our frontend code.
 - Robustness: Test edge cases and error handling scenarios.
 - Accessibility: Validate component accessibility compliance.
 - Parameterized Tests: Use `it.each` for repeated tests with varying inputs.

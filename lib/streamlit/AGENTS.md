@@ -109,7 +109,7 @@ Starting an app with `streamlit run`, `streamlit hello`, or `App.run()` updates 
 
 We use the unit tests to cover internal behavior that can work without the web / backend
 counterpart and the e2e tests to test the entire system. We aim for high unit test
-coverage (95% or higher) of our Python code in `lib/streamlit`.
+coverage (99% or higher) of our Python code in `lib/streamlit`.
 
 - Under `lib/tests/streamlit`, add a new test file
 - Preferably in the mirrored directory structure as the non-test files.
