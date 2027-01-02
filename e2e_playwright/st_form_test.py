@@ -20,10 +20,12 @@ from playwright.sync_api import Locator, Page, expect
 from e2e_playwright.conftest import ImageCompareFunction, wait_for_app_run
 from e2e_playwright.shared.app_utils import (
     check_top_level_class,
+    click_button,
     click_checkbox,
     click_form_button,
     click_toggle,
     expect_label_truncated,
+    expect_markdown,
     expect_prefixed_markdown,
     get_element_by_key,
     get_selectbox,
@@ -521,3 +523,20 @@ def test_label_refresh_in_form_submits_displayed_value(app: Page):
     click_form_button(app, "Save track")
     expect_prefixed_markdown(app, "Relabeled track:", "stable")
     expect(track_input).to_have_value("Stable (LTS)")
+
+
+def test_remounted_required_field_keeps_its_submitted_value(app: Page):
+    """A cleared required field that remounts keeps its submitted value.
+
+    The form holds the cleared value until its next submit, so a rerun from
+    outside the form sends the submitted one and the server refuses nothing.
+    """
+    get_text_input(app, "Remount name").locator("input").fill("Ada")
+    click_form_button(app, "Save name")
+    expect_prefixed_markdown(app, "Remount name:", "Ada")
+    expect_markdown(app, "Saved a name")
+
+    click_button(app, "Rerun outside the form")
+    expect_prefixed_markdown(app, "Outside rerun:", "True")
+    expect_prefixed_markdown(app, "Remount name:", "Ada")
+    expect(get_text_input(app, "Remount name").locator("input")).to_have_value("")

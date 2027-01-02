@@ -140,8 +140,8 @@ def list_of(items: dict[str, Any]) -> dict[str, Any]:
 def range_of(items: dict[str, Any], *, partial: bool = False) -> dict[str, Any]:
     """Two values, lowest first: a slider's or a date input's range.
 
-    ``partial`` is for a date input's range, which may also be empty or hold
-    only its start.
+    ``partial`` lets the range also be empty or hold only its start, as a date
+    input's can.
     """
     schema: dict[str, Any] = {"type": "array", "items": items}
     if not partial:

@@ -32,13 +32,13 @@ covers:
     (``widget_checks.check_client_value``): the widget's wire field, its
     deserializer, ``disabled``, and its own validator. The validator decides
     whether a value is one of its options, within its bounds and
-    ``max_chars``, in a layout its frontend sends, and a range of the right
-    length in order.
+    ``max_chars``, in a layout its frontend sends, a range of the right
+    length in order, and not empty for a ``required`` widget.
   - Only a value whose wire form equals the stored one skips the validator,
     so ``2.5`` for an integer input holding ``2`` still reaches it, although
     both read as ``2``. The unset form, which ``null`` sends unless it clears
     a widget, reads as the default without a conversion, so it is compared
-    after deserializing.
+    after deserializing: ``null`` to an empty required widget changes nothing.
   - Unlike a browser session, a request is also refused for a label several
     options share, unless it is unchanged.
   - A value that is unchanged is left out of the ``WidgetStates``, so
@@ -348,6 +348,21 @@ def _too_long(violation: Violation, sent: _Sent) -> AgentRequestError:
     )
 
 
+def _empty_required(_violation: Violation, sent: _Sent) -> AgentRequestError:
+    # Explain a refusal of a value that does not look empty: only a text widget
+    # refuses non-empty (whitespace-only) text, and only a date range refuses a
+    # non-empty list (a start without an end).
+    if isinstance(sent.value, str) and sent.value:
+        why = " Text of only whitespace is empty."
+    elif isinstance(sent.value, list) and sent.value:
+        why = " A date range without both ends is empty."
+    else:
+        why = ""
+    return AgentRequestError(
+        "invalid_value", f"{sent.key!r} is required and cannot be emptied.{why}"
+    )
+
+
 # How each violation the shared check reports is refused. Only the option
 # messages quote what was sent: options are not secrets, and the client holds
 # the value. The others name the constraint, never the sent value, which may be
@@ -367,6 +382,7 @@ _VIOLATION_ERRORS: Final[
     "bad_shape": _bad_shape,
     "malformed": _malformed,
     "too_long": _too_long,
+    "empty_required": _empty_required,
 }
 
 

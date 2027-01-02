@@ -296,7 +296,8 @@ def reset_refused_held_value(
     default without a callback, sends it to the browser, and drops a bound
     query parameter. It skips a value app code assigned through
     ``st.session_state``, which each widget handles itself: one assigned in
-    this run, and one outside the bounds the previous run refused too.
+    this run, and one outside the bounds the previous run refused too. It
+    also keeps an empty value, which ``required`` refuses only as a change.
     """
     if key is None:
         return widget_state
@@ -305,7 +306,9 @@ def reset_refused_held_value(
         return widget_state
     value = widget_state.value
     refusal = _refusal(validator, serializer, value)
-    if refusal is None:
+    if refusal is None or refusal == "empty_required":
+        # A required widget can hold an empty value, such as one app code
+        # assigned or one held before `required` turned on.
         return widget_state
     previous = widget_state.previous_metadata
     if refusal == "out_of_range" and (
