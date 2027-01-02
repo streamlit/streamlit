@@ -232,6 +232,8 @@ const SidebarNavLink = ({
             - openOnTouch={false}: a tap navigates, so touch shows no popup.
             - dismissOnClick: a click closes the popup and cancels a pending
               open, so it does not appear on the page the click opens.
+            - alwaysDelayHover: moving to another item waits for the full delay
+              again, so popups do not follow the pointer down the nav.
             - fitAvailableWidth: long help wraps instead of running off screen.
           */}
           <Tooltip
@@ -244,6 +246,7 @@ const SidebarNavLink = ({
             hideFromAssistiveTech
             openOnTouch={false}
             dismissOnClick
+            alwaysDelayHover
             fitAvailableWidth
           >
             {link}
