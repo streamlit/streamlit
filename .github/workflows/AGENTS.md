@@ -57,6 +57,7 @@ These trust boundaries apply to the repository's CI, bots, and agents, not to St
 - Use composite actions in `.github/actions/` for shared setup steps
 - `workflow_run` triggers match workflows by their `name:`. When you rename a workflow, or add one that runs on pushes to `develop`, update the workflow lists in `ai-fix-develop-ci.yml`. `snapshot-autofix.yml` also listens for `Playwright E2E Tests`, and `ai-fix-nightly.yml` for `Nightly Build`.
 - `ai-fix-ci-annotations.yml` looks up the `py-unit-tests (max)` and `js-static-checks` jobs by name. Update it when you rename them.
+- `snapshot-autofix.yml` and `scripts/update_e2e_snapshots.py` look up the `playwright-e2e-tests` job by name, and `scripts/playwright_shards.py` looks up the `playwright-shard` jobs. Update them when you rename those jobs. Branch protection also requires `playwright-e2e-tests` and `js-unit-tests`, which combine the shard results, so do not require individual shards.
 
 ### Bot PRs
 
@@ -111,7 +112,7 @@ runner's system Python.
 
 | Workflow | Trigger | Description |
 |----------|---------|-------------|
-| `python-tests.yml` | Push/PR to `develop` | Python unit tests, linting, type checking across all supported Python versions |
+| `python-tests.yml` | Push/PR to `develop` | Python unit tests (in parallel with pytest-xdist), linting, type checking across all supported Python versions |
 | `js-tests.yml` | Push/PR to `develop` | Runs lint, type checks, and Knip in parallel with two Vitest shards. The `js-unit-tests` job checks all results and merges coverage. |
 | `js-unit-tests.yml` | `workflow_call` | Reusable JS unit test workflow (called by other workflows) |
 | `playwright.yml` | Push/PR to `develop`, nightly, release | Assigns whole test files to three shards using timing artifacts from successful `develop` runs. Runs Chromium, Firefox, and WebKit on each shard. Combines results in the required `playwright-e2e-tests` check. |
