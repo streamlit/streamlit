@@ -23,7 +23,7 @@ import {
   hasStretchHeightFallback,
 } from "~lib/components/core/Layout/FlexContext"
 
-import { SquareSkeleton } from "./styled-components"
+import { StyledSquareSkeleton } from "./styled-components"
 
 interface SkeletonProps {
   /**
@@ -61,7 +61,7 @@ const RawSkeleton: FC<SkeletonProps> = ({ heightConfig }) => {
     isStretchHeight || !!heightConfig?.pixelHeight || !!heightConfig?.remHeight
 
   return (
-    <SquareSkeleton
+    <StyledSquareSkeleton
       className="stSkeleton"
       data-testid="stSkeletonElement"
       height={fillsContainerHeight ? "100%" : undefined}

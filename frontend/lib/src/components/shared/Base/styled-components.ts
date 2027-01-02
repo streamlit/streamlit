@@ -22,7 +22,7 @@ import styled from "@emotion/styled"
 import { hasLightBackgroundColor } from "~lib/theme/getColors"
 import type { EmotionTheme, EmotionThemeColors } from "~lib/theme/types"
 
-export const Box = styled.div<{
+export const StyledSizedBox = styled.div<{
   width?: CSSProperties["width"]
   height?: CSSProperties["height"]
 }>(({ width = "100%", height }) => ({

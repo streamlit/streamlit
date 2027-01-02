@@ -19,7 +19,7 @@ import { memo, type ReactElement, useCallback, useEffect } from "react"
 import type { Button as ButtonProto } from "@streamlit/protobuf"
 
 import { FormsContext } from "~lib/components/core/FormsContext"
-import { Box } from "~lib/components/shared/Base/styled-components"
+import { StyledSizedBox } from "~lib/components/shared/Base/styled-components"
 import BaseButton, {
   BaseButtonKind,
   BaseButtonSize,
@@ -85,7 +85,10 @@ export const FormSubmitButton = memo(function FormSubmitButton(
   })
 
   return (
-    <Box className="stFormSubmitButton" data-testid="stFormSubmitButton">
+    <StyledSizedBox
+      className="stFormSubmitButton"
+      data-testid="stFormSubmitButton"
+    >
       <BaseButtonTooltip help={element.help} containerWidth={true}>
         <BaseButton
           kind={kind}
@@ -105,6 +108,6 @@ export const FormSubmitButton = memo(function FormSubmitButton(
           />
         </BaseButton>
       </BaseButtonTooltip>
-    </Box>
+    </StyledSizedBox>
   )
 })

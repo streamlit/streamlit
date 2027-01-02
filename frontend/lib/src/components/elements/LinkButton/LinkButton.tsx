@@ -24,7 +24,7 @@ import {
 
 import type { LinkButton as LinkButtonProto } from "@streamlit/protobuf"
 
-import { Box } from "~lib/components/shared/Base/styled-components"
+import { StyledSizedBox } from "~lib/components/shared/Base/styled-components"
 import {
   BaseButtonKind,
   BaseButtonSize,
@@ -103,7 +103,7 @@ function LinkButton(props: Readonly<Props>): ReactElement {
   })
 
   return (
-    <Box className="stLinkButton" data-testid="stLinkButton">
+    <StyledSizedBox className="stLinkButton" data-testid="stLinkButton">
       <BaseButtonTooltip
         help={element.help}
         // TODO(lawilby): Probably remove this once width is implemented on Popover.
@@ -133,7 +133,7 @@ function LinkButton(props: Readonly<Props>): ReactElement {
           />
         </BaseLinkButton>
       </BaseButtonTooltip>
-    </Box>
+    </StyledSizedBox>
   )
 }
 

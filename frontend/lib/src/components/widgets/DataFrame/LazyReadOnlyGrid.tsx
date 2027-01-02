@@ -16,7 +16,7 @@
 
 import { lazy, type ReactElement, Suspense } from "react"
 
-import { SquareSkeleton } from "~lib/components/elements/Skeleton/styled-components"
+import { StyledSquareSkeleton } from "~lib/components/elements/Skeleton/styled-components"
 import ErrorBoundary from "~lib/components/shared/ErrorBoundary/ErrorBoundary"
 
 import type { ReadOnlyGridProps } from "./ReadOnlyGrid"
@@ -43,7 +43,7 @@ export function LazyReadOnlyGrid(props: ReadOnlyGridProps): ReactElement {
     <ErrorBoundary>
       <Suspense
         fallback={
-          <SquareSkeleton
+          <StyledSquareSkeleton
             data-testid="stSkeleton"
             aria-hidden="true"
             height={height ? `${height}px` : undefined}

@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { screen, waitFor } from "@testing-library/react"
+import { screen, waitFor, within } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 
 /**
@@ -37,7 +37,7 @@ export async function openMenu(): Promise<void> {
 export function getMenuLabels(): string[] {
   const container = screen.getByRole("menu", { name: "Main menu" })
 
-  return Array.from(
-    container.querySelectorAll('[data-testid="stMainMenuItemLabel"]')
-  ).map(el => el.textContent || "")
+  return within(container)
+    .queryAllByTestId("stMainMenuItemLabel")
+    .map(el => el.textContent || "")
 }

@@ -19,11 +19,11 @@ import { type FC, memo, useState } from "react"
 import useTimeout from "~lib/hooks/useTimeout"
 
 import {
-  ParagraphSkeleton,
-  SquareSkeleton,
+  StyledParagraphSkeleton,
   StyledSkeleton,
-  TextLineSkeleton,
-  TitleSkeleton,
+  StyledSquareSkeleton,
+  StyledTextLineSkeleton,
+  StyledTitleSkeleton,
 } from "./styled-components"
 
 const SHOW_DELAY_MS = 500
@@ -43,14 +43,14 @@ const RawAppSkeleton: FC<React.PropsWithChildren<unknown>> = () => {
       data-testid="stAppSkeleton"
       aria-hidden="true"
     >
-      <TitleSkeleton />
-      <ParagraphSkeleton>
-        <TextLineSkeleton width="98%" />
-        <TextLineSkeleton width="100%" />
-        <TextLineSkeleton width="96%" />
-        <TextLineSkeleton width="65%" />
-      </ParagraphSkeleton>
-      <SquareSkeleton width="75%" height="9rem" />
+      <StyledTitleSkeleton />
+      <StyledParagraphSkeleton>
+        <StyledTextLineSkeleton width="98%" />
+        <StyledTextLineSkeleton width="100%" />
+        <StyledTextLineSkeleton width="96%" />
+        <StyledTextLineSkeleton width="65%" />
+      </StyledParagraphSkeleton>
+      <StyledSquareSkeleton width="75%" height="9rem" />
     </StyledSkeleton>
   )
 }

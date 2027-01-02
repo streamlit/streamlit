@@ -48,7 +48,7 @@ export const StyledSkeleton = styled.div(({ theme }) => ({
   gap: theme.spacing.lg,
 }))
 
-export const TitleSkeleton = styled.div(({ theme }) => ({
+export const StyledTitleSkeleton = styled.div(({ theme }) => ({
   height: theme.fontSizes.fourXL,
   width: `calc(${theme.sizes.contentMaxWidth} * 0.37)`, // Picked because it looks good.
   maxWidth: "75%", // Picked because it looks good.
@@ -57,7 +57,7 @@ export const TitleSkeleton = styled.div(({ theme }) => ({
   ...ANIMATION_STYLES,
 }))
 
-export const ParagraphSkeleton = styled.div(({ theme }) => ({
+export const StyledParagraphSkeleton = styled.div(({ theme }) => ({
   display: "flex",
   flexDirection: "column",
   gap: theme.spacing.sm, // Picked because it looks good.
@@ -67,7 +67,7 @@ interface TextLineSkeletonProps {
   width: string
 }
 
-export const TextLineSkeleton = styled.div<TextLineSkeletonProps>(
+export const StyledTextLineSkeleton = styled.div<TextLineSkeletonProps>(
   ({ theme, width }) => ({
     height: theme.fontSizes.md,
     width,
@@ -84,7 +84,7 @@ interface SquareSkeletonProps {
   width?: string
 }
 
-export const SquareSkeleton = styled.div<SquareSkeletonProps>(
+export const StyledSquareSkeleton = styled.div<SquareSkeletonProps>(
   ({ theme, height, hasFallbackHeight = false, width }) => ({
     // Default to the standard widget height (used as the placeholder height for
     // most other elements) when no explicit height is provided.

@@ -523,6 +523,7 @@ const TopNavSection = ({
         )}
       </StyledNavSection>
       {open && (
+        // eslint-disable-next-line eslint-core/no-restricted-syntax -- App chrome, never opened from inside a dialog.
         <FloatingPortal>
           <StyledTopNavPopoverBody
             ref={setFloatingRef}

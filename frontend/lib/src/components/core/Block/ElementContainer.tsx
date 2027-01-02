@@ -24,7 +24,7 @@ import {
 
 import type { ElementNode } from "~lib/AppNode"
 import { ViewStateContext } from "~lib/components/core/ViewStateContext"
-import { SquareSkeleton } from "~lib/components/elements/Skeleton/styled-components"
+import { StyledSquareSkeleton } from "~lib/components/elements/Skeleton/styled-components"
 import ErrorBoundary from "~lib/components/shared/ErrorBoundary/ErrorBoundary"
 import { getElementId } from "~lib/util/utils"
 
@@ -110,7 +110,10 @@ export const ElementContainer = memo(function ElementContainer({
       <ErrorBoundary>
         <Suspense
           fallback={
-            <SquareSkeleton data-testid="stSkeleton" aria-hidden="true" />
+            <StyledSquareSkeleton
+              data-testid="stSkeleton"
+              aria-hidden="true"
+            />
           }
         >
           {children}
