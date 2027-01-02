@@ -66,7 +66,7 @@ st.Page(
 )
 ```
 
-`query_params` accepts the same values as in `st.page_link` and `st.switch_page`: a dictionary or an iterable of key-value tuples, where a value is a string or an iterable of strings. `embed` and `embed_options` raise, as they do there.
+`query_params` accepts the same values as in `st.page_link` and `st.switch_page`: a dictionary or an iterable of key-value tuples, where a value is a string or an iterable of strings. `embed` and `embed_options` raise, as they do there. Keys with an empty list are ignored, as if the preset didn't include them.
 
 Type overloads separate shortcuts from regular pages, so type checkers flag most of the invalid combinations listed under **Errors** in [Behavior](#behavior).
 
@@ -87,7 +87,7 @@ The shortcut's `url_path` property returns the target's. `Page` doesn't get a `q
 
 **Clicking an item.** Each menu item for a page with shortcuts stands for a complete preset of the parameters that the page's shortcuts set. Clicking one:
 
-1. Removes every query parameter that *any* menu shortcut to that page sets, and resets widgets bound to those parameters to their defaults.
+1. Removes every query parameter that *any* menu shortcut to that page sets, and resets widgets bound to those parameters to their defaults. This includes values kept from an earlier visit to the page.
 2. Applies the clicked item's own parameters, including to bound widgets.
 3. Treats all remaining parameters like `st.page_link` does: embed parameters and other bound parameters stay, and the rest are cleared.
 
@@ -103,21 +103,21 @@ A click adds at most one browser history entry, and none if the final URL is unc
 
 **Highlighting.** One item is highlighted for the current page:
 
-1. A shortcut matches when all of its parameters match the current ones. Extra parameters in the URL don't matter, and multiple values for a key can be in any order.
+1. A shortcut with at least one parameter matches when all of its parameters match the current ones. Extra parameters in the URL don't matter, and multiple values for a key can be in any order.
 2. If several shortcuts match, the one with the most parameters in the URL wins, then the one with the most parameters overall, then the first in the menu.
-3. If none match, the target's own item is highlighted. If the target is hidden, nothing is.
+3. If none match, the target's own item is highlighted. If the target is hidden, the first shortcut with an empty preset is, if there is one.
 
-Keys with an empty list are ignored, as if the preset didn't include them. An empty preset is allowed because presets can come from data. It acts like the target's own item, and is highlighted in its place only if the target is hidden.
+An empty preset is allowed because presets can come from data. It acts like the target's own item.
 
 The highlight follows the URL, so it updates as soon as a user changes a bound widget, including inside a fragment.
 
-Bound widgets remove their parameter from the URL while they hold their default value. A parameter therefore also matches when it is missing from the URL and the widget bound to it has a default equal to the preset value. Otherwise `{"region": "EMEA", "year": "2027"}` would never be highlighted if 2027 is the default year. A preset that only repeats defaults shows the same view as the target's item, so it is highlighted instead of that item.
+Bound widgets remove their parameter from the URL while they hold their default value. A parameter therefore also matches when it is missing from the URL and the widget bound to it currently holds the preset value. Otherwise `{"region": "EMEA", "year": "2027"}` would never be highlighted if 2027 is the default year. A preset that only repeats defaults shows the same view as the target's item, so it is highlighted instead of that item.
 
 **`st.navigation`.** It returns the target page, never the shortcut, so `pg == report` holds for every preset, and the browser tab shows the target's title. The page reads `st.query_params` or its bound widgets to tell presets apart. Automatic default-page selection skips shortcuts. Visible shortcuts count as menu items for `expanded` and for the rule that hides a menu with only one visible item.
 
 **`st.page_link` and `st.switch_page`.** Passing a shortcut is the same as passing its target with the shortcut's `query_params`. An explicit `query_params` argument replaces the preset entirely, and `{}` applies no preset. `st.page_link` uses the shortcut's title, icon, and help as defaults. The shortcut doesn't have to be in the menu, but its target has to be registered. `st.switch_page` still raises if a parameter is bound to a widget on the current page.
 
-Unlike a menu click, these commands don't clear bound parameters set by other shortcuts. With "EMEA" open, a link to a shortcut that only sets `status` keeps the region. This matches what they do today for bound parameters they don't set.
+Unlike a menu click, these commands don't clear bound parameters set by other shortcuts. If the user chose "EMEA" earlier in the session, a link to a shortcut that only sets `status` keeps the region, even from another page. This matches what they do today for bound parameters they don't set.
 
 **Unbound widgets.** A page can read `st.query_params` directly, but a keyed widget without `bind` keeps its current value when the preset changes. The docs should recommend `bind="query-params"` for presets.
 
@@ -129,7 +129,7 @@ Unlike a menu click, these commands don't clear bound parameters set by other sh
 - A shortcut whose target is an external URL or another shortcut.
 - Calling `.run()` on a shortcut.
 
-A shortcut passed to `st.navigation` without its target also raises. This can depend on the user if the app builds its page list per user, but there is no page to open. The message suggests adding the target with `visibility="hidden"`.
+A shortcut passed to `st.navigation` without its target also raises. This can depend on the user if the app builds its page list per user, but there is no page to open. The message suggests adding the target with `visibility="hidden"`, or removing the shortcut if the user shouldn't have access, because hidden pages can still be opened by URL.
 
 Two regular pages with the same URL pathname still raise, as they do today.
 
@@ -137,13 +137,13 @@ Two regular pages with the same URL pathname still raise, as they do today.
 
 **Other clients.**
 
-- The agent snapshot keeps listing each page once, because agents address pages by `url_path`. A page's visible shortcuts are listed on its entry with their `title`, `help`, and `query_params`. Agents open one with the existing `page` and `query_params` request fields. If the page is already open, such a request keeps bound parameters set by other shortcuts, like `st.page_link` does, and can't move a bound widget back to its default. To reset those widgets, an agent sends a separate `widget_state` request.
+- The agent snapshot keeps listing each page once, because agents address pages by `url_path`. A page's visible shortcuts are listed on its entry with their `title`, `help`, and `query_params`. Agents open one with the existing `page` and `query_params` request fields. Such a request keeps the values of widgets bound to other shortcuts' parameters, like `st.page_link` does, and can't move a bound widget back to its default. To reset those widgets, an agent sends a separate `widget_state` request.
 - Hosts that receive the app's page list get only real pages. A shortcut would appear there as a duplicate that opens without its parameters.
 - AppTest has no menu clicks. Tests set `AppTest.query_params` to run a preset.
 
 ### Prerequisite
 
-[#18717](https://github.com/streamlit/streamlit/issues/18717) has to be fixed first. `st.page_link` currently appends its parameters to bound ones, or changes the URL without updating the widget when the widget is in the entrypoint file. Shortcuts need the same "replace the bound value" behavior.
+[#18717](https://github.com/streamlit/streamlit/issues/18717) has to be fixed first. `st.page_link` currently appends its parameters to bound ones, or changes the URL without updating the widget when the widget is in the entrypoint file. It also ignores a value that equals the widget's default, so the widget keeps its old value. Shortcuts need the same "replace the bound value" behavior.
 
 ### Examples
 
