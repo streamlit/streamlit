@@ -73,7 +73,7 @@ import useWidgetManagerElementState from "~lib/hooks/useWidgetManagerElementStat
 import { ScriptRunState } from "~lib/ScriptRunState"
 import { convertRemToPx } from "~lib/theme/utils"
 import { FileSize, sizeConverter } from "~lib/util/FileHelper"
-import { isEnterKeyPressed } from "~lib/util/inputUtils"
+import { isEnterKeyPressed, isPastMaxChars } from "~lib/util/inputUtils"
 import {
   AcceptFileValue,
   chatInputAcceptFileProtoValueToEnum,
@@ -328,7 +328,9 @@ function ChatInput({
       return false
     }
 
-    return value !== "" || files.length > 0
+    // A submit sends only uploaded files, so a file that failed to upload is no
+    // attachment. The server refuses a message with neither text nor one.
+    return value !== "" || files.some(f => f.status.type === "uploaded")
   }, [files, value])
 
   const acceptFile = chatInputAcceptFileProtoValueToEnum(element.acceptFile)
@@ -853,7 +855,7 @@ function ChatInput({
   const handleChange = (e: ChangeEvent<HTMLTextAreaElement>): void => {
     const { value: targetValue } = e.target
 
-    if (maxChars !== 0 && targetValue.length > maxChars) {
+    if (isPastMaxChars(targetValue, maxChars)) {
       return
     }
 

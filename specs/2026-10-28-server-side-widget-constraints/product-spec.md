@@ -209,7 +209,10 @@ value from a client satisfies all of the following:
   options, and it is within `max_selections`. It lists no option twice, except:
   - A label several options share may appear as often as they share it, as the
     multiselect's "Select all" sends it. It resolves as before: to the first such option
-    in `st.multiselect` and `st.tabs`, and to the last elsewhere.
+    in `st.multiselect` and `st.tabs`, and to the last elsewhere. The lower end of an
+    `st.select_slider` range takes the first, so a range reads in order. A default
+    range that starts on a later option with a shared label therefore changes to the
+    first one on the next rerun, which runs `on_change` once.
   - A multi-select widget may repeat an option as often as its `default` does, such as
     `default=["a", "a"]`, which a form that clears on submit restores.
   - `st.multiselect` may repeat an option as often as the value it holds does, which the
@@ -219,13 +222,11 @@ value from a client satisfies all of the following:
   `enabled_dates` and `disabled_dates` leave selectable. An `st.chat_input` message has
   text unless it carries a file or audio. Text past `max_chars` from app
   code, a default, or a link is cut before the browser shows it (see
-  [Behavior changes](#behavior-changes)). There are two exceptions:
-  - The author's own default passes as written, such as a color with a trailing
-    newline, because the browser shows it and sends it back.
-  - A float `st.slider` accepts a bound as the browser rounds it to the step's precision
-    (`min_value=0.123` with `step=0.1` sends `0.12`), and reads it as the bound, so the
-    app never sees a value past `min_value` or `max_value`. The agent API gets no such
-    allowance, so it never moves a request's value: `0.12` is refused there.
+  [Behavior changes](#behavior-changes)). The author's own default passes as written,
+  such as a color with a trailing newline, because the browser shows it and sends it
+  back. A float `st.slider` is no exception: the browser commits a bound itself,
+  clamping the value it rounds to the step's precision, so every client, the agent API
+  included, is held to `min_value` and `max_value` as written.
 - It does not empty a `required` widget. `required` limits what a user can submit, not
   what the widget holds: an untouched required widget still reads as empty (`None`, `""`,
   or `()`), exactly as in the browser, so an app still has to handle that case. Empty
@@ -394,9 +395,8 @@ own "is rendered" fact, which the agent's `not_on_page` can sit on top of.
   does not support" and makes conformance tests against a browser session meaningful.
 - **A truthful schema.** The agent spec's follow-up of stating `minimum`, `maximum`,
   `maxLength`, and `maxItems` in `value_schema` was deferred until "the server refuses
-  what the schema rules out". After items 2 and 4 it does. Only `maxLength` stays looser
-  than the server for text with emoji, because JSON Schema counts code points and
-  `max_chars` counts UTF-16 code units. The refusal names the real limit.
+  what the schema rules out". After items 2 and 4 it does. `maxLength` matches a
+  positive `max_chars` exactly, because both count code points.
 - **A foundation for new interactions.** Data editor edits and dataframe selections
   ([agent follow-up #8](../2026-08-28-agent-app-interface/product-spec.md#follow-ups))
   need validation on the server before an agent may send them. Items 6 and
@@ -454,14 +454,15 @@ apart from one case in the last bullet. The other changes affect only forged val
   lost. The spec accepts that cost rather than exempt some disabled widgets. A link
   that presets a filter shown as locked still works if the app reads `st.query_params`
   and passes the value to a widget without `bind`.
-- **Text past `max_chars` is cut to `max_chars`,** counted in UTF-16 code units as the
-  browser counts, whatever its source: app code, a default, or a link. Today the app
+- **Text past `max_chars` is cut to `max_chars`,** counted in characters (code points)
+  as `len()` and today's cut count them, whatever its source: app code, a default, or a
+  link. The browser counts the same way, so it takes an astral character, such as most
+  emoji, as one character instead of two UTF-16 code units. Today the app
   gets the cut text from a default or a link at once, but text from app code only on a
   later rerun, once the browser echoes it. The browser shows the full text, and the echo
   fires `on_change` although nobody changed the widget. Now both show the cut text and no
   callback fires. A chat input's text from app code is cut the same way, so its field
-  shows the message that lands. Text with astral characters, such as emoji, keeps fewer
-  characters than today's cut, which counts code points. `max_chars=0` now means no
+  shows the message that lands. `max_chars=0` now means no
   limit on the server too, as it already does in the browser and in `st.chat_input`;
   today the browser accepts any text and the app gets `""`. Keeping that existing
   meaning is a deliberate exception to `$3`, which would raise for a meaningless zero.
@@ -473,9 +474,10 @@ apart from one case in the last bullet. The other changes affect only forged val
   color with a trailing newline, an empty parameter for a required widget, and a
   start-only range for a required `st.date_input` now clear the parameter.
 - **A float `st.slider` click at a bound selects the bound.** For some bounds and steps,
-  the browser commits a value just past a bound, because it rounds to the step's
-  precision. Today the server silently resets the slider to its default. It now reads
-  the value as the bound.
+  the browser rounds to the step's precision and commits a value just past a bound,
+  which today the server silently resets to the slider's default. The browser now
+  commits the bound itself. A range that float error would leave reversed is committed
+  in order.
 - **A form keeps its staged values when it remounts.** Today, when an element appears
   above a form, the browser sends the form's staged values with the next rerun, without
   a submit. A frontend fix keeps them staged until the submit.
@@ -589,7 +591,7 @@ apart from one case in the last bullet. The other changes affect only forged val
 
 | Item | ✅ or comment |
 | --- | --- |
-| Works on SiS, Cloud, etc? | ✅ Server-side, apart from two Phase 1 frontend fixes (a form keeps its staged values when it remounts, and a color picker keeps its color when the user types `transparent`), item 7's browser submit gate for a required `st.pills` or `st.segmented_control`, and the browser re-syncing to values it already accepts through `set_value`. No platform change. Widgets with no such channel keep showing a refused change (see [The contract](#the-contract)); a frontend re-sync for them is a follow-up. A browser that reconnects to a new session, after a restart or a move to another replica, behaves as the last bullet of [Behavior changes](#behavior-changes) describes. |
+| Works on SiS, Cloud, etc? | ✅ Server-side, apart from two Phase 1 frontend fixes (a form keeps its staged values when it remounts, and a color picker keeps its color when the user types `transparent`), item 4's slider clamp, which commits values within the bounds and in order, item 7's browser submit gate for a required `st.pills` or `st.segmented_control`, and the browser re-syncing to values it already accepts through `set_value`. No platform change. Widgets with no such channel keep showing a refused change (see [The contract](#the-contract)); a frontend re-sync for them is a follow-up. A browser that reconnects to a new session, after a restart or a move to another replica, behaves as the last bullet of [Behavior changes](#behavior-changes) describes. |
 | No breaking API changes | ⚠️ Public signatures and configuration are unchanged. [Behavior changes](#behavior-changes) lists the behavior changes and names the ones a correct browser or app code can see. `AppTest` values that violate constraints are now dropped. |
 | No new dependencies | ✅ |
 | Metrics collected | No. Phase 1 only logs rejections. A rejection counter is a possible follow-up, alongside the agent spec's operations follow-up (see [Out of scope](#out-of-scope)). |

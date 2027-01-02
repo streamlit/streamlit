@@ -231,6 +231,24 @@ describe("parsePastedDateTime", () => {
   it("rejects invalid dates that would be clamped", () => {
     expect(parsePastedDateTime("2024-02-30T12:00", "YYYY/MM/DD")).toBeNull()
   })
+
+  it.each([
+    ["month above 12", "2024/13/15, 14:30"],
+    ["month of zero", "2024/00/15, 14:30"],
+    ["day above 31", "2024/06/32, 14:30"],
+    ["day of zero", "2024/06/00, 14:30"],
+    ["hour above 23", "2024/06/15, 24:30"],
+    ["minute above 59", "2024/06/15, 14:60"],
+    ["day missing from the month", "2024/06/31, 14:30"],
+  ])("rejects a display-format paste with a %s", (_label, text) => {
+    expect(parsePastedDateTime(text, "YYYY/MM/DD")).toBeNull()
+  })
+
+  it("returns null when the format has no token for one of the date parts", () => {
+    const text = "2024/06/15, 14:30"
+    expect(parsePastedDateTime(text, "YYYY/MM/DD")).not.toBeNull()
+    expect(parsePastedDateTime(text, "YYYY/MM")).toBeNull()
+  })
 })
 
 describe("updateWidgetMgrState", () => {
@@ -554,6 +572,14 @@ describe("getTypedTimeFromDom", () => {
   it("ignores a non-numeric segment value", () => {
     const el = document.createElement("div")
     el.innerHTML = '<div role="textbox" data-type="hour">––</div>'
+    expect(getTypedTimeFromDom(el)).toBeNull()
+  })
+
+  it("treats a segment without text as not given rather than as zero", () => {
+    const el = document.createElement("div")
+    el.innerHTML =
+      '<div role="textbox" data-type="hour"></div>' +
+      '<div role="textbox" data-type="minute"></div>'
     expect(getTypedTimeFromDom(el)).toBeNull()
   })
 })

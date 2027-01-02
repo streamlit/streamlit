@@ -31,3 +31,32 @@ export function isEnterKeyPressed(event: EnterKeyEvent): boolean {
     !event.nativeEvent.isComposing
   )
 }
+
+/**
+ * Counts the characters in `text` as Python's `len()` does: one per Unicode
+ * code point. An emoji made of several code points, such as a flag, counts as
+ * each of them. The server counts `max_chars` the same way.
+ */
+export function countCharacters(text: string): number {
+  let count = 0
+  // Iterating a string yields code points, not UTF-16 code units.
+  for (const _codePoint of text) {
+    count += 1
+  }
+  return count
+}
+
+/**
+ * Whether `text` has more characters than `maxChars`, counted as
+ * `countCharacters` does. `0` means no limit.
+ */
+export function isPastMaxChars(text: string, maxChars: number): boolean {
+  // A code point is one or two UTF-16 code units, so text of at most
+  // `maxChars` code units can't be past the limit, and text of more than
+  // twice that always is.
+  return (
+    maxChars > 0 &&
+    text.length > maxChars &&
+    (text.length > maxChars * 2 || countCharacters(text) > maxChars)
+  )
+}

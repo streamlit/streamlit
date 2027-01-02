@@ -13,18 +13,24 @@ metadata:
 make check
 ```
 
-This runs formatting, linting, type checking, Knip unused-export and unused-dependency analysis, and unit tests on all uncommitted files (staged, unstaged, and untracked).
+This command can edit changed files. It applies formatting and lint fixes, runs
+pre-commit hooks, then reports the checks on the resulting changes.
+
+Set `BASE` to include committed changes since the branch split from that ref. For a stacked branch, use its parent.
+
+```bash
+make check BASE=origin/develop
+```
 
 ## Workflow
 
-1. Run `make check`
-2. If issues are found:
-   - Fix the reported errors
-   - Re-run `make check`
-   - Repeat until all checks pass
-3. Only consider work complete when `make check` succeeds
+1. Run `make check`.
+2. Review any automatic edits.
+3. Fix the remaining errors.
+4. Run `make check` again.
 
 ## Notes
 
-- E2E tests are not included by default; use `E2E_CHECK=true make check` to also run changed e2e tests
+- Set `E2E_CHECK=true` to include related browser tests.
+- Set `FAST_CHECK=true` to skip mypy, frontend type checks, and unit tests.
 - E2E snapshot mismatches can be ignored while iterating. On a pull request, add the `update-snapshots` label and merge the snapshot PR the workflow opens.

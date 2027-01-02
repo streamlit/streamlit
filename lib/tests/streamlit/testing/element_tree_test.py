@@ -69,6 +69,7 @@ from streamlit.testing.v1.element_tree import (
 from streamlit.typing import ChatInputValue
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
 
@@ -1435,6 +1436,114 @@ def test_format_func():
     assert not at.exception
 
 
+@pytest.mark.parametrize(
+    ("options", "format_func", "index"),
+    [
+        pytest.param([2021, 2022], lambda y: f"FY{y}", 1, id="int"),
+        pytest.param([2021, 2022], lambda y: f"FY{y}", -1, id="negative_index"),
+        pytest.param([{"n": "a"}, {"n": "b"}], lambda o: o["n"], 1, id="dict"),
+        pytest.param(
+            ["a", "b", "c"],
+            {"a": "b", "b": "c", "c": "d"}.get,
+            1,
+            id="label_equals_another_option",
+        ),
+    ],
+)
+def test_selectbox_select_index_with_format_func(
+    options: list[Any], format_func: Callable[[Any], str], index: int
+) -> None:
+    """select_index picks the raw option at that position (#18612, #10550)."""
+
+    def script(options, format_func):
+        import streamlit as st
+
+        st.selectbox("selectbox", options, format_func=format_func)
+
+    at = AppTest.from_function(script, args=(options, format_func)).run()
+
+    at.selectbox[0].select_index(index)
+    assert at.selectbox[0].value == options[index]
+    assert at.selectbox[0].index == index % len(options)
+
+    at.run()
+    assert at.selectbox[0].value == options[index]
+    assert at.selectbox[0].index == index % len(options)
+
+
+def test_selectbox_select_index_none_option() -> None:
+    """select_index picks an option that is None instead of keeping the default."""
+
+    def script():
+        import streamlit as st
+
+        st.selectbox("selectbox", ["a", None], format_func=lambda o: f"Option: {o}")
+
+    at = AppTest.from_function(script).run()
+    assert at.selectbox[0].value == "a"
+
+    at.selectbox[0].select_index(1)
+    assert at.selectbox[0].index == 1
+    assert at.selectbox[0].value is None
+
+    at.run()
+    assert at.selectbox[0].value is None
+
+
+def test_selectbox_set_value_replaces_select_index() -> None:
+    """A later set_value replaces the option picked by select_index."""
+
+    def script():
+        import streamlit as st
+
+        st.selectbox("selectbox", [1, 2, 3], format_func=lambda o: f"Num: {o}")
+
+    at = AppTest.from_function(script).run()
+
+    at.selectbox[0].select_index(1).set_value(3).run()
+    assert at.selectbox[0].value == 3
+
+
+def test_selectbox_select_index_keeps_value_when_options_change() -> None:
+    """A reference fetched before the run keeps the picked option."""
+
+    def script():
+        import streamlit as st
+
+        options = st.session_state.get("options", ["a", "b", "c"])
+        st.selectbox("selectbox", options, key="selectbox")
+
+    at = AppTest.from_function(script).run()
+    selectbox = at.selectbox[0]
+
+    at.session_state["options"] = ["c"]
+    selectbox.select_index(2).run()
+    assert selectbox.value == "c"
+    assert at.selectbox[0].value == "c"
+
+
+def test_selectbox_select_index_in_form() -> None:
+    """A select_index pick in a form reaches the app only on submit."""
+
+    def script():
+        import streamlit as st
+
+        with st.form("form"):
+            year = st.selectbox("year", [2021, 2022], format_func=lambda y: f"FY{y}")
+            st.form_submit_button()
+        st.text(year)
+
+    at = AppTest.from_function(script).run()
+
+    at.selectbox[0].select_index(1)
+    at.run()
+    assert at.text[0].value == "2021"
+
+    at.selectbox[0].select_index(1)
+    at.button[0].click().run()
+    assert at.text[0].value == "2022"
+
+
 def test_format_func_accepts_formatted_labels():
     """Selection widgets accept already-formatted labels via format_func (#9476)."""
     expected_inventories = [
@@ -1559,9 +1668,13 @@ def test_select_slider():
     assert sr.select_slider[1].value == ("red", "blue")
 
     sr2 = sr.select_slider[0].set_value("violet").run()
-    sr3 = sr2.select_slider[1].set_range("yellow", "orange").run()
+    sr3 = sr2.select_slider[1].set_range("orange", "yellow").run()
     assert sr3.select_slider[0].value == "violet"
     assert sr3.select_slider[1].value == ("orange", "yellow")
+
+    # A reversed range is dropped, as it is from a browser, which never sends one.
+    sr4 = sr3.select_slider[1].set_range("blue", "red").run()
+    assert sr4.select_slider[1].value == ("orange", "yellow")
 
     repr(sr.select_slider[0])
 
@@ -3332,21 +3445,25 @@ def test_chat_input_value_reflects_set_value_before_run():
     assert at.chat_input[0].value == "hello"
 
 
-def test_chat_input_preserves_empty_string_value() -> None:
-    """Empty chat submit is visible before and after run, then resets."""
+def test_chat_input_stages_an_empty_submit_that_the_server_drops() -> None:
+    """An empty chat submit is visible before the run, then dropped as a browser's.
+
+    The browser never sends a message without text or an attachment, so the
+    server refuses it and the app never receives it.
+    """
 
     def script():
         import streamlit as st
 
-        st.chat_input("say something")
+        if st.chat_input("say something") is not None:
+            st.session_state.submitted = True
 
     at = AppTest.from_function(script).run()
     at.chat_input[0].set_value("")
     assert at.chat_input[0].value == ""
     at.run()
-    assert at.chat_input[0].value == ""
-    at.run()
     assert at.chat_input[0].value is None
+    assert "submitted" not in at.session_state
 
 
 def test_chat_input_value_repr_when_accept_file() -> None:

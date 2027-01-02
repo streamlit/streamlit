@@ -24,6 +24,7 @@ from parameterized import parameterized
 
 import streamlit as st
 from streamlit.elements.lib.utils import compute_and_register_element_id
+from streamlit.elements.widgets.text_widgets import TextAreaSerde, TextInputSerde
 from streamlit.errors import (
     StreamlitAPIException,
     StreamlitBadTimeStringError,
@@ -35,6 +36,7 @@ from streamlit.errors import (
 )
 from streamlit.proto.LabelVisibility_pb2 import LabelVisibility
 from streamlit.proto.TextInput_pb2 import TextInput
+from streamlit.runtime.state.widget_checks import Violation
 from streamlit.testing.v1.app_test import AppTest
 from tests.delta_generator_test_case import DeltaGeneratorTestCase
 from tests.streamlit.elements.layout_test_utils import WidthConfigFields
@@ -1117,3 +1119,85 @@ def test_None_session_state_value_retained():
     at = AppTest.from_function(script).run()
     at = at.button[0].click().run()
     assert at.text_input[0].value is None
+
+
+@pytest.mark.parametrize("serde_class", [TextInputSerde, TextAreaSerde])
+@pytest.mark.parametrize(
+    ("max_chars", "sent", "accepted"),
+    [
+        (3, "abc", True),
+        (3, "abcd", False),
+        # Each emoji counts as one character, as in the browser.
+        (3, "😀😀😀", True),
+        # 0 and None mean no limit, as in the browser.
+        (0, "abcdef", True),
+        (None, "abcdef", True),
+        (3, None, True),
+        # No exemption for the author's value: the widget cuts it to max_chars
+        # before the serde holds it, so text past the limit is always refused.
+        (3, "default!", False),
+    ],
+)
+def test_text_serde_validate_counts_max_chars_like_the_browser(
+    serde_class: type[TextInputSerde | TextAreaSerde],
+    max_chars: int | None,
+    sent: str | None,
+    accepted: bool,
+) -> None:
+    """Text past max_chars is refused, and the deserializer never cuts it."""
+    serde = serde_class(value="default!", max_chars=max_chars)
+
+    violation = serde.validate(sent)
+    if accepted:
+        assert violation is None
+    else:
+        assert violation == Violation("too_long", {"max_chars": max_chars})
+    assert serde.deserialize(sent) == ("default!" if sent is None else sent)
+
+
+def _long_default_script(widget: str, max_chars: int) -> None:
+    import streamlit as st
+
+    getattr(st, widget)("Code", "ab😀cd", max_chars=max_chars, key="code")
+
+
+@pytest.mark.parametrize("widget", ["text_input", "text_area"])
+@pytest.mark.parametrize(
+    ("max_chars", "expected"),
+    [
+        # The emoji counts as one character, as in the browser.
+        (3, "ab😀"),
+        # 0 means no limit, as in the browser.
+        (0, "ab😀cd"),
+    ],
+)
+def test_a_default_past_max_chars_is_cut_before_the_browser_shows_it(
+    widget: str, max_chars: int, expected: str
+) -> None:
+    """The browser is sent the default cut to max_chars, the text the app gets."""
+    at = AppTest.from_function(_long_default_script, args=(widget, max_chars)).run()
+
+    element = getattr(at, widget)(key="code")
+    assert element.proto.default == expected
+    assert element.value == expected
+    assert element.proto.set_value is False
+
+
+def _number_once_script(widget: str) -> None:
+    import streamlit as st
+
+    if "seeded" not in st.session_state:
+        st.session_state.seeded = True
+        st.session_state.code = 1234
+    getattr(st, widget)("Code", max_chars=3, key="code")
+
+
+@pytest.mark.parametrize("widget", ["text_input", "text_area"])
+def test_a_held_value_that_is_not_text_is_not_cut(widget: str) -> None:
+    """A number app code wrote raises in its own run only, and is never cut."""
+    at = AppTest.from_function(_number_once_script, args=(widget,)).run()
+    assert at.exception
+
+    at.run()
+    assert not at.exception
+    assert at.session_state["code"] == 1234

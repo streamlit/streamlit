@@ -215,6 +215,33 @@ def test_mega_tester_app_uploads_small_file(app_target: AppTarget) -> None:
     round trip itself rather than at a hosting body-size limit.
     """
     uploader = app_target.locator(".st-key-file_input")
+
+    # Below the md breakpoint (768px), e.g. in a narrow preview iframe, an expanded
+    # sidebar opens as an overlay and marks `stMain` inert, blocking the uploader.
+    # Check width and sidebar state rather than `inert` directly: the frontend only
+    # applies `inert` after measuring its width, so it could be missing right away.
+    # A saved browser state can leave the sidebar collapsed, so check that too.
+    main = app_target.get_by_test_id("stMain")
+    is_narrow = app_target.locator("body").evaluate("() => window.innerWidth < 768")
+    sidebar_expanded = (
+        app_target.get_by_test_id("stSidebar").get_attribute("data-collapsed")
+        == "false"
+    )
+    if is_narrow and sidebar_expanded:
+        try:
+            expect(main).to_have_attribute("inert", "", timeout=5000)
+        except AssertionError:
+            # Apps that predate the modal overlay sidebar never mark `stMain` inert,
+            # and there the click on the uploader itself closes the sidebar.
+            pass
+        else:
+            # Press Escape rather than clicking: `press` focuses the button
+            # directly, so host chrome covering the iframe can't intercept it.
+            app_target.get_by_test_id("stSidebarCollapseButton").get_by_role(
+                "button"
+            ).press("Escape")
+    expect(main).not_to_have_attribute("inert", "")
+
     uploader.scroll_into_view_if_needed()
 
     with app_target.page.expect_file_chooser() as file_chooser_info:

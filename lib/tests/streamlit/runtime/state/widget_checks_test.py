@@ -17,7 +17,9 @@
 from __future__ import annotations
 
 import dataclasses
+import datetime as dt
 import logging
+import math
 from collections import Counter
 from pathlib import Path
 from types import MappingProxyType
@@ -534,12 +536,19 @@ def test_e2e_tests_log_every_refusal_at_warning(
         ("not_an_option", logging.DEBUG),
         ("too_many_items", logging.DEBUG),
         ("duplicate_items", logging.WARNING),
+        ("out_of_range", logging.DEBUG),
+        ("unavailable", logging.DEBUG),
+        # max_chars is part of a keyed widget's identity, so no rerun lowers it
+        # under the user.
+        ("too_long", logging.WARNING),
+        ("bad_shape", logging.WARNING),
+        ("malformed", logging.WARNING),
     ],
 )
-def test_option_kinds_log_at_their_level(
+def test_option_and_bound_kinds_log_at_their_level(
     records: list[logging.LogRecord], kind: ViolationKind, level: int
 ) -> None:
-    """A sync race can change the options, but a browser never repeats one."""
+    """A sync race can change options or bounds, but not a shape or max_chars."""
     log_violation(_ID, Violation(kind), warned=set())
 
     assert [r.levelno for r in records] == [level]
@@ -672,6 +681,112 @@ def test_an_ambiguous_label_is_accepted_and_counts_as_a_change() -> None:
     assert result == (Violation("ambiguous_option"), "X", True)
     assert not widget_checks.browser_refuses(result.violation)
     assert widget_checks.browser_refuses(Violation("not_an_option"))
+
+
+def _out_of_range(min_value: Any, max_value: Any) -> Violation:
+    return Violation("out_of_range", {"min_value": min_value, "max_value": max_value})
+
+
+@pytest.mark.parametrize(
+    ("value", "min_value", "max_value", "expected"),
+    [
+        (5, 0, 10, None),
+        # Both bounds are inclusive.
+        (0, 0, 10, None),
+        (10.0, 0, 10, None),
+        (-1, 0, 10, _out_of_range(0, 10)),
+        (10.5, 0, 10, _out_of_range(0, 10)),
+        (math.nan, 0, 10, _out_of_range(0, 10)),
+        (-(10**9), None, 10, None),
+        (-(10**9), 0, None, _out_of_range(0, None)),
+        (10**9, None, 10, _out_of_range(None, 10)),
+        (dt.date(2026, 1, 1), dt.date(2026, 1, 1), dt.date(2026, 12, 31), None),
+        (
+            dt.date(2025, 12, 31),
+            dt.date(2026, 1, 1),
+            dt.date(2026, 12, 31),
+            _out_of_range(dt.date(2026, 1, 1), dt.date(2026, 12, 31)),
+        ),
+    ],
+)
+def test_within(
+    value: Any, min_value: Any, max_value: Any, expected: Violation | None
+) -> None:
+    """A value is within inclusive bounds; the violation names both bounds."""
+    assert widget_checks.within(value, min_value, max_value) == expected
+
+
+@pytest.mark.parametrize(
+    ("value", "finite", "whole"),
+    [
+        (2, True, True),
+        (2.0, True, True),
+        (-0.0, True, True),
+        (2**53, True, True),
+        (2.5, True, False),
+        (math.nan, False, False),
+        (math.inf, False, False),
+        (-math.inf, False, False),
+    ],
+)
+def test_finite_and_whole_number(value: float, finite: bool, whole: bool) -> None:
+    """NaN and infinity are malformed, and so is a fraction for a whole number."""
+    assert widget_checks.finite(value) == (
+        None if finite else Violation("malformed", {"expected": "a finite number"})
+    )
+    assert widget_checks.whole_number(value) == (
+        None if whole else Violation("malformed", {"expected": "a whole number"})
+    )
+
+
+def test_item_count_names_the_allowed_counts() -> None:
+    """A wrong item count reports the counts the widget takes, in order."""
+    assert widget_checks.item_count(_labels("a", "b"), allowed={2}) is None
+    assert widget_checks.item_count(_labels(), allowed={0, 1, 2}) is None
+    assert widget_checks.item_count(_labels("a", "b", "c"), allowed={2, 0, 1}) == (
+        Violation("bad_shape", {"item_counts": (0, 1, 2)})
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "max_chars", "fits"),
+    [
+        ("abc", 3, True),
+        ("abcd", 3, False),
+        # Each astral emoji counts as one character, as len() counts it.
+        ("\U0001f600\U0001f600\U0001f600", 3, True),
+        ("\U0001f600\U0001f600\U0001f600\U0001f600", 3, False),
+        # A flag is two code points.
+        ("a\U0001f1e9\U0001f1ea", 2, False),
+        # 0 and None mean no limit, as in the browser.
+        ("x" * 100, 0, True),
+        ("x" * 100, None, True),
+    ],
+)
+def test_text_length(text: str, max_chars: int | None, fits: bool) -> None:
+    """max_chars counts characters, one per Unicode code point."""
+    assert widget_checks.text_length(text, max_chars) == (
+        None if fits else Violation("too_long", {"max_chars": max_chars})
+    )
+
+
+@pytest.mark.parametrize(
+    ("values", "is_ordered"),
+    [
+        ((), True),
+        ((1.0,), True),
+        ((20.0, 80.0), True),
+        # A zero-width range has equal ends.
+        ((5.0, 5.0), True),
+        ((80.0, 20.0), False),
+        ((math.nan, 1.0), False),
+    ],
+)
+def test_ordered(values: tuple[float, ...], is_ordered: bool) -> None:
+    """A range lists its lower end first; a protobuf array works as a list does."""
+    array = _state(double_array_value=list(values)).double_array_value.data
+    result = widget_checks.ordered(array)
+    assert result == (None if is_ordered else Violation("bad_shape", {"order": True}))
 
 
 def test_every_violation_kind_has_a_log_explanation() -> None:

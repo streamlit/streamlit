@@ -19,6 +19,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from numbers import Integral, Real
+from types import MappingProxyType
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -65,7 +66,9 @@ from streamlit.runtime.state import (
     WidgetKwargs,
     get_session_state,
     register_widget,
+    reset_refused_held_value,
     validate_on_change_mode,
+    widget_checks,
 )
 from streamlit.runtime.state.session_state import MISSING_SESSION_STATE_VALUE
 from streamlit.string_util import to_help_str
@@ -74,6 +77,7 @@ if TYPE_CHECKING:
     from streamlit.delta_generator import DeltaGenerator
     from streamlit.elements.lib.column_types import DateTimeFormat, NumberFormat
     from streamlit.elements.lib.layout_utils import WidthWithoutContent
+    from streamlit.runtime.state.widget_checks import Violation
 
 SliderNumericT = TypeVar("SliderNumericT", int, float)
 SliderDatelikeT = TypeVar("SliderDatelikeT", date, time, datetime)
@@ -247,6 +251,10 @@ class SliderSerde:
     max_value: float
 
     def deserialize_single_value(self, value: float) -> SliderScalar:
+        # Pass NaN and infinity through for validate to refuse. Text from a URL
+        # raises a TypeError in math.isfinite, and URL seeding clears it.
+        if not math.isfinite(value):
+            return value
         if self.data_type == SliderProto.INT:
             return int(value)
         if self.data_type == SliderProto.DATETIME:
@@ -261,35 +269,64 @@ class SliderSerde:
             )
         return value
 
-    def deserialize(self, ui_value: list[float] | None) -> Any:
-        if ui_value is not None:
-            val = ui_value
-            expected_len = 1 if self.single_value else 2
-            if len(val) != expected_len:
-                # Wrong number of values (e.g. single URL param for a range
-                # slider); fall back to default so the URL param is cleared.
-                val = self.value
-            else:
-                # Reset to default if any value is outside [min_value, max_value].
-                # This rejects out-of-range values seeded from URL query params;
-                # a no-op for frontend values since the UI enforces bounds.
-                # TODO(query-params): URL values that pass bounds checking but
-                # don't align to the step (e.g., ?val=0.15 with step=0.1) are
-                # accepted as-is. Consider snapping to the nearest valid step
-                # for consistency with the UI.
-                for v in val:
-                    if not math.isfinite(v) or v < self.min_value or v > self.max_value:
-                        val = self.value
-                        break
-        else:
-            # Widget has not been used; fallback to the original value,
-            val = self.value
+    def validate(
+        self, ui_value: Sequence[float] | None, **_kwargs: Any
+    ) -> Violation | None:
+        """Refuse values the browser would not send.
 
-        # The widget always returns a float array, so fix the return type if necessary
+        The browser sends as many values as the default has (one, or a range's
+        two ends lowest first), each a finite number within the bounds.
+        Values off the ``step`` grid pass, since links and defaults can hold them.
+        """
+        if ui_value is None:
+            return None
+        violation = widget_checks.item_count(ui_value, allowed=(len(self.value),))
+        if violation is not None:
+            return violation
+        for item in ui_value:
+            violation = widget_checks.finite(item)
+            if violation is None and self.data_type == SliderProto.INT:
+                violation = widget_checks.whole_number(item)
+            if violation is not None:
+                return violation
+            if widget_checks.within(item, self.min_value, self.max_value) is not None:
+                # Dates and times travel as microseconds, so convert the bounds
+                # to the slider's Python type for the violation.
+                return widget_checks.Violation(
+                    "out_of_range",
+                    MappingProxyType(
+                        {
+                            "min_value": self.deserialize_single_value(self.min_value),
+                            "max_value": self.deserialize_single_value(self.max_value),
+                        }
+                    ),
+                )
+        return widget_checks.ordered(ui_value)
+
+    def repair(self, wire: list[float], violation: Violation) -> list[float] | None:
+        """Sort a reversed range from a link into the order the browser sends.
+
+        Any other violation clears the parameter.
+        """
+        if violation.kind == "bad_shape" and violation.detail.get("order"):
+            return sorted(wire)
+        return None
+
+    def deserialize(self, ui_value: list[float] | None) -> Any:
+        # Pass an invalid value through instead of returning the default. The
+        # boundary check skips unchanged values, so a default that equals the
+        # stored value would hide the refusal.
+        # URL seeding validates the result.
+        # TODO(query-params): URL values that don't align to the step (e.g.,
+        # ?val=0.15 with step=0.1) are accepted as-is. Consider snapping to the
+        # nearest valid step for consistency with the UI.
+        val = ui_value if ui_value is not None else self.value
         deserialized_values = [self.deserialize_single_value(v) for v in val]
-        return (
-            deserialized_values[0] if self.single_value else tuple(deserialized_values)
-        )
+        # A wrong number of values passes through as a tuple, which validate
+        # refuses, so it never reads as a single value.
+        if self.single_value and len(deserialized_values) == 1:
+            return deserialized_values[0]
+        return tuple(deserialized_values)
 
     def serialize(self, v: Any) -> list[Any]:
         range_value = isinstance(v, (list, tuple))
@@ -798,7 +835,7 @@ class SliderMixin:
 
             Invalid query parameter values are ignored and removed
             from the URL. Range sliders use repeated parameters (e.g.,
-            ``?price=10&price=90``).
+            ``?price=10&price=90``), and a reversed range is sorted.
 
             When ``on_change="ignore"``, slider interactions still update
             the URL immediately, the same as widgets inside a form. Python
@@ -1292,6 +1329,8 @@ class SliderMixin:
             kwargs=kwargs,
             deserializer=serde.deserialize,
             serializer=serde.serialize,
+            validator=serde.validate,
+            url_repairer=serde.repair,
             ctx=ctx,
             value_type="double_array_value",
             disabled=disabled,
@@ -1301,6 +1340,17 @@ class SliderMixin:
             # so disallow empty URL params (e.g., ?key=).
             clearable=False,
             url_formatter=serde.format_for_url if data_type in TIMELIKE_TYPES else None,
+        )
+
+        # A change to `value` keeps a keyed slider's ID but can change its
+        # shape, type, or default bounds.
+        widget_state = reset_refused_held_value(
+            widget_state,
+            key=key,
+            bind=bind,
+            serializer=serde.serialize,
+            deserializer=serde.deserialize,
+            validator=serde.validate,
         )
 
         if widget_state.value_changed:
@@ -1355,7 +1405,9 @@ class SliderMixin:
                 action="value",
                 value_schema=value_item
                 if single_value
-                else agent_spec.range_of(value_item),
+                # As many values as a list default has, such as one for `[5]`.
+                else agent_spec.list_of(value_item)
+                | {"minItems": len(serde.value), "maxItems": len(serde.value)},
                 label=label,
                 min_value=described_bounds[0],
                 max_value=described_bounds[1],

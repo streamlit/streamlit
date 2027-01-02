@@ -46,7 +46,12 @@ import { formatNumber } from "~lib/util/formatNumber"
 import { labelVisibilityProtoValueToEnum } from "~lib/util/utils"
 import type { WidgetStateManager, WidgetUpdate } from "~lib/WidgetStateManager"
 
-import { fromTrackValue, sliderTrackMax, toTrackValue } from "./sliderStep"
+import {
+  clampToBounds,
+  fromTrackValue,
+  sliderTrackMax,
+  toTrackValue,
+} from "./sliderStep"
 import {
   StyledRASlider,
   StyledSlider,
@@ -110,6 +115,8 @@ function isSelectSlider(element: SliderProto): boolean {
 /**
  * Convert string values (formatted options) to indices for select_slider.
  * Returns the indices in the options array that correspond to the string values.
+ * A label several options share resolves as the server reads it: to the first
+ * such option at a range's lower end and to the last everywhere else.
  */
 function stringValuesToIndices(
   stringValues: string[],
@@ -117,7 +124,8 @@ function stringValuesToIndices(
   defaultIndices: number[]
 ): number[] {
   return stringValues.map((str, i) => {
-    const index = options.indexOf(str)
+    const isLowerEnd = i === 0 && stringValues.length > 1
+    const index = isLowerEnd ? options.indexOf(str) : options.lastIndexOf(str)
     // If not found, fall back to default index for this position
     return index >= 0 ? index : (defaultIndices[i] ?? 0)
   })
@@ -232,16 +240,23 @@ function Slider({
   // the same React batch.
   // React Aria stops on `min + n * step`. Extend the track only when `max` is
   // just past the last step, and commit that end position as `max`.
+  // Display and commit the same clamped and ordered values.
   const trackMax = sliderTrackMax(element.min, element.max, element.step)
-  const trackToValue = useCallback(
-    (trackValue: number): number =>
-      fromTrackValue(trackValue, element.max, trackMax),
-    [element.max, trackMax]
+  const trackToSliderValue = useCallback(
+    (trackValue: number | number[]): number[] =>
+      clampToBounds(
+        toArray(trackValue).map(value =>
+          fromTrackValue(value, element.max, trackMax)
+        ),
+        element.min,
+        element.max
+      ),
+    [element.min, element.max, trackMax]
   )
 
   const handleFinalChange = useCallback(
     (newValue: number | number[]): void => {
-      const finalValue = toArray(newValue).map(trackToValue)
+      const finalValue = trackToSliderValue(newValue)
       // React Aria fires onChangeEnd after every thumb press and keyboard
       // shortcut, even when the value did not move (e.g. clicking a thumb or
       // pressing Home at the minimum). Only commit an actual change.
@@ -250,15 +265,15 @@ function Slider({
       }
       setIsDragging(false)
     },
-    [element, widgetMgr, trackToValue, setValueWithSource]
+    [element, widgetMgr, trackToSliderValue, setValueWithSource]
   )
 
   const handleChange = useCallback(
     (newValue: number | number[]): void => {
-      setUiValue(toArray(newValue).map(trackToValue))
+      setUiValue(trackToSliderValue(newValue))
       setIsDragging(true)
     },
-    [trackToValue]
+    [trackToSliderValue]
   )
 
   useLayoutEffect(() => {

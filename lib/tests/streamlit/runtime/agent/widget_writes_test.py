@@ -469,7 +469,12 @@ class WidgetWritesTest(SnapshotCase):
             ("null_inside_a_list", "many", ["a", None], _Refused("null inside")),
             ("one_item_list_for_one_value", "select", ["b"], "b"),
             ("longer_list_for_one_value", "select", ["a", "b"], _Refused("one value")),
-            ("fraction_to_a_whole_number_truncates", "whole", 2.5, 2),
+            (
+                "fraction_to_a_whole_number_is_refused",
+                "whole",
+                2.5,
+                _Refused("'whole' takes a whole number."),
+            ),
             ("number_to_a_datetime_input", "when", 5, _Refused("must be a string")),
             (
                 "number_in_a_date_range",
@@ -490,6 +495,14 @@ class WidgetWritesTest(SnapshotCase):
         """The JSON type comes from `value_schema`, with its documented readings."""
         render_value_widgets()
         self._check({key: sent}, expected)
+
+    def test_a_one_item_slider_list_takes_one_value(self) -> None:
+        """A slider whose default is a one-item list reports and takes one value."""
+        st.slider("Listed", 0, 10, [5], key="listed")
+        tree = self._build().document["tree"]
+        (schema,) = [n["value_schema"] for n in _walk(tree) if n.get("key") == "listed"]
+        assert (schema["minItems"], schema["maxItems"]) == (1, 1)
+        self._check({"listed": [6]}, (6,))
 
     @parameterized.expand(
         [
@@ -557,7 +570,7 @@ class WidgetWritesTest(SnapshotCase):
             ("select_slider_range", "span", ["a", "b"], ("a", "b")),
             ("select_slider_empty_range", "span", ["b", "b"], ("b", "b")),
             ("not_a_select_slider_option", "span", ["a", "z"], _Refused("'z' is not")),
-            ("short_range_unknown_label", "span", ["z"], _Refused("'z' is not")),
+            ("short_range_unknown_label", "span", ["z"], _Refused("takes 2 items")),
             # An app's default can repeat an option, so a reported value can too.
             ("repeated_selection", "repeated", ["a", "a"], ["a", "a"]),
         ]
@@ -568,6 +581,171 @@ class WidgetWritesTest(SnapshotCase):
         """Options are matched as text, limits are enforced, and new text is allowed."""
         render_value_widgets()
         _render_option_widgets()
+        self._check({key: sent}, expected)
+
+    @parameterized.expand(
+        [
+            (
+                "number_above_max",
+                "bounded",
+                11,
+                _Refused("'bounded' takes values from 0 to 10, inclusive."),
+            ),
+            ("number_at_max", "bounded", 10, 10),
+            # Only the bound the author set is named, not the browser's
+            # safe-integer limit that stands in for the other.
+            (
+                "number_below_its_only_bound",
+                "at_least_zero",
+                -1,
+                _Refused("'at_least_zero' takes values of at least 0, inclusive."),
+            ),
+            (
+                "reversed_slider_range",
+                "range",
+                [80, 20],
+                _Refused("'range' takes the lower end of its range first."),
+            ),
+            ("one_end_of_a_slider_range", "range", [20], _Refused("takes 2 items.")),
+            (
+                "fraction_to_an_integer_slider",
+                "amount",
+                2.5,
+                _Refused("'amount' takes a whole number."),
+            ),
+            (
+                "reversed_select_slider_range",
+                "span",
+                ["c", "a"],
+                _Refused("'span' takes the lower end of its range first."),
+            ),
+            (
+                "date_past_its_default_bounds",
+                "day",
+                "2040-01-01",
+                _Refused("'day' takes values from 2016-01-02 to 2036-01-02"),
+            ),
+            (
+                "date_in_the_legacy_layout",
+                "day",
+                "2026/01/05",
+                _Refused("'day' takes a date as YYYY-MM-DD."),
+            ),
+            # Text the widget cannot read as a date gets the generic message.
+            ("impossible_date", "day", "2026-13-45", _Refused("not one it accepts")),
+            (
+                "reversed_date_range",
+                "days",
+                ["2026-01-09", "2026-01-05"],
+                _Refused("'days' takes the lower end of its range first."),
+            ),
+            (
+                "malformed_color",
+                "color",
+                "red",
+                _Refused("'color' takes a hex color as #rgb or #rrggbb."),
+            ),
+            # Only a missing field reads as the default.
+            (
+                "empty_color",
+                "color",
+                "",
+                _Refused("'color' takes a hex color as #rgb or #rrggbb."),
+            ),
+            (
+                "text_past_max_chars",
+                "short",
+                "abcd",
+                _Refused("'short' takes at most 3 characters"),
+            ),
+            # Each emoji counts as one character, as in the browser.
+            ("emoji_at_max_chars", "short", "😀😀😀", "😀😀😀"),
+            # A bound with more decimals than the step is held as written.
+            (
+                "slider_below_a_rounded_bound",
+                "rounded",
+                0.12,
+                _Refused("'rounded' takes values from 0.123 to 1.0, inclusive."),
+            ),
+            ("slider_at_a_rounded_bound", "rounded", 0.123, 0.123),
+            # Bounds are written in the layout the widget takes, to the minute.
+            (
+                "datetime_before_min",
+                "window",
+                "2025-12-31T23:00",
+                _Refused(
+                    "'window' takes values from 2026-01-01T00:00 to "
+                    "2026-12-31T18:30, inclusive."
+                ),
+            ),
+            # 2026-03-07 is a Saturday. The message names the parameter only.
+            (
+                "date_disabled_dates_exclude",
+                "weekday",
+                "2026-03-07",
+                _Refused(
+                    "'weekday' does not offer that date: its `disabled_dates` in "
+                    "`props` says which dates it takes."
+                ),
+            ),
+            ("date_disabled_dates_allow", "weekday", "2026-03-06", dt.date(2026, 3, 6)),
+            # Only a range's ends are checked, not the dates between them.
+            (
+                "range_end_enabled_dates_exclude",
+                "stay",
+                ["2026-03-09", "2026-03-10"],
+                _Refused("`enabled_dates`"),
+            ),
+            (
+                "range_across_excluded_dates",
+                "stay",
+                ["2026-03-09", "2026-03-13"],
+                (dt.date(2026, 3, 9), dt.date(2026, 3, 13)),
+            ),
+            # A sub-minute step keeps the seconds a request sends.
+            (
+                "datetime_with_seconds",
+                "meeting",
+                "2026-03-02T09:00:30",
+                dt.datetime(2026, 3, 2, 9, 0, 30),
+            ),
+        ]
+    )
+    def test_bounds_shapes_and_lengths(
+        self, _name: str, key: str, sent: Any, expected: Any
+    ) -> None:
+        """A value the widget would reset, sort, or cut is refused, naming the bound.
+
+        These are the refusals the OpenAPI document's `widget_state`
+        description lists for bounds, ranges, layouts, and `max_chars`.
+        """
+        render_value_widgets()
+        st.number_input("Bounded", 0, 10, 5, key="bounded")
+        st.number_input("At least zero", min_value=0, key="at_least_zero")
+        st.text_input("Short", max_chars=3, key="short")
+        st.slider("Rounded", 0.123, 1.0, 0.5, step=0.1, key="rounded")
+        st.datetime_input(
+            "Window",
+            dt.datetime(2026, 6, 1, 9, 30),
+            min_value=dt.datetime(2026, 1, 1),
+            max_value=dt.datetime(2026, 12, 31, 18, 30),
+            key="window",
+        )
+        st.date_input(
+            "Weekday",
+            dt.date(2026, 3, 2),
+            disabled_dates=["saturday", "sunday"],
+            key="weekday",
+        )
+        st.date_input(
+            "Stay",
+            (dt.date(2026, 3, 2), dt.date(2026, 3, 6)),
+            enabled_dates=["monday", "friday"],
+            key="stay",
+        )
+        st.datetime_input(
+            "Meeting", dt.datetime(2026, 3, 2, 9, 0), step=30, key="meeting"
+        )
         self._check({key: sent}, expected)
 
     def test_a_value_the_widget_cannot_read_is_refused(self) -> None:
@@ -856,8 +1034,17 @@ class WidgetWritesTest(SnapshotCase):
             ("decimal_label", "rate", "0.10", "0.10"),
             ("decimal_label_as_a_number", "rate", 0.1, _Refused("0.1 is not one")),
             ("largest_safe_integer", "whole", 2**53 - 1, 2**53 - 1),
-            # Past 2**53 it rounds to a double, and the widget's bounds reset it.
-            ("integer_past_int64_resets", "whole", 2**63, 3),
+            # Past 2**53 it rounds to a double, which is past what a browser
+            # holds exactly. The widget sets no bound, so none is named.
+            (
+                "integer_past_int64_is_refused",
+                "whole",
+                2**63,
+                _Refused(
+                    "'whole' takes a whole number up to 9007199254740991, the "
+                    "largest a browser holds exactly."
+                ),
+            ),
             (
                 "integer_past_int64_on_pagination",
                 "page",
@@ -889,33 +1076,6 @@ class WidgetWritesTest(SnapshotCase):
 
     @parameterized.expand(
         [
-            ("out_of_range_slider_value_resets", "amount", 500, 0),
-            ("fraction_to_an_integer_slider_truncates", "amount", 2.5, 2),
-            ("short_slider_range_resets", "range", [30], (20, 80)),
-            ("reversed_slider_range_is_kept", "range", [80, 20], (80, 20)),
-            ("malformed_date_resets", "day", "2026-13-45", dt.date(2026, 1, 2)),
-            ("malformed_color_resets", "color", "red", "#000000"),
-        ]
-    )
-    def test_values_the_widget_adjusts_are_applied_as_the_app_applies_them(
-        self, _name: str, key: str, sent: Any, expected: Any
-    ) -> None:
-        """A value of the right type that the widget's own rules adjust is
-        accepted, and the app reads what the widget makes of it, as the
-        OpenAPI document's `widget_state` description says.
-        """
-        render_value_widgets()
-        self._check({key: sent}, expected)
-
-    def test_an_out_of_range_number_input_value_resets(self) -> None:
-        """A number outside a bounded `st.number_input` is accepted and reset
-        to the widget's default, as the OpenAPI document says.
-        """
-        st.number_input("Bounded", min_value=0, max_value=10, value=5, key="bounded")
-        self._check({"bounded": 50}, 5)
-
-    @parameterized.expand(
-        [
             ("button", {"key": "go"}, True),
             (
                 "button_with_a_value",
@@ -928,13 +1088,17 @@ class WidgetWritesTest(SnapshotCase):
             (
                 "chat_empty_text",
                 {"key": "prompt", "value": ""},
-                _Refused("cannot be fired with empty text"),
+                _Refused("'prompt' takes non-empty text."),
             ),
             ("chat_whitespace_is_fired", {"key": "prompt", "value": "  "}, "  "),
             ("chat_without_text", {"key": "prompt"}, _Refused("string `value`")),
             ("chat_number", {"key": "prompt", "value": 5}, _Refused("string `value`")),
-            # The widget cuts text past `max_chars`, as a text input does.
-            ("chat_past_max_chars", {"key": "prompt", "value": "x" * 9}, "x" * 8),
+            (
+                "chat_past_max_chars",
+                {"key": "prompt", "value": "x" * 9},
+                _Refused("'prompt' takes at most 8 characters"),
+            ),
+            ("chat_at_max_chars", {"key": "prompt", "value": "x" * 8}, "x" * 8),
             ("menu_option", {"key": "menu", "value": "December"}, "December"),
             (
                 "menu_unknown_option",
@@ -1181,7 +1345,7 @@ def test_check_with_widget_falls_back_to_none_when_no_stored_value() -> None:
     serializer = MagicMock(side_effect=lambda v: v)
 
     def validator(
-        _ui_value: Any, *, previous: Any = None, value: Any = None
+        _ui_value: Any, *, previous: Any = None, value: Any = None, **_kwargs: Any
     ) -> Violation | None:
         observed_previous.append(previous)
         return Violation("unreadable") if value == "bad" else None
@@ -1223,7 +1387,7 @@ def test_check_with_widget_skips_serializer_unless_echoes_snapshot() -> None:
     serializer = MagicMock(side_effect=lambda v: v)
 
     def validator(
-        _ui_value: Any, *, previous: Any = None, value: Any = None
+        _ui_value: Any, *, previous: Any = None, value: Any = None, **_kwargs: Any
     ) -> Violation | None:
         observed_previous.append(previous)
         return None
@@ -1262,3 +1426,30 @@ def test_check_with_widget_skips_serializer_unless_echoes_snapshot() -> None:
     assert changed is False
     assert observed_previous == ["same"]
     serializer.assert_called_once_with("same")
+
+
+def test_check_with_widget_reports_change_when_stored_value_cannot_serialize() -> None:
+    """An echoed value still reaches the validator if the stored one cannot serialize."""
+    session_state = SessionState()
+    session_state._old_state["w-stored"] = "same"
+    serializer = MagicMock(side_effect=RuntimeError("format failed"))
+    validator = MagicMock(return_value=None)
+    metadata: WidgetMetadata[str] = WidgetMetadata(
+        id="w-stored",
+        deserializer=lambda v: "" if v is None else v,
+        serializer=serializer,
+        value_type="string_value",
+        validator=validator,
+    )
+
+    changed = widget_writes._check_with_widget(
+        session_state,
+        metadata,
+        WidgetState(id="w-stored", string_value="same"),
+        widget_writes._Sent(key="my_input", value="same", as_numbers=False),
+        echoes_snapshot=True,
+    )
+
+    assert changed is True
+    serializer.assert_called_once_with("same")
+    validator.assert_called_once()

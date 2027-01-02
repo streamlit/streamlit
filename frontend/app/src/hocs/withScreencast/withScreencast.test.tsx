@@ -18,6 +18,7 @@ import { type FC, PureComponent, type ReactElement } from "react"
 
 import { act, screen, waitFor } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
+import { getLogger } from "loglevel"
 
 import ScreenCastRecorder from "@streamlit/app/src/util/ScreenCastRecorder"
 import { render } from "@streamlit/lib/testing"
@@ -347,6 +348,46 @@ describe("withScreencast HOC", () => {
       expect(
         screen.queryByTestId("stVideoRecordedDialog")
       ).not.toBeInTheDocument()
+    })
+
+    it("logs a warning and shows no preview when stopping via startRecording fails", async () => {
+      const warnSpy = vi
+        .spyOn(getLogger("withScreencast"), "warn")
+        .mockImplementation(() => {})
+      try {
+        mockSupportedRecorder()
+        vi.mocked(ScreenCastRecorder.prototype.stop).mockRejectedValue(
+          new Error("stop failed")
+        )
+        renderControl()
+
+        await beginRecording()
+        await waitFor(() =>
+          expect(screen.getByTestId("current-state")).toHaveTextContent(
+            "COUNTDOWN"
+          )
+        )
+        advanceCountdown()
+        await waitFor(() =>
+          expect(screen.getByTestId("current-state")).toHaveTextContent(
+            "RECORDING"
+          )
+        )
+        expect(warnSpy).not.toHaveBeenCalled()
+
+        await clickButton("start")
+
+        await waitFor(() =>
+          expect(warnSpy).toHaveBeenCalledExactlyOnceWith(
+            "withScreencast.stopRecording threw an error: Error: stop failed"
+          )
+        )
+        expect(
+          screen.queryByTestId("stVideoRecordedDialog")
+        ).not.toBeInTheDocument()
+      } finally {
+        warnSpy.mockRestore()
+      }
     })
 
     it("returns to OFF if the recorder fails to start after the countdown", async () => {

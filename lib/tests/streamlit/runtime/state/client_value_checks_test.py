@@ -20,7 +20,9 @@ real script runner, the way a browser message reaches the session.
 
 from __future__ import annotations
 
+import datetime as dt
 import logging
+import math
 from typing import TYPE_CHECKING, Any
 from unittest.mock import patch
 
@@ -32,6 +34,7 @@ from streamlit.dataframe_util import is_pyarrow_version_less_than
 from streamlit.proto.Components_pb2 import ArrowTable as ArrowTableProto
 from streamlit.proto.WidgetStates_pb2 import WidgetState, WidgetStates
 from streamlit.runtime.state import widget_checks
+from streamlit.runtime.state.query_params import QueryParams
 from streamlit.testing.v1 import AppTest
 from tests.testutil import patch_config_options
 
@@ -300,6 +303,7 @@ def _menu(element_id: str, label: str) -> WidgetState:
             "unknown_label",
             "submitted=False name= choice=None message=None locked=False",
         ),
+        ("too_long", "submitted=False name= choice=None message=None locked=False"),
     ],
 )
 def test_first_trigger_in_new_session_follows_registered_constraints(
@@ -321,6 +325,7 @@ def test_first_trigger_in_new_session_follows_registered_constraints(
         "chat": [_chat(ids["chat"], "hi")],
         "locked": [WidgetState(id=ids["locked"], trigger_value=True)],
         "unknown_label": [_menu(ids["actions"], "Drop table")],
+        "too_long": [_chat(ids["chat"], "far too long")],
     }[trigger]
 
     fresh = AppTest.from_function(_first_trigger_app)
@@ -755,8 +760,8 @@ def test_a_shared_label_at_a_range_end_is_accepted(refusal_logs: list[str]) -> N
     """A select_slider range whose start shares its label with a later option.
 
     The browser sends the labels of the options it holds, jan1 to mar1, and
-    "jan" also names jan2. The labels resolve as before, to the last option
-    with each label, and the range is sorted.
+    "jan" also names jan2. The lower end takes the first option with its label,
+    so the range reads as the browser holds it.
     """
     at = AppTest.from_function(_shared_label_range_app).run()
 
@@ -768,9 +773,8 @@ def test_a_shared_label_at_a_range_end_is_accepted(refusal_logs: list[str]) -> N
         )
 
     assert refusal_logs == []
-    assert at.select_slider[0].value == ("mar1", "jan2")
-    # Order-only normalization must not resend swapped labels, which would make
-    # the browser resolve the shared label to its first index and collapse the range.
+    assert at.select_slider[0].value == ("jan1", "mar1")
+    # The labels read back as sent, so the browser is not resynced.
     assert at.select_slider[0].proto.set_value is False
 
 
@@ -812,6 +816,133 @@ def test_swapped_unique_range_labels_resync_on_format_func_change(
     assert at.select_slider[0].value == ("a", "c")
     assert at.select_slider[0].proto.set_value is True
     assert list(at.select_slider[0].proto.raw_value) == ["C", "A"]
+
+
+def _switched_app() -> None:
+    import datetime as dt
+
+    import streamlit as st
+
+    def on_change() -> None:
+        st.session_state.calls = st.session_state.get("calls", 0) + 1
+
+    switched = st.toggle("Switch", key="switched")
+    start, end = dt.date(2024, 1, 5), dt.date(2024, 1, 9)
+    options = ["a", "b", "c", "d"]
+    kwargs: dict[str, Any] = {"on_change": on_change, "bind": "query-params"}
+    st.slider("Shape", 0, 100, 50 if switched else (20, 80), key="shape", **kwargs)
+    st.slider("Type", value=5 if switched else start, key="type", **kwargs)
+    st.number_input("Whole", value=1 if switched else 2.5, key="whole", **kwargs)
+    st.select_slider(
+        "Order",
+        options[::-1] if switched else options,
+        ("a", "b"),
+        key="order",
+        **kwargs,
+    )
+    st.date_input("Mode", start if switched else (start, end), key="mode", **kwargs)
+    min_value = None if switched else dt.date(2000, 1, 1)
+    st.date_input("Bound", start, min_value=min_value, key="bound", **kwargs)
+    moment, early = dt.datetime(2024, 1, 5, 12), dt.datetime(2000, 1, 1)
+    min_moment = None if switched else early
+    st.datetime_input("At", moment, min_value=min_moment, key="at", **kwargs)
+
+
+def test_a_held_value_the_new_parameters_refuse_resets(
+    refusal_logs: list[str],
+) -> None:
+    """A keyed widget resets a held value its new parameters refuse, and stays usable.
+
+    A bound widget also drops its query parameter, which now names a stale value.
+    """
+    at = AppTest.from_function(_switched_app)
+    at.query_params = links = {
+        "shape": ["30", "70"],
+        "type": "2024-01-06",
+        "whole": "3.5",
+        "order": ["b", "c"],
+        "mode": ["2024-01-06", "2024-01-08"],
+        "bound": "2005-01-01",
+        "at": "2005-01-01T12:00",
+    }
+    # Each widget takes its parameter as written.
+    assert at.run().query_params == links
+
+    with patch_config_options({"global.e2eTest": True}):
+        at.toggle(key="switched").set_value(True).run()
+        assert at.query_params == {}
+        widgets = [*at.slider, *at.number_input, *at.select_slider]
+        widgets += [*at.date_input, *at.datetime_input]
+        assert all(widget.proto.set_value for widget in widgets)
+        # An unrelated rerun, then valid changes to the switched shape and order.
+        at.run()
+        at.slider(key="shape").set_value(60)
+        at.select_slider(key="order").set_range("c", "a").run()
+
+    assert not at.exception
+    assert refusal_logs == []
+    assert {key: at.session_state[key] for key in _SWITCHED_VALUES} == _SWITCHED_VALUES
+    # The resets ran no callback, unlike the two changes.
+    assert at.session_state.calls == 2
+
+
+_SWITCHED_VALUES: dict[str, Any] = {
+    "shape": 60,
+    "type": 5,
+    "whole": 1,
+    "order": ("c", "a"),
+    "mode": dt.date(2024, 1, 5),
+    "bound": dt.date(2024, 1, 5),
+    "at": dt.datetime(2024, 1, 5, 12),
+}
+
+
+def _reversed_default_app() -> None:
+    import datetime as dt
+
+    import streamlit as st
+
+    st.date_input("Range", (dt.date(2024, 1, 9), dt.date(2024, 1, 5)), key="rng")
+
+
+def test_a_refused_default_is_not_resent() -> None:
+    """A held default the validator refuses is not reset, so a form keeps its edits."""
+    at = AppTest.from_function(_reversed_default_app).run().run()
+    assert at.date_input[0].proto.set_value is False
+
+
+def _assigned_app() -> None:
+    import datetime as dt
+
+    import streamlit as st
+
+    if st.button("Assign", key="assign"):
+        st.session_state.n = (20, 80)
+        st.session_state.count = 2.5
+        st.session_state.day = dt.date(1970, 2, 3)
+        st.session_state.moment = dt.datetime(1970, 2, 3, 4, 5)
+    st.slider("N", 0, 100, value=50, key="n")
+    st.slider("Count", 0, 10, value=1, key="count")
+    st.date_input("Day", value=None, key="day")
+    st.datetime_input("Moment", value=None, key="moment")
+
+
+def test_a_value_app_code_assigns_is_returned_in_its_run() -> None:
+    """A range or fraction assigned to a slider is returned, then resets on the next run.
+
+    A date outside a date input's implicit bounds is kept, because no bound changed.
+    """
+    at = AppTest.from_function(_assigned_app).run()
+
+    at.button(key="assign").click().run()
+    assert (at.session_state.n, at.session_state.count) == ((20, 80), 2.5)
+
+    # The browser sends all back, and the integer slider refuses the fraction.
+    at.run()
+    assert (at.session_state.n, at.session_state.count) == (50, 1)
+    assert at.slider(key="count").proto.set_value is True
+    assert at.session_state.day == dt.date(1970, 2, 3)
+    assert at.session_state.moment == dt.datetime(1970, 2, 3, 4, 5)
 
 
 def test_a_new_session_keeps_a_shared_label() -> None:
@@ -977,6 +1108,12 @@ def _chosen_values(at: AppTest) -> dict[str, Any]:
     ("key", "field", "resyncs"),
     [
         ("level", {"string_array_value": _labels("b", "zzz")}, True),
+        # A range is two labels, lower end first.
+        ("level", {"string_array_value": _labels("d", "b")}, True),
+        ("level", {"string_array_value": _labels("b")}, True),
+        ("level", {"string_array_value": _labels("a", "b", "c")}, True),
+        # The empty label a browser sends for an index past the options.
+        ("level", {"string_array_value": _labels("")}, True),
         # A keyed button group reads a label it cannot resolve as the
         # selection it holds, which keeps a relabel quiet, and resends the
         # current label so the browser drops the stale one.
@@ -1138,6 +1275,300 @@ def test_a_language_switch_keeps_pills_without_a_refusal(
     assert refusal_logs == []
 
 
+def _numbers(*values: float) -> dict[str, list[float]]:
+    """A ``double_array_value`` for ``forged``."""
+    return {"data": list(values)}
+
+
+def _assert_refused_and_resynced(
+    at: AppTest, key: str, field: dict[str, Any], legal: dict[str, dict[str, Any]]
+) -> None:
+    """Send ``field`` for ``key``, and check that nothing changed but a re-sync."""
+    held = {name: at.session_state[name] for name in legal}
+
+    at._run(widget_state=forged(_widget_id(at, key), **field))
+
+    assert not at.exception
+    assert at.session_state.calls == list(legal)
+    assert {name: at.session_state[name] for name in legal} == held
+    assert at.get_by_key(key).proto.set_value is True
+
+
+def _bounded_app() -> None:
+    import streamlit as st
+
+    def on_change(name: str) -> None:
+        st.session_state.calls = [*st.session_state.get("calls", []), name]
+
+    st.number_input("Count", 0, 10, 5, key="count", on_change=on_change, args=["count"])
+    st.number_input(
+        "Ratio", 0.0, 1.0, 0.5, key="ratio", on_change=on_change, args=["ratio"]
+    )
+    st.slider("Level", 0, 100, 10, key="level", on_change=on_change, args=["level"])
+    st.slider("Span", 0, 100, (20, 80), key="span", on_change=on_change, args=["span"])
+    st.pagination(5, key="page", on_change=on_change, args=["page"])
+
+
+# A legal value other than the default for each widget in _bounded_app, in the
+# field the browser sends it in.
+_LEGAL_BOUNDED: dict[str, dict[str, Any]] = {
+    "count": {"double_value": 7.0},
+    "ratio": {"double_value": 0.25},
+    "level": {"double_array_value": _numbers(30.0)},
+    "span": {"double_array_value": _numbers(30.0, 60.0)},
+    "page": {"int_value": 3},
+}
+
+
+@pytest.mark.parametrize(
+    ("key", "field"),
+    [
+        ("count", {"double_value": 11.0}),
+        # An integer input's value arrives as a double, but not as a fraction.
+        ("count", {"double_value": 8.5}),
+        ("ratio", {"double_value": math.nan}),
+        ("level", {"double_array_value": _numbers(30.0, 40.0)}),
+        ("span", {"double_array_value": _numbers(60.0, 30.0)}),
+        ("page", {"int_value": 6}),
+        # A number input takes only a double, and a page only an int, so even a
+        # whole double is refused.
+        ("page", {"double_value": 3.0}),
+        ("level", {"int_array_value": {"data": [30]}}),
+    ],
+)
+def test_a_value_outside_the_bounds_or_shape_is_refused(
+    key: str, field: dict[str, Any]
+) -> None:
+    """A forged number runs no callback, keeps the previous value, and re-syncs."""
+    at = AppTest.from_function(_bounded_app).run()
+    _send_legal_values(at, _LEGAL_BOUNDED)
+
+    _assert_refused_and_resynced(at, key, field, _LEGAL_BOUNDED)
+
+
+@pytest.mark.parametrize(
+    ("key", "field", "expected"),
+    [
+        # An integer input's value arrives as a double, which reads as an int.
+        ("count", {"double_value": 10.0}, 10),
+        ("count", {"double_value": 0.0}, 0),
+        ("level", {"double_array_value": _numbers(100.0)}, 100),
+        # A zero-width range has equal ends.
+        ("span", {"double_array_value": _numbers(50.0, 50.0)}, (50, 50)),
+        ("page", {"int_value": 5}, 5),
+    ],
+)
+def test_a_value_within_the_bounds_is_accepted(
+    key: str, field: dict[str, Any], expected: Any
+) -> None:
+    """Values at the bounds run the callback."""
+    at = AppTest.from_function(_bounded_app).run()
+
+    at._run(widget_state=forged(_widget_id(at, key), **field))
+
+    assert at.session_state.calls == [key]
+    assert at.session_state[key] == expected
+
+
+def test_a_numeric_field_the_frontend_never_sends_is_refused(
+    refusal_logs: list[str],
+) -> None:
+    """A slider sent its value in int_array_value refuses it as wrong_type.
+
+    The slider's serializer writes doubles, so a value kept with the field it
+    arrived in could not be serialized for the browser's next rerun.
+    """
+    at = AppTest.from_function(_bounded_app).run()
+    level_id = _widget_id(at, "level")
+    at._run(widget_state=forged(level_id, double_array_value=_numbers(30.0)))
+
+    at._run(widget_state=forged(level_id, int_array_value={"data": [40]}))
+
+    assert at.session_state.level == 30
+    assert at.session_state.calls == ["level"]
+    assert "(wrong_type" in refusal_logs[0]
+    # The session's widget map serializes, with nothing kept in that field.
+    states = at.session_state._state._state.get_widget_states()
+    assert all(state.WhichOneof("value") != "int_array_value" for state in states)
+
+
+def test_a_fraction_that_truncates_to_the_held_value_changes_nothing() -> None:
+    """A conversion can map a forged value onto the held one, which is unchanged.
+
+    The browser never sends a fraction, so there is nothing to re-sync.
+    """
+    at = AppTest.from_function(_bounded_app).run()
+    _send_legal_values(at, _LEGAL_BOUNDED)
+
+    at._run(widget_state=forged(_widget_id(at, "count"), double_value=7.5))
+
+    assert at.session_state.calls == list(_LEGAL_BOUNDED)
+    assert at.session_state.count == 7
+    assert at.number_input(key="count").proto.set_value is False
+
+
+@pytest.mark.parametrize(
+    ("key", "url_value", "expected_value", "expected_param"),
+    [
+        # An integer input still truncates a fraction, and the URL is corrected.
+        ("count", "2.9", 2, "2"),
+        ("count", "1e9", 5, None),
+        ("ratio", "0.75", 0.75, "0.75"),
+        ("ratio", "1.5", 0.5, None),
+        ("level", "101", 10, None),
+        # A bound with more decimals than the step is held as written.
+        ("rounded", "0.12", 0.5, None),
+        # A reversed range is sorted, as the browser sends it.
+        ("span", ["80", "30"], (30, 80), ["30", "80"]),
+        ("span", "50", (20, 80), None),
+        ("page", "6", 1, None),
+        ("page", "3", 3, "3"),
+    ],
+)
+def test_a_bound_url_value_outside_the_bounds_is_cleared(
+    key: str,
+    url_value: str | list[str],
+    expected_value: Any,
+    expected_param: str | list[str] | None,
+) -> None:
+    """A link is checked against the bounds, as a browser value is."""
+    script = (
+        "import streamlit as st\n"
+        "st.number_input('Count', 0, 10, 5, key='count', bind='query-params')\n"
+        "st.number_input('Ratio', 0.0, 1.0, 0.5, key='ratio', bind='query-params')\n"
+        "st.slider('Level', 0, 100, 10, key='level', bind='query-params')\n"
+        "st.slider('Span', 0, 100, (20, 80), key='span', bind='query-params')\n"
+        "st.slider('Rounded', 0.123, 1.0, 0.5, step=0.1, key='rounded', "
+        "bind='query-params')\n"
+        "st.pagination(5, key='page', bind='query-params')\n"
+    )
+    at = AppTest.from_string(script)
+    at.query_params[key] = url_value
+    at.run()
+
+    assert not at.exception
+    assert at.session_state[key] == expected_value
+    assert at.query_params.get(key) == expected_param
+
+
+def _temporal_app() -> None:
+    import datetime as dt
+
+    import streamlit as st
+
+    def on_change(name: str) -> None:
+        st.session_state.calls = [*st.session_state.get("calls", []), name]
+
+    st.date_input(
+        "Day",
+        dt.date(2026, 1, 15),
+        min_value=dt.date(2026, 1, 1),
+        max_value=dt.date(2026, 12, 31),
+        key="day",
+        on_change=on_change,
+        args=["day"],
+    )
+    st.date_input(
+        "Trip",
+        (dt.date(2026, 3, 1), dt.date(2026, 3, 5)),
+        min_value=dt.date(2026, 1, 1),
+        max_value=dt.date(2026, 12, 31),
+        key="trip",
+        on_change=on_change,
+        args=["trip"],
+    )
+    st.datetime_input(
+        "When",
+        dt.datetime(2026, 1, 15, 9, 30),
+        min_value=dt.datetime(2026, 1, 1),
+        max_value=dt.datetime(2026, 12, 31, 23, 59),
+        key="when",
+        on_change=on_change,
+        args=["when"],
+    )
+    st.time_input(
+        "Alarm", dt.time(7, 0), key="alarm", on_change=on_change, args=["alarm"]
+    )
+
+
+# A legal value other than the default for each widget in _temporal_app.
+_LEGAL_TEMPORAL: dict[str, dict[str, Any]] = {
+    "day": {"string_array_value": _labels("2026-02-01")},
+    "trip": {"string_array_value": _labels("2026-04-01", "2026-04-10")},
+    "when": {"string_array_value": _labels("2026-02-01T10:15")},
+    "alarm": {"string_value": "08:15"},
+}
+
+
+@pytest.mark.parametrize(
+    ("key", "field"),
+    [
+        ("day", {"string_array_value": _labels("2027-01-01")}),
+        # The legacy layout is only read from links.
+        ("day", {"string_array_value": _labels("2026/02/02")}),
+        ("day", {"string_array_value": _labels("2026-02-02", "2026-02-03")}),
+        ("trip", {"string_array_value": _labels("2026-04-10", "2026-04-01")}),
+        ("when", {"string_array_value": _labels("2027-01-01T00:00")}),
+        ("when", {"string_array_value": _labels("2026-02-01T10:15:00.5")}),
+        ("alarm", {"string_value": "9:15"}),
+    ],
+)
+def test_a_date_or_time_outside_its_layout_or_bounds_is_refused(
+    key: str, field: dict[str, Any]
+) -> None:
+    """A forged date or time runs no callback, keeps the previous value, and re-syncs."""
+    at = AppTest.from_function(_temporal_app).run()
+    _send_legal_values(at, _LEGAL_TEMPORAL)
+
+    _assert_refused_and_resynced(at, key, field, _LEGAL_TEMPORAL)
+
+
+def test_a_bound_url_date_that_disabled_dates_exclude_is_cleared() -> None:
+    """A link to an unavailable date leaves the default and drops the param."""
+    script = (
+        "import datetime as dt\n"
+        "import streamlit as st\n"
+        "st.date_input('Weekday', dt.date(2026, 3, 2), "
+        "disabled_dates=['saturday', 'sunday'], key='weekday', "
+        "bind='query-params')\n"
+    )
+    at = AppTest.from_string(script)
+    at.query_params["weekday"] = "2026-03-07"
+    at.run()
+
+    assert at.session_state.weekday == dt.date(2026, 3, 2)
+    assert "weekday" not in at.query_params
+
+
+def _empty_chat_app() -> None:
+    import streamlit as st
+
+    def on_submit() -> None:
+        st.session_state.calls = [*st.session_state.get("calls", []), "chat"]
+
+    st.chat_input("Say", key="chat", on_submit=on_submit)
+    st.chat_input("Ask", key="files_chat", accept_file=True, on_submit=on_submit)
+
+
+@pytest.mark.parametrize(
+    ("key", "text", "submitted"),
+    [
+        ("chat", "", False),
+        # The browser sends text of only whitespace.
+        ("chat", "  ", True),
+        ("files_chat", "", False),
+    ],
+)
+def test_an_empty_chat_message_is_refused(key: str, text: str, submitted: bool) -> None:
+    """The browser never sends a message with no text and no attachment."""
+    at = AppTest.from_function(_empty_chat_app).run()
+
+    at._run(widget_state=forged(_widget_id(at, key), chat_input_value={"data": text}))
+
+    assert not at.exception
+    assert at.session_state.get("calls", []) == (["chat"] if submitted else [])
+
+
 def _dismiss_app() -> None:
     import streamlit as st
 
@@ -1178,6 +1609,505 @@ def test_a_dialog_the_browser_cannot_dismiss_refuses_a_dismiss(
 
     assert not at.exception
     assert at.session_state.get("dismissed", False) is fires
+
+
+@pytest.mark.parametrize(
+    ("key", "field", "expected"),
+    [
+        # A range may hold only its start, as while picking.
+        (
+            "trip",
+            {"string_array_value": _labels("2026-04-01")},
+            (dt.date(2026, 4, 1),),
+        ),
+        (
+            "day",
+            {"string_array_value": _labels("2026-12-31")},
+            dt.date(2026, 12, 31),
+        ),
+        (
+            "when",
+            {"string_array_value": _labels("2026-12-31T23:59")},
+            dt.datetime(2026, 12, 31, 23, 59),
+        ),
+        # Seconds are accepted for any step, and dropped for a minute step.
+        ("alarm", {"string_value": "08:15:30"}, dt.time(8, 15)),
+    ],
+)
+def test_a_date_or_time_the_browser_sends_is_accepted(
+    key: str, field: dict[str, Any], expected: Any
+) -> None:
+    """Partial ranges, bounds, and both time layouts run the callback."""
+    at = AppTest.from_function(_temporal_app).run()
+
+    at._run(widget_state=forged(_widget_id(at, key), **field))
+
+    assert at.session_state.calls == [key]
+    assert at.session_state[key] == expected
+
+
+@pytest.mark.parametrize(
+    ("key", "url_value", "expected_value", "expected_param"),
+    [
+        # Old links in the legacy layouts keep working, and are corrected.
+        ("day", "2026/02/02", dt.date(2026, 2, 2), "2026-02-02"),
+        ("day", "2027-01-01", dt.date(2026, 1, 15), None),
+        # A reversed range clears the param, unlike a slider's, which is sorted.
+        (
+            "trip",
+            ["2026-04-10", "2026-04-01"],
+            (dt.date(2026, 3, 1), dt.date(2026, 3, 5)),
+            None,
+        ),
+        ("trip", "2026-04-01", (dt.date(2026, 4, 1),), "2026-04-01"),
+        (
+            "when",
+            "2026/02/01, 10:15",
+            dt.datetime(2026, 2, 1, 10, 15),
+            "2026-02-01T10:15",
+        ),
+        ("alarm", "8:15", dt.time(8, 15), "08:15"),
+        ("alarm", "25:00", dt.time(7, 0), None),
+    ],
+)
+def test_a_bound_url_date_or_time_is_repaired_or_cleared(
+    key: str,
+    url_value: str | list[str],
+    expected_value: Any,
+    expected_param: str | list[str] | None,
+) -> None:
+    """A link is read in the current or a legacy layout, then checked."""
+    script = (
+        "import datetime as dt\n"
+        "import streamlit as st\n"
+        "st.date_input('Day', dt.date(2026, 1, 15), min_value=dt.date(2026, 1, 1), "
+        "max_value=dt.date(2026, 12, 31), key='day', bind='query-params')\n"
+        "st.date_input('Trip', (dt.date(2026, 3, 1), dt.date(2026, 3, 5)), "
+        "min_value=dt.date(2026, 1, 1), max_value=dt.date(2026, 12, 31), "
+        "key='trip', bind='query-params')\n"
+        "st.datetime_input('When', dt.datetime(2026, 1, 15, 9, 30), "
+        "min_value=dt.datetime(2026, 1, 1), max_value=dt.datetime(2026, 12, 31, 23, 59), "
+        "key='when', bind='query-params')\n"
+        "st.time_input('Alarm', dt.time(7, 0), key='alarm', bind='query-params')\n"
+    )
+    at = AppTest.from_string(script)
+    at.query_params[key] = url_value
+    at.run()
+
+    assert not at.exception
+    assert at.session_state[key] == expected_value
+    assert at.query_params.get(key) == expected_param
+
+
+def _color_app() -> None:
+    import streamlit as st
+
+    def on_change(name: str) -> None:
+        st.session_state.calls = [*st.session_state.get("calls", []), name]
+
+    st.color_picker(
+        "Color", "#00FF00", key="color", on_change=on_change, args=["color"]
+    )
+
+
+_LEGAL_COLOR: dict[str, dict[str, Any]] = {"color": {"string_value": "#123456"}}
+
+
+@pytest.mark.parametrize(
+    "color",
+    # Only a missing field reads as the default, so "" is refused too.
+    ["red", "#12345", "#ffffff\n", "##123456", "654321", "#12345g", ""],
+)
+def test_a_color_the_picker_never_sends_is_refused(color: str) -> None:
+    """A malformed color runs no callback, keeps the previous one, and re-syncs."""
+    at = AppTest.from_function(_color_app).run()
+    _send_legal_values(at, _LEGAL_COLOR)
+
+    _assert_refused_and_resynced(at, "color", {"string_value": color}, _LEGAL_COLOR)
+
+
+def test_an_empty_color_is_refused_while_the_default_is_held(
+    refusal_logs: list[str],
+) -> None:
+    """An empty color does not read as the default the widget already holds."""
+    at = AppTest.from_function(_color_app).run()
+
+    at._run(widget_state=forged(_widget_id(at, "color"), string_value=""))
+
+    assert not at.exception
+    assert "calls" not in at.session_state
+    assert at.session_state.color == "#00FF00"
+    assert at.get_by_key("color").proto.set_value is True
+    assert len(refusal_logs) == 1
+    assert "(malformed" in refusal_logs[0]
+
+
+def _written_color_app(disabled: bool, hidden: bool) -> None:
+    import streamlit as st
+
+    if "written" in st.session_state:
+        st.session_state.color = st.session_state.pop("written")
+        if hidden:
+            st.stop()
+    st.color_picker(
+        "Color",
+        key="color",
+        disabled=disabled,
+        on_change=lambda: st.session_state.update(calls=1),
+    )
+
+
+@pytest.mark.parametrize(
+    ("written", "held", "disabled", "hidden"),
+    [
+        # Session State gets the "#" app code left out, as a link may, also
+        # when the widget first renders a run after the one that wrote it.
+        ("ff0000", "#ff0000", False, False),
+        ("ff0000", "#ff0000", True, False),
+        ("ff0000", "#ff0000", False, True),
+        # Text that is no hex color is held as written.
+        ("red", "red", True, False),
+    ],
+)
+def test_the_echo_of_a_color_app_code_wrote_reads_as_unchanged(
+    written: str, held: str, disabled: bool, hidden: bool, refusal_logs: list[str]
+) -> None:
+    """The browser sends back the color it was given: no refusal, no callback."""
+    at = AppTest.from_function(
+        _written_color_app, kwargs={"disabled": disabled, "hidden": hidden}
+    ).run()
+    at.session_state["written"] = written
+    at.run()
+    if hidden:
+        at.run()
+    assert at.session_state.color == held
+    assert at.color_picker[0].proto.value == held
+
+    at._run(widget_state=forged(_widget_id(at, "color"), string_value=held))
+
+    assert at.session_state.color == held
+    assert "calls" not in at.session_state
+    assert refusal_logs == []
+
+
+@pytest.mark.parametrize(
+    ("url_value", "expected_value", "expected_param"),
+    [
+        # A link may leave out the "#", and the URL is corrected.
+        ("ff0000", "#ff0000", "#ff0000"),
+        ("#abc", "#abc", "#abc"),
+        ("red", "#00FF00", None),
+        # Matched in full, so a trailing newline does not seed.
+        ("#ffffff\n", "#00FF00", None),
+    ],
+)
+def test_a_bound_url_color_is_normalized_or_cleared(
+    url_value: str, expected_value: str, expected_param: str | None
+) -> None:
+    """A link is checked with the picker's validator after the "#" is added."""
+    at = AppTest.from_string(
+        "import streamlit as st\n"
+        "st.color_picker('Color', '#00FF00', key='color', bind='query-params')\n"
+    )
+    at.query_params["color"] = url_value
+    at.run()
+
+    assert not at.exception
+    assert at.session_state.color == expected_value
+    assert at.query_params.get("color") == expected_param
+
+
+def _text_app() -> None:
+    import streamlit as st
+
+    def on_change(name: str) -> None:
+        st.session_state.calls = [*st.session_state.get("calls", []), name]
+
+    st.text_input("Name", max_chars=3, key="name", on_change=on_change, args=["name"])
+    st.text_area("Bio", max_chars=3, key="bio", on_change=on_change, args=["bio"])
+    prompt = st.chat_input(
+        "Say", max_chars=3, key="chat", on_submit=on_change, args=["chat"]
+    )
+    st.write(f"prompt={prompt!r}")
+
+
+_LEGAL_TEXT: dict[str, dict[str, Any]] = {
+    "name": {"string_value": "ab"},
+    "bio": {"string_value": "xyz"},
+}
+
+
+@pytest.mark.parametrize(
+    ("key", "text"),
+    [
+        ("name", "abcd"),
+        ("bio", "a\nbc"),
+    ],
+)
+def test_text_past_max_chars_is_refused(key: str, text: str) -> None:
+    """Over-long text runs no callback, keeps the previous text, and re-syncs."""
+    at = AppTest.from_function(_text_app).run()
+    _send_legal_values(at, _LEGAL_TEXT)
+
+    _assert_refused_and_resynced(at, key, {"string_value": text}, _LEGAL_TEXT)
+
+
+@pytest.mark.parametrize(("text", "accepted"), [("abcd", False), ("😀😀😀", True)])
+def test_a_chat_message_past_max_chars_is_refused(text: str, accepted: bool) -> None:
+    """A chat message counts characters; a refused one is never submitted."""
+    at = AppTest.from_function(_text_app).run()
+
+    at._run(
+        widget_state=forged(_widget_id(at, "chat"), chat_input_value={"data": text})
+    )
+
+    assert not at.exception
+    assert at.session_state.get("calls") == (["chat"] if accepted else None)
+    assert at.markdown[0].value == (f"prompt={text!r}" if accepted else "prompt=None")
+
+
+def _filled_text_app() -> None:
+    import streamlit as st
+
+    def on_change(name: str) -> None:
+        st.session_state.calls = [*st.session_state.get("calls", []), name]
+
+    def fill() -> None:
+        # Four characters each, one past max_chars.
+        st.session_state.name = "a😀😀😀"
+        st.session_state.bio = "😀b😀😀"
+
+    st.button("Fill", key="fill", on_click=fill)
+    st.text_input("Name", max_chars=3, key="name", on_change=on_change, args=["name"])
+    st.text_area("Bio", max_chars=3, key="bio", on_change=on_change, args=["bio"])
+    st.write(f"held={st.session_state.name!r}, {st.session_state.bio!r}")
+
+
+def test_programmatic_text_past_max_chars_is_cut(refusal_logs: list[str]) -> None:
+    """Text app code writes past max_chars is cut when its widget registers.
+
+    The browser is sent the cut text, so its echo reads as unchanged and
+    fires no on_change, and app code after the widget reads the cut text too.
+    """
+    at = AppTest.from_function(_filled_text_app).run()
+
+    with patch_config_options({"global.e2eTest": True}):
+        at.button(key="fill").click().run()
+        for widget, cut in (
+            (at.text_input(key="name"), "a😀😀"),
+            (at.text_area(key="bio"), "😀b😀"),
+        ):
+            assert widget.value == cut
+            assert widget.proto.set_value is True
+            assert widget.proto.value == cut
+        assert at.markdown[0].value == "held='a😀😀', '😀b😀'"
+        # AppTest sends each widget's value back, as the browser echoes it.
+        at.run()
+
+    assert at.text_input(key="name").value == "a😀😀"
+    assert at.text_input(key="name").proto.set_value is False
+    assert "calls" not in at.session_state
+    assert refusal_logs == []
+
+
+def test_text_past_max_chars_set_between_runs_is_cut() -> None:
+    """A value AppTest writes to session state between runs is cut the same way.
+
+    AppTest sends that value back as the widget's state, so the widget does not
+    count it as a new session state value, yet the browser is still told to
+    show the cut text.
+    """
+    at = AppTest.from_function(_text_app).run()
+    at.session_state["name"] = "abcd"
+    at.run()
+
+    name = at.text_input(key="name")
+    assert name.value == "abc"
+    assert name.proto.set_value is True
+    assert name.proto.value == "abc"
+    assert "calls" not in at.session_state
+
+
+def _chat_draft_app() -> None:
+    import streamlit as st
+
+    def on_submit() -> None:
+        st.session_state.calls = [*st.session_state.get("calls", []), "chat"]
+
+    # App code drafts a message, which the browser shows in the field.
+    if "draft" in st.session_state:
+        st.session_state.chat = st.session_state.pop("draft")
+    prompt = st.chat_input("Say", max_chars=3, key="chat", on_submit=on_submit)
+    st.write(f"prompt={prompt!r}")
+
+
+@pytest.mark.parametrize(
+    ("text", "pushed"),
+    [
+        ("abcdefgh", "abc"),
+        # Each emoji counts as one character.
+        ("a😀😀😀", "a😀😀"),
+        ("ab", "ab"),
+    ],
+)
+def test_programmatic_chat_text_is_cut_to_max_chars(
+    text: str, pushed: str, refusal_logs: list[str]
+) -> None:
+    """Session state text for a chat input reaches the browser cut to max_chars.
+
+    The browser writes the text into the field without its max_chars check,
+    and a submit sends it as a new message, so the cut text is what lands.
+    """
+    at = AppTest.from_function(_chat_draft_app).run()
+    at.session_state["draft"] = text
+    at.run()
+
+    chat = at.chat_input[0]
+    assert chat.proto.set_value is True
+    assert chat.proto.value == pushed
+    # AppTest reports the text the browser was given.
+    assert chat.value == pushed
+
+    # The user presses Enter on the text the browser was given.
+    with patch_config_options({"global.e2eTest": True}):
+        chat.set_value(chat.proto.value).run()
+
+    assert at.session_state.calls == ["chat"]
+    assert at.markdown[0].value == f"prompt={pushed!r}"
+    assert refusal_logs == []
+
+
+def test_a_new_session_keeps_programmatic_text_cut_to_max_chars(
+    refusal_logs: list[str],
+) -> None:
+    """A reconnect sends back the cut text, and the new session keeps it.
+
+    The browser was sent the cut text, so the value it sends to a new session
+    passes the check at registration, with no refusal and no re-sync.
+    """
+    first = AppTest.from_function(_filled_text_app).run()
+    first.button(key="fill").click().run()
+    restored = first._tree.get_widget_states().widgets
+
+    fresh = AppTest.from_function(_filled_text_app)
+    with patch_config_options({"global.e2eTest": True}):
+        fresh._run(widget_state=forged_many(*restored))
+
+    assert fresh.text_input(key="name").value == "a😀😀"
+    assert fresh.text_input(key="name").proto.set_value is False
+    assert fresh.text_area(key="bio").value == "😀b😀"
+    assert "calls" not in fresh.session_state
+    assert refusal_logs == []
+
+
+@pytest.mark.parametrize(
+    ("key", "url_value", "expected"),
+    [
+        ("name", "abc", "abc"),
+        ("name", "abcd", "abc"),
+        # Each emoji counts as one character.
+        ("name", "😀😀😀😀", "😀😀😀"),
+        ("bio", "abcd", "abc"),
+        ("free", "x" * 100, "x" * 100),
+    ],
+)
+def test_a_bound_url_text_past_max_chars_is_truncated(
+    key: str, url_value: str, expected: str
+) -> None:
+    """A link's text is cut to max_chars, and the URL is corrected to it."""
+    at = AppTest.from_string(
+        "import streamlit as st\n"
+        "st.text_input('Name', max_chars=3, key='name', bind='query-params')\n"
+        "st.text_area('Bio', max_chars=3, key='bio', bind='query-params')\n"
+        "st.text_input('Free', max_chars=0, key='free', bind='query-params')\n"
+    )
+    at.query_params[key] = url_value
+    at.run()
+
+    assert not at.exception
+    assert at.session_state[key] == expected
+    assert at.query_params.get(key) == expected
+
+
+def _bound_filled_text_app() -> None:
+    import streamlit as st
+
+    def fill() -> None:
+        st.session_state.q = "abcdef"
+        st.session_state.d = "abcxyz"
+
+    st.button("Fill", key="fill", on_click=fill)
+    st.text_input("Q", max_chars=3, key="q", bind="query-params")
+    # This cut lands on the default, which a bound widget keeps out of the URL.
+    st.text_input("D", "abc", max_chars=3, key="d", bind="query-params")
+
+
+def test_a_bound_widget_parameter_shows_the_cut_text() -> None:
+    """The parameter of a bound widget holds the text the widget was cut to.
+
+    The text app code set is cut before registration writes it to the
+    parameter, so the browser gets one URL update and adds one history entry.
+    """
+    at = AppTest.from_function(_bound_filled_text_app).run()
+    sent: list[dict[str, Any]] = []
+    send = QueryParams._send_query_param_msg
+
+    def record(query_params: QueryParams) -> None:
+        sent.append(dict(query_params))
+        send(query_params)
+
+    with patch.object(QueryParams, "_send_query_param_msg", record):
+        at.button(key="fill").click().run()
+
+    assert sent == [{"q": "abc"}]
+    assert at.text_input(key="q").value == "abc"
+    assert at.query_params.get("q") == "abc"
+    assert at.text_input(key="d").value == "abc"
+    assert "d" not in at.query_params
+
+    # Text held from an earlier run is cut after registration, which corrects
+    # the parameter.
+    at.session_state["q"] = "uvwxyz"
+    at.run()
+    assert at.text_input(key="q").value == "uvw"
+    assert at.query_params.get("q") == "uvw"
+
+
+def _unbinding_app() -> None:
+    import streamlit as st
+
+    if "written" in st.session_state:
+        st.session_state.q, st.session_state.color = st.session_state.pop("written")
+    bind = "query-params" if st.session_state.get("bound", True) else None
+    st.text_input("Q", max_chars=3, key="q", disabled=True, bind=bind)
+    st.color_picker("Color", key="color", disabled=True, bind=bind)
+
+
+def test_a_value_fixed_before_registration_skips_the_old_binding() -> None:
+    """Unbinding a disabled widget while app code writes it publishes nothing.
+
+    The cut text and the color with its "#" never reach the URL parameter of
+    the binding the widget had in the previous run.
+    """
+    at = AppTest.from_function(_unbinding_app).run()
+    at.session_state["written"] = ("ab", "#00f")
+    at.run()
+    assert at.query_params == {"q": "ab", "color": "#00f"}
+    at.session_state["written"] = ("abcdef", "ff0000")
+    at.session_state["bound"] = False
+    sent: list[dict[str, Any]] = []
+    send = QueryParams._send_query_param_msg
+
+    def record(query_params: QueryParams) -> None:
+        sent.append(dict(query_params))
+        send(query_params)
+
+    with patch.object(QueryParams, "_send_query_param_msg", record):
+        at.run()
+
+    assert not any(p.get("q") == "abc" or p.get("color") == "#ff0000" for p in sent)
+    assert at.text_input(key="q").value == "abc"
+    assert at.color_picker(key="color").value == "#ff0000"
 
 
 def _dynamic_format_func_app() -> None:

@@ -22,7 +22,7 @@ global hotkeys.
 from __future__ import annotations
 
 import string
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from playwright.sync_api import Locator, Page, expect
 
@@ -38,6 +38,32 @@ _COMMON_TYPED_CHARACTERS = (
     + " "
     + ".,-_@/:;?!'\"()[]{}<>+=*&^%$#~`|\\"
 )
+
+
+# Texts of exactly 8 characters (code points), the parity widgets'
+# `max_chars`, with astral emoji, which JavaScript's `length` counts twice. The
+# browser and the server both count characters as Python's `len()` does.
+MAX_CHARS_PARITY_TEXTS: Final = (
+    # A family (woman, zero-width joiner, woman, zero-width joiner, girl), the
+    # German flag (two regional indicator symbols), and "e".
+    "\U0001f469\u200d\U0001f469\u200d\U0001f467\U0001f1e9\U0001f1eae",
+    "\U0001f600" * 8,
+)
+# The same, with line breaks and a combining accent, for a text area or chat input.
+MAX_CHARS_PARITY_MULTILINE: Final = (
+    "\U0001f600\ne\u0301\n\U0001f600\U0001f600\U0001f600"
+)
+# One character past the limit.
+MAX_CHARS_PARITY_TOO_LONG: Final = "\U0001f600" * 9
+
+
+def code_points(text: str) -> str:
+    """Text as the max_chars parity apps write it, such as ``U+1F600 U+0065``.
+
+    Code points show exactly what reached the app, including a combining mark
+    or a zero-width joiner that rendered text hides.
+    """
+    return " ".join(f"U+{ord(char):04X}" for char in text) or "none"
 
 
 def type_common_characters_into_input(

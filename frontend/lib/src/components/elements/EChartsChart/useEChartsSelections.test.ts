@@ -18,7 +18,8 @@ import { createElement as createReactElement } from "react"
 
 import { act, renderHook } from "@testing-library/react"
 import * as echarts from "echarts"
-import type { Mock, Mocked } from "vitest"
+import { getLogger } from "loglevel"
+import type { Mock, Mocked, MockInstance } from "vitest"
 
 import { EChartsChart as EChartsChartProto } from "@streamlit/protobuf"
 
@@ -4196,6 +4197,261 @@ describe("useEChartsSelections", () => {
 
     expect(chart.dispatchAction).not.toHaveBeenCalled()
     expect(widgetMgr.setStringValue).not.toHaveBeenCalled()
+  })
+
+  describe("when ECharts throws on a dispatched action", () => {
+    const selectedPoints = [
+      { seriesIndex: 0, dataIndex: [0] },
+      { seriesIndex: 1, dataIndex: [2] },
+    ]
+    const pixelOnlyBrush = createBrushSelection({
+      brushId: "brush-0",
+      brushIndex: 0,
+      areas: [{ brushType: "lineX", range: [10, 20] }],
+    })
+    const coordBrush = createBrushSelection({
+      brushId: "brush-1",
+      brushIndex: 1,
+      areas: [{ brushType: "lineX", coordRange: [1, 3] }],
+    })
+    let warnSpy: MockInstance
+
+    beforeEach(() => {
+      warnSpy = vi
+        .spyOn(getLogger("useEChartsSelections"), "warn")
+        .mockImplementation(() => {})
+      widgetMgr.getElementState.mockImplementation(
+        (_id: string, key: string) =>
+          key === "selectedPoints"
+            ? selectedPoints
+            : [pixelOnlyBrush, coordBrush]
+      )
+    })
+
+    afterEach(() => {
+      warnSpy.mockRestore()
+    })
+
+    const renderSelections = (): {
+      current: ReturnType<typeof useEChartsSelections>
+    } =>
+      renderHook(() => useEChartsSelections(createElement(), widgetMgr)).result
+
+    /** Creates a chart whose `dispatchAction` throws for matching payloads. */
+    const createThrowingChart = (
+      shouldThrow: (payload: Record<string, unknown>) => boolean
+    ): Mocked<FakeChart> => {
+      const chart = createFakeChart()
+      chart.dispatchAction.mockImplementation(
+        (payload: Record<string, unknown>) => {
+          if (shouldThrow(payload)) {
+            throw new Error("dispatch failed")
+          }
+        }
+      )
+      return chart
+    }
+
+    it("still restores the remaining points and brushes", () => {
+      const result = renderSelections()
+      const chart = createThrowingChart(
+        ({ seriesIndex, brushIndex }) => seriesIndex === 0 || brushIndex === 0
+      )
+
+      act(() => {
+        result.current.restoreSelection(chart)
+      })
+
+      expect(chart.dispatchAction).toHaveBeenCalledWith({
+        type: "select",
+        ...selectedPoints[1],
+      })
+      expect(chart.dispatchAction).toHaveBeenCalledWith({
+        type: "brush",
+        brushIndex: 1,
+        areas: coordBrush.areas,
+      })
+      expect(warnSpy.mock.calls.map(([message]) => message)).toEqual([
+        "Failed to select persisted point selection",
+        "Failed to restore persisted brush areas",
+      ])
+      expect(widgetMgr.setStringValue).not.toHaveBeenCalled()
+    })
+
+    it("still prunes the remaining brushes and the stored state", () => {
+      const result = renderSelections()
+      const chart = createThrowingChart(({ brushIndex }) => brushIndex === 0)
+
+      act(() => {
+        result.current.prunePixelOnlyBrushAfterResize(chart)
+      })
+
+      expect(chart.dispatchAction).toHaveBeenCalledWith({
+        type: "brush",
+        brushIndex: 1,
+        areas: coordBrush.areas,
+      })
+      expect(widgetMgr.setElementState).toHaveBeenCalledWith(
+        "chart-id",
+        "brushSelection",
+        [{ ...pixelOnlyBrush, areas: [], selected: [] }, coordBrush]
+      )
+      expect(warnSpy).toHaveBeenCalledTimes(1)
+    })
+
+    it("still deselects points and writes an empty selection on clear", () => {
+      widgetMgr.getStringValue.mockReturnValue("previous selection")
+      const result = renderSelections()
+      const chart = createThrowingChart(({ type }) => type === "brush")
+
+      act(() => {
+        result.current.bindSelections(chart)
+        chart.trigger("dblclick", {})
+      })
+      flush()
+
+      expect(chart.dispatchAction).toHaveBeenCalledWith({
+        type: "unselect",
+        ...selectedPoints[1],
+      })
+      expectSelectionWrite([], [])
+      expect(warnSpy).toHaveBeenCalledTimes(1)
+    })
+
+    it("still removes its handlers when a pending brush can't be hit-tested", () => {
+      const result = renderSelections()
+      const chart = createThrowingChart(({ type }) => type === "brush")
+      let cleanup: () => void = () => {}
+      act(() => {
+        cleanup = result.current.bindSelections(chart)
+        chart.trigger("brushEnd", {
+          brushId: coordBrush.brushId,
+          areas: [{ brushType: "lineX", coordRange: [5, 9] }],
+        })
+      })
+
+      act(() => {
+        cleanup()
+      })
+
+      expect(warnSpy).toHaveBeenCalledWith(
+        "Failed to hit-test the pending brush snapshot",
+        expect.any(Error)
+      )
+      expect(chart.off).toHaveBeenCalledWith("brushEnd", expect.any(Function))
+      expect(widgetMgr.setStringValue).not.toHaveBeenCalled()
+    })
+  })
+
+  it("ignores a brush gesture fired while selection events are suppressed", () => {
+    const { result } = renderHook(() =>
+      useEChartsSelections(createElement(), widgetMgr)
+    )
+    const chart = createFakeChart()
+    const brush = createBrushSelection({
+      areas: [{ brushType: "lineX", coordRange: [0, 2] }],
+    })
+    act(() => {
+      result.current.bindSelections(chart)
+      result.current.runWithoutSelectionEvents(() => {
+        triggerBrushGesture(chart, brush)
+      })
+    })
+    flush()
+    expect(widgetMgr.setStringValue).not.toHaveBeenCalled()
+
+    act(() => {
+      triggerBrushGesture(chart, brush)
+    })
+    flush()
+    expect(widgetMgr.setStringValue).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    { name: "a display-only chart", selectionActivated: false, stored: true },
+    { name: "no stored brush", selectionActivated: true, stored: false },
+  ])("prunes nothing after a resize with $name", options => {
+    const pixelOnly = createBrushSelection({
+      areas: [{ brushType: "lineX", range: [10, 20] }],
+    })
+    widgetMgr.getElementState.mockReturnValue(
+      options.stored ? [pixelOnly] : undefined
+    )
+    const { result } = renderHook(() =>
+      useEChartsSelections(
+        new EChartsChartProto({
+          id: "chart-id",
+          selectionActivated: options.selectionActivated,
+        }),
+        widgetMgr
+      )
+    )
+    const chart = createFakeChart()
+
+    act(() => {
+      result.current.prunePixelOnlyBrushAfterResize(chart)
+    })
+
+    expect(chart.dispatchAction).not.toHaveBeenCalled()
+    expect(widgetMgr.setElementState).not.toHaveBeenCalled()
+    expect(widgetMgr.setStringValue).not.toHaveBeenCalled()
+  })
+
+  it("clears once for repeated double-clicks in the same turn", () => {
+    const { result } = renderHook(() =>
+      useEChartsSelections(createElement(), widgetMgr)
+    )
+    const chart = createFakeChart()
+    act(() => {
+      result.current.bindSelections(chart)
+      chart.trigger("dblclick", {})
+      chart.trigger("dblclick", {})
+    })
+    expect(chart.dispatchAction).not.toHaveBeenCalled()
+    flush()
+
+    expect(chart.dispatchAction).toHaveBeenCalledTimes(1)
+    expect(chart.dispatchAction).toHaveBeenCalledWith({
+      type: "brush",
+      areas: [],
+    })
+  })
+
+  it("drops a double-click clear that is still pending on cleanup", () => {
+    const { result } = renderHook(() =>
+      useEChartsSelections(createElement(), widgetMgr)
+    )
+    const chart = createFakeChart()
+    act(() => {
+      const cleanup = result.current.bindSelections(chart)
+      chart.trigger("dblclick", {})
+      cleanup()
+    })
+    flush()
+
+    expect(chart.dispatchAction).not.toHaveBeenCalled()
+    expect(widgetMgr.setElementState).not.toHaveBeenCalled()
+  })
+
+  it("clears the stored selection when its form is cleared before a chart binds", () => {
+    widgetMgr.getStringValue.mockReturnValue("previous selection")
+    const { result } = renderHook(() =>
+      useEChartsSelections(createElement("chart-id", "form-id"), widgetMgr)
+    )
+
+    act(() => {
+      result.current.onFormCleared()
+    })
+
+    expect(widgetMgr.setElementState.mock.calls).toEqual([
+      ["chart-id", "brushSelection", []],
+      ["chart-id", "selectedPoints", []],
+    ])
+    expect(widgetMgr.setStringValue).toHaveBeenCalledExactlyOnceWith(
+      "chart-id",
+      JSON.stringify({ selection: { selected: [], areas: [] } }),
+      { formId: "form-id", fragmentId: undefined, fromUser: true }
+    )
   })
 
   it("clears selection state when its form is cleared", () => {

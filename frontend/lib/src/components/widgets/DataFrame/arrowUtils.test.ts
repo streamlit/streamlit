@@ -33,6 +33,8 @@ import {
   List,
   Null,
   Struct,
+  Table,
+  tableToIPC,
   Time,
   Timestamp,
   TimeUnit,
@@ -85,6 +87,7 @@ import {
   TextColumn,
   TimeColumn,
 } from "./columns"
+import LinkColumn from "./columns/LinkColumn"
 
 const MOCK_TEXT_COLUMN = TextColumn({
   id: "1",
@@ -725,6 +728,12 @@ describe("initAllColumnsFromArrow", () => {
       },
     ])
   })
+
+  it("adds an empty index column when the data has no columns", () => {
+    const data = new Quiver({ data: tableToIPC(new Table()) })
+
+    expect(initAllColumnsFromArrow(data)).toEqual([initEmptyIndexColumn()])
+  })
 })
 
 describe("getCellFromArrow", () => {
@@ -1254,6 +1263,47 @@ describe("getCellFromArrow", () => {
     })
   })
 
+  it.each([
+    {
+      name: "replaces the text of text cells",
+      column: MOCK_TEXT_COLUMN,
+      displayData: "Styled foo",
+    },
+    {
+      name: "replaces the text of link cells",
+      column: LinkColumn(MOCK_TEXT_COLUMN),
+      displayData: "Styled foo",
+    },
+    {
+      name: "keeps the configured display text of link cells",
+      column: LinkColumn({
+        ...MOCK_TEXT_COLUMN,
+        columnTypeOptions: { display_text: "Open" },
+      }),
+      displayData: "Open",
+    },
+    {
+      name: "does not apply to editable cells",
+      column: TextColumn({ ...MOCK_TEXT_COLUMN, isEditable: true }),
+      displayData: "foo",
+    },
+  ])("styler display content $name", ({ column, displayData }) => {
+    const styledCell: StyledCell = {
+      // Line breaks are removed to fit into a single line.
+      displayContent: "Styled\nfoo",
+      cssId: "FAKE_ID",
+      cssClass: "FAKE_CLASS",
+    }
+
+    expect(
+      getCellFromArrow(
+        column,
+        new Quiver({ data: UNICODE }).getCell(0, 1),
+        styledCell
+      )
+    ).toMatchObject({ data: "foo", displayData })
+  })
+
   it("applies Pandas styler CSS", () => {
     const element = {
       data: STYLER,
@@ -1511,6 +1561,21 @@ describe("getColumnTypeFromArrow", () => {
   // vitest's it.each title serialization (%s), which would fail suite
   // collection. Using an explicit string label avoids serializing them.
   it.each([
+    [
+      "period",
+      {
+        type: DataFrameCellType.DATA,
+        arrowField: new Field("test", new Int64(), true),
+        pandasType: {
+          field_name: "test",
+          name: "test",
+          pandas_type: "object",
+          numpy_type: "period[D]",
+          metadata: null,
+        },
+      },
+      ObjectColumn,
+    ],
     [
       "time",
       {

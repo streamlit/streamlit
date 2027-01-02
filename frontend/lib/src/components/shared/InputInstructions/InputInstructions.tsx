@@ -17,6 +17,7 @@
 import type { ReactElement } from "react"
 
 import { StyledWidgetInstructions } from "~lib/components/widgets/BaseWidget/styled-components"
+import { countCharacters } from "~lib/util/inputUtils"
 import { isFromMac } from "~lib/util/utils"
 
 import { StyledMessage } from "./styled-components"
@@ -65,10 +66,8 @@ const InputInstructions = ({
   }
 
   if (maxLength && (type !== "chat" || dirty)) {
-    addMessage(
-      `${value.length}/${maxLength}`,
-      dirty && value.length >= maxLength
-    )
+    const length = countCharacters(value)
+    addMessage(`${length}/${maxLength}`, dirty && length >= maxLength)
   }
 
   return (

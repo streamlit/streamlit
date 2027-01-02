@@ -250,6 +250,29 @@ describe("ChatInput widget", () => {
     expect(chatInput).toHaveTextContent("1234567890")
   })
 
+  it("counts maxChars in characters, as the server does", async () => {
+    const user = userEvent.setup()
+    const props = getProps({ maxChars: 3 })
+    const spy = vi.spyOn(props.widgetMgr, "setChatInputValue")
+    render(<ChatInput {...props} />)
+    const chatInput = screen.getByTestId("stChatInputTextArea")
+    await user.click(chatInput)
+
+    await user.paste("\u{1F600}".repeat(4))
+    expect(chatInput).toHaveValue("")
+
+    // Three astral emoji are six UTF-16 code units, but three characters.
+    const text = "\u{1F600}".repeat(3)
+    await user.paste(text)
+    expect(chatInput).toHaveValue(text)
+    await user.keyboard("{Enter}")
+    expect(spy).toHaveBeenCalledWith(
+      props.element.id,
+      mockChatInputValue(text),
+      { formId: undefined, fragmentId: undefined, fromUser: true }
+    )
+  })
+
   it("sends and resets the value on enter", async () => {
     const user = userEvent.setup()
     const props = getProps()
@@ -2526,6 +2549,38 @@ describe("ChatInput widget", () => {
       expect(
         screen.queryByTestId("stFileChipIconSpinner")
       ).not.toBeInTheDocument()
+    })
+
+    it("sends nothing for a failed file alone, since a submit carries only uploaded files", async () => {
+      const user = userEvent.setup()
+      const props = getUploadProps()
+      vi.mocked(props.uploadClient.uploadFile).mockRejectedValue(
+        new Error("Network down")
+      )
+      const spy = vi.spyOn(props.widgetMgr, "setChatInputValue")
+      render(<ChatInput {...props} />)
+
+      await user.upload(getFileUploadInput(), createTestFile("broken.txt"))
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "Network down"
+      )
+
+      // The server refuses a message with neither text nor an uploaded file.
+      const submitButton = screen.getByTestId("stChatInputSubmitButton")
+      expect(submitButton).toBeDisabled()
+      const chatInput = screen.getByTestId("stChatInputTextArea")
+      await user.type(chatInput, "{enter}")
+      expect(spy).not.toHaveBeenCalled()
+
+      await user.type(chatInput, "hi{enter}")
+      expect(spy).toHaveBeenCalledWith(
+        props.element.id,
+        expect.objectContaining({
+          data: "hi",
+          fileUploaderState: expect.objectContaining({ uploadedFileInfo: [] }),
+        }),
+        { formId: undefined, fragmentId: undefined, fromUser: true }
+      )
     })
 
     it.each([

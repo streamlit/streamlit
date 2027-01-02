@@ -40,7 +40,6 @@ import {
 import { Direction } from "~lib/components/core/Layout/utils"
 import { ElementFullscreenContext } from "~lib/components/shared/ElementFullscreen/ElementFullscreenContext"
 import type * as LazyReadOnlyGridModule from "~lib/components/widgets/DataFrame/LazyReadOnlyGrid"
-import type * as FormClearHelperModule from "~lib/components/widgets/Form/FormClearHelper"
 import { mockTheme } from "~lib/mocks/mockTheme"
 import { render, renderWithContexts } from "~lib/test_util"
 import { WidgetStateManager } from "~lib/WidgetStateManager"
@@ -130,19 +129,6 @@ vi.mock("~lib/hooks/useCalculatedDimensions", () => ({
 vi.mock("~lib/hooks/useEmotionTheme", () => ({
   useEmotionTheme: () => themeHolder.override ?? mockTheme.emotion,
 }))
-
-// Keep the module's other exports: the "Show data" table renders the real
-// DataFrame, which uses `useFormClearHelper`.
-vi.mock(
-  "~lib/components/widgets/Form/FormClearHelper",
-  async importOriginal => ({
-    ...(await importOriginal<typeof FormClearHelperModule>()),
-    FormClearHelper: vi.fn().mockImplementation(() => ({
-      manageFormClearListener: vi.fn(),
-      disconnect: vi.fn(),
-    })),
-  })
-)
 
 const DEFAULT_SPEC = JSON.stringify({
   xAxis: { type: "category", data: ["A", "B", "C"] },
@@ -1207,6 +1193,60 @@ describe("EChartsChart", () => {
     expect(screen.queryByTestId("stEChartsChart")).not.toBeInTheDocument()
   })
 
+  it.each(["[]", "null", "42"])(
+    "renders a styled error for the non-object spec %s",
+    spec => {
+      render(<Wrapper element={createElement({ spec })} />)
+
+      expect(screen.getByTestId("stEChartsChartError")).toHaveTextContent(
+        "The ECharts option must be a JSON object."
+      )
+      expect(mockInit).not.toHaveBeenCalled()
+    }
+  )
+
+  it("renders an empty chart instead of an error for an empty spec", () => {
+    render(<Wrapper element={createElement({ spec: "" })} />)
+
+    expect(mockChart.setOption).toHaveBeenCalledTimes(1)
+    expect(mockChart.setOption.mock.calls[0][0]).not.toHaveProperty("series")
+    expect(screen.queryByTestId("stEChartsChartError")).not.toBeInTheDocument()
+  })
+
+  it("clears the selection when its form is cleared, until it unmounts", () => {
+    const clearBrush = { type: "brush", areas: [] }
+    const widgetInfo = { id: "chart-id", formId: "form" }
+    widgetMgr.setFormSubmitBehaviors("form", true)
+    const { unmount } = render(
+      <Wrapper
+        element={createElement({ ...widgetInfo, selectionActivated: true })}
+      />
+    )
+    widgetMgr.setStringValue("chart-id", "previous selection", {
+      formId: "form",
+      fragmentId: undefined,
+      fromUser: true,
+    })
+    expect(mockChart.dispatchAction).not.toHaveBeenCalledWith(clearBrush)
+
+    act(() => {
+      widgetMgr.submitForm("form", undefined)
+    })
+    expect(mockChart.dispatchAction).toHaveBeenCalledWith(clearBrush)
+    expect(widgetMgr.getStringValue(widgetInfo)).toBe(
+      JSON.stringify({ selection: { selected: [], areas: [] } })
+    )
+
+    unmount()
+    widgetMgr.setStringValue("chart-id", "kept", {
+      formId: "form",
+      fragmentId: undefined,
+      fromUser: true,
+    })
+    widgetMgr.submitForm("form", undefined)
+    expect(widgetMgr.getStringValue(widgetInfo)).toBe("kept")
+  })
+
   it.each([
     {
       op: "initialize",
@@ -1369,6 +1409,29 @@ describe("EChartsChart", () => {
     expect(downloadFilename).toMatch(
       /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}_chart\.png$/
     )
+    clickSpy.mockRestore()
+  })
+
+  it("logs a failed export and keeps the chart without downloading a file", async () => {
+    const user = userEvent.setup()
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => {})
+    const exportError = new Error("tainted canvas")
+    mockChart.getDataURL.mockImplementationOnce(() => {
+      throw exportError
+    })
+    render(<Wrapper element={createElement()} />)
+
+    await user.click(screen.getByRole("button", { name: "Download as PNG" }))
+
+    expect(LOG.error).toHaveBeenCalledWith(
+      "Failed to export ECharts chart as PNG",
+      exportError
+    )
+    expect(clickSpy).not.toHaveBeenCalled()
+    expect(screen.getByTestId("stEChartsChart")).toBeVisible()
+    expect(screen.queryByTestId("stEChartsChartError")).not.toBeInTheDocument()
     clickSpy.mockRestore()
   })
 

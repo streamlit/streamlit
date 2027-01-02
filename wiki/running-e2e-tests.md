@@ -59,17 +59,21 @@ Committed screenshots live under `e2e_playwright/__snapshots__/linux/`. A local 
 
 ## Accessing GitHub test results
 
-Upon completion of every [Playwright E2E Tests workflow](../.github/workflows/playwright.yml), test results will be uploaded and can be accessed from the Artifacts section of the workflow run summary.
+Open the run summary for the [Playwright E2E Tests workflow](../.github/workflows/playwright.yml). The `playwright-e2e-tests` check combines the shard results and reports the test time and retries for each shard.
 
 <img width="700" alt="image" src="https://github.com/streamlit/streamlit/assets/2852129/3c7f7739-7ced-4d93-b131-9628c83bc49e">
 
-Each Playwright run uploads `playwright_test_results_` plus the first 6 characters of the head SHA (the pull request head on a PR). When tests fail, that artifact contains videos, differential screenshots, and a `snapshot-updates` folder for missing or mismatched snapshots.
+Download `playwright_test_results_<sha>` from the Artifacts section. The suffix uses the first six characters of the head commit SHA for the run or pull request. Look under `shard-<n>/` for available failure diagnostics, such as videos and diff images. Look under `snapshot-updates/` for replacement images.
+
+Inspect the failed job logs and any available `playwright-shard-*` artifacts if the check cannot combine all results. Use **Re-run failed jobs** after a temporary download error. The rerun uses the saved shard plan when GitHub can restore it. If Snapshot Autofix removed the `update-snapshots` label after a failure with incomplete results, add it again after the rerun finishes.
+
+The `playwright_test_stats` artifact reports the longest shard session and sums memory measurements across shards. Worker IDs include the shard number.
 
 ## Updating screenshots
 
 CI checks the `linux` snapshots. On a pull request, add the `update-snapshots` label before the Playwright run or after it has failed. When that run fails because snapshots are missing or mismatched, [Snapshot Autofix](../.github/workflows/snapshot-autofix.yml) opens a pull request with the updated `linux` images. A pass, or a failure that produced no snapshot updates, removes the label. Review that pull request before merging it.
 
-To pull the same images into your checkout, push your branch and run `make update-snapshots`. The script looks up the Playwright run for your local `HEAD`. If that run failed, it merges the artifact's `snapshot-updates` folder into `e2e_playwright/__snapshots__/`. If the run passed, or there is no run for that commit yet, it exits. It waits while the run is still in progress. `make update-snapshots-changed` does the same for the changed-files workflow.
+To get the same images in your checkout, push your branch. Then run `make update-snapshots`. The script waits for the Playwright run for your local `HEAD` to finish. If the latest `playwright-e2e-tests` check fails and uploads results, the script copies images from `snapshot-updates/` into `e2e_playwright/__snapshots__/`. The script exits if the run passes or if it finds no run. Run `make update-snapshots-changed` to get images from the changed-files workflow.
 
 `make update-snapshots` does not regenerate snapshots for your local OS. Re-run the test locally to write missing images under `__snapshots__/<os>/`. Only `__snapshots__/linux/` is committed. Other OS folders are gitignored. On Linux, a local run writes into that committed folder, so prefer the images CI produces.
 

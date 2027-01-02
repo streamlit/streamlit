@@ -293,6 +293,36 @@ describe("statisticsUtils", () => {
       expect(stats.avgLength).toBe(0)
     })
 
+    it("counts numbers, bigints, and booleans by their string form", () => {
+      const stats = computeTextStatistics(
+        ["1", 1, BigInt(1), true, null],
+        false
+      )
+
+      expect(stats).toMatchObject({
+        count: 4,
+        empty: 1,
+        unique: 2,
+        minLength: 1,
+        maxLength: 4,
+        avgLength: 1.75,
+        topValues: [
+          { value: "1", count: 3, percentage: 75 },
+          { value: "true", count: 1, percentage: 25 },
+        ],
+      })
+    })
+
+    it("skips objects without counting them as values or as empty", () => {
+      const stats = computeTextStatistics(["a", { b: 1 }, ["c"]], false)
+
+      expect(stats.count).toBe(1)
+      expect(stats.empty).toBe(0)
+      expect(stats.topValues).toEqual([
+        { value: "a", count: 1, percentage: 100 },
+      ])
+    })
+
     it("limits top values to 5", () => {
       const values = [
         "a",
@@ -404,6 +434,23 @@ describe("statisticsUtils", () => {
         "3 hours"
       )
     })
+
+    it.each([
+      { seconds: 21 * 24 * 60 * 60, expected: "3 weeks" },
+      { seconds: 7 * 24 * 60 * 60, expected: "1 week" },
+      { seconds: 45 * 60, expected: "45 minutes" },
+      { seconds: 60, expected: "1 minute" },
+      { seconds: 59, expected: "59 seconds" },
+      { seconds: 0, expected: "0 seconds" },
+    ])(
+      "describes a range of $seconds seconds as $expected",
+      ({ seconds, expected }) => {
+        const start = Date.UTC(2023, 0, 1)
+        const values = [new Date(start), new Date(start + seconds * 1000)]
+
+        expect(computeDateTimeStatistics(values, false).range).toBe(expected)
+      }
+    )
 
     it("preserves timezone parameter in statistics", () => {
       const values = [new Date("2023-01-01"), new Date("2023-01-02")]

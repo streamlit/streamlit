@@ -67,7 +67,7 @@ Read the whole snapshot by default, since a change can break parts of the page y
 
 Request fields:
 
-- `widget_state`: element keys to values, as in `st.session_state`. The element's `value_schema` and `props` (`options`, bounds) give the legal values; unmentioned widgets keep theirs.
+- `widget_state`: element keys to values, as in `st.session_state`. The element's `value_schema` and `props` (`options`, bounds, `max_chars`) give the legal values; unmentioned widgets keep theirs.
 - `trigger`: `{"key": "..."}` clicks one button per request. `st.chat_input` also takes `"value"`. For an `st.form`, send its fields in `widget_state` and its submit button in `trigger` in the same request.
 - `page`: a `url_path` from the snapshot's `pages`, to switch pages.
 - `query_params`: for example `{"region": ["Europe"]}`.

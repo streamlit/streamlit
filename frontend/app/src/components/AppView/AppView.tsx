@@ -347,12 +347,35 @@ function AppView(props: AppViewProps): ReactElement {
     isEffectivelyLocked,
   ])
 
+  const expandButtonRef = useRef<HTMLButtonElement>(null)
+  const collapseButtonRef = useRef<HTMLButtonElement>(null)
+  const shouldMoveFocusRef = useRef(false)
+
+  // Activating the expand or collapse button unmounts it, which would drop
+  // focus to the page body. Move focus to the control that replaces it: the
+  // collapse button in the opened sidebar, or the expand button in the header.
+  // Both only mount once the sidebar's state has changed, so this can't run in
+  // the click handler.
+  useEffect(() => {
+    if (shouldMoveFocusRef.current) {
+      const target = isSidebarCollapsed ? expandButtonRef : collapseButtonRef
+      // The sidebar slides in from off-screen, so don't let focusing scroll.
+      target.current?.focus({ preventScroll: true })
+    }
+    shouldMoveFocusRef.current = false
+  }, [isSidebarCollapsed])
+
   const setSidebarCollapsedWithOptionalPersistence = useCallback(
-    (isCollapsed: boolean, shouldPersist: boolean = true) => {
+    (
+      isCollapsed: boolean,
+      shouldPersist: boolean = true,
+      shouldMoveFocus: boolean = false
+    ) => {
       // Locked sidebar (desktop only) cannot be collapsed; skip localStorage writes.
       if (isEffectivelyLocked) {
         return
       }
+      shouldMoveFocusRef.current = shouldMoveFocus
       setSidebarIsCollapsed(isCollapsed)
       if (shouldPersist) {
         saveSidebarState(pageLinkBaseUrl, isCollapsed)
@@ -362,8 +385,18 @@ function AppView(props: AppViewProps): ReactElement {
   )
 
   const toggleSidebar = useCallback(() => {
-    setSidebarCollapsedWithOptionalPersistence(!isSidebarCollapsed, true)
+    setSidebarCollapsedWithOptionalPersistence(!isSidebarCollapsed, true, true)
   }, [setSidebarCollapsedWithOptionalPersistence, isSidebarCollapsed])
+
+  // An open overlay sidebar covers the page, so keep the page out of the Tab
+  // order and the accessibility tree. React Aria popups clear `inert` from the
+  // sidebar's siblings when they close, so set it on the header and main
+  // elements inside their wrapper, and unmount the skip link, which is itself a
+  // sibling. Toasts and the skills nudge stack above the overlay, so they stay
+  // reachable.
+  const isOverlaySidebarOpen =
+    showSidebar && isMobileViewport && !isSidebarCollapsed
+  const pageInert = isOverlaySidebarOpen ? "" : undefined
 
   // logo component to be used in the header when sidebar is closed
   const logoElement = appLogo ? (
@@ -395,13 +428,14 @@ function AppView(props: AppViewProps): ReactElement {
       data-testid="stAppViewContainer"
       data-layout={layout}
     >
-      <SkipToContentLink />
+      {!isOverlaySidebarOpen && <SkipToContentLink />}
       {showSidebar && (
         <Profiler id="Sidebar">
           <ThemedSidebar
             endpoints={endpoints}
             hasElements={hasSidebarElements}
             isCollapsed={isSidebarCollapsed}
+            collapseButtonRef={collapseButtonRef}
             onToggleCollapse={setSidebarCollapsedWithOptionalPersistence}
             widgetsDisabled={widgetsDisabled}
           >
@@ -416,6 +450,8 @@ function AppView(props: AppViewProps): ReactElement {
           hasSidebar={showSidebar}
           isSidebarOpen={showSidebar && !isSidebarCollapsed}
           onToggleSidebar={toggleSidebar}
+          expandButtonRef={expandButtonRef}
+          inert={pageInert}
           navigation={
             navigationPosition === Navigation.Position.TOP &&
             shouldShowNavigation(appPages) ? (
@@ -436,6 +472,7 @@ function AppView(props: AppViewProps): ReactElement {
           disableScrolling={disableScrolling}
           className="stMain"
           data-testid="stMain"
+          inert={pageInert}
         >
           <Profiler id="Main">
             <StyledAppViewBlockContainer

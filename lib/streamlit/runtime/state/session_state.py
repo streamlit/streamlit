@@ -1912,6 +1912,7 @@ class SessionState:
             self._pending_resync.discard(widget_id)
             client_value_refused = True
 
+        previous_metadata = self._get_widget_metadata(widget_id)
         self._set_widget_metadata(metadata)
         if user_key is not None:
             # If the widget has a user_key, update its user_key:widget_id mapping
@@ -2105,6 +2106,7 @@ class SessionState:
             widget_value_changed,
             incoming_serialized_value=incoming_serialized_value,
             incoming_serialized_values=incoming_serialized_values,
+            previous_metadata=previous_metadata,
         )
 
     def _check_unregistered_client_value(

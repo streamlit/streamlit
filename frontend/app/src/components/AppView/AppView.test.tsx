@@ -42,6 +42,7 @@ import {
 } from "@streamlit/lib/testing"
 import {
   Block as BlockProto,
+  ChatInput as ChatInputProto,
   Element,
   ForwardMsgMetadata,
   Logo as LogoProto,
@@ -160,6 +161,8 @@ function createChatInputNode(
         placeholder: "Enter Text Here",
         disabled: false,
         default: "",
+        acceptFile: ChatInputProto.AcceptFile.NONE,
+        fileType: [],
         isAutoPositionedAtBottom,
       },
     }),
@@ -269,6 +272,55 @@ describe("AppView element", () => {
         toastQueue.close(t.key)
       )
     })
+  })
+
+  it("moves the toast region below the measured skills nudge and back once it is gone", () => {
+    const resizeCallbacks = new Map<HTMLElement, ResizeObserverCallback>()
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private readonly callback: ResizeObserverCallback) {}
+
+        observe(element: HTMLElement): void {
+          resizeCallbacks.set(element, this.callback)
+        }
+
+        unobserve(): void {}
+
+        disconnect(): void {}
+      }
+    )
+
+    try {
+      const props = getProps()
+      const { rerender } = render(
+        <AppView {...props} skillsNudge={<div>nudge</div>} />
+      )
+      act(() => {
+        toastQueue.add({ body: "test toast" }, { timeout: undefined })
+      })
+      const toastRegion = screen.getByTestId("stToastContainer")
+      expect(toastRegion.style.top).toBe("")
+
+      const anchor = screen.getByTestId("stSkillsNudgeAnchor")
+      act(() => {
+        resizeCallbacks.get(anchor)?.(
+          [{ contentRect: { height: 120 } } as ResizeObserverEntry],
+          {} as ResizeObserver
+        )
+      })
+      expect(toastRegion.style.top).toContain("120px")
+
+      rerender(<AppView {...props} />)
+      expect(screen.getByTestId("stToastContainer").style.top).toBe("")
+    } finally {
+      act(() => {
+        toastQueue.visibleToasts.forEach((t: { key: string }) =>
+          toastQueue.close(t.key)
+        )
+      })
+      vi.unstubAllGlobals()
+    }
   })
 
   it("does not render the nudge anchor when no nudge is provided", () => {
@@ -484,6 +536,35 @@ describe("AppView element", () => {
     const style = window.getComputedStyle(screen.getByTestId("stMain"))
     expect(style.overflow).toEqual("auto")
   })
+
+  it.each([
+    { name: "main container", overrides: () => ({}) },
+    {
+      name: "scroll-to-bottom container",
+      overrides: () => ({
+        elements: appRootWithBottom([createChatInputNode("123", true)]),
+      }),
+    },
+  ])(
+    "applies the header scroll margin to a focused widget in the $name",
+    ({ overrides }) => {
+      render(<AppView {...getProps(overrides())} />)
+      // Nested like a real widget, so a direct-child-only selector would miss it.
+      const widget = document.createElement("button")
+      const otherWidget = document.createElement("button")
+      screen.getByTestId("stMainBlockContainer").append(widget, otherWidget)
+
+      act(() => widget.focus())
+
+      expect(widget).toHaveStyle({
+        scrollMarginTop: mockTheme.emotion.sizes.headerHeight,
+      })
+      // Only the focused widget gets the margin.
+      expect(otherWidget).not.toHaveStyle({
+        scrollMarginTop: mockTheme.emotion.sizes.headerHeight,
+      })
+    }
+  )
 
   describe("top padding logic", () => {
     const getMainBlockContainerStyle = (): CSSStyleDeclaration => {
@@ -1658,6 +1739,64 @@ describe("AppView element", () => {
     })
   })
 
+  describe("sidebar with hidden navigation while a run replaces its content", () => {
+    const elementsWithSidebarContent = (): AppRoot =>
+      new AppRoot(
+        FAKE_SCRIPT_HASH,
+        new BlockNode(FAKE_SCRIPT_HASH, [
+          createAllowEmptyBlock(),
+          createAllowEmptyBlock([
+            new ElementNode(
+              makeElementWithInfoText("sidebar content"),
+              ForwardMsgMetadata.create({}),
+              "no script run id",
+              FAKE_SCRIPT_HASH
+            ),
+          ]),
+          createAllowEmptyBlock(),
+          createAllowEmptyBlock(),
+        ])
+      )
+
+    /** Runs every script-finished handler that AppView has not removed. */
+    const finishScript = (props: AppViewProps): void => {
+      const registrations = new Map<() => void, number>()
+      const tally = (calls: [() => void][], delta: number): void => {
+        calls.forEach(([handler]) => {
+          registrations.set(handler, (registrations.get(handler) ?? 0) + delta)
+        })
+      }
+      tally(vi.mocked(props.addScriptFinishedHandler).mock.calls, 1)
+      tally(vi.mocked(props.removeScriptFinishedHandler).mock.calls, -1)
+      const activeHandlers = Array.from(registrations)
+        .filter(([, count]) => count > 0)
+        .map(([handler]) => handler)
+      if (activeHandlers.length === 0) {
+        throw new Error("AppView did not register a script-finished handler")
+      }
+      act(() => {
+        activeHandlers.forEach(handler => handler())
+      })
+    }
+
+    it("keeps the emptied sidebar until the script finishes, then removes it", () => {
+      const props = getProps({ elements: elementsWithSidebarContent() })
+      const { rerenderWithContexts } = renderAppView(props, {
+        sidebarConfigContext: { hideSidebarNav: true },
+      })
+      expect(screen.getByTestId("stSidebar")).toBeVisible()
+
+      rerenderWithContexts(
+        <AppView {...props} elements={AppRoot.empty(FAKE_SCRIPT_HASH, true)} />
+      )
+      expect(screen.getByTestId("stSidebar")).toBeVisible()
+      expect(screen.queryByText("sidebar content")).not.toBeInTheDocument()
+
+      finishScript(props)
+      expect(screen.queryByTestId("stSidebar")).not.toBeInTheDocument()
+    })
+  })
+
   describe("sidebar toggle state persistence", () => {
     let elementsWithSidebar: AppRoot
 
@@ -1817,6 +1956,162 @@ describe("AppView element", () => {
         "false"
       )
       expect(window.localStorage.getItem("stSidebarCollapsed-")).toBe("false")
+    })
+
+    it("moves focus to the expand button after collapsing with the collapse button", async () => {
+      const user = userEvent.setup()
+      renderAppViewWithSidebar(PageConfig.SidebarState.EXPANDED)
+
+      // Reach the collapse button with the keyboard, then activate it.
+      await user.tab()
+      await user.tab()
+      expect(
+        screen.getByRole("button", { name: "Collapse sidebar" })
+      ).toHaveFocus()
+      await user.keyboard("{Enter}")
+
+      expect(screen.getByTestId("stSidebar")).toHaveAttribute(
+        "data-collapsed",
+        "true"
+      )
+      expect(
+        screen.getByRole("button", { name: "Expand sidebar" })
+      ).toHaveFocus()
+    })
+
+    it("moves focus into the sidebar after expanding with the expand button", async () => {
+      const user = userEvent.setup()
+      renderAppViewWithSidebar(PageConfig.SidebarState.COLLAPSED)
+
+      await user.click(screen.getByRole("button", { name: "Expand sidebar" }))
+
+      expect(screen.getByTestId("stSidebar")).toHaveAttribute(
+        "data-collapsed",
+        "false"
+      )
+      expect(
+        screen.getByRole("button", { name: "Collapse sidebar" })
+      ).toHaveFocus()
+    })
+
+    describe("with an overlay sidebar", () => {
+      const setWindowWidth = (width: number): void => {
+        act(() => {
+          Object.defineProperty(window, "innerWidth", {
+            value: width,
+            writable: true,
+            configurable: true,
+          })
+          window.dispatchEvent(new Event("resize"))
+        })
+      }
+
+      beforeEach(() => {
+        setWindowWidth(500)
+      })
+
+      afterEach(() => {
+        // Restore the default test viewport width.
+        setWindowWidth(1024)
+      })
+
+      it("makes the page inert and closes on Escape, returning focus to the expand button", async () => {
+        const user = userEvent.setup()
+        renderAppViewWithSidebar(PageConfig.SidebarState.COLLAPSED)
+        expect(screen.getByTestId("stMain").hasAttribute("inert")).toBe(false)
+
+        await user.click(
+          screen.getByRole("button", { name: "Expand sidebar" })
+        )
+
+        expect(
+          screen.getByRole("button", { name: "Collapse sidebar" })
+        ).toHaveFocus()
+        expect(screen.getByTestId("stMain").hasAttribute("inert")).toBe(true)
+        expect(screen.getByTestId("stHeader").hasAttribute("inert")).toBe(true)
+        // The skip link would target the inert main area, so it isn't rendered.
+        expect(screen.queryByTestId("stSkipToContent")).not.toBeInTheDocument()
+
+        await user.keyboard("{Escape}")
+
+        expect(screen.getByTestId("stSidebar")).toHaveAttribute(
+          "data-collapsed",
+          "true"
+        )
+        expect(
+          screen.getByRole("button", { name: "Expand sidebar" })
+        ).toHaveFocus()
+        expect(screen.getByTestId("stMain").hasAttribute("inert")).toBe(false)
+        expect(screen.getByTestId("stHeader").hasAttribute("inert")).toBe(
+          false
+        )
+        expect(screen.getByTestId("stSkipToContent")).toBeVisible()
+      })
+
+      it("makes the scroll-to-bottom main container inert in apps with a pinned chat input", async () => {
+        const user = userEvent.setup()
+        const bottomWithChatInput = new BlockNode(
+          FAKE_SCRIPT_HASH,
+          [createChatInputNode("chat", true)],
+          new BlockProto({ allowEmpty: true })
+        )
+        const elements = new AppRoot(
+          FAKE_SCRIPT_HASH,
+          new BlockNode(FAKE_SCRIPT_HASH, [
+            elementsWithSidebar.main,
+            elementsWithSidebar.sidebar,
+            elementsWithSidebar.event,
+            bottomWithChatInput,
+          ])
+        )
+        renderAppView(
+          { elements },
+          {
+            sidebarConfigContext: {
+              initialSidebarState: PageConfig.SidebarState.COLLAPSED,
+            },
+          }
+        )
+        const container = screen.getByTestId("stAppScrollToBottomContainer")
+        expect(container.hasAttribute("inert")).toBe(false)
+
+        await user.click(
+          screen.getByRole("button", { name: "Expand sidebar" })
+        )
+
+        expect(container.hasAttribute("inert")).toBe(true)
+      })
+    })
+
+    it("does not move focus to the expand button when the sidebar collapses on its own", () => {
+      renderAppViewWithSidebar(PageConfig.SidebarState.EXPANDED)
+
+      // Narrowing the window auto-collapses the sidebar without the user
+      // activating the collapse button.
+      const setWindowWidth = (width: number): void => {
+        act(() => {
+          Object.defineProperty(window, "innerWidth", {
+            value: width,
+            writable: true,
+            configurable: true,
+          })
+          window.dispatchEvent(new Event("resize"))
+        })
+      }
+      setWindowWidth(500)
+
+      try {
+        expect(screen.getByTestId("stSidebar")).toHaveAttribute(
+          "data-collapsed",
+          "true"
+        )
+        expect(
+          screen.getByRole("button", { name: "Expand sidebar" })
+        ).not.toHaveFocus()
+      } finally {
+        // Restore the default test viewport width.
+        setWindowWidth(1024)
+      }
     })
   })
 })

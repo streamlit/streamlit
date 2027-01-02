@@ -431,3 +431,38 @@ st.write(
     "Default time range slider value:",
     f"{default_time_range[0]} {default_time_range[1]}",
 )
+
+# Float sliders whose bounds have more decimals than their step. React Aria
+# rounds a thumb at either end to the step's precision, 0.12 for
+# min_value=0.123 and 1.0 for max_value=0.9996, and the slider commits the
+# bound instead.
+rounded_min_value = st.slider(
+    "Rounded min slider", min_value=0.123, max_value=1.0, value=0.5, step=0.1
+)
+st.write("Rounded min slider value:", rounded_min_value)
+rounded_max_value = st.slider(
+    "Rounded max slider", min_value=0.0, max_value=0.9996, value=0.5, step=0.1
+)
+st.write("Rounded max slider value:", rounded_max_value)
+# React Aria rounds both thumbs of a range when it renders, so End on the
+# lower thumb gives [1.0, 1.0], which commits as max_value at both ends.
+rounded_range_value = st.slider(
+    "Rounded range slider",
+    min_value=0.0,
+    max_value=0.9996,
+    value=(0.0, 0.9996),
+    step=0.1,
+)
+st.write(
+    "Rounded range slider value:",
+    f"{rounded_range_value[0]} {rounded_range_value[1]}",
+)
+
+# Whole steps from a fractional min. Float error puts the last step at
+# 0.10000000000000009, past max_value, and can reverse a range's ends.
+whole_step_value = st.slider("Whole step slider", -3.9, 0.1, step=1.0)
+st.write("Whole step slider value:", whole_step_value)
+whole_step_range = st.slider("Whole step range slider", -3.9, 6.1, (-3.9, 6.1), 1.0)
+st.write(
+    "Whole step range slider value:", f"{whole_step_range[0]} {whole_step_range[1]}"
+)

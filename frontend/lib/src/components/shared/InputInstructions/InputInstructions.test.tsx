@@ -90,6 +90,15 @@ describe("InputInstructions", () => {
     )
   })
 
+  it("counts each astral emoji as one character", () => {
+    const props = getProps({ value: "\u{1F600}\u{1F600}", maxLength: 3 })
+    render(<InputInstructions {...props} />)
+
+    expect(screen.getByTestId("InputInstructions").textContent).toBe(
+      "Press Enter to apply2/3"
+    )
+  })
+
   describe("Chat type", () => {
     const props = getProps({
       type: "chat",

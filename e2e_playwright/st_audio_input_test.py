@@ -269,7 +269,6 @@ def test_help_tooltip(app: Page):
 
 
 @pytest.mark.skip_browser("webkit")  # Webkit CI audio permission issue
-@pytest.mark.flaky(reruns=3)  # Firefox occasionally crashes during media API usage
 def test_recording_lifecycle(app: Page):
     """Test complete recording lifecycle: record, stop, clear, re-record."""
     grant_microphone_permissions(app)
@@ -309,7 +308,6 @@ def test_recording_lifecycle(app: Page):
 
 
 @pytest.mark.skip_browser("webkit")  # Webkit CI audio permission issue
-@pytest.mark.flaky(reruns=3)  # Firefox occasionally crashes during media API usage
 def test_recording_in_sidebar(app: Page):
     """Test that a sidebar recording shows its waveform instead of the error state."""
     grant_microphone_permissions(app)
@@ -431,9 +429,6 @@ def test_download_file(app: Page):
 
 
 @pytest.mark.skip_browser("webkit")  # Webkit CI audio permission issue
-@pytest.mark.flaky(
-    reruns=3
-)  # Firefox blob downloads in sandboxed iframes are unreliable
 def test_download_in_iframe(iframed_app: IframedPage):
     """Test that the audio file can be downloaded within an iframe."""
     page = iframed_app.page

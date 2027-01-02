@@ -32,7 +32,7 @@ frontend                  Build the frontend.
 frontend-with-profiler    Build the frontend with the profiler enabled.
 frontend-fast             Build the frontend (as fast as possible).
 frontend-dev              Start the frontend development server.
-debug                     Start Streamlit and Vite dev server for debugging. Use via `make debug my-script.py`.
+debug                     Start Streamlit and Vite. Use make debug <script.py>. Set DEBUG_HEADLESS=true to skip the browser.
 frontend-lint             Lint and check formatting of frontend files.
 frontend-types            Run the frontend type checker.
 frontend-format           Format frontend files.
@@ -54,7 +54,7 @@ trace-e2e-test            Run e2e test with tracing and view it. Use via `make t
 lighthouse-tests          Run Lighthouse performance tests.
 bare-execution-tests      Run all e2e tests in bare mode.
 cli-smoke-tests           Run CLI smoke tests.
-check                     Run all checks (format, lint, types, unit tests) on changed files only. Useful to verify the current state of the codebase before committing.
+check                     Apply fixes and check changed files. Set BASE to include committed changes.
 autofix                   Autofix linting and formatting errors.
 package                   Create Python wheel files in `dist/`.
 package-from-build        Create Python wheel files after building the frontend and protobufs.
