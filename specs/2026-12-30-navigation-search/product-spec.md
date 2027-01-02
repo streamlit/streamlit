@@ -105,6 +105,8 @@ pages = [st.Page("overview.py"), st.Page("order.py", visibility="hidden")]
 
 
 def search(query: str) -> list[str]:
+    if not query:
+        return []
     return [f":material/receipt: Order {order_id}" for order_id in find_orders(query)]
 
 
@@ -209,7 +211,7 @@ top-navigation icon's position, and the mobile dialog need a design pass.
 - **One visible page or none:** Streamlit hides the navigation. With `search=True` there is nothing
   to search, so search is unavailable too. With a function, the search field appears without the page
   list. The number of pages can change between runs, so neither case raises an error.
-- **Apps with a `pages/` directory** don't call `st.navigation` and don't get search.
+- **Automatic `pages/` navigation** doesn't use `st.navigation`, so it doesn't get search.
 
 #### Shortcut
 
@@ -219,16 +221,16 @@ another field.
 - A button on the current page that already uses this shortcut keeps it. The search field then hides
   its shortcut hint and stays clickable.
 - The shortcut does nothing while an `st.dialog` is open.
-- In an embedded app, it works only while the app has focus. The host page or browser may use the
-  same keys otherwise.
+- In an embedded app, it works only while the app has focus.
 
 #### Page results
 
 - Pages are matched in the browser, without a rerun or a server request.
-- The query is matched against the title, the section, and `st.Page(help=...)`. Titles match fuzzily,
-  as in `st.selectbox`, and rank first. Sections and help text match by substring, because fuzzy
-  matching on longer text returns unrelated pages. When a function is set, titles match by substring
-  too. Otherwise, typing `acme` and pressing `Enter` could open "Account management".
+- The query is matched against the displayed text of the title, the section, and `st.Page(help=...)`.
+  Titles match fuzzily, as in `st.selectbox`, and rank first. Sections and help text match by
+  substring, because fuzzy matching on longer text returns unrelated pages. When a function is set,
+  titles match by substring too. Otherwise, typing `acme` and pressing `Enter` could open "Account
+  management".
 - An empty query lists pages in navigation order.
 - Selecting a page does the same as clicking it in the navigation. External pages open in a new tab.
 - Pages with `visibility="hidden"` are never listed. The search function can offer them, which suits
@@ -237,23 +239,24 @@ another field.
 #### Results from the function
 
 - **When it's called:** when the dialog opens, with `""`, and after each 300ms pause in typing, with
-  the query as typed. The empty call lets an app offer actions or recent items. The function should
-  return `[]` if it has nothing to suggest.
+  the query as typed. For the empty call, an app can offer actions or recent items, or return `[]`.
 - **Order:** results keep the order the function returned, and Streamlit doesn't filter them again.
-  They appear below the pages. When a function is set, at most five pages are shown, so the app's
-  results stay in view. A note says when more pages match.
+  They appear below the pages. When a function is set, at most five pages are shown, with a note if
+  more match, so the app's results stay in view.
 - **Highlight and `Enter`:** when the query changes, the first matching page is highlighted, and the
   app's results for the previous query are dimmed and can't be selected. New results don't move the
   highlight. If no page matches, the first result is highlighted when it arrives. `Enter` does nothing
   while no row is highlighted, so it never picks a result the user hasn't seen.
-- **Late responses:** a response for an older query is dropped.
-- **Limit:** the first 50 results are shown. If there are more, a note asks the user to refine the
-  query, so a cut-off list doesn't look complete ($43).
-- **Failures:** if the function raises, times out, or returns an unsupported type, the dialog shows
-  "Search failed" in place of its results. Page results keep working. Functions should return a
-  `Sequence`. Other iterables are tolerated at runtime, but a bare `str` is rejected rather than split
-  into characters. The server logs the exception type and location, but not the message, which can
-  contain the query. The browser receives neither.
+- **Loading and no matches:** the dialog shows a loading indicator while it waits for the function,
+  and "No results" if nothing matches.
+- **Stale results:** a response for an older query is dropped. If a rerun replaces the function with a
+  `bool`, the dialog removes its results and ignores any that are still loading.
+- **Limit:** the first 50 results are shown, with a note to refine the query if there are more ($43).
+- **Failures:** if the function raises, times out, can't start because too many calls are running, or
+  returns an unsupported type, the dialog shows "Search failed" in place of its results. Page results
+  keep working. A bare `str` is rejected rather than split into characters. Iterables other than a
+  `Sequence` are tolerated. The server logs the exception type and location, but not the message,
+  which can contain the query. None of this reaches the browser.
 
 #### Writing the search function
 
@@ -273,19 +276,17 @@ still loading. It follows the contract in the
   registered again on every full rerun, so they stay current. A cached function must receive such
   values as arguments, or one user could see results cached for another.
 
-Search differs only where picking a result is the goal: items can be any object, the first row is
-highlighted, and failures are shown. A missing suggestion can be ignored, but here the results are
-what the user asked for.
+Unlike with suggestions, items can be any object, the first row is highlighted, and failures are
+shown, because the results are what the user asked for.
 
 #### Selecting a result
 
 - Once the server accepts the selection, the dialog closes and the app reruns. `on_search_select(item)`
   runs once at the start of that rerun, like any other callback, so `st.switch_page`,
-  `st.session_state`, and `st.user` all work. If the callback doesn't switch pages, the current page
-  reruns.
+  `st.session_state`, and `st.user` all work.
 - The item is the same object the function returned. The server keeps only the latest results of each
-  session, until new ones arrive, search is turned off, or the session ends. The browser only receives
-  labels.
+  session, until new ones arrive, `search` is no longer a function, or the session ends. The browser
+  only receives labels.
 - The item goes to the callback that was registered **together with the function that returned it**.
   A class defined in the app script is redefined on every rerun, so a newer callback would not
   recognize an older `Customer` with `isinstance`. Values the callback captured can be outdated, so one
@@ -295,14 +296,14 @@ what the user asked for.
 
 #### Errors
 
-These fail the same way on every run, so they raise immediately ($23), and type checkers flag them
-first:
+These fail the same way on every run, so they raise immediately ($23). Type overloads let type
+checkers flag them first:
 
 | Call | Error |
 | --- | --- |
 | `search` is a function and `on_search_select` is missing | `StreamlitMissingRequiredParameterError` |
 | `search` is neither a `bool` nor callable, or is an `async def` function | `StreamlitInvalidParameterTypeError` |
-| `on_search_select` is set but isn't callable | `StreamlitInvalidParameterTypeError` |
+| `on_search_select` is set but isn't callable, or is an `async def` function | `StreamlitInvalidParameterTypeError` |
 
 `on_search_select` is ignored when `search` is a `bool`, so an app can offer its own results only to
 some users with `search=search if allowed else True`.
@@ -324,9 +325,9 @@ some users with `search=search if allowed else True`.
 - Pros: No new class. Strings are enough to start, and objects avoid parsing IDs out of labels. The
   same kind of function can serve suggestions, and later `st.selectbox`.
 - Cons: One callback handles every kind of result. Results aren't links, so `Cmd/Ctrl`-click can't
-  open one in a new tab. The callback receives a value, while other callbacks read it from
-  `st.session_state[key]`, so this deviates from `$11 Patterns Are Sacred`. `st.navigation` has no
-  `key`, and adding one for this alone would be more to learn.
+  open one in a new tab. The callback receives a value and has no `args` or `kwargs`, while others
+  read the value from `st.session_state[key]`, so this deviates from `$11 Patterns Are Sacred`.
+  `st.navigation` has no `key`, and adding one for this alone would be more to learn.
 
 **Option 2: A result class**, `st.SearchResult(label, page=..., query_params=..., on_click=...)`
 
@@ -343,8 +344,7 @@ some users with `search=search if allowed else True`.
 **Option 4: Strings only**
 
 - Pros: The smallest contract.
-- Cons: Opening a record is the main use case, and it would require parsing an ID out of the label. Two
-  customers with the same name would be indistinguishable.
+- Cons: Opening a record is the main use case, and it would require parsing an ID out of the label.
 
 ### Where the API lives
 
@@ -387,7 +387,7 @@ should come first.
 
 | Item | ✅ or comment |
 | --- | --- |
-| Works on SiS, Cloud, etc? | ✅ Uses the app's own navigation and WebSocket connection. In an embedded app, the shortcut needs focus inside the app, and the search field works regardless. |
+| Works on SiS, Cloud, etc? | ✅ Uses the app's own navigation and WebSocket connection. |
 | No breaking API changes | ✅ Two keyword-only parameters. The defaults keep today's behavior. |
 | No new dependencies | ✅ React Aria and the fuzzy matcher used by `st.selectbox` already ship with Streamlit. The dialog should load on first use. |
 | Metrics collected | ✅ Whether `search` is off, on, or a function. Queries, labels, and results are never recorded or logged. |
