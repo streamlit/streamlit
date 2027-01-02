@@ -410,6 +410,13 @@ class InitialValue:
     """Used to represent the initial value of a widget."""
 
 
+@dataclass(frozen=True)
+class _StagedIndex:
+    """An option staged by position, whose label is sent without calling ``format_func``."""
+
+    index: int
+
+
 # TODO: This class serves as a fallback option for elements that have not
 # been implemented yet, as well as providing implementations of some
 # trivial methods. It may have significantly reduced scope once all elements
@@ -2886,7 +2893,7 @@ class Radio(Widget, Generic[T]):
 class Selectbox(Widget, Generic[T]):
     """A representation of ``st.selectbox``."""
 
-    _value: T | InitialValue | None
+    _value: T | _StagedIndex | InitialValue | None
 
     proto: SelectboxProto = field(repr=False)
     label: str
@@ -2903,6 +2910,9 @@ class Selectbox(Widget, Generic[T]):
     @property
     def index(self) -> int | None:
         """The index of the current selection. (int)"""  # noqa: D400
+        # Checked before the value, because the staged option can be None.
+        if isinstance(self._value, _StagedIndex):
+            return self._value.index
         if self.value is None:
             return None
 
@@ -2914,9 +2924,12 @@ class Selectbox(Widget, Generic[T]):
     @property
     def value(self) -> T | None:
         """The currently selected value from the options. (Any)"""  # noqa: D400
+        state = self.root.session_state
+        if isinstance(self._value, _StagedIndex):
+            assert state
+            return cast("T", state[TESTING_KEY][self.id]["options"][self._value.index])
         if not isinstance(self._value, InitialValue):
             return self._value
-        state = self.root.session_state
         assert state
         return cast("T", state[self.id])
 
@@ -2924,7 +2937,7 @@ class Selectbox(Widget, Generic[T]):
     def format_func(self) -> Callable[[Any], Any]:
         """The widget's formatting function for displaying options. (callable)"""  # noqa: D400
         ss = self.root.session_state
-        return cast("Callable[[Any], Any]", ss[TESTING_KEY][self.id])
+        return cast("Callable[[Any], Any]", ss[TESTING_KEY][self.id]["format_func"])
 
     def set_value(self, v: T | None) -> Selectbox[T]:
         """Set the selection by value."""
@@ -2938,7 +2951,8 @@ class Selectbox(Widget, Generic[T]):
         """Set the selection by index."""
         if index is None:
             return self.set_value(None)
-        return self.set_value(cast("T", self.options[index]))
+        # The range lookup resolves negative indices and rejects out-of-range ones.
+        return super().set_value(_StagedIndex(range(len(self.options))[index]))
 
     @property
     def _widget_state(self) -> WidgetState:
