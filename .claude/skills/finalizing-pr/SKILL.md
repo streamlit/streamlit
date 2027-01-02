@@ -124,3 +124,14 @@ gh run list --branch "$(git branch --show-current)" --workflow ai-pr-review.yml 
 ```
 
 Run `/fixing-pr` exactly once, whether step 11 was approved or ran out of iterations, so it can wait for CI (and AI QA / final review) and address any comments or QA findings. Do not request a second final review while one is pending; if AI QA stopped the final review, address the QA findings or failure before re-applying `ai-final-review`. After `/fixing-pr`, commit and push remaining changes.
+
+## Running in CI
+
+The `ai-implement-issue` workflow (`.github/workflows/ai-implement-issue.yml`) uses this skill with a read-only token, before a PR exists. `publish-bot-prs.yml` opens the PR after the run. `automerge-bot-prs.yml` then starts `ai-autofix.yml` for CI failures and review blockers and requests the final AI review, which replaces steps 11 and 12. These rules override the workflow above:
+
+- **Step 1:** Skip it. The environment is set up. Build the frontend only when you need it, for example for E2E tests.
+- **Steps 2 to 8:** Run them, with every subagent in the foreground. A background subagent can be cut off when the main agent finishes.
+- **E2E snapshots:** A new snapshot test fails with "Missing snapshot" on its first run. That is expected: the workflow leaves the new images out of the PR and has CI render them for every browser.
+- **Step 9:** Do not commit, push, or create a PR. Write the title, labels, and description that `/creating-pull-requests` asks for to the files the workflow prompt asks for. Mention open questions in the description.
+- **Steps 10 to 12:** Skip them.
+- **No `.github/workflows/` edits:** The bot that opens the PR can't push them.

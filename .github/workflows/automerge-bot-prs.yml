@@ -14,7 +14,8 @@
 #
 # A PR waits for a maintainer when it:
 # - was labeled do-not-merge by anyone but the AI review or AI QA
-# - changes E2E snapshots and no maintainer approved the latest commit
+# - implements an issue (ai-implement-issue.yml) or changes E2E snapshots, and no
+#   maintainer approved the latest commit
 # - changes .github/workflows/, which the App has no permission to merge
 # - changes other code-owned files. GitHub doesn't count GITHUB_TOKEN approvals as
 #   code-owner reviews.
@@ -408,7 +409,14 @@ jobs:
               const maintainerApproved = maintainerApprovals.length > 0;
               // An approval for an earlier commit may predate the merged snapshot PR.
               const maintainerApprovedHead = maintainerApprovals.some((review) => review.commit_id === sha);
-              if (!maintainerApprovedHead && changedPaths.some((file) => file.startsWith('e2e_playwright/__snapshots__/'))) {
+              // ai-implement-issue.yml names its branches ai-issue-<issue number>-<run number>. A
+              // maintainer always has to approve those PRs, but after the AI final review.
+              const implementsIssue = pr.head.ref.startsWith('ai-issue-');
+              if (
+                !maintainerApprovedHead &&
+                !implementsIssue &&
+                changedPaths.some((file) => file.startsWith('e2e_playwright/__snapshots__/'))
+              ) {
                 return wait('changes E2E snapshots, which a maintainer has to approve at the latest commit');
               }
 
@@ -421,6 +429,9 @@ jobs:
                   return { action: 'approve', reason: 'CI passed', sha };
                 }
                 return aiReviewDone ? wait("the AI final review didn't approve it") : requestAiReview;
+              }
+              if (implementsIssue && !maintainerApprovedHead) {
+                return wait('implements an issue, which a maintainer has to approve at the latest commit');
               }
 
               if (pr.mergeable_state === 'blocked') {

@@ -47,6 +47,7 @@ Every confirmed bug gets exactly one priority label, from `priority:P0` (critica
 
 - `upstream`: The bug is in an upstream library, such as Base Web, Glide Data Grid, Vega-Lite, Plotly, or Arrow.
 - `ai-review`: Adding it to an issue runs the [AI triage](#ai-triage). The workflow removes it again when it finishes.
+- `ai-autofix`: Adding it to an issue has an AI agent implement the bug fix or small enhancement and open a PR, through [`ai-implement-issue.yml`](../.github/workflows/ai-implement-issue.yml). The workflow comments on the issue instead when the change needs a product spec, is expected to change more than 3,000 lines, or can't be implemented as the issue stands. Add `papercut` to an enhancement that doesn't need a spec. To have it pick the next confirmed bug by priority and reactions, run the workflow manually without an issue number. The label stays on an issue while an agent works on it. On a PR, the label runs the [AI autofix](../.github/workflows/ai-autofix.yml) instead.
 
 ## Triage process
 
