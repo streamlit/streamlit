@@ -9,7 +9,7 @@ created: 2026-12-30
 
 Add a `search` parameter to `st.navigation` that puts a search field in the app's navigation, also
 opened with `Cmd/Ctrl+K`. `search=True` finds pages. Passing a function adds the app's own results,
-such as customers, orders, or actions, and `on_search_select` runs when the user picks one.
+such as customers, orders, or actions. `on_search_select` runs when the user picks one of those.
 
 ```python
 st.navigation(pages, search=True)
@@ -78,8 +78,8 @@ st.navigation(
 | Function | Users can search pages, plus whatever the function returns for the current query. |
 
 `on_search_select` is called with **the item the function returned**, not with its label. Each item's
-label is `str(item)`, the same default as `st.selectbox`. Labels support the same Markdown as other
-option labels, including Material icons.
+label is `str(item)`, the same default as `st.selectbox`. Labels support Markdown, including Material
+icons, as `st.radio` options do.
 
 The return value is unchanged: `st.navigation` returns the current `Page`.
 
@@ -101,6 +101,9 @@ st.navigation(pages, search=True).run()
 **Return strings:**
 
 ```python
+pages = [st.Page("overview.py"), st.Page("order.py", visibility="hidden")]
+
+
 def search(query: str) -> list[str]:
     return [f":material/receipt: Order {order_id}" for order_id in find_orders(query)]
 
@@ -140,6 +143,12 @@ class Question:
         return f":material/auto_awesome: Ask: {self.text}"
 
 
+pages = [
+    st.Page("overview.py"),
+    st.Page("chat.py"),
+    st.Page("customer.py", visibility="hidden"),  # Needs an ID, so it isn't listed.
+]
+
 team = st.user.team  # Read during the run, then used by the search function.
 
 
@@ -155,7 +164,7 @@ def open_result(result: Customer | Question | str) -> None:
     elif isinstance(result, Question):
         st.switch_page("chat.py", query_params={"q": result.text})
     else:
-        st.cache_data.clear()
+        find_customers.clear()  # Cached with @st.cache_data.
 
 
 st.navigation(pages, search=search, on_search_select=open_result).run()
@@ -174,9 +183,9 @@ Sidebar                      Dialog
 │ [logo]             « │     │ 🔍 acme                          │
 │ ┌──────────────────┐ │     ├──────────────────────────────────┤
 │ │ 🔍 Search     ⌘K │ │     │ Pages                            │
-│ └──────────────────┘ │     │   Acme migration                 │
+│ └──────────────────┘ │     │ ▸ Acme migration                 │
 │   Overview           │     │ Results                          │
-│   Revenue            │     │ ▸ 👤 Acme Corp                   │
+│   Revenue            │     │   👤 Acme Corp                   │
 │   Costs              │     │   👤 Acme Labs                   │
 └──────────────────────┘     │   ✨ Ask: acme                   │
                              └──────────────────────────────────┘
@@ -194,8 +203,9 @@ top-navigation icon's position, and the mobile dialog need a design pass.
   shortcut still works then.
 - **`position="top"`:** an icon button in the header. On mobile, top navigation already moves to the
   sidebar, and the search field goes with it.
-- **`position="hidden"`**, or `client.showSidebarNavigation = false`: only the shortcut opens search,
-  so touch users can't reach it.
+- **`position="hidden"`**, or `position="sidebar"` with `client.showSidebarNavigation = false`: only
+  the shortcut opens search. Touch users can't reach it, and neither can anyone on a page where a
+  button uses the same shortcut, so apps that rely on search should show the navigation.
 - **One visible page or none:** Streamlit hides the navigation. With `search=True` there is nothing
   to search, so search is unavailable too. With a function, the search field appears without the page
   list. The number of pages can change between runs, so neither case raises an error.
@@ -217,7 +227,8 @@ another field.
 - Pages are matched in the browser, without a rerun or a server request.
 - The query is matched against the title, the section, and `st.Page(help=...)`. Titles match fuzzily,
   as in `st.selectbox`, and rank first. Sections and help text match by substring, because fuzzy
-  matching on longer text returns unrelated pages.
+  matching on longer text returns unrelated pages. When a function is set, titles match by substring
+  too. Otherwise, typing `acme` and pressing `Enter` could open "Account management".
 - An empty query lists pages in navigation order.
 - Selecting a page does the same as clicking it in the navigation. External pages open in a new tab.
 - Pages with `visibility="hidden"` are never listed. The search function can offer them, which suits
@@ -226,67 +237,83 @@ another field.
 #### Results from the function
 
 - **When it's called:** when the dialog opens, with `""`, and after each 300ms pause in typing, with
-  the trimmed query. The empty call lets an app offer actions or recent items. The function should
+  the query as typed. The empty call lets an app offer actions or recent items. The function should
   return `[]` if it has nothing to suggest.
 - **Order:** results keep the order the function returned, and Streamlit doesn't filter them again.
   They appear below the pages. When a function is set, at most five pages are shown, so the app's
-  results stay in view.
-- **Late responses:** a response for an older query is dropped. New results never move the
-  highlighted row.
+  results stay in view. A note says when more pages match.
+- **Highlight and `Enter`:** when the query changes, the first matching page is highlighted, and the
+  app's results for the previous query are dimmed and can't be selected. New results don't move the
+  highlight. If no page matches, the first result is highlighted when it arrives. `Enter` does nothing
+  while no row is highlighted, so it never picks a result the user hasn't seen.
+- **Late responses:** a response for an older query is dropped.
 - **Limit:** the first 50 results are shown. If there are more, a note asks the user to refine the
   query, so a cut-off list doesn't look complete ($43).
-- **Failures:** if the function raises, times out, or returns something other than a collection of
-  items, the dialog shows "Search failed" in place of its results. A bare `str` is rejected rather
-  than split into characters. Page results keep working. The cause is logged on the server and not
-  sent to the browser.
+- **Failures:** if the function raises, times out, or returns an unsupported type, the dialog shows
+  "Search failed" in place of its results. Page results keep working. Any iterable is supported, in
+  iteration order, but a bare `str` is rejected rather than split into characters. The server logs
+  the exception type and location, but not the message, which can contain the query. The browser
+  receives neither.
+
+#### Writing the search function
 
 The function runs in a worker thread, outside a script run, so search stays responsive while a page is
-still loading. It follows the contract proposed separately for autocomplete suggestions in
-`st.text_input` (requested in [#7807](https://github.com/streamlit/streamlit/issues/7807)), and both
-should share one implementation:
+still loading. It follows the contract in the
+[proposed spec for autocomplete suggestions](https://github.com/streamlit/streamlit/pull/17007) in
+`st.text_input`, and both should share one implementation:
 
 - It must be fast, read-only, and safe to call concurrently. Functions decorated with
-  `@st.cache_data` work and are the main way to make repeated queries cheap.
-- `st.session_state`, `st.user`, and commands that display elements raise an error inside it. Outside
-  a script run, session state would resolve to a store shared by all sessions, and `st.user` would
-  look logged out, so a permission filter could return wrong results without anyone noticing.
+  `@st.cache_data` work and are the main way to make repeated queries cheap. The exception is
+  `scope="session"`, which needs a script run and raises.
+- `st.session_state`, `st.query_params`, `st.user`, `st.context`, and commands that display elements
+  raise an error inside it. Outside a script run, session state would resolve to a store shared by all
+  sessions, and `st.user` and `st.context` would be empty, so a permission filter could return wrong
+  results without anyone noticing.
 - Values it needs are read during the run and captured, as `team` is in the example. The function is
   registered again on every full rerun, so they stay current. A cached function must receive such
   values as arguments, or one user could see results cached for another.
 
-The one difference from suggestions is how failures are shown. A missing suggestion can be ignored,
-but here the results are what the user asked for.
+Search differs only where picking a result is the goal: items can be any object, the first row is
+highlighted, and failures are shown. A missing suggestion can be ignored, but here the results are
+what the user asked for.
 
 #### Selecting a result
 
-- The dialog closes and the app reruns. `on_search_select(item)` runs at the start of that rerun, like
-  any other callback, so `st.switch_page`, `st.session_state`, and `st.user` all work. If the
-  callback doesn't switch pages, the current page reruns.
-- The item is the same object the function returned. Streamlit keeps the results on the server while
-  they can be selected, and the browser only receives labels.
+- Once the server accepts the selection, the dialog closes and the app reruns. `on_search_select(item)`
+  runs once at the start of that rerun, like any other callback, so `st.switch_page`,
+  `st.session_state`, and `st.user` all work. If the callback doesn't switch pages, the current page
+  reruns.
+- The item is the same object the function returned. The server keeps only the latest results of each
+  session, until new ones arrive, search is turned off, or the session ends. The browser only receives
+  labels.
 - The item goes to the callback that was registered **together with the function that returned it**.
   A class defined in the app script is redefined on every rerun, so a newer callback would not
-  recognize an older `Customer` with `isinstance`.
-- If the results are gone, for example after a server restart, nothing runs and the dialog asks the
-  user to search again.
+  recognize an older `Customer` with `isinstance`. Values the callback captured can be outdated, so one
+  that changes data must check access again when it runs.
+- If the results are gone, for example after a server restart, the dialog stays open and asks the user
+  to search again. The selection triggers no callback and no rerun.
 
 #### Errors
 
-These fail the same way on every run, so they raise immediately ($23). Type overloads also express
-them, so type checkers flag the call first:
+These fail the same way on every run, so they raise immediately ($23), and type checkers flag them
+first:
 
 | Call | Error |
 | --- | --- |
 | `search` is a function and `on_search_select` is missing | `StreamlitMissingRequiredParameterError` |
-| `on_search_select` is set and `search` isn't a function | `StreamlitIncompatibleParametersError` |
-| `search` is neither a `bool` nor callable | `StreamlitInvalidParameterTypeError` |
+| `search` is neither a `bool` nor callable, or is an `async def` function | `StreamlitInvalidParameterTypeError` |
+| `on_search_select` is set but isn't callable | `StreamlitInvalidParameterTypeError` |
+
+`on_search_select` is ignored when `search` is a `bool`, so an app can offer its own results only to
+some users with `search=search if allowed else True`.
 
 #### Accessibility
 
 - Focus stays in the search field while the arrow keys move the highlight. `Enter` selects and `Esc`
   closes. Closing returns focus to where it was.
-- The first result is highlighted, so typing and pressing `Enter` is enough.
-- The number of results, loading, and failures are announced to screen readers.
+- The first row is highlighted, so typing and pressing `Enter` is enough to open a page.
+- The highlighted row, the number of results, loading, and failures are announced to screen readers.
+  The icon button, the dialog, and its search field have accessible names.
 
 ## Alternatives Considered
 
@@ -298,8 +325,8 @@ them, so type checkers flag the call first:
   same kind of function can serve suggestions, and later `st.selectbox`.
 - Cons: One callback handles every kind of result. Results aren't links, so `Cmd/Ctrl`-click can't
   open one in a new tab. The callback receives a value, while other callbacks read it from
-  `st.session_state[key]`. `st.navigation` has no `key`, and adding one for this alone would be more
-  to learn.
+  `st.session_state[key]`, so this deviates from `$11 Patterns Are Sacred`. `st.navigation` has no
+  `key`, and adding one for this alone would be more to learn.
 
 **Option 2: A result class**, `st.SearchResult(label, page=..., query_params=..., on_click=...)`
 
@@ -337,8 +364,8 @@ page list and its position, and exists once per app ($18).
 ## Rollout
 
 1. **`search=True`.** Useful on its own and handled in the browser.
-2. **`search` as a function, with `on_search_select`,** on the shared implementation for functions that
-   run without a rerun.
+2. **`search` as a function, with `on_search_select`.** This depends on the suggestions spec, which
+   defines how functions run without a rerun.
 
 ## Open Question
 
@@ -353,8 +380,8 @@ should come first.
 - **Results from individual pages,** available only while that page is open.
 - **A custom shortcut or placeholder, and opening search from code.** The last one would also give
   `position="hidden"` apps a clickable trigger.
-- **Agent API access.** The snapshot already lists every page. Calling the search function would need a
-  new operation in the protocol.
+- **AppTest and agent API access.** The agent snapshot already lists every page. Running a query and
+  selecting a result would need a new operation in both.
 
 ## Checklist
 
