@@ -31,9 +31,10 @@ The checks run in this order, and the first violation wins:
 5. The widget's own validator, ``WidgetMetadata.validator``.
 
 Validators share small helpers, such as ``one_of`` and ``items_of`` for a
-widget with a closed set of options, ``within`` for bounds, and ``item_count``
-and ``ordered`` for ranges. A rule only one widget family needs, such as the
-date layouts the browser sends, lives with that widget.
+widget with a closed set of options, ``within`` for bounds, ``item_count``
+and ``ordered`` for ranges, and ``text_length`` for ``max_chars``. A rule only
+one widget family needs, such as the date layouts the browser sends, lives with
+that widget.
 """
 
 from __future__ import annotations
@@ -96,6 +97,8 @@ ViolationKind: TypeAlias = Literal[
     # The value is not in a form the widget's frontend sends, such as a
     # fraction for a whole number or a date that is not YYYY-MM-DD.
     "malformed",
+    # The text is longer than the widget's `max_chars`.
+    "too_long",
 ]
 
 
@@ -130,7 +133,9 @@ _DEFAULT_FIELDS: Final[Mapping[ValueFieldName, frozenset[ValueFieldName]]] = {
 # Kinds a correct browser can cause in a sync race, such as a rerun that
 # disables a widget or changes its options just before the user's change
 # arrives. Log these at debug level, because a forged value of these kinds
-# looks the same as a race.
+# looks the same as a race. `too_long` is not one of them: `max_chars` is part
+# of a keyed widget's identity, so a rerun that changes it gives the widget a
+# new ID.
 _RACE_KINDS: Final[frozenset[ViolationKind]] = frozenset(
     {"disabled", "not_an_option", "too_many_items", "out_of_range", "unavailable"}
 )
@@ -211,6 +216,7 @@ _EXPLANATIONS: Final[Mapping[ViolationKind, str]] = {
         f"reversed. {_NEVER_SENT}"
     ),
     "malformed": f"It is not in a form the widget's frontend sends. {_NEVER_SENT}",
+    "too_long": f"It is longer than the widget's max_chars. {_NEVER_SENT}",
 }
 
 
@@ -420,6 +426,22 @@ def item_count(values: Sized, *, allowed: Collection[int]) -> Violation | None:
     return Violation(
         "bad_shape", MappingProxyType({"item_counts": tuple(sorted(allowed))})
     )
+
+
+def text_length(text: str, max_chars: int | None) -> Violation | None:
+    """Check text against a widget's ``max_chars``.
+
+    The browser counts characters as ``len()`` does, one per Unicode code
+    point, and ``0`` or ``None`` means no limit.
+
+    Returns
+    -------
+    Violation or None
+        ``too_long`` with ``max_chars``, or ``None``.
+    """
+    if not max_chars or len(text) <= max_chars:
+        return None
+    return Violation("too_long", MappingProxyType({"max_chars": max_chars}))
 
 
 def ordered(values: Sequence[Any]) -> Violation | None:

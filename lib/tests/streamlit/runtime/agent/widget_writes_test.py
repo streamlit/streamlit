@@ -639,6 +639,27 @@ class WidgetWritesTest(SnapshotCase):
                 ["2026-01-09", "2026-01-05"],
                 _Refused("'days' takes the lower end of its range first."),
             ),
+            (
+                "malformed_color",
+                "color",
+                "red",
+                _Refused("'color' takes a hex color as #rgb or #rrggbb."),
+            ),
+            # Only a missing field reads as the default.
+            (
+                "empty_color",
+                "color",
+                "",
+                _Refused("'color' takes a hex color as #rgb or #rrggbb."),
+            ),
+            (
+                "text_past_max_chars",
+                "short",
+                "abcd",
+                _Refused("'short' takes at most 3 characters"),
+            ),
+            # Each emoji counts as one character, as in the browser.
+            ("emoji_at_max_chars", "short", "😀😀😀", "😀😀😀"),
             # A bound with more decimals than the step is held as written.
             (
                 "slider_below_a_rounded_bound",
@@ -693,14 +714,15 @@ class WidgetWritesTest(SnapshotCase):
     def test_bounds_shapes_and_lengths(
         self, _name: str, key: str, sent: Any, expected: Any
     ) -> None:
-        """A value the widget would reset or sort is refused, naming the bound.
+        """A value the widget would reset, sort, or cut is refused, naming the bound.
 
         These are the refusals the OpenAPI document's `widget_state`
-        description lists for bounds, ranges, and layouts.
+        description lists for bounds, ranges, layouts, and `max_chars`.
         """
         render_value_widgets()
         st.number_input("Bounded", 0, 10, 5, key="bounded")
         st.number_input("At least zero", min_value=0, key="at_least_zero")
+        st.text_input("Short", max_chars=3, key="short")
         st.slider("Rounded", 0.123, 1.0, 0.5, step=0.1, key="rounded")
         st.datetime_input(
             "Window",
@@ -1052,15 +1074,6 @@ class WidgetWritesTest(SnapshotCase):
         _render_option_widgets()
         self._check({key: sent}, expected)
 
-    def test_a_color_the_widget_adjusts_is_applied_as_the_app_applies_it(
-        self,
-    ) -> None:
-        """A malformed color is accepted and reset to the default, as the
-        OpenAPI document's `widget_state` description says.
-        """
-        render_value_widgets()
-        self._check({"color": "red"}, "#000000")
-
     @parameterized.expand(
         [
             ("button", {"key": "go"}, True),
@@ -1075,13 +1088,17 @@ class WidgetWritesTest(SnapshotCase):
             (
                 "chat_empty_text",
                 {"key": "prompt", "value": ""},
-                _Refused("cannot be fired with empty text"),
+                _Refused("'prompt' takes non-empty text."),
             ),
             ("chat_whitespace_is_fired", {"key": "prompt", "value": "  "}, "  "),
             ("chat_without_text", {"key": "prompt"}, _Refused("string `value`")),
             ("chat_number", {"key": "prompt", "value": 5}, _Refused("string `value`")),
-            # The widget cuts text past `max_chars`, as a text input does.
-            ("chat_past_max_chars", {"key": "prompt", "value": "x" * 9}, "x" * 8),
+            (
+                "chat_past_max_chars",
+                {"key": "prompt", "value": "x" * 9},
+                _Refused("'prompt' takes at most 8 characters"),
+            ),
+            ("chat_at_max_chars", {"key": "prompt", "value": "x" * 8}, "x" * 8),
             ("menu_option", {"key": "menu", "value": "December"}, "December"),
             (
                 "menu_unknown_option",

@@ -538,6 +538,9 @@ def test_e2e_tests_log_every_refusal_at_warning(
         ("duplicate_items", logging.WARNING),
         ("out_of_range", logging.DEBUG),
         ("unavailable", logging.DEBUG),
+        # max_chars is part of a keyed widget's identity, so no rerun lowers it
+        # under the user.
+        ("too_long", logging.WARNING),
         ("bad_shape", logging.WARNING),
         ("malformed", logging.WARNING),
     ],
@@ -545,7 +548,7 @@ def test_e2e_tests_log_every_refusal_at_warning(
 def test_option_and_bound_kinds_log_at_their_level(
     records: list[logging.LogRecord], kind: ViolationKind, level: int
 ) -> None:
-    """A sync race can change options or bounds, but not a value's shape."""
+    """A sync race can change options or bounds, but not a shape or max_chars."""
     log_violation(_ID, Violation(kind), warned=set())
 
     assert [r.levelno for r in records] == [level]
@@ -742,6 +745,28 @@ def test_item_count_names_the_allowed_counts() -> None:
     assert widget_checks.item_count(_labels(), allowed={0, 1, 2}) is None
     assert widget_checks.item_count(_labels("a", "b", "c"), allowed={2, 0, 1}) == (
         Violation("bad_shape", {"item_counts": (0, 1, 2)})
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "max_chars", "fits"),
+    [
+        ("abc", 3, True),
+        ("abcd", 3, False),
+        # Each astral emoji counts as one character, as len() counts it.
+        ("\U0001f600\U0001f600\U0001f600", 3, True),
+        ("\U0001f600\U0001f600\U0001f600\U0001f600", 3, False),
+        # A flag is two code points.
+        ("a\U0001f1e9\U0001f1ea", 2, False),
+        # 0 and None mean no limit, as in the browser.
+        ("x" * 100, 0, True),
+        ("x" * 100, None, True),
+    ],
+)
+def test_text_length(text: str, max_chars: int | None, fits: bool) -> None:
+    """max_chars counts characters, one per Unicode code point."""
+    assert widget_checks.text_length(text, max_chars) == (
+        None if fits else Violation("too_long", {"max_chars": max_chars})
     )
 
 

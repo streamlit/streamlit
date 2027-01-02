@@ -19,6 +19,27 @@ import { renderHook, waitFor } from "@testing-library/react"
 import useOnInPutChange from "./useOnInputChange"
 
 describe("useOnInputChange", () => {
+  it("counts maxChars in characters, as the server does", () => {
+    const accepts = (text: string): boolean => {
+      const setUiValue = vi.fn()
+      const { result: onInputChange } = renderHook(() =>
+        useOnInPutChange({
+          formId: undefined,
+          maxChars: 3,
+          setDirty: vi.fn(),
+          setUiValue,
+          setValueWithSource: vi.fn(),
+        })
+      )
+      onInputChange.current({ target: { value: text } })
+      return setUiValue.mock.calls.length > 0
+    }
+
+    // Three astral emoji are six UTF-16 code units, but three characters.
+    expect(accepts("\u{1F600}".repeat(3))).toBe(true)
+    expect(accepts("\u{1F600}".repeat(4))).toBe(false)
+  })
+
   it("should call the setDirty, setUiValue, setValueWithSource callbacks because its in a form", async () => {
     const setDirtyCallback = vi.fn()
     const setUiValueCallback = vi.fn()

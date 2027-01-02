@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, Final, cast
 
 from streamlit.elements.lib import agent_spec
 from streamlit.elements.lib.form_utils import current_form_id
@@ -46,41 +46,79 @@ from streamlit.runtime.state import (
     WidgetArgs,
     WidgetCallback,
     WidgetKwargs,
+    get_session_state,
     register_widget,
     validate_on_change_mode,
+    widget_checks,
 )
 from streamlit.string_util import to_help_str
 
 if TYPE_CHECKING:
     from streamlit.delta_generator import DeltaGenerator
+    from streamlit.runtime.state.widget_checks import Violation
 
 # Compiled regex for validating hex colors (#RGB or #RRGGBB format)
 _HEX_COLOR_RE = re.compile(r"^#(?:[0-9a-fA-F]{3}){1,2}$")
 
+_NOT_PICKER_COLOR: Final = widget_checks.malformed("a hex color as #rgb or #rrggbb")
+
 
 def _normalize_hex_color(color: str) -> str:
-    """Normalize a hex color to include the # prefix."""
-    if not color.startswith("#"):
-        return f"#{color}"
-    return color
+    """Add the ``#`` a hex color may leave out, and return other text unchanged."""
+    prefixed = "#" + color
+    return prefixed if _HEX_COLOR_RE.fullmatch(prefixed) else color
+
+
+def _prefix_held_color(key: str | None) -> None:
+    """Add the ``#`` a hex color app code wrote to Session State leaves out.
+
+    Call it before the element ID registers. Session State, a bound parameter,
+    and the browser then all hold the color the browser echoes back, so the
+    echo reads as unchanged, and the plain Session State write leaves the URL
+    parameter of the previous run's binding alone. Only app code can leave the
+    ``#`` out: the deserializer adds it to a client's or a link's color.
+    """
+    if key is None:
+        return
+    session_state = get_session_state()
+    # This also reads a color held from an earlier run, such as one written
+    # while the widget did not render. The element ID is not known yet, so when
+    # an app moves a key from another widget to this picker, a bare hex string
+    # that widget held is prefixed and kept instead of the default.
+    color = session_state.get_filtered_value(key)
+    if isinstance(color, str) and (prefixed := _normalize_hex_color(color)) != color:
+        session_state[key] = prefixed
 
 
 @dataclass
 class ColorPickerSerde:
     value: str
 
+    def validate(self, ui_value: str | None, **_kwargs: Any) -> Violation | None:
+        """Refuse a color the picker never sends: anything but #rgb or #rrggbb.
+
+        Accept the author's ``value`` as written, because the browser sends it
+        back unchanged.
+        """
+        # A state with no value field is unset and reads as the default.
+        if ui_value is None or ui_value == self.value:
+            return None
+        # `fullmatch` refuses a trailing newline, which `$` alone allows and the
+        # picker never sends.
+        return None if _HEX_COLOR_RE.fullmatch(ui_value) else _NOT_PICKER_COLOR
+
     def serialize(self, v: str) -> str:
         return str(v)
 
     def deserialize(self, ui_value: str | None) -> str:
-        # None or empty string means use default
-        if ui_value is None or ui_value == "":
+        # Only a missing value reads as the default. Any other text passes
+        # through for validate to refuse, since a swapped-in default could
+        # equal the stored value, which skips the check. The browser's echo of
+        # text app code wrote, such as "red", then reads as unchanged.
+        if ui_value is None:
             return self.value
-        # Normalize first (add # prefix if missing), then validate
-        normalized = _normalize_hex_color(ui_value)
-        if not _HEX_COLOR_RE.match(normalized):
-            return self.value
-        return normalized
+        # A link may leave out the "#", since a URL has to escape it.
+        return _normalize_hex_color(ui_value)
 
 
 class ColorPickerMixin:
@@ -320,6 +358,7 @@ class ColorPickerMixin:
 
         layout_config = create_layout_config(width=width, allow_content_width=True)
 
+        _prefix_held_color(key)
         element_id = compute_and_register_element_id(
             "color_picker",
             user_key=key,
@@ -382,6 +421,7 @@ class ColorPickerMixin:
             kwargs=kwargs,
             deserializer=serde.deserialize,
             serializer=serde.serialize,
+            validator=serde.validate,
             ctx=ctx,
             value_type="string_value",
             disabled=disabled,

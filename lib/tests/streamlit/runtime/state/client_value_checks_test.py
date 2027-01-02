@@ -34,6 +34,7 @@ from streamlit.dataframe_util import is_pyarrow_version_less_than
 from streamlit.proto.Components_pb2 import ArrowTable as ArrowTableProto
 from streamlit.proto.WidgetStates_pb2 import WidgetState, WidgetStates
 from streamlit.runtime.state import widget_checks
+from streamlit.runtime.state.query_params import QueryParams
 from streamlit.testing.v1 import AppTest
 from tests.testutil import patch_config_options
 
@@ -302,6 +303,7 @@ def _menu(element_id: str, label: str) -> WidgetState:
             "unknown_label",
             "submitted=False name= choice=None message=None locked=False",
         ),
+        ("too_long", "submitted=False name= choice=None message=None locked=False"),
     ],
 )
 def test_first_trigger_in_new_session_follows_registered_constraints(
@@ -323,6 +325,7 @@ def test_first_trigger_in_new_session_follows_registered_constraints(
         "chat": [_chat(ids["chat"], "hi")],
         "locked": [WidgetState(id=ids["locked"], trigger_value=True)],
         "unknown_label": [_menu(ids["actions"], "Drop table")],
+        "too_long": [_chat(ids["chat"], "far too long")],
     }[trigger]
 
     fresh = AppTest.from_function(_first_trigger_app)
@@ -1537,6 +1540,35 @@ def test_a_bound_url_date_that_disabled_dates_exclude_is_cleared() -> None:
     assert "weekday" not in at.query_params
 
 
+def _empty_chat_app() -> None:
+    import streamlit as st
+
+    def on_submit() -> None:
+        st.session_state.calls = [*st.session_state.get("calls", []), "chat"]
+
+    st.chat_input("Say", key="chat", on_submit=on_submit)
+    st.chat_input("Ask", key="files_chat", accept_file=True, on_submit=on_submit)
+
+
+@pytest.mark.parametrize(
+    ("key", "text", "submitted"),
+    [
+        ("chat", "", False),
+        # The browser sends text of only whitespace.
+        ("chat", "  ", True),
+        ("files_chat", "", False),
+    ],
+)
+def test_an_empty_chat_message_is_refused(key: str, text: str, submitted: bool) -> None:
+    """The browser never sends a message with no text and no attachment."""
+    at = AppTest.from_function(_empty_chat_app).run()
+
+    at._run(widget_state=forged(_widget_id(at, key), chat_input_value={"data": text}))
+
+    assert not at.exception
+    assert at.session_state.get("calls", []) == (["chat"] if submitted else [])
+
+
 def _dismiss_app() -> None:
     import streamlit as st
 
@@ -1665,6 +1697,417 @@ def test_a_bound_url_date_or_time_is_repaired_or_cleared(
     assert not at.exception
     assert at.session_state[key] == expected_value
     assert at.query_params.get(key) == expected_param
+
+
+def _color_app() -> None:
+    import streamlit as st
+
+    def on_change(name: str) -> None:
+        st.session_state.calls = [*st.session_state.get("calls", []), name]
+
+    st.color_picker(
+        "Color", "#00FF00", key="color", on_change=on_change, args=["color"]
+    )
+
+
+_LEGAL_COLOR: dict[str, dict[str, Any]] = {"color": {"string_value": "#123456"}}
+
+
+@pytest.mark.parametrize(
+    "color",
+    # Only a missing field reads as the default, so "" is refused too.
+    ["red", "#12345", "#ffffff\n", "##123456", "654321", "#12345g", ""],
+)
+def test_a_color_the_picker_never_sends_is_refused(color: str) -> None:
+    """A malformed color runs no callback, keeps the previous one, and re-syncs."""
+    at = AppTest.from_function(_color_app).run()
+    _send_legal_values(at, _LEGAL_COLOR)
+
+    _assert_refused_and_resynced(at, "color", {"string_value": color}, _LEGAL_COLOR)
+
+
+def test_an_empty_color_is_refused_while_the_default_is_held(
+    refusal_logs: list[str],
+) -> None:
+    """An empty color does not read as the default the widget already holds."""
+    at = AppTest.from_function(_color_app).run()
+
+    at._run(widget_state=forged(_widget_id(at, "color"), string_value=""))
+
+    assert not at.exception
+    assert "calls" not in at.session_state
+    assert at.session_state.color == "#00FF00"
+    assert at.get_by_key("color").proto.set_value is True
+    assert len(refusal_logs) == 1
+    assert "(malformed" in refusal_logs[0]
+
+
+def _written_color_app(disabled: bool, hidden: bool) -> None:
+    import streamlit as st
+
+    if "written" in st.session_state:
+        st.session_state.color = st.session_state.pop("written")
+        if hidden:
+            st.stop()
+    st.color_picker(
+        "Color",
+        key="color",
+        disabled=disabled,
+        on_change=lambda: st.session_state.update(calls=1),
+    )
+
+
+@pytest.mark.parametrize(
+    ("written", "held", "disabled", "hidden"),
+    [
+        # Session State gets the "#" app code left out, as a link may, also
+        # when the widget first renders a run after the one that wrote it.
+        ("ff0000", "#ff0000", False, False),
+        ("ff0000", "#ff0000", True, False),
+        ("ff0000", "#ff0000", False, True),
+        # Text that is no hex color is held as written.
+        ("red", "red", True, False),
+    ],
+)
+def test_the_echo_of_a_color_app_code_wrote_reads_as_unchanged(
+    written: str, held: str, disabled: bool, hidden: bool, refusal_logs: list[str]
+) -> None:
+    """The browser sends back the color it was given: no refusal, no callback."""
+    at = AppTest.from_function(
+        _written_color_app, kwargs={"disabled": disabled, "hidden": hidden}
+    ).run()
+    at.session_state["written"] = written
+    at.run()
+    if hidden:
+        at.run()
+    assert at.session_state.color == held
+    assert at.color_picker[0].proto.value == held
+
+    at._run(widget_state=forged(_widget_id(at, "color"), string_value=held))
+
+    assert at.session_state.color == held
+    assert "calls" not in at.session_state
+    assert refusal_logs == []
+
+
+@pytest.mark.parametrize(
+    ("url_value", "expected_value", "expected_param"),
+    [
+        # A link may leave out the "#", and the URL is corrected.
+        ("ff0000", "#ff0000", "#ff0000"),
+        ("#abc", "#abc", "#abc"),
+        ("red", "#00FF00", None),
+        # Matched in full, so a trailing newline does not seed.
+        ("#ffffff\n", "#00FF00", None),
+    ],
+)
+def test_a_bound_url_color_is_normalized_or_cleared(
+    url_value: str, expected_value: str, expected_param: str | None
+) -> None:
+    """A link is checked with the picker's validator after the "#" is added."""
+    at = AppTest.from_string(
+        "import streamlit as st\n"
+        "st.color_picker('Color', '#00FF00', key='color', bind='query-params')\n"
+    )
+    at.query_params["color"] = url_value
+    at.run()
+
+    assert not at.exception
+    assert at.session_state.color == expected_value
+    assert at.query_params.get("color") == expected_param
+
+
+def _text_app() -> None:
+    import streamlit as st
+
+    def on_change(name: str) -> None:
+        st.session_state.calls = [*st.session_state.get("calls", []), name]
+
+    st.text_input("Name", max_chars=3, key="name", on_change=on_change, args=["name"])
+    st.text_area("Bio", max_chars=3, key="bio", on_change=on_change, args=["bio"])
+    prompt = st.chat_input(
+        "Say", max_chars=3, key="chat", on_submit=on_change, args=["chat"]
+    )
+    st.write(f"prompt={prompt!r}")
+
+
+_LEGAL_TEXT: dict[str, dict[str, Any]] = {
+    "name": {"string_value": "ab"},
+    "bio": {"string_value": "xyz"},
+}
+
+
+@pytest.mark.parametrize(
+    ("key", "text"),
+    [
+        ("name", "abcd"),
+        ("bio", "a\nbc"),
+    ],
+)
+def test_text_past_max_chars_is_refused(key: str, text: str) -> None:
+    """Over-long text runs no callback, keeps the previous text, and re-syncs."""
+    at = AppTest.from_function(_text_app).run()
+    _send_legal_values(at, _LEGAL_TEXT)
+
+    _assert_refused_and_resynced(at, key, {"string_value": text}, _LEGAL_TEXT)
+
+
+@pytest.mark.parametrize(("text", "accepted"), [("abcd", False), ("😀😀😀", True)])
+def test_a_chat_message_past_max_chars_is_refused(text: str, accepted: bool) -> None:
+    """A chat message counts characters; a refused one is never submitted."""
+    at = AppTest.from_function(_text_app).run()
+
+    at._run(
+        widget_state=forged(_widget_id(at, "chat"), chat_input_value={"data": text})
+    )
+
+    assert not at.exception
+    assert at.session_state.get("calls") == (["chat"] if accepted else None)
+    assert at.markdown[0].value == (f"prompt={text!r}" if accepted else "prompt=None")
+
+
+def _filled_text_app() -> None:
+    import streamlit as st
+
+    def on_change(name: str) -> None:
+        st.session_state.calls = [*st.session_state.get("calls", []), name]
+
+    def fill() -> None:
+        # Four characters each, one past max_chars.
+        st.session_state.name = "a😀😀😀"
+        st.session_state.bio = "😀b😀😀"
+
+    st.button("Fill", key="fill", on_click=fill)
+    st.text_input("Name", max_chars=3, key="name", on_change=on_change, args=["name"])
+    st.text_area("Bio", max_chars=3, key="bio", on_change=on_change, args=["bio"])
+    st.write(f"held={st.session_state.name!r}, {st.session_state.bio!r}")
+
+
+def test_programmatic_text_past_max_chars_is_cut(refusal_logs: list[str]) -> None:
+    """Text app code writes past max_chars is cut when its widget registers.
+
+    The browser is sent the cut text, so its echo reads as unchanged and
+    fires no on_change, and app code after the widget reads the cut text too.
+    """
+    at = AppTest.from_function(_filled_text_app).run()
+
+    with patch_config_options({"global.e2eTest": True}):
+        at.button(key="fill").click().run()
+        for widget, cut in (
+            (at.text_input(key="name"), "a😀😀"),
+            (at.text_area(key="bio"), "😀b😀"),
+        ):
+            assert widget.value == cut
+            assert widget.proto.set_value is True
+            assert widget.proto.value == cut
+        assert at.markdown[0].value == "held='a😀😀', '😀b😀'"
+        # AppTest sends each widget's value back, as the browser echoes it.
+        at.run()
+
+    assert at.text_input(key="name").value == "a😀😀"
+    assert at.text_input(key="name").proto.set_value is False
+    assert "calls" not in at.session_state
+    assert refusal_logs == []
+
+
+def test_text_past_max_chars_set_between_runs_is_cut() -> None:
+    """A value AppTest writes to session state between runs is cut the same way.
+
+    AppTest sends that value back as the widget's state, so the widget does not
+    count it as a new session state value, yet the browser is still told to
+    show the cut text.
+    """
+    at = AppTest.from_function(_text_app).run()
+    at.session_state["name"] = "abcd"
+    at.run()
+
+    name = at.text_input(key="name")
+    assert name.value == "abc"
+    assert name.proto.set_value is True
+    assert name.proto.value == "abc"
+    assert "calls" not in at.session_state
+
+
+def _chat_draft_app() -> None:
+    import streamlit as st
+
+    def on_submit() -> None:
+        st.session_state.calls = [*st.session_state.get("calls", []), "chat"]
+
+    # App code drafts a message, which the browser shows in the field.
+    if "draft" in st.session_state:
+        st.session_state.chat = st.session_state.pop("draft")
+    prompt = st.chat_input("Say", max_chars=3, key="chat", on_submit=on_submit)
+    st.write(f"prompt={prompt!r}")
+
+
+@pytest.mark.parametrize(
+    ("text", "pushed"),
+    [
+        ("abcdefgh", "abc"),
+        # Each emoji counts as one character.
+        ("a😀😀😀", "a😀😀"),
+        ("ab", "ab"),
+    ],
+)
+def test_programmatic_chat_text_is_cut_to_max_chars(
+    text: str, pushed: str, refusal_logs: list[str]
+) -> None:
+    """Session state text for a chat input reaches the browser cut to max_chars.
+
+    The browser writes the text into the field without its max_chars check,
+    and a submit sends it as a new message, so the cut text is what lands.
+    """
+    at = AppTest.from_function(_chat_draft_app).run()
+    at.session_state["draft"] = text
+    at.run()
+
+    chat = at.chat_input[0]
+    assert chat.proto.set_value is True
+    assert chat.proto.value == pushed
+    # AppTest reports the text the browser was given.
+    assert chat.value == pushed
+
+    # The user presses Enter on the text the browser was given.
+    with patch_config_options({"global.e2eTest": True}):
+        chat.set_value(chat.proto.value).run()
+
+    assert at.session_state.calls == ["chat"]
+    assert at.markdown[0].value == f"prompt={pushed!r}"
+    assert refusal_logs == []
+
+
+def test_a_new_session_keeps_programmatic_text_cut_to_max_chars(
+    refusal_logs: list[str],
+) -> None:
+    """A reconnect sends back the cut text, and the new session keeps it.
+
+    The browser was sent the cut text, so the value it sends to a new session
+    passes the check at registration, with no refusal and no re-sync.
+    """
+    first = AppTest.from_function(_filled_text_app).run()
+    first.button(key="fill").click().run()
+    restored = first._tree.get_widget_states().widgets
+
+    fresh = AppTest.from_function(_filled_text_app)
+    with patch_config_options({"global.e2eTest": True}):
+        fresh._run(widget_state=forged_many(*restored))
+
+    assert fresh.text_input(key="name").value == "a😀😀"
+    assert fresh.text_input(key="name").proto.set_value is False
+    assert fresh.text_area(key="bio").value == "😀b😀"
+    assert "calls" not in fresh.session_state
+    assert refusal_logs == []
+
+
+@pytest.mark.parametrize(
+    ("key", "url_value", "expected"),
+    [
+        ("name", "abc", "abc"),
+        ("name", "abcd", "abc"),
+        # Each emoji counts as one character.
+        ("name", "😀😀😀😀", "😀😀😀"),
+        ("bio", "abcd", "abc"),
+        ("free", "x" * 100, "x" * 100),
+    ],
+)
+def test_a_bound_url_text_past_max_chars_is_truncated(
+    key: str, url_value: str, expected: str
+) -> None:
+    """A link's text is cut to max_chars, and the URL is corrected to it."""
+    at = AppTest.from_string(
+        "import streamlit as st\n"
+        "st.text_input('Name', max_chars=3, key='name', bind='query-params')\n"
+        "st.text_area('Bio', max_chars=3, key='bio', bind='query-params')\n"
+        "st.text_input('Free', max_chars=0, key='free', bind='query-params')\n"
+    )
+    at.query_params[key] = url_value
+    at.run()
+
+    assert not at.exception
+    assert at.session_state[key] == expected
+    assert at.query_params.get(key) == expected
+
+
+def _bound_filled_text_app() -> None:
+    import streamlit as st
+
+    def fill() -> None:
+        st.session_state.q = "abcdef"
+        st.session_state.d = "abcxyz"
+
+    st.button("Fill", key="fill", on_click=fill)
+    st.text_input("Q", max_chars=3, key="q", bind="query-params")
+    # This cut lands on the default, which a bound widget keeps out of the URL.
+    st.text_input("D", "abc", max_chars=3, key="d", bind="query-params")
+
+
+def test_a_bound_widget_parameter_shows_the_cut_text() -> None:
+    """The parameter of a bound widget holds the text the widget was cut to.
+
+    The text app code set is cut before registration writes it to the
+    parameter, so the browser gets one URL update and adds one history entry.
+    """
+    at = AppTest.from_function(_bound_filled_text_app).run()
+    sent: list[dict[str, Any]] = []
+    send = QueryParams._send_query_param_msg
+
+    def record(query_params: QueryParams) -> None:
+        sent.append(dict(query_params))
+        send(query_params)
+
+    with patch.object(QueryParams, "_send_query_param_msg", record):
+        at.button(key="fill").click().run()
+
+    assert sent == [{"q": "abc"}]
+    assert at.text_input(key="q").value == "abc"
+    assert at.query_params.get("q") == "abc"
+    assert at.text_input(key="d").value == "abc"
+    assert "d" not in at.query_params
+
+    # Text held from an earlier run is cut after registration, which corrects
+    # the parameter.
+    at.session_state["q"] = "uvwxyz"
+    at.run()
+    assert at.text_input(key="q").value == "uvw"
+    assert at.query_params.get("q") == "uvw"
+
+
+def _unbinding_app() -> None:
+    import streamlit as st
+
+    if "written" in st.session_state:
+        st.session_state.q, st.session_state.color = st.session_state.pop("written")
+    bind = "query-params" if st.session_state.get("bound", True) else None
+    st.text_input("Q", max_chars=3, key="q", disabled=True, bind=bind)
+    st.color_picker("Color", key="color", disabled=True, bind=bind)
+
+
+def test_a_value_fixed_before_registration_skips_the_old_binding() -> None:
+    """Unbinding a disabled widget while app code writes it publishes nothing.
+
+    The cut text and the color with its "#" never reach the URL parameter of
+    the binding the widget had in the previous run.
+    """
+    at = AppTest.from_function(_unbinding_app).run()
+    at.session_state["written"] = ("ab", "#00f")
+    at.run()
+    assert at.query_params == {"q": "ab", "color": "#00f"}
+    at.session_state["written"] = ("abcdef", "ff0000")
+    at.session_state["bound"] = False
+    sent: list[dict[str, Any]] = []
+    send = QueryParams._send_query_param_msg
+
+    def record(query_params: QueryParams) -> None:
+        sent.append(dict(query_params))
+        send(query_params)
+
+    with patch.object(QueryParams, "_send_query_param_msg", record):
+        at.run()
+
+    assert not any(p.get("q") == "abc" or p.get("color") == "#ff0000" for p in sent)
+    assert at.text_input(key="q").value == "abc"
+    assert at.color_picker(key="color").value == "#ff0000"
 
 
 def _dynamic_format_func_app() -> None:
