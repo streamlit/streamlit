@@ -42,12 +42,12 @@ Parse the argument as a `streamlit/streamlit` issue URL or numeric ID (strip a l
 List candidates once and reuse this list for the whole run, since ranking can shift between calls:
 
 ```bash
-gh issue list --repo streamlit/streamlit --search "is:issue state:open label:type:bug -label:upstream no:assignee label:priority:P0,priority:P1,priority:P2,priority:P3 label:status:confirmed -label:status:needs-product-approval sort:reactions-desc" --limit 200 --json number,title,url,labels
+gh issue list --repo streamlit/streamlit --search "is:issue state:open label:type:bug -label:upstream no:assignee label:priority:P0,priority:P1,priority:P2,priority:P3 label:status:confirmed -label:status:needs-product-approval -label:ai-autofix sort:reactions-desc" --limit 200 --json number,title,url,labels
 ```
 
 Walk the list by priority (P0 first), keeping the reaction order within each priority, and keep a skip list of issues rejected in this run.
 
-- Right before claiming a candidate, re-fetch it. Skip it if it is closed or assigned to someone other than the current user (`--add-assignee` does not fail when someone else is already assigned).
+- Right before claiming a candidate, re-fetch it. Skip it if it is closed, has the `ai-autofix` label (an agent in CI is working on it), or is assigned to someone other than the current user (`--add-assignee` does not fail when someone else is already assigned).
 - Skip a candidate when an open PR in `streamlit/streamlit` already targets it. Closed PRs and fork PRs do not count, so earlier failed attempts stay eligible.
 - If the list runs out, re-run the same query with a higher `--limit`. If nothing eligible remains, stop and report that.
 
@@ -107,6 +107,17 @@ In that case:
 1. Comment on the issue with what was tried, the conclusion, and a recommended next step (close, wait on upstream, or product call)
 2. Remove `@me` if this run assigned it
 3. **Auto-select:** add the issue to the skip list and continue with the next candidate. **User-specified:** stop without opening a PR
+
+## Running in CI
+
+The `ai-implement-issue` workflow (`.github/workflows/ai-implement-issue.yml`) runs this skill for one issue with a read-only token, after an assessment job decided that the issue can be implemented. These rules override the workflow above:
+
+- **Phase 0:** The issue is given. The workflow claims it with the `ai-autofix` label, so do not claim it yourself, and stay on the checked-out branch.
+- **Selection:** When the workflow starts without an issue number, its assessment job selects the bug with the auto-select rules. Also skip a candidate that:
+  - Has an "AI implementation stopped" comment from `github-actions[bot]`, unless someone added relevant information after it
+  - Can't be reproduced on a Linux runner with Chromium, Firefox, and WebKit, for example because it needs Windows, a real mobile device, or a hosted service
+- **Phase 4:** Follow the "Running in CI" section of `/finalizing-pr`. Instead of uploading to the agent wiki, put the plan, repro app, and before/after screenshots where the workflow prompt asks for them.
+- **Early exit:** Do not comment on the issue. Write the comment and the stop result to the files the workflow prompt asks for. The workflow posts the comment. Do not continue with another candidate, even when the workflow selected the bug.
 
 ## Important notes
 

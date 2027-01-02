@@ -63,20 +63,20 @@ Parse the argument as a spec folder path, raw document URL, GitHub issue URL, or
 Papercuts are small enhancements that do not need a product spec or decision. List candidates, skip claimed or already-targeted issues, then take the first remaining:
 
 ```bash
-gh issue list --repo streamlit/streamlit --search "is:issue state:open label:papercut label:type:enhancement -label:upstream sort:reactions-+1-desc no:assignee" --limit 200 --json number,title,url
+gh issue list --repo streamlit/streamlit --search "is:issue state:open label:papercut label:type:enhancement -label:upstream -label:ai-autofix sort:reactions-+1-desc no:assignee" --limit 200 --json number,title,url
 ```
 
 Keep a skip list of issue numbers rejected in this run. Reuse this original result list for the whole run (ranking can shift between calls). Walk it in order (already sorted by +1 reactions descending). If you exhaust it without an eligible issue, re-run the same query with a higher `--limit`. Do not start a new search after a rejection.
 
 1. Skip numbers already on the skip list.
-2. Re-fetch assignees immediately before claiming. `--add-assignee` only adds the current user; it does not fail or lock the issue if someone else is already assigned.
+2. Re-fetch the issue immediately before claiming. `--add-assignee` only adds the current user; it does not fail or lock the issue if someone else is already assigned.
 
    ```bash
    ME=$(gh api user --jq .login)
-   gh api repos/streamlit/streamlit/issues/<id> --jq '{state, assignees: [.assignees[].login]}'
+   gh api repos/streamlit/streamlit/issues/<id> --jq '{state, assignees: [.assignees[].login], labels: [.labels[].name]}'
    ```
 
-   Skip if the issue is closed, or if any assignee is not `$ME`.
+   Skip if the issue is closed, if it has the `ai-autofix` label (an agent in CI is working on it), or if any assignee is not `$ME`.
 3. Skip when an open PR already targets it:
 
    GitHub search allows at most five `AND`/`OR`/`NOT` operators per query, so split the variants:
@@ -156,6 +156,15 @@ The subagent should:
 - Run `/finalizing-pr` skill to execute quality checks, create the PR, and make it merge-ready
 - Add the appropriate `change:` label (usually `change:feature`) plus the matching `impact:` label from `/finalizing-pr` step 9 (`impact:users` if the change affects user behavior, otherwise `impact:internal`), and include `- Closes #<id>` in the PR description for every issue this work resolves
 - Follow all steps until the PR is merge-ready
+
+## Running in CI
+
+The `ai-implement-issue` workflow (`.github/workflows/ai-implement-issue.yml`) runs this skill for one issue with a read-only token, after an assessment job decided that the issue can be implemented without a new product spec. These rules override the workflow above:
+
+- **Phase 0:** The issue is given. Do not assign it, and stay on the checked-out branch.
+- **Phase 1:** If the issue turns out to be already implemented, infeasible, or in need of a product spec or decision, do not comment on it. Write the comment and the stop result to the files the workflow prompt asks for. The workflow posts the comment.
+- **Phase 5:** Follow the "Running in CI" section of `/finalizing-pr`. Put the implementation plan and the QA report where the workflow prompt asks for them.
+- **Product approval:** User-facing changes need an approval from a maintainer before the merge. If a maintainer approved the specific change in the issue, name them in the PR description and link the comment. Otherwise, list the product decisions you made, such as names, defaults, and behavior, as open for approval. Starting the workflow is not an approval, so never describe it as one.
 
 ## Important notes
 

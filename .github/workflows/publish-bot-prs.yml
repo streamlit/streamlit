@@ -30,6 +30,7 @@ on:
       - AI Fix Develop CI
       - AI Fix Flaky E2E Tests
       - AI Fix Nightly
+      - AI Implement Issue
       - AI Test Coverage
       - AI Update Docs
       - Autofix
@@ -84,6 +85,7 @@ jobs:
               '.github/workflows/ai-fix-develop-ci.yml',
               '.github/workflows/ai-fix-flaky-e2e-tests.yml',
               '.github/workflows/ai-fix-nightly.yml',
+              '.github/workflows/ai-implement-issue.yml',
               '.github/workflows/ai-test-coverage.yml',
               '.github/workflows/ai-update-docs.yml',
               '.github/workflows/update-emojis-material-icons.yml',
@@ -151,7 +153,7 @@ jobs:
               if (run.head_branch !== 'develop') {
                 problems.push(`it ran on ${run.head_branch}, not develop`);
               }
-              if (!['schedule', 'workflow_dispatch', 'workflow_run'].includes(run.event)) {
+              if (!['issues', 'schedule', 'workflow_dispatch', 'workflow_run'].includes(run.event)) {
                 problems.push(`a ${run.event} event started it`);
               }
               requireDevelopAncestry = true;

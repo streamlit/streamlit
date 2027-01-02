@@ -14,7 +14,8 @@
 #
 # A PR waits for a maintainer when it:
 # - was labeled do-not-merge by anyone but the AI review or AI QA
-# - changes E2E snapshots and no maintainer approved the latest commit
+# - implements an issue (ai-implement-issue.yml) or changes E2E snapshots, and no
+#   maintainer approved the latest commit
 # - changes .github/workflows/, which the App has no permission to merge
 # - changes other code-owned files. GitHub doesn't count GITHUB_TOKEN approvals as
 #   code-owner reviews.
@@ -388,14 +389,27 @@ jobs:
                 pull_number: pr.number,
                 per_page: 100,
               });
+              // author_association shows some maintainers as CONTRIBUTOR, so look up who has write
+              // access.
+              const reviewers = new Set(
+                reviews
+                  .filter((review) => review.state !== 'COMMENTED' && review.user.type === 'User')
+                  .map((review) => review.user.login)
+              );
+              const maintainers = new Set();
+              for (const username of reviewers) {
+                const { data } = await github.rest.repos.getCollaboratorPermissionLevel({ owner, repo, username });
+                if (['admin', 'write'].includes(data.permission)) {
+                  maintainers.add(username);
+                }
+              }
               // Only each trusted reviewer's latest decision counts. A comment doesn't withdraw an
               // approval, and a dismissed approval shows up as DISMISSED.
               const decisions = newestPer(
                 reviews.filter(
                   (review) =>
                     review.state !== 'COMMENTED' &&
-                    (review.user.login === actionsLogin ||
-                      ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(review.author_association))
+                    (review.user.login === actionsLogin || maintainers.has(review.user.login))
                 ),
                 (review) => review.user.login
               );
@@ -408,12 +422,21 @@ jobs:
               const maintainerApproved = maintainerApprovals.length > 0;
               // An approval for an earlier commit may predate the merged snapshot PR.
               const maintainerApprovedHead = maintainerApprovals.some((review) => review.commit_id === sha);
-              if (!maintainerApprovedHead && changedPaths.some((file) => file.startsWith('e2e_playwright/__snapshots__/'))) {
+              // ai-implement-issue.yml names its branches ai-issue-<issue number>-<run number>. Those
+              // PRs skip the snapshot check, because they always need a maintainer's approval. They
+              // wait for it below, so that the AI final review can run first.
+              const implementsIssue = pr.head.ref.startsWith('ai-issue-');
+              if (
+                !maintainerApprovedHead &&
+                !implementsIssue &&
+                changedPaths.some((file) => file.startsWith('e2e_playwright/__snapshots__/'))
+              ) {
                 return wait('changes E2E snapshots, which a maintainer has to approve at the latest commit');
               }
 
-              // An automated approval covers only the commit it was given for.
-              if (!maintainerApproved && !approvals.some((review) => review.commit_id === sha)) {
+              // An automated approval covers only the commit it was given for. A maintainer's approval
+              // replaces the AI final review. For issue PRs, it has to be for the latest commit.
+              if ((implementsIssue || !maintainerApproved) && !approvals.some((review) => review.commit_id === sha)) {
                 if (
                   pr.user.login === dependabotLogin &&
                   commits.every((commit) => trustedCommitAuthors.includes(commit.author?.login))
@@ -421,6 +444,9 @@ jobs:
                   return { action: 'approve', reason: 'CI passed', sha };
                 }
                 return aiReviewDone ? wait("the AI final review didn't approve it") : requestAiReview;
+              }
+              if (implementsIssue && !maintainerApprovedHead) {
+                return wait('implements an issue, which a maintainer has to approve at the latest commit');
               }
 
               if (pr.mergeable_state === 'blocked') {
