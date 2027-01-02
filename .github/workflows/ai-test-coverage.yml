@@ -1,4 +1,5 @@
-# AI Test Coverage workflow runs both frontend and Python coverage improvement skills in parallel
+# AI Test Coverage workflow runs both frontend and Python coverage improvement skills in parallel.
+# It skips a suite whose coverage on develop already meets the minimum.
 name: AI Test Coverage
 
 on:
@@ -17,6 +18,11 @@ on:
         type: boolean
         required: false
         default: false
+      coverage_threshold:
+        description: "Skip a suite if its develop coverage is at least this percentage"
+        type: number
+        required: false
+        default: 99
 
 env:
   MODEL: ${{ inputs.model || 'claude-opus-5-6-high' }}
@@ -40,10 +46,85 @@ jobs:
             echo "has_key=true" >> $GITHUB_OUTPUT
           fi
 
-  # Frontend coverage improvement job
-  ai-frontend-coverage:
+  # Compare the latest develop coverage of each suite with the threshold
+  check-coverage:
     needs: check-secrets
     if: needs.check-secrets.outputs.has_key == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      # Required for finding and downloading artifacts of other workflow runs
+      actions: read
+      contents: read
+    outputs:
+      run_frontend: ${{ steps.compare.outputs.run_frontend }}
+      run_python: ${{ steps.compare.outputs.run_python }}
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout Streamlit code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Find latest frontend coverage
+        id: frontend-run
+        uses: ./.github/actions/find_latest_workflow_artifact
+        with:
+          workflow: js-tests.yml
+          artifact_name: vitest_coverage_json
+
+      # Combines all Python versions, the integration tests, and the minimum dependency tests.
+      - name: Find latest Python coverage
+        id: python-run
+        uses: ./.github/actions/find_latest_workflow_artifact
+        with:
+          workflow: python-tests.yml
+          artifact_name: combined_coverage_json
+
+      - name: Compare coverage with threshold
+        id: compare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          THRESHOLD: ${{ inputs.coverage_threshold || 99 }}
+          FRONTEND_RUN_ID: ${{ steps.frontend-run.outputs.run_id }}
+          PYTHON_RUN_ID: ${{ steps.python-run.outputs.run_id }}
+        run: |
+          # Skips a suite only when its coverage is known to meet the threshold.
+          check_suite() {
+            local suite="$1" run_id="$2" artifact="$3" file="$4" query="$5"
+            local dir="$RUNNER_TEMP/coverage-$suite" pct="" run=true result
+
+            if [ -n "$run_id" ] && gh run download "$run_id" --name "$artifact" --dir "$dir"; then
+              pct=$(jq -r "$query // empty" "$dir/$file")
+            fi
+
+            if [ -z "$pct" ]; then
+              echo "::warning::No develop coverage found for $suite. Running the agent."
+              result="unknown coverage, running the agent"
+            elif jq -en --argjson pct "$pct" --argjson threshold "$THRESHOLD" '$pct >= $threshold' > /dev/null; then
+              run=false
+              result="$(printf '%.2f' "$pct")% meets the $THRESHOLD% minimum, skipped"
+            else
+              result="$(printf '%.2f' "$pct")% is below the $THRESHOLD% minimum, running the agent"
+            fi
+
+            echo "run_$suite=$run" >> "$GITHUB_OUTPUT"
+            echo "- $suite: $result" | tee -a "$GITHUB_STEP_SUMMARY"
+          }
+
+          echo "## Coverage on develop" >> "$GITHUB_STEP_SUMMARY"
+          check_suite frontend "$FRONTEND_RUN_ID" vitest_coverage_json coverage-summary.json .total.lines.pct
+          check_suite python "$PYTHON_RUN_ID" combined_coverage_json coverage.json .totals.percent_covered
+
+  # Frontend coverage improvement job
+  ai-frontend-coverage:
+    needs: check-coverage
+    if: needs.check-coverage.outputs.run_frontend == 'true'
     runs-on: ubuntu-latest-8-cores
     timeout-minutes: 90
     permissions:
@@ -140,8 +221,8 @@ jobs:
 
   # Python coverage improvement job
   ai-python-coverage:
-    needs: check-secrets
-    if: needs.check-secrets.outputs.has_key == 'true'
+    needs: check-coverage
+    if: needs.check-coverage.outputs.run_python == 'true'
     runs-on: ubuntu-latest-8-cores
     timeout-minutes: 90
     permissions:

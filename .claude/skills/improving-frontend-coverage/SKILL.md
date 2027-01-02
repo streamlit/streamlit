@@ -30,7 +30,7 @@ Read `coverage-summary.json` to find files with:
 2. Core components in `lib/src/components/`
 3. Utility functions in `utils/src/`
 
-Skip: >97% coverage, auto-generated, `.d.ts`, test files.
+Skip: auto-generated, `.d.ts`, test files.
 
 **Step 3: Implement tests (in subagent)**
 
@@ -77,5 +77,6 @@ Once all tests pass and coverage target is met:
 ## Notes
 
 - Quality > coverage numbers - skip tests that don't catch real bugs
+- Target is 99%+ line coverage per `frontend/AGENTS.md`
 - Test files: co-located as `<Component>.test.tsx`
 - Use `/checking-changes` after implementing tests

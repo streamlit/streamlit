@@ -34,7 +34,7 @@ Read `coverage.json` to find files with:
 2. Core modules in `lib/streamlit/elements/` or `lib/streamlit/runtime/`
 3. Pure utility functions
 
-Skip: >97% coverage, `proto/*`, `vendor/*`, `static/*`, test files.
+Skip: `proto/*`, `vendor/*`, `static/*`, test files.
 
 **Step 3: Implement tests (in subagent)**
 
@@ -90,7 +90,7 @@ Once all tests pass and coverage target is met:
 ## Notes
 
 - Quality > coverage numbers - skip tests that don't catch real bugs
-- Target is 95%+ coverage per `lib/tests/AGENTS.md`
+- Target is 99%+ coverage per `lib/tests/AGENTS.md`
 - Use `/checking-changes` after implementing tests
 - Some code paths involving external libraries (e.g., database connectors, optional dependencies) are already covered by integration tests marked with `pytest.mark.require_integration`. These integration tests are **not** included in the coverage numbers from `make python-tests`. When analyzing missing lines, check whether the uncovered code is exercised by integration tests before adding unit tests or `# pragma: no cover` annotations.
 - **Local vs CI coverage differences:** Code that is version-specific (Python version, library version) or uses integration dependencies may appear uncovered locally but is tested and covered in CI. Examples:
