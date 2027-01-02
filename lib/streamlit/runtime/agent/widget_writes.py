@@ -354,8 +354,7 @@ def _too_long(violation: Violation, sent: _Sent) -> AgentRequestError:
     return AgentRequestError(
         "invalid_value",
         f"{sent.key!r} takes at most {violation.detail.get('max_chars')} "
-        "characters, as its `max_chars` says. A character outside the Basic "
-        "Multilingual Plane, such as most emoji, counts as two.",
+        "characters (Unicode code points), as its `max_chars` says.",
     )
 
 
@@ -1199,8 +1198,8 @@ def _encode_trigger(
                 f"The element with key {key!r} is fired with a string `value`, "
                 "the text to submit.",
             )
-        # Empty text is refused by the widget's own check, as for a browser,
-        # which sends it only with an attachment that a request cannot carry.
+        # The widget's own check refuses empty text, which a browser sends only
+        # with an attachment, and a request cannot carry one.
         state.chat_input_value.data = payload
     else:  # pragma: no cover - a trigger's description matches its wire type
         raise AgentRequestError("not_a_trigger", f"{key!r} is not a trigger.")

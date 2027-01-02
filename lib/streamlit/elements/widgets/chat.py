@@ -19,7 +19,6 @@ from __future__ import annotations
 from collections.abc import Iterator, MutableMapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
-from types import MappingProxyType
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -32,7 +31,7 @@ from typing import (
 
 from streamlit import config, runtime
 from streamlit.delta_generator_singletons import get_dg_singleton_instance
-from streamlit.elements.lib import agent_spec, browser_text
+from streamlit.elements.lib import agent_spec
 from streamlit.elements.lib.file_uploader_utils import (
     enforce_filename_restriction,
     normalize_upload_file_type,
@@ -103,11 +102,9 @@ _ACCEPTED_AUDIO_MIME_TYPES: frozenset[str] = frozenset(
 
 _ChatInputValueItem: TypeAlias = str | list[UploadedFile] | UploadedFile | None
 
-# The browser sends a message only with text or an attachment.
-_EMPTY_MESSAGE: Final = widget_checks.Violation(
-    "malformed",
-    MappingProxyType({"expected": "text, unless the message carries a file or audio"}),
-)
+# The browser sends a message only with text or an attachment. The refusal asks
+# for text alone, because an agent request cannot carry an attachment.
+_EMPTY_MESSAGE: Final = widget_checks.malformed("non-empty text")
 
 
 @dataclass(repr=False)
@@ -404,21 +401,20 @@ class ChatInputSerde:
     ) -> Violation | None:
         """Refuse a message the browser never sends.
 
-        The browser sends text within ``max_chars``, in UTF-16 code units, and
-        sends no text only with an attached file or audio. Text of only
-        whitespace can be sent. A file or audio the widget does not accept is
-        ignored, so it does not count.
+        The browser sends text within ``max_chars``, and sends no text only
+        with an attached file or audio. Text of only whitespace can be sent.
+        The deserializer ignores a file or audio the widget does not accept, so
+        it does not count. An accepted one counts even when the server no
+        longer holds its upload, because the browser did send it.
         """
         if ui_value is None or not ui_value.HasField("data"):
             return None
         if ui_value.data == "" and not self._has_attachment(ui_value):
             return _EMPTY_MESSAGE
-        return browser_text.text_length(ui_value.data, self.max_chars)
+        return widget_checks.text_length(ui_value.data, self.max_chars)
 
     def _has_attachment(self, ui_value: ChatInputValueProto) -> bool:
-        has_files = ui_value.HasField("file_uploader_state") and bool(
-            ui_value.file_uploader_state.uploaded_file_info
-        )
+        has_files = bool(ui_value.file_uploader_state.uploaded_file_info)
         return (self.accept_files and has_files) or (
             self.accept_audio and ui_value.HasField("audio_file_info")
         )
@@ -432,10 +428,9 @@ class ChatInputSerde:
         text = ui_value.data
         if not self.accept_files and not self.accept_audio:
             return text
-        # Popping consumes the upload records, also for a submit the boundary
-        # check then refuses, such as text past max_chars. Nothing could read
-        # them later: the browser never resends a submit, so keeping them would
-        # only hold the files until the session ends.
+        # Pop the upload records even for a submit the validator then refuses:
+        # the browser never resends a submit, so keeping them would only hold
+        # the files until the session ends.
         uploaded_files = _pop_upload_files(ui_value.file_uploader_state)
         for file in uploaded_files:
             if self.allowed_types and not isinstance(file, DeletedFile):
@@ -749,10 +744,10 @@ class ChatMixin:
 
         max_chars : int or None
             The maximum number of characters that can be entered. If this is
-            ``None`` (default) or ``0``, there is no maximum. As in the
-            browser, a character outside the Basic Multilingual Plane, such as
-            most emoji, counts as two. Longer text set through Session State is
-            cut to fit.
+            ``None`` (default) or ``0``, there is no maximum. Characters are
+            counted as Python's ``len()`` counts them (Unicode code points),
+            so an emoji made of several code points, such as a flag, counts as
+            more than one. Longer text set through Session State is cut to fit.
 
         max_upload_size : int or None
             The maximum allowed size of each uploaded file in megabytes.
@@ -1193,22 +1188,22 @@ class ChatMixin:
         else:
             chat_input_proto.submit_mode = ChatInputProto.SubmitMode.SUBMIT_MODE_SUBMIT
 
+        value = widget_state.value
         # Only plain str values are pushed to the frontend. ChatInputValue is the
         # deserialized submit/return form and is not a valid programmatic set_value.
-        if widget_state.value_changed and isinstance(widget_state.value, str):
+        if widget_state.value_changed and isinstance(value, str):
             # Support for programmatically setting the text in the chat input
             # via session state. Since chat input has a trigger state,
             # it works a bit differently to other widgets. We are not changing
             # the actual widget state here, but only inserting the provided value
             # into the chat input field. The user needs to submit the value in
             # order for the chat input to reflect the value in the backend state.
-            # The browser writes this text into the field without its max_chars
-            # check, and a submit sends it as a new message, which validate
-            # refuses past max_chars. So the text is cut to the limit here, as
-            # text_input and text_area cut text app code wrote.
-            chat_input_proto.value = browser_text.truncate_utf16(
-                widget_state.value, max_chars
-            )
+            # The browser fills the field with this text without checking
+            # max_chars, and validate would refuse it on submit, so cut it to
+            # the limit, as text_input and text_area do.
+            if max_chars:
+                value = value[:max_chars]
+            chat_input_proto.value = value
             chat_input_proto.set_value = True
 
             session_state = get_session_state()
@@ -1218,7 +1213,7 @@ class ChatMixin:
                 session_state.reset_state_value(key, None)
 
         if ctx:
-            save_for_app_testing(ctx, element_id, widget_state.value)
+            save_for_app_testing(ctx, element_id, value)
         # Match the set_value guard so one-shot only fires when a str was pushed.
         has_one_shot = widget_state.value_changed and isinstance(
             widget_state.value, str

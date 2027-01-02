@@ -77,10 +77,10 @@ def _validate_text(
 ) -> Violation | None:
     """Refuse text that empties a required widget, or is past ``max_chars``.
 
-    Text of only whitespace is empty, and ``max_chars`` counts UTF-16 code
-    units, both as the browser does. The author's ``value`` needs no
-    exemption: the widget cuts it to ``max_chars`` before the browser shows
-    it, so a form that clears to it sends text within the limit.
+    Text of only whitespace is empty, as the browser trims it. The author's
+    ``value`` needs no exemption from ``max_chars``: the widget cuts it before
+    the browser shows it, so a form that clears to it sends text within the
+    limit.
     """
     # An unset value reads as the default.
     text = value if ui_value is None else ui_value
@@ -89,18 +89,40 @@ def _validate_text(
     )
     if violation is not None or ui_value is None:
         return violation
-    return browser_text.text_length(ui_value, max_chars)
+    return widget_checks.text_length(ui_value, max_chars)
 
 
 def _repair_text(wire: str | None, violation: Violation) -> str | None:
-    """Cut a link's text past ``max_chars``, as the browser counts it.
+    """Cut a link's text past ``max_chars``.
 
-    The cut never splits a character, so the repaired text passes the check.
-    Any other violation clears the parameter.
+    For any other violation, return ``None`` so URL seeding clears the parameter.
     """
     if violation.kind == "too_long" and isinstance(wire, str):
-        return browser_text.truncate_utf16(wire, violation.detail["max_chars"])
+        return wire[: violation.detail["max_chars"]]
     return None
+
+
+def _cut_assigned_text(key: str | None, max_chars: int | None) -> None:
+    """Cut text app code assigned in this run before the widget registers.
+
+    Registration writes a bound widget's assigned text to its URL parameter,
+    so cutting first sends one URL update, and the browser adds one history
+    entry instead of one for the uncut text and one for the cut text. Call it
+    before the element ID registers, so the cut is a plain Session State write,
+    which leaves the URL parameter of the previous run's binding alone.
+    """
+    if key is None or not max_chars:
+        return
+    session_state = get_session_state()
+    # Text held from an earlier run waits for `_cut_to_max_chars`. `max_chars`
+    # is part of the element ID, so after it changes, the key still maps to the
+    # old ID here, and writing that text back would carry it into the new
+    # widget instead of resetting it.
+    if not session_state.is_new_state_value(key):
+        return
+    text = session_state[key]
+    if isinstance(text, str) and len(text) > max_chars:
+        session_state[key] = text[:max_chars]
 
 
 def _cut_to_max_chars(
@@ -113,25 +135,26 @@ def _cut_to_max_chars(
 ) -> RegisterWidgetResult[str | None]:
     """Cut text app code wrote past ``max_chars``, and tell the browser to show it.
 
-    The cut counts UTF-16 code units, as the browser does, and never splits a
-    character. Session state then holds the cut text too, and the browser's
-    echo of it reads as unchanged, so no ``on_change`` fires. A client cannot
-    send such text, because the boundary check refuses it, and URL seeding
-    cuts a link's text, so only text app code wrote is cut here.
+    ``_cut_assigned_text`` already cut text assigned in this run. This cuts text
+    session state held from an earlier run, such as text assigned before the
+    widget first rendered, or text AppTest wrote between runs. A client or a
+    link cannot put such text here: the boundary check refuses it, and URL
+    seeding cuts it. Session state holds the cut text too, so the browser's
+    echo of it reads as unchanged and fires no ``on_change``.
     """
     text = widget_state.value
-    if text is None:
+    # App code can write a value that is not text, such as a number. It is
+    # returned uncut, as `_cut_assigned_text` leaves it.
+    if not isinstance(text, str) or not max_chars or len(text) <= max_chars:
         return widget_state
-    cut = browser_text.truncate_utf16(text, max_chars)
-    if len(cut) == len(text):
-        return widget_state
+    cut = text[:max_chars]
     if key is not None:
         session_state = get_session_state()
         session_state.reset_state_value(key, cut)
         if bind == "query-params":
-            # Registration can have written the uncut text to the parameter,
-            # which must not claim text the widget no longer holds. A value at
-            # the default has no parameter.
+            # Registration may have written the uncut text to the URL
+            # parameter. Correct it to the cut text, or remove it when the cut
+            # text is the default, which a bound widget keeps out of the URL.
             with session_state.query_params() as query_params:
                 if cut == default:
                     query_params.remove_param(key)
@@ -478,10 +501,11 @@ class TextWidgetsMixin:
 
         max_chars : int or None
             The maximum number of characters that can be entered. If this is
-            ``None`` (default) or ``0``, there is no maximum. As in the
-            browser, a character outside the Basic Multilingual Plane, such as
-            most emoji, counts as two. Longer text from ``value``, Session
-            State, or a URL parameter is cut to fit.
+            ``None`` (default) or ``0``, there is no maximum. Characters are
+            counted as Python's ``len()`` counts them (Unicode code points),
+            so an emoji made of several code points, such as a flag, counts as
+            more than one. Longer text from ``value``, Session State, or a URL
+            parameter is cut to fit.
 
         key : str, int, or None
             An optional string or integer to use as the unique key for
@@ -912,6 +936,7 @@ class TextWidgetsMixin:
         # placeholder, validate, autocomplete) stay out of the hash.
         identity_validate_regex, _ = _parse_text_input_validate(validate)
 
+        _cut_assigned_text(key, max_chars)
         element_id = compute_and_register_element_id(
             "text_input",
             user_key=key,
@@ -956,11 +981,11 @@ class TextWidgetsMixin:
             effective_validate
         )
 
-        # A default past max_chars is cut before the browser shows it, as text
-        # app code writes is after registration. The element ID above hashes
-        # the default as written.
-        if value is not None:
-            value = browser_text.truncate_utf16(value, max_chars)
+        # Cut a default past max_chars before the browser shows it, as
+        # _cut_to_max_chars cuts text app code writes. The element ID above
+        # hashes the default as written.
+        if value is not None and max_chars:
+            value = value[:max_chars]
 
         if get_session_state().get_filtered_value(key) is None:
             value = None
@@ -1206,10 +1231,11 @@ class TextWidgetsMixin:
 
         max_chars : int or None
             The maximum number of characters that can be entered. If this is
-            ``None`` (default) or ``0``, there is no maximum. As in the
-            browser, a character outside the Basic Multilingual Plane, such as
-            most emoji, counts as two. Longer text from ``value``, Session
-            State, or a URL parameter is cut to fit.
+            ``None`` (default) or ``0``, there is no maximum. Characters are
+            counted as Python's ``len()`` counts them (Unicode code points),
+            so an emoji made of several code points, such as a flag, counts as
+            more than one. Longer text from ``value``, Session State, or a URL
+            parameter is cut to fit.
 
         key : str, int, or None
             An optional string or integer to use as the unique key for
@@ -1436,6 +1462,7 @@ class TextWidgetsMixin:
 
         value = str(value) if value is not None else None
 
+        _cut_assigned_text(key, max_chars)
         element_id = compute_and_register_element_id(
             "text_area",
             user_key=key,
@@ -1455,10 +1482,10 @@ class TextWidgetsMixin:
             required=required,
         )
 
-        # A default past max_chars is cut before the browser shows it, as in
-        # text_input. The element ID above hashes the default as written.
-        if value is not None:
-            value = browser_text.truncate_utf16(value, max_chars)
+        # Cut a default past max_chars before the browser shows it, as
+        # text_input does. The element ID above hashes the default as written.
+        if value is not None and max_chars:
+            value = value[:max_chars]
 
         if get_session_state().get_filtered_value(key) is None:
             value = None

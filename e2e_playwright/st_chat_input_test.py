@@ -384,11 +384,11 @@ def test_max_characters_enforced(
 
 @use_chat_input("max_chars_parity")
 def test_max_chars_counts_as_the_server_does(app: Page):
-    """A message of exactly max_chars UTF-16 code units lands unchanged.
+    """A message of exactly max_chars characters lands unchanged.
 
-    The browser and the server both count UTF-16 code units, so astral emoji,
-    combining sequences, and line breaks at the limit are accepted, and the
-    parity gate fails the test if the server refuses one. One unit more is
+    The browser and the server both count characters (code points), so astral
+    emoji, combining marks, and line breaks at the limit are accepted, and the
+    parity gate fails the test if the server refuses one. One character more is
     blocked.
     """
     field = get_element_by_key(app, "max_chars_parity").locator("textarea").first

@@ -372,8 +372,8 @@ required_search = st.text_input(
 )
 st.write("required search:", required_search)
 
-# max_chars counts UTF-16 code units in the browser and on the server, so text of
-# exactly max_chars units, such as astral emoji, reaches the app unchanged.
+# max_chars counts characters in the browser and on the server, so text of
+# exactly max_chars characters, such as astral emoji, reaches the app unchanged.
 parity_text = st.text_input("Parity text input (max_chars=8)", max_chars=8)
 st.write(
     "Parity text input code points:",

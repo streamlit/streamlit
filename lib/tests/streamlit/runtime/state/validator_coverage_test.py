@@ -150,7 +150,7 @@ def test_the_walk_finds_the_widgets() -> None:
 
 
 def test_every_widget_registers_a_validator() -> None:
-    """Every call passes a validator or is listed in _WITHOUT_VALIDATOR or _PENDING."""
+    """Every call passes a validator or is listed in _WITHOUT_VALIDATOR."""
     missing = [
         f"{call.site} (line {call.line})"
         for call in _CALLS

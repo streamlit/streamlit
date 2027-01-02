@@ -40,25 +40,21 @@ _COMMON_TYPED_CHARACTERS = (
 )
 
 
-# Text exactly `MAX_CHARS_PARITY_LIMIT` UTF-16 code units long, made of astral
-# emoji and combining sequences. `max_chars` counts that unit in the browser
-# (`value.length`) and on the server (`browser_text.utf16_length`). The unit
-# tables that pin each side's count are `_MAX_CHARS_PARITY` in
-# lib/tests/streamlit/elements/lib/browser_text_test.py and `MAX_CHARS_PARITY`
-# in frontend/lib/src/hooks/useOnInputChange.test.ts.
-MAX_CHARS_PARITY_LIMIT: Final = 8
+# Texts of exactly 8 characters (code points), the parity widgets'
+# `max_chars`, with astral emoji, which JavaScript's `length` counts twice. The
+# browser and the server both count characters as Python's `len()` does.
 MAX_CHARS_PARITY_TEXTS: Final = (
-    # A family: woman, zero-width joiner, woman, zero-width joiner, girl.
-    "\U0001f469\u200d\U0001f469\u200d\U0001f467",
-    # A grinning face and "e" with a combining acute accent, twice.
-    "\U0001f600e\u0301\U0001f600e\u0301",
-    # The German and French flags, each two regional indicator symbols.
-    "\U0001f1e9\U0001f1ea\U0001f1eb\U0001f1f7",
+    # A family (woman, zero-width joiner, woman, zero-width joiner, girl), the
+    # German flag (two regional indicator symbols), and "e".
+    "\U0001f469\u200d\U0001f469\u200d\U0001f467\U0001f1e9\U0001f1eae",
+    "\U0001f600" * 8,
 )
-# The same, with line breaks, for a text area or chat input.
-MAX_CHARS_PARITY_MULTILINE: Final = "\U0001f600\ne\u0301\n\U0001f600"
-# One code unit past the limit.
-MAX_CHARS_PARITY_TOO_LONG: Final = "\U0001f600\U0001f600\U0001f600e\u0301x"
+# The same, with line breaks and a combining accent, for a text area or chat input.
+MAX_CHARS_PARITY_MULTILINE: Final = (
+    "\U0001f600\ne\u0301\n\U0001f600\U0001f600\U0001f600"
+)
+# One character past the limit.
+MAX_CHARS_PARITY_TOO_LONG: Final = "\U0001f600" * 9
 
 
 def code_points(text: str) -> str:

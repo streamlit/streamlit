@@ -88,7 +88,7 @@ Notes:
 The server checks every value a client sends against the widget as the app rendered it, and drops a value that breaks a constraint before any callback runs, so the widget keeps its previous value. A bound URL parameter that breaks one is repaired where it can be (a reversed `st.slider` range is sorted, text past `max_chars` is cut) and cleared otherwise. This holds for a modified client too, so app code doesn't need to re-check these:
 
 - `options` (`st.selectbox`, `st.radio`, `st.multiselect`, `st.pills`, `st.select_slider`, …), unless `accept_new_options=True` lets the user type any non-empty text, and `max_selections`
-- `min_value`/`max_value`, `max_chars`, `st.date_input`'s `enabled_dates`/`disabled_dates`, and the shape of a date, time, color, or range
+- `min_value`/`max_value`, `max_chars` (longer text from `value` or `st.session_state` is cut to fit), `st.date_input`'s `enabled_dates`/`disabled_dates`, and the shape of a date, time, color, or range
 - `required`: a client can't empty a required widget, and an `st.chat_input` message has text unless it carries a file or audio
 - `disabled`: a disabled widget accepts nothing
 - Rendering: a widget the latest run didn't render, such as a button behind `if is_admin:`, after `st.stop()`, or in a closed dialog, accepts no click or change

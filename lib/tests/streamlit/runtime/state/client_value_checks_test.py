@@ -33,10 +33,10 @@ import pytest
 from streamlit.components.v1 import component_arrow
 from streamlit.components.v2.bidi_component.main import _make_trigger_id
 from streamlit.dataframe_util import is_pyarrow_version_less_than
-from streamlit.proto.Common_pb2 import ChatInputValue
 from streamlit.proto.Components_pb2 import ArrowTable as ArrowTableProto
 from streamlit.proto.WidgetStates_pb2 import WidgetState, WidgetStates
 from streamlit.runtime.state import widget_checks
+from streamlit.runtime.state.query_params import QueryParams
 from streamlit.testing.v1 import AppTest
 from tests.testutil import patch_config_options
 
@@ -1595,11 +1595,7 @@ def test_an_empty_chat_message_is_refused(key: str, text: str, submitted: bool) 
     """The browser never sends a message with no text and no attachment."""
     at = AppTest.from_function(_empty_chat_app).run()
 
-    at._run(
-        widget_state=forged(
-            _widget_id(at, key), chat_input_value=ChatInputValue(data=text)
-        )
-    )
+    at._run(widget_state=forged(_widget_id(at, key), chat_input_value={"data": text}))
 
     assert not at.exception
     assert at.session_state.get("calls", []) == (["chat"] if submitted else [])
@@ -1790,6 +1786,54 @@ def test_a_color_in_either_case_and_length_is_accepted(color: str) -> None:
     assert at.session_state.color == color
 
 
+def _written_color_app(disabled: bool, hidden: bool) -> None:
+    import streamlit as st
+
+    if "written" in st.session_state:
+        st.session_state.color = st.session_state.pop("written")
+        if hidden:
+            st.stop()
+    st.color_picker(
+        "Color",
+        key="color",
+        disabled=disabled,
+        on_change=lambda: st.session_state.update(calls=1),
+    )
+
+
+@pytest.mark.parametrize(
+    ("written", "held", "disabled", "hidden"),
+    [
+        # Session State gets the "#" app code left out, as a link may, also
+        # when the widget first renders a run after the one that wrote it.
+        ("ff0000", "#ff0000", False, False),
+        ("ff0000", "#ff0000", True, False),
+        ("ff0000", "#ff0000", False, True),
+        # Text that is no hex color is held as written.
+        ("red", "red", True, False),
+    ],
+)
+def test_the_echo_of_a_color_app_code_wrote_reads_as_unchanged(
+    written: str, held: str, disabled: bool, hidden: bool, refusal_logs: list[str]
+) -> None:
+    """The browser sends back the color it was given: no refusal, no callback."""
+    at = AppTest.from_function(
+        _written_color_app, kwargs={"disabled": disabled, "hidden": hidden}
+    ).run()
+    at.session_state["written"] = written
+    at.run()
+    if hidden:
+        at.run()
+    assert at.session_state.color == held
+    assert at.color_picker[0].proto.value == held
+
+    at._run(widget_state=forged(_widget_id(at, "color"), string_value=held))
+
+    assert at.session_state.color == held
+    assert "calls" not in at.session_state
+    assert refusal_logs == []
+
+
 @pytest.mark.parametrize(
     ("url_value", "expected_value", "expected_param"),
     [
@@ -1843,8 +1887,6 @@ _LEGAL_TEXT: dict[str, dict[str, Any]] = {
     ("key", "text"),
     [
         ("name", "abcd"),
-        # An emoji is two UTF-16 code units, as the browser counts it.
-        ("name", "😀😀"),
         ("bio", "a\nbc"),
     ],
 )
@@ -1872,9 +1914,9 @@ def test_text_within_max_chars_or_without_a_limit_is_accepted() -> None:
     assert at.session_state.free == "x" * 1000
 
 
-@pytest.mark.parametrize(("text", "accepted"), [("abcd", False), ("😀a", True)])
+@pytest.mark.parametrize(("text", "accepted"), [("abcd", False), ("😀😀😀", True)])
 def test_a_chat_message_past_max_chars_is_refused(text: str, accepted: bool) -> None:
-    """A chat message counts UTF-16 code units; a refused one is never submitted."""
+    """A chat message counts characters; a refused one is never submitted."""
     at = AppTest.from_function(_text_app).run()
 
     at._run(
@@ -1893,9 +1935,9 @@ def _filled_text_app() -> None:
         st.session_state.calls = [*st.session_state.get("calls", []), name]
 
     def fill() -> None:
-        # Five UTF-16 code units each, so the last emoji does not fit in three.
-        st.session_state.name = "a😀😀"
-        st.session_state.bio = "😀b😀"
+        # Four characters each, one past max_chars.
+        st.session_state.name = "a😀😀😀"
+        st.session_state.bio = "😀b😀😀"
 
     st.button("Fill", key="fill", on_click=fill)
     st.text_input("Name", max_chars=3, key="name", on_change=on_change, args=["name"])
@@ -1906,8 +1948,7 @@ def _filled_text_app() -> None:
 def test_programmatic_text_past_max_chars_is_cut(refusal_logs: list[str]) -> None:
     """Text app code writes past max_chars is cut when its widget registers.
 
-    The cut counts UTF-16 code units, as the browser does, and never splits an
-    emoji. The browser is sent the cut text, so its echo reads as unchanged and
+    The browser is sent the cut text, so its echo reads as unchanged and
     fires no on_change, and app code after the widget reads the cut text too.
     """
     at = AppTest.from_function(_filled_text_app).run()
@@ -1915,17 +1956,17 @@ def test_programmatic_text_past_max_chars_is_cut(refusal_logs: list[str]) -> Non
     with patch_config_options({"global.e2eTest": True}):
         at.button(key="fill").click().run()
         for widget, cut in (
-            (at.text_input(key="name"), "a😀"),
-            (at.text_area(key="bio"), "😀b"),
+            (at.text_input(key="name"), "a😀😀"),
+            (at.text_area(key="bio"), "😀b😀"),
         ):
             assert widget.value == cut
             assert widget.proto.set_value is True
             assert widget.proto.value == cut
-        assert at.markdown[0].value == "held='a😀', '😀b'"
+        assert at.markdown[0].value == "held='a😀😀', '😀b😀'"
         # AppTest sends each widget's value back, as the browser echoes it.
         at.run()
 
-    assert at.text_input(key="name").value == "a😀"
+    assert at.text_input(key="name").value == "a😀😀"
     assert at.text_input(key="name").proto.set_value is False
     assert "calls" not in at.session_state
     assert refusal_logs == []
@@ -1966,8 +2007,8 @@ def _chat_draft_app() -> None:
     ("text", "pushed"),
     [
         ("abcdefgh", "abc"),
-        # Cut in UTF-16 code units, without splitting an emoji.
-        ("a😀😀", "a😀"),
+        # Each emoji counts as one character.
+        ("a😀😀😀", "a😀😀"),
         ("ab", "ab"),
     ],
 )
@@ -1986,6 +2027,8 @@ def test_programmatic_chat_text_is_cut_to_max_chars(
     chat = at.chat_input[0]
     assert chat.proto.set_value is True
     assert chat.proto.value == pushed
+    # AppTest reports the text the browser was given.
+    assert chat.value == pushed
 
     # The user presses Enter on the text the browser was given.
     with patch_config_options({"global.e2eTest": True}):
@@ -2012,9 +2055,9 @@ def test_a_new_session_keeps_programmatic_text_cut_to_max_chars(
     with patch_config_options({"global.e2eTest": True}):
         fresh._run(widget_state=forged_many(*restored))
 
-    assert fresh.text_input(key="name").value == "a😀"
+    assert fresh.text_input(key="name").value == "a😀😀"
     assert fresh.text_input(key="name").proto.set_value is False
-    assert fresh.text_area(key="bio").value == "😀b"
+    assert fresh.text_area(key="bio").value == "😀b😀"
     assert "calls" not in fresh.session_state
     assert refusal_logs == []
 
@@ -2023,8 +2066,7 @@ def _long_default_app() -> None:
     import streamlit as st
 
     with st.form("profile", clear_on_submit=True):
-        # Six UTF-16 code units, of which only "ab" fits in three: the cut never
-        # splits the emoji.
+        # Five characters, of which "ab😀" fits in three.
         st.text_input("Code", "ab😀cd", max_chars=3, key="code")
         st.form_submit_button("Save", key="save")
 
@@ -2048,21 +2090,21 @@ def test_a_default_past_max_chars_is_cut_before_the_browser_shows_it(
     max_chars.
     """
     at = AppTest.from_function(_long_default_app).run()
-    assert at.text_input(key="code").proto.default == "ab"
-    assert at.text_input(key="code").value == "ab"
+    assert at.text_input(key="code").proto.default == "ab😀"
+    assert at.text_input(key="code").value == "ab😀"
 
     with patch_config_options({"global.e2eTest": True}):
         _submit_code(at, "x")
         assert at.text_input(key="code").value == "x"
         # The cleared form sends the default it was given back.
-        _submit_code(at, "ab")
-        assert at.text_input(key="code").value == "ab"
+        _submit_code(at, "ab😀")
+        assert at.text_input(key="code").value == "ab😀"
         assert refusal_logs == []
 
         _submit_code(at, "ab😀cd")
 
     assert not at.exception
-    assert at.text_input(key="code").value == "ab"
+    assert at.text_input(key="code").value == "ab😀"
     assert len(refusal_logs) == 1
     assert "(too_long" in refusal_logs[0]
 
@@ -2072,9 +2114,8 @@ def test_a_default_past_max_chars_is_cut_before_the_browser_shows_it(
     [
         ("name", "abc", "abc"),
         ("name", "abcd", "abc"),
-        # Truncation counts UTF-16 code units and never splits a character.
-        ("name", "a😀b", "a😀"),
-        ("name", "😀😀", "😀"),
+        # Each emoji counts as one character.
+        ("name", "😀😀😀😀", "😀😀😀"),
         ("bio", "abcd", "abc"),
         ("free", "x" * 100, "x" * 100),
     ],
@@ -2113,16 +2154,69 @@ def _bound_filled_text_app() -> None:
 def test_a_bound_widget_parameter_shows_the_cut_text() -> None:
     """The parameter of a bound widget holds the text the widget was cut to.
 
-    Registration writes text app code set to the parameter before the widget
-    cuts it, so the cut corrects the parameter too.
+    The text app code set is cut before registration writes it to the
+    parameter, so the browser gets one URL update and adds one history entry.
     """
     at = AppTest.from_function(_bound_filled_text_app).run()
-    at.button(key="fill").click().run()
+    sent: list[dict[str, Any]] = []
+    send = QueryParams._send_query_param_msg
 
+    def record(query_params: QueryParams) -> None:
+        sent.append(dict(query_params))
+        send(query_params)
+
+    with patch.object(QueryParams, "_send_query_param_msg", record):
+        at.button(key="fill").click().run()
+
+    assert sent == [{"q": "abc"}]
     assert at.text_input(key="q").value == "abc"
     assert at.query_params.get("q") == "abc"
     assert at.text_input(key="d").value == "abc"
     assert "d" not in at.query_params
+
+    # Text held from an earlier run is cut after registration, which corrects
+    # the parameter.
+    at.session_state["q"] = "uvwxyz"
+    at.run()
+    assert at.text_input(key="q").value == "uvw"
+    assert at.query_params.get("q") == "uvw"
+
+
+def _unbinding_app() -> None:
+    import streamlit as st
+
+    if "written" in st.session_state:
+        st.session_state.q, st.session_state.color = st.session_state.pop("written")
+    bind = "query-params" if st.session_state.get("bound", True) else None
+    st.text_input("Q", max_chars=3, key="q", disabled=True, bind=bind)
+    st.color_picker("Color", key="color", disabled=True, bind=bind)
+
+
+def test_a_value_fixed_before_registration_skips_the_old_binding() -> None:
+    """Unbinding a disabled widget while app code writes it publishes nothing.
+
+    The cut text and the color with its "#" never reach the URL parameter of
+    the binding the widget had in the previous run.
+    """
+    at = AppTest.from_function(_unbinding_app).run()
+    at.session_state["written"] = ("ab", "#00f")
+    at.run()
+    assert at.query_params == {"q": "ab", "color": "#00f"}
+    at.session_state["written"] = ("abcdef", "ff0000")
+    at.session_state["bound"] = False
+    sent: list[dict[str, Any]] = []
+    send = QueryParams._send_query_param_msg
+
+    def record(query_params: QueryParams) -> None:
+        sent.append(dict(query_params))
+        send(query_params)
+
+    with patch.object(QueryParams, "_send_query_param_msg", record):
+        at.run()
+
+    assert not any(p.get("q") == "abc" or p.get("color") == "#ff0000" for p in sent)
+    assert at.text_input(key="q").value == "abc"
+    assert at.color_picker(key="color").value == "#ff0000"
 
 
 def _required_app() -> None:

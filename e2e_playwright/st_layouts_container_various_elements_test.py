@@ -93,7 +93,6 @@ def test_layouts_container_with_map(app: Page, assert_snapshot: ImageCompareFunc
         )
 
 
-@pytest.mark.flaky(reruns=3)
 def test_layouts_container_expanders(app: Page, assert_snapshot: ImageCompareFunction):
     """Test expander functionality in containers that contain expanders."""
     for container_key in CONTAINER_KEYS_WITH_EXPANDERS:

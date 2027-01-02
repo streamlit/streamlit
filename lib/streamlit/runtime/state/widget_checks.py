@@ -32,11 +32,10 @@ The checks run in this order, and the first violation wins:
 6. The widget's own validator, ``WidgetMetadata.validator``.
 
 Validators share small helpers, such as ``one_of`` and ``items_of`` for a
-widget with a closed set of options, ``within`` for bounds, ``item_count`` and
-``ordered`` for ranges, and ``filled`` for ``required``. A rule only one widget
-family needs, such as the date layouts the browser sends, lives with that
-widget, and the UTF-16 count for ``max_chars`` is in
-``streamlit.elements.lib.browser_text``.
+widget with a closed set of options, ``within`` for bounds, ``item_count``
+and ``ordered`` for ranges, ``text_length`` for ``max_chars``, and ``filled``
+for ``required``. A rule only one widget family needs, such as the date
+layouts the browser sends, lives with that widget.
 """
 
 from __future__ import annotations
@@ -238,10 +237,7 @@ _EXPLANATIONS: Final[Mapping[ViolationKind, str]] = {
         f"reversed. {_NEVER_SENT}"
     ),
     "malformed": f"It is not in a form the widget's frontend sends. {_NEVER_SENT}",
-    "too_long": (
-        "It is longer than the widget's max_chars. The Streamlit frontend stops "
-        "input at that length."
-    ),
+    "too_long": f"It is longer than the widget's max_chars. {_NEVER_SENT}",
     "empty_required": (
         "It empties a required widget. A rerun can make a widget required just "
         "before a user's change arrives."
@@ -455,6 +451,22 @@ def item_count(values: Sized, *, allowed: Collection[int]) -> Violation | None:
     return Violation(
         "bad_shape", MappingProxyType({"item_counts": tuple(sorted(allowed))})
     )
+
+
+def text_length(text: str, max_chars: int | None) -> Violation | None:
+    """Check text against a widget's ``max_chars``.
+
+    The browser counts characters as ``len()`` does, one per Unicode code
+    point, and ``0`` or ``None`` means no limit.
+
+    Returns
+    -------
+    Violation or None
+        ``too_long`` with ``max_chars``, or ``None``.
+    """
+    if not max_chars or len(text) <= max_chars:
+        return None
+    return Violation("too_long", MappingProxyType({"max_chars": max_chars}))
 
 
 def ordered(values: Sequence[Any]) -> Violation | None:

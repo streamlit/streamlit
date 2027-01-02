@@ -206,11 +206,11 @@ def test_text_area_limits_input_via_max_chars(app: Page):
 
 
 def test_text_area_max_chars_counts_as_the_server_does(app: Page):
-    """Text of exactly max_chars UTF-16 code units reaches the app unchanged.
+    """Text of exactly max_chars characters reaches the app unchanged.
 
-    The browser and the server both count UTF-16 code units, so astral emoji,
-    combining sequences, and line breaks at the limit are accepted, and the
-    parity gate fails the test if the server refuses one. One unit more is
+    The browser and the server both count characters (code points), so astral
+    emoji, combining marks, and line breaks at the limit are accepted, and the
+    parity gate fails the test if the server refuses one. One character more is
     blocked.
     """
     field = get_text_area(app, "Parity text area (max_chars=8)").locator("textarea")
@@ -668,4 +668,8 @@ def test_text_area_required_marker_and_error_rendering(
     field.fill("")
     field.blur()
     expect(widget.get_by_test_id("stTextAreaErrorIcon")).to_be_visible()
+    # The rerun can briefly shorten the page, which clamps the scroll offset. The
+    # widget then lands on a different fractional position, and its snapshot is
+    # 1px shorter in Firefox. Scroll explicitly to get a deterministic position.
+    widget.evaluate("el => el.scrollIntoView({block: 'start', behavior: 'instant'})")
     assert_snapshot(widget, name="st_text_area-required_error")

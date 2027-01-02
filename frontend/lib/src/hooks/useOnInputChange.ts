@@ -17,6 +17,7 @@
 import { type Dispatch, type SetStateAction, useCallback } from "react"
 
 import type { ValueWithSource } from "~lib/hooks/useBasicWidgetState"
+import { isPastMaxChars } from "~lib/util/inputUtils"
 import { isInForm } from "~lib/util/utils"
 
 type OnInputChangeEventType = {
@@ -45,7 +46,7 @@ interface OnInputChangeProps {
  * If the input is in a form, it also calls setValueWithSource.
  *
  * @param formId if is in a form
- * @param maxChars if the input element's value length is greater than this, nothing will be called. Set to 0 to disable.
+ * @param maxChars if the input element's value has more characters (code points) than this, nothing will be called. Set to 0 to disable.
  * @param setDirty calls setDirty with true
  * @param setUiValue calls setUiValue with the input element's value
  * @param setValueWithSource calls setValueWithSource with the input element's value
@@ -64,10 +65,7 @@ export default function useOnInputChange({
     (e: OnInputChangeEventType): void => {
       const { value: newValue } = e.target
 
-      // `length` counts UTF-16 code units. The server counts them the same way
-      // (`browser_text.text_length`) and refuses longer text, so keep the two
-      // in sync. `MAX_CHARS_PARITY` tests both sides.
-      if (maxChars !== 0 && newValue.length > maxChars) {
+      if (isPastMaxChars(newValue, maxChars)) {
         return
       }
 

@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Final, cast
 
 from streamlit.elements.lib import agent_spec
@@ -47,6 +46,7 @@ from streamlit.runtime.state import (
     WidgetArgs,
     WidgetCallback,
     WidgetKwargs,
+    get_session_state,
     register_widget,
     validate_on_change_mode,
     widget_checks,
@@ -60,19 +60,34 @@ if TYPE_CHECKING:
 # Compiled regex for validating hex colors (#RGB or #RRGGBB format)
 _HEX_COLOR_RE = re.compile(r"^#(?:[0-9a-fA-F]{3}){1,2}$")
 
-# The colors the picker sends, matched in full: `$` in `_HEX_COLOR_RE` also
-# matches before a trailing newline, which the picker never sends.
-_PICKER_COLOR: Final = re.compile(r"#(?:[0-9a-fA-F]{3}){1,2}")
-_NOT_PICKER_COLOR: Final = widget_checks.Violation(
-    "malformed", MappingProxyType({"expected": "a hex color as #rgb or #rrggbb"})
-)
+_NOT_PICKER_COLOR: Final = widget_checks.malformed("a hex color as #rgb or #rrggbb")
 
 
 def _normalize_hex_color(color: str) -> str:
-    """Add the # prefix a hex color may leave out. An empty string is kept."""
-    if color and not color.startswith("#"):
-        return f"#{color}"
-    return color
+    """Add the ``#`` a hex color may leave out, and return other text unchanged."""
+    prefixed = "#" + color
+    return prefixed if _HEX_COLOR_RE.fullmatch(prefixed) else color
+
+
+def _prefix_held_color(key: str | None) -> None:
+    """Add the ``#`` a hex color app code wrote to Session State leaves out.
+
+    Call it before the element ID registers. Session State, a bound parameter,
+    and the browser then all hold the color the browser echoes back, so the
+    echo reads as unchanged, and the plain Session State write leaves the URL
+    parameter of the previous run's binding alone. Only app code can leave the
+    ``#`` out: the deserializer adds it to a client's or a link's color.
+    """
+    if key is None:
+        return
+    session_state = get_session_state()
+    # This also reads a color held from an earlier run, such as one written
+    # while the widget did not render. The element ID is not known yet, so when
+    # an app moves a key from another widget to this picker, a bare hex string
+    # that widget held is prefixed and kept instead of the default.
+    color = session_state.get_filtered_value(key)
+    if isinstance(color, str) and (prefixed := _normalize_hex_color(color)) != color:
+        session_state[key] = prefixed
 
 
 @dataclass
@@ -82,29 +97,27 @@ class ColorPickerSerde:
     def validate(self, ui_value: str | None, **_kwargs: Any) -> Violation | None:
         """Refuse a color the picker never sends: anything but #rgb or #rrggbb.
 
-        The author's ``value`` is accepted as written, because the browser
-        sends it back as it received it.
+        Accept the author's ``value`` as written, because the browser sends it
+        back unchanged.
         """
-        # A state with no value field is unset and reads as the default. An
-        # empty string is a value the picker never sends, so it is refused.
+        # A state with no value field is unset and reads as the default.
         if ui_value is None or ui_value == self.value:
             return None
-        return None if _PICKER_COLOR.fullmatch(ui_value) else _NOT_PICKER_COLOR
+        # `fullmatch` refuses a trailing newline, which `$` alone allows and the
+        # picker never sends.
+        return None if _HEX_COLOR_RE.fullmatch(ui_value) else _NOT_PICKER_COLOR
 
     def serialize(self, v: str) -> str:
         return str(v)
 
     def deserialize(self, ui_value: str | None) -> str:
-        # Converts a value, but never swaps an invalid one for the default:
-        # validate refuses what a client may not send, and URL seeding
-        # validates the result. Only a missing value reads as the default, so
-        # an empty string is kept for validate to refuse. An empty URL
-        # parameter never gets here, because the widget is not clearable.
+        # Only a missing value reads as the default. Any other text passes
+        # through for validate to refuse, since a swapped-in default could
+        # equal the stored value, which skips the check. The browser's echo of
+        # text app code wrote, such as "red", then reads as unchanged.
         if ui_value is None:
             return self.value
-        # A URL value may leave out the "#", which a link has to escape. A
-        # client value gets it too, so a forged "000000" reads as unchanged
-        # while the widget holds "#000000". That changes nothing.
+        # A link may leave out the "#", since a URL has to escape it.
         return _normalize_hex_color(ui_value)
 
 
@@ -345,6 +358,7 @@ class ColorPickerMixin:
 
         layout_config = create_layout_config(width=width, allow_content_width=True)
 
+        _prefix_held_color(key)
         element_id = compute_and_register_element_id(
             "color_picker",
             user_key=key,

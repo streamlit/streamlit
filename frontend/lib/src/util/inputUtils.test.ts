@@ -14,7 +14,11 @@
  * limitations under the License.
  */
 
-import { isEnterKeyPressed } from "./inputUtils"
+import {
+  countCharacters,
+  isEnterKeyPressed,
+  isPastMaxChars,
+} from "./inputUtils"
 
 describe("inputUtils", () => {
   it("isEnterKeyPressed should return true when Enter is pressed", () => {
@@ -56,5 +60,37 @@ describe("inputUtils", () => {
       nativeEvent: new KeyboardEvent("keydown", { isComposing: true }),
     }
     expect(isEnterKeyPressed(event)).toBe(false)
+  })
+})
+
+describe("countCharacters", () => {
+  it.each([
+    ["ascii", "abc", 3],
+    ["an astral emoji", "\u{1F600}", 1],
+    // Two regional indicator symbols.
+    ["a flag", "\u{1F1E9}\u{1F1EA}", 2],
+    // Woman, zero-width joiner, woman, zero-width joiner, girl.
+    ["a ZWJ sequence", "\u{1F469}\u200D\u{1F469}\u200D\u{1F467}", 5],
+    ["a lone surrogate", "\uD83D", 1],
+    ["empty text", "", 0],
+  ])("counts %s as Python's len() does", (_name, text, count) => {
+    expect(countCharacters(text)).toBe(count)
+  })
+})
+
+describe("isPastMaxChars", () => {
+  it.each([
+    ["abc", 3, false],
+    ["abcd", 3, true],
+    // Six UTF-16 code units, but three characters.
+    ["\u{1F600}\u{1F600}\u{1F600}", 3, false],
+    // Five code units, at most twice the limit, so the characters are counted.
+    ["abc\u{1F600}", 3, true],
+    // Eight code units, more than twice the limit.
+    ["\u{1F600}\u{1F600}\u{1F600}\u{1F600}", 3, true],
+    // 0 means no limit.
+    ["abcd", 0, false],
+  ])("checks %j against maxChars %i", (text, maxChars, isPast) => {
+    expect(isPastMaxChars(text, maxChars)).toBe(isPast)
   })
 })

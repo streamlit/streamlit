@@ -226,11 +226,11 @@ def test_text_input_limits_input_via_max_chars(app: Page):
 
 
 def test_text_input_max_chars_counts_as_the_server_does(app: Page):
-    """Text of exactly max_chars UTF-16 code units reaches the app unchanged.
+    """Text of exactly max_chars characters reaches the app unchanged.
 
-    The browser and the server both count UTF-16 code units, so astral emoji
-    and combining sequences at the limit are accepted, and the parity gate fails
-    the test if the server refuses one. One unit more is blocked.
+    The browser and the server both count characters (code points), so astral
+    emoji at the limit are accepted, and the parity gate fails the test if the
+    server refuses one. One character more is blocked.
     """
     field = get_text_input(app, "Parity text input (max_chars=8)").locator("input")
     for index, text in enumerate(MAX_CHARS_PARITY_TEXTS):
