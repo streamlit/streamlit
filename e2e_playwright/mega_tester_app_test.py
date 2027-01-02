@@ -216,20 +216,23 @@ def test_mega_tester_app_uploads_small_file(app_target: AppTarget) -> None:
     """
     uploader = app_target.locator(".st-key-file_input")
 
-    # The app starts with an expanded sidebar. Below the md breakpoint (768px), e.g.
-    # in a narrow editor preview iframe, the sidebar is an overlay that makes the
-    # main area inert, so close it before interacting with the uploader. Decide
-    # from the app's width rather than the `inert` attribute: the frontend only
-    # applies `inert` once it has measured its width, so reading it right away
-    # could miss an overlay that is about to open.
+    # The app starts with an expanded sidebar unless a saved browser state says
+    # otherwise. Below the md breakpoint (768px), e.g. in a narrow editor preview
+    # iframe, an open sidebar is an overlay that makes the main area inert, so close
+    # it before interacting with the uploader. Decide from the app's width and the
+    # sidebar state rather than the `inert` attribute: the frontend only applies
+    # `inert` once it has measured its width, so reading it right away could miss an
+    # overlay that is about to open.
     # Close it with Escape pressed on the collapse button rather than clicking the
     # button: `press` focuses the button directly, so it still works when host
     # chrome (e.g. a dialog) covers the iframe and would intercept a click.
     main = app_target.get_by_test_id("stMain")
-    is_overlay_sidebar = app_target.locator("body").evaluate(
-        "() => window.innerWidth < 768"
+    is_narrow = app_target.locator("body").evaluate("() => window.innerWidth < 768")
+    sidebar_expanded = (
+        app_target.get_by_test_id("stSidebar").get_attribute("data-collapsed")
+        == "false"
     )
-    if is_overlay_sidebar:
+    if is_narrow and sidebar_expanded:
         expect(main).to_have_attribute("inert", "")
         app_target.get_by_test_id("stSidebarCollapseButton").get_by_role(
             "button"
