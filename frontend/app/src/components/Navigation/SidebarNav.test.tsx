@@ -460,7 +460,8 @@ describe("SidebarNav", () => {
     expect(screen.getAllByTestId("stNavSectionHeader")).toHaveLength(2)
   })
 
-  it("restores section expansion state from localStorage", () => {
+  it("restores section expansion state from localStorage", async () => {
+    const user = userEvent.setup()
     const pageLinkBaseUrl = "test_app"
     window.localStorage.setItem(
       `stSidebarSectionsState-${pageLinkBaseUrl}`,
@@ -482,6 +483,86 @@ describe("SidebarNav", () => {
     // Section 1 should be collapsed, so only pages from section 2 are visible
     // There are 7 pages in section 2
     expect(screen.getAllByTestId("stSidebarNavLink")).toHaveLength(7)
+
+    // A keyboard user can reopen the section that was collapsed earlier.
+    const section1Toggle = screen.getByRole("button", { name: "section 1" })
+    expect(section1Toggle).toHaveAttribute("aria-expanded", "false")
+    await user.tab()
+    expect(section1Toggle).toHaveFocus()
+    await user.keyboard("{Enter}")
+    expect(section1Toggle).toHaveAttribute("aria-expanded", "true")
+    expect(screen.getAllByTestId("stSidebarNavLink")).toHaveLength(10)
+  })
+
+  it("exposes section headers as disclosure buttons that control their page list", async () => {
+    const user = userEvent.setup()
+    renderSidebarNav(
+      {},
+      {
+        navigationContext: {
+          appPages: createAppPagesForSections({
+            "Section A": 2,
+            "Section B": 1,
+          }),
+          navSections: ["Section A", "Section B"],
+        },
+      }
+    )
+
+    const toggle = screen.getByRole("button", { name: "Section A" })
+    expect(toggle).toHaveAttribute("aria-expanded", "true")
+    const pageList = document.getElementById(
+      toggle.getAttribute("aria-controls") ?? ""
+    )
+    expect(pageList?.tagName).toBe("UL")
+    expect(pageList).toContainElement(
+      screen.getByRole("link", { name: "Section A page 1" })
+    )
+    expect(pageList).not.toContainElement(
+      screen.getByRole("link", { name: "Section B page 1" })
+    )
+
+    await user.click(toggle)
+
+    expect(toggle).toHaveAttribute("aria-expanded", "false")
+    expect(toggle).not.toHaveAttribute("aria-controls")
+    expect(
+      screen.queryByRole("link", { name: "Section A page 1" })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.getByRole("link", { name: "Section B page 1" })
+    ).toBeVisible()
+  })
+
+  it.each([
+    ["Enter", "{Enter}"],
+    ["Space", " "],
+  ])("toggles a section from the keyboard with %s", async (_name, key) => {
+    const user = userEvent.setup()
+    renderSidebarNav(
+      {},
+      {
+        navigationContext: {
+          appPages: createAppPagesForSections({
+            "Section A": 2,
+            "Section B": 1,
+          }),
+          navSections: ["Section A", "Section B"],
+        },
+      }
+    )
+
+    const toggle = screen.getByRole("button", { name: "Section A" })
+    await user.tab()
+    expect(toggle).toHaveFocus()
+
+    await user.keyboard(key)
+    expect(toggle).toHaveAttribute("aria-expanded", "false")
+    expect(screen.getAllByTestId("stSidebarNavLink")).toHaveLength(1)
+
+    await user.keyboard(key)
+    expect(toggle).toHaveAttribute("aria-expanded", "true")
+    expect(screen.getAllByTestId("stSidebarNavLink")).toHaveLength(3)
   })
 
   it("handles view more/less button visibility based on expanded sections", async () => {
@@ -508,14 +589,10 @@ describe("SidebarNav", () => {
     expect(viewButton).toHaveTextContent("View 10 more") // 20 total - 10 shown
     expect(screen.getAllByTestId("stSidebarNavLink")).toHaveLength(10)
 
-    const section1Header = screen.getByText("Section 1").closest("header")
-
-    if (!section1Header) {
-      throw new Error("Section 1 header not found")
-    }
+    const section1Toggle = screen.getByRole("button", { name: "Section 1" })
 
     // Collapse Section 1 (10 pages)
-    await user.click(section1Header)
+    await user.click(section1Toggle)
 
     // Now only 10 pages are "visible" in expanded sections (S2 + S3).
     // This is below the threshold of 12, so the view more button should disappear.
@@ -526,7 +603,7 @@ describe("SidebarNav", () => {
     expect(screen.getAllByTestId("stSidebarNavLink")).toHaveLength(10)
 
     // Expand Section 1 again
-    await user.click(section1Header)
+    await user.click(section1Toggle)
 
     // Back to 20 visible pages, so "View more" re-appears.
     const newViewButton = screen.getByTestId("stSidebarNavViewButton")

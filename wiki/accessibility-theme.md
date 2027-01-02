@@ -1,6 +1,6 @@
 # Streamlit WCAG theme & shell chrome inventory
 
-Last updated: 2026-12-17. Re-audit when default theme tokens, focus-ring derivation, library icon hit targets, or shared shell chrome behavior changes.
+Last updated: 2026-12-30. Re-audit when default theme tokens, focus-ring derivation, library icon hit targets, or shared shell chrome behavior changes.
 
 This page is the **theme & shell chrome** inventory. For per-command `st.*` tables, see the [command inventory](accessibility-wcag.md).
 
@@ -13,7 +13,7 @@ This inventory shows how Streamlit’s default light and dark themes support sel
 - **Skip link and landmarks by default.** Every app gets a "Skip to main content" link and a main landmark, plus a named page-navigation landmark when it shows multipage navigation ([#17418](https://github.com/streamlit/streamlit/pull/17418)). Header controls, the main menu, page links, dialogs, and popovers are keyboard-operable, and icon-only controls carry accessible names ([#17170](https://github.com/streamlit/streamlit/pull/17170)).
 - **Focus management from React Aria.** Dialogs build on [React Aria](https://react-aria.adobe.com/), which keeps focus inside an open dialog and returns it to the trigger on close. Many widgets use React Aria too; see the [command inventory](accessibility-wcag.md#highlights).
 - **Comfortable targets.** Element and dataframe toolbar actions, the main-menu trigger, and the sidebar toggle meet the 24 × 24 px target size ([#17211](https://github.com/streamlit/streamlit/pull/17211)).
-- **Well-scoped next steps.** Most [open improvements](#open-improvements) are default color tokens (control borders, soft focus rings, translucent status fills) and a few hit-area sizes, so raising a default improves every stock-theme app with no new API. The rest are small component fixes such as sidebar nav section toggles, toast announcements, and revealing toolbars on keyboard focus.
+- **Well-scoped next steps.** Most [open improvements](#open-improvements) are default color tokens (control borders, soft focus rings, translucent status fills) and a few hit-area sizes, so raising a default improves every stock-theme app with no new API. The rest are small component fixes such as toast naming and announcements, and revealing toolbars on keyboard focus.
 
 **How to use this page**
 
@@ -57,7 +57,7 @@ In theme scorecard tables, rows are ordered **Library meets** first, then **Libr
 | **Deferred** | In scope for this inventory, but not measured or fully audited yet (no pass/fail claim). |
 | **Not this surface** | Host chrome (Community Cloud toolbar), OS, or author plot pixels — do not open a Streamlit theme spec. |
 
-On [Shared shell surfaces](#shared-shell-surfaces), **2.4.7** is **Library meets** when a visible focus indicator is drawn (including soft rings). Soft-ring contrast failures stay under **1.4.11** only — WCAG does not treat a low-contrast ring as a missing 2.4.7 indicator. Mark **2.4.7 Library gap** when keyboard focus has **no** visible indicator: the focused control is invisible (for example unlocked toolbars at `opacity: 0`), or outline / box-shadow are cleared on focus with no replacement styling (for example some View more/less buttons).
+On [Shared shell surfaces](#shared-shell-surfaces), **2.4.7** is **Library meets** when a visible focus indicator is drawn (including soft rings). Soft-ring contrast failures stay under **1.4.11** only — WCAG does not treat a low-contrast ring as a missing 2.4.7 indicator. Mark **2.4.7 Library gap** when keyboard focus has **no** visible indicator: the focused control is invisible (for example unlocked toolbars at `opacity: 0`), or outline / box-shadow are cleared on focus with no replacement styling (for example the toast View more/less button).
 
 To measure a translucent token, alpha-blend it onto the opaque surface it is drawn on, then compare that opaque result with `color2k`'s `getContrast` (WCAG relative luminance). Do not pass the translucent color to `getContrast` directly. In theme code, `transparentize` only builds faded tokens and `mix` only blends two backgrounds (for example `bgMix`); neither step is the contrast composite. Recompute these ratios from the tokens whenever the palette changes.
 
@@ -220,11 +220,11 @@ Sidebar multipage nav and header **top nav** / overflow menus. Landmark coverage
 
 | Criterion | Level | Status | Notes |
 | --------- | ----- | ------ | ----- |
-| 2.1.1 Keyboard | A | Library gap | Sidebar nav **section headers** (`NavSection` / `StyledSidebarNavSectionHeader`) toggle only via `onClick` — no button role, tab stop, or key handler. Page links and top-nav section menus are keyboard-operable ([#17423](https://github.com/streamlit/streamlit/pull/17423)). |
+| 2.1.1 Keyboard | A | Library meets | Sidebar nav **section headers** (`NavSection`) are native buttons that Enter / Space toggle. Page links, **View more/less**, and top-nav section menus are keyboard-operable ([#17423](https://github.com/streamlit/streamlit/pull/17423)). |
 | 2.4.1 Bypass Blocks | A | Library meets | Named `navigation` landmark `aria-label="App pages"` when multipage nav is shown ([#17418](https://github.com/streamlit/streamlit/pull/17418)). |
 | 2.4.3 Focus Order | A | Library meets | Top-nav Tab / Shift+Tab dismiss moves to the adjacent tab stop. Collapsed-sidebar tab order is scored under [Sidebar chrome](#sidebar-chrome). |
-| 4.1.2 Name, Role, Value | A | Library gap | Sidebar nav **section toggles** have no button role and no `aria-expanded` (`NavSection`). Page links expose names from page titles; top-nav overflow uses `role="menu"` / `menuitem` where applicable. |
-| 2.4.7 Focus Visible | AA | Library gap | Sidebar **View more/less** (`StyledViewButton`) clears `outline` / `boxShadow` on focus with no replacement indicator. Soft muted rings on other sidebar / top-nav controls are drawn (contrast under **1.4.11**); page links use a background change rather than that ring. |
+| 4.1.2 Name, Role, Value | A | Library meets | Sidebar nav **section toggles** are disclosure buttons named by the section title, with `aria-expanded` and, while expanded, `aria-controls` pointing at the section's nested page list. Page links expose names from page titles; top-nav section triggers are menu buttons (`aria-haspopup="menu"`) and overflow uses `role="menu"` / `menuitem` where applicable. |
+| 2.4.7 Focus Visible | AA | Library meets | Sidebar section toggles and **View more/less** draw the soft muted ring on `:focus-visible`, and a focused section toggle also shows its chevron. Top-nav controls use the same ring (contrast under **1.4.11**); page links use a background change rather than that ring. |
 
 ### Dialogs / popovers / menus
 
@@ -318,8 +318,6 @@ Defaults and shell chrome that fall short of a scored criterion today. Sorted Le
 
 ### Level A
 
-- **2.1.1 Sidebar nav section headers are pointer-only.** `NavSection` renders `StyledSidebarNavSectionHeader` as a `<header onClick={onToggle}>` with no button role, tab stop, or key handler, so keyboard users cannot expand or collapse a section. See [Page navigation](#page-navigation).
-- **4.1.2 Sidebar nav section toggles lack name/role/state.** The same `NavSection` headers have no button role and no `aria-expanded`; `isExpanded` only drives styling and whether children render. See [Page navigation](#page-navigation).
 - **4.1.2 `st.toast` alertdialog has no accessible name.** React Aria `useToast` sets `aria-labelledby` to a title id that `StreamlitToastItem` never mounts; close-button “Close” does not name the toast. See [Toast / skills nudge](#toast--skills-nudge).
 
 ### Level AA
@@ -333,7 +331,7 @@ Defaults and shell chrome that fall short of a scored criterion today. Sorted Le
 - **1.4.11 Default soft focus rings fail 3:1.** Soft `focusRing` / `focusRingMuted` measure ≈ 1.5–2.2:1. Solid `focusRingOutline` (`primary`) meets 1.4.11 on the page and default sidebar. Soft rings still count as a **2.4.7** indicator when drawn; their contrast failure stays here under **1.4.11**.
 - **1.4.11 Enabled close icons that paint `fadedText40` fail 3:1 in light.** Toast and skills-nudge close controls; dark meets. See the [1.4.11 scorecard](#1411-non-text-contrast).
 - **2.4.7 Unlocked element / dataframe toolbars stay at `opacity: 0` under keyboard focus of their buttons.** `StyledToolbarWrapper` shows on wrapper `:hover` / `:focus-visible` and parent `:focus-visible`, but not `:focus-within`, so Tab into a toolbar action can leave the control focused and invisible ([#17337](https://github.com/streamlit/streamlit/issues/17337)). See [Element toolbar](#element-toolbar) and [Dataframe toolbar](#dataframe-toolbar).
-- **2.4.7 Sidebar and toast View more/less buttons clear focus styling.** `StyledViewButton` sets `outline` / `boxShadow` to `none` on `:focus` with no replacement indicator (`Navigation/styled-components.ts`, `Toast/styled-components.tsx`). Distinct from soft-ring **1.4.11** contrast failures. See [Page navigation](#page-navigation) and [Toast / skills nudge](#toast--skills-nudge).
+- **2.4.7 Toast View more/less button clears focus styling.** The toast `StyledViewButton` sets `outline` / `boxShadow` to `none` on `:focus` with no replacement indicator (`Toast/styled-components.tsx`). Distinct from soft-ring **1.4.11** contrast failures. See [Toast / skills nudge](#toast--skills-nudge).
 - **2.5.8 Heading link icon and default help tooltip triggers are ~16×16 CSS px** (`iconSizes.base`, no 24px minimum hit box). This inventory scores the CSS box only. Heading link and heading help are 16px targets with an 8px (`spacing.sm`) gap, so the 24px spacing circles are tangent. Main-menu trigger, sidebar expand/collapse, and element toolbar actions ([#17211](https://github.com/streamlit/streamlit/pull/17211)) meet 2.5.8 at the default 16px root.
 - **2.5.8 Visible checkbox, radio, and toggle labels, plus collapsed checkbox/toggle tracks, are under 24×24 CSS px.** Label paragraphs inherit `fontSizes.sm` (14px) from `isLabel`; see the [2.5.8 scorecard](#258-target-size-minimum).
 - **4.1.3 `st.toast` is not announced as a status message.** React Aria’s toast region is a `role="region"` landmark (not live). Announcing `role="alert"` / `aria-atomic` props live on `contentProps` / `ToastContent`, which `StreamlitToastItem` never renders — so not moving focus is not enough for **4.1.3**. The skills nudge does meet (`role="status"` + `aria-live="polite"`). See [Toast / skills nudge](#toast--skills-nudge).

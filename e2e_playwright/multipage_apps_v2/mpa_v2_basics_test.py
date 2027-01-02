@@ -29,6 +29,7 @@ from e2e_playwright.shared.app_utils import (
     expect_prefixed_markdown,
     get_element_by_key,
     goto_app,
+    tab_until_focused,
 )
 
 
@@ -289,6 +290,47 @@ def test_section_headers_can_be_collapsed_and_expanded(
             "Different Title", exact=True
         )
     ).to_be_visible()
+
+
+def test_sidebar_nav_section_and_view_button_keyboard_operable(app: Page):
+    """Test that section toggles and the View more button work from the keyboard
+    and show a focus indicator.
+    """
+    check_field(app, add_sidebar_elements=True)
+    wait_for_app_run(app)
+
+    nav = app.get_by_test_id("stSidebarNav")
+    page_links = nav.locator("a")
+    expect(page_links).to_have_count(10)
+
+    section_1_toggle = nav.get_by_role("button", name="Section 1")
+    expect(section_1_toggle).to_have_attribute("aria-expanded", "true")
+
+    # The chevron is the only visual cue for the section state, so keyboard focus
+    # must reveal it. Tab, rather than call focus(), so :focus-visible applies.
+    chevron = section_1_toggle.get_by_test_id("stIconMaterial")
+    expect(chevron).not_to_be_visible()
+    app.get_by_role("button", name="Collapse sidebar").focus()
+    tab_until_focused(app, section_1_toggle)
+    expect(section_1_toggle).not_to_have_css("box-shadow", "none")
+    expect(chevron).to_be_visible()
+
+    app.keyboard.press("Enter")
+    expect(section_1_toggle).to_have_attribute("aria-expanded", "false")
+    expect(nav.get_by_text("page 2", exact=True)).not_to_be_visible()
+
+    app.keyboard.press("Space")
+    expect(section_1_toggle).to_have_attribute("aria-expanded", "true")
+    expect(nav.get_by_text("page 2", exact=True)).to_be_visible()
+
+    view_button = app.get_by_test_id("stSidebarNavViewButton")
+    expect(view_button).to_have_text("View 3 more")
+    tab_until_focused(app, view_button)
+    expect(view_button).not_to_have_css("box-shadow", "none")
+
+    app.keyboard.press("Enter")
+    expect(view_button).to_have_text("View less")
+    expect(page_links).to_have_count(13)
 
 
 def test_handles_expand_collapse_of_mpa_nav_correctly(
@@ -898,7 +940,7 @@ def test_sidebar_interaction_performance(app: Page):
     performance test gives us a way to measure performance improvements.
     """
     sidebar = app.get_by_test_id("stSidebar")
-    options = sidebar.locator("li")
+    options = sidebar.get_by_test_id("stSidebarNavLink")
     for option in options.all():
         option.hover()
 
