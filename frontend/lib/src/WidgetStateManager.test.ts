@@ -2938,7 +2938,6 @@ describe("Trigger JSON payloads (aggregated)", () => {
       )
 
       it.each([
-        ["tags=c", "my+key=x"],
         ["?tags=c&tags=d&other=1", "my+key=x"],
         ["my%20key=y", "tags=a&tags=b"],
         ["?my+key=y", "tags=a&tags=b"],

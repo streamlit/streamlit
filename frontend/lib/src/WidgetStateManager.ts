@@ -1279,8 +1279,7 @@ export class WidgetStateManager {
   /**
    * Filter query params for page navigation.
    * Preserves embed params and params bound to widgets, clears all others.
-   * Bound params that the link sets are left out, since the link's values
-   * replace them.
+   * Leaves out bound params that the link sets, since its values replace them.
    *
    * @param embedParams - The embed query params string (from preserveEmbedQueryParams)
    * @param linkQueryString - The query string of the link, if it has one

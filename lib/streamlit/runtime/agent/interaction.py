@@ -1443,12 +1443,14 @@ def _widget_states_for_page_change(
 ) -> list[WidgetStateProto]:
     """The widget values a browser sends with a page change.
 
-    The runtime keeps the state of only the widgets a page change lists and of
-    those the main script binds to a query parameter, so without them another
-    widget the new page shares, such as one in the sidebar, would lose its
-    value. A bound widget whose parameter the request sets is left out, as a
-    browser does when a link sets it: the runtime prefers a sent value over the
-    URL's, so the request's value would be ignored.
+    On a page change, the runtime drops the state of every widget the request
+    doesn't list, except those the main script binds to a query parameter.
+    Listing them keeps the values of widgets that the new page shares, such as
+    one in the sidebar.
+
+    A bound widget whose parameter the request sets is left out, as a browser
+    does when a link sets it: the runtime prefers a sent value over the URL's,
+    so it would ignore the request's value.
     """
     requested = set(query_params or ())
     bindings = session_state.query_params

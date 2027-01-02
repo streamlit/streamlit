@@ -3685,11 +3685,11 @@ describe("App", () => {
           })
           // The widgets register their query params when they mount.
           await screen.findByRole("textbox", { name: "unbound" })
+          const widgetMgr =
+            getStoredValue<WidgetStateManager>(WidgetStateManager)
           act(() => {
             Object.values(WIDGET_IDS).forEach(id => {
-              getStoredValue<WidgetStateManager>(
-                WidgetStateManager
-              ).setStringValue(id, "old", {
+              widgetMgr.setStringValue(id, "old", {
                 formId: undefined,
                 fragmentId: undefined,
                 fromUser: false,
