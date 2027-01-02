@@ -131,7 +131,9 @@ def _cut_to_max_chars(
     echo of it reads as unchanged and fires no ``on_change``.
     """
     text = widget_state.value
-    if text is None or not max_chars or len(text) <= max_chars:
+    # App code can write a value that is not text, such as a number. It is
+    # returned uncut, as `_cut_assigned_text` leaves it.
+    if not isinstance(text, str) or not max_chars or len(text) <= max_chars:
         return widget_state
     cut = text[:max_chars]
     if key is not None:

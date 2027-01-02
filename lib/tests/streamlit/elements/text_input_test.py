@@ -1181,3 +1181,23 @@ def test_a_default_past_max_chars_is_cut_before_the_browser_shows_it(
     assert element.proto.default == expected
     assert element.value == expected
     assert element.proto.set_value is False
+
+
+def _number_once_script(widget: str) -> None:
+    import streamlit as st
+
+    if "seeded" not in st.session_state:
+        st.session_state.seeded = True
+        st.session_state.code = 1234
+    getattr(st, widget)("Code", max_chars=3, key="code")
+
+
+@pytest.mark.parametrize("widget", ["text_input", "text_area"])
+def test_a_held_value_that_is_not_text_is_not_cut(widget: str) -> None:
+    """A number app code wrote raises in its own run only, and is never cut."""
+    at = AppTest.from_function(_number_once_script, args=(widget,)).run()
+    assert at.exception
+
+    at.run()
+    assert not at.exception
+    assert at.session_state["code"] == 1234
