@@ -4,7 +4,7 @@ Custom components are Python packages, mostly from the community, that add UI St
 
 ## Prefer a native equivalent
 
-Most community components are not maintained by Streamlit. They can break on Streamlit upgrades and often miss theming, accessibility, and performance work that ships in core. Do not add one, and do not build a custom component, to recreate a native command.
+Most community components are not maintained by Streamlit. They can break on Streamlit upgrades and often miss theming, accessibility, and performance work that ships in core. Do not add one, and do not build a custom component, to recreate a native command. If the native command is newer than the app's installed Streamlit, suggest upgrading.
 
 | Instead of | Use |
 | --- | --- |
