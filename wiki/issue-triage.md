@@ -47,7 +47,7 @@ Every confirmed bug gets exactly one priority label, from `priority:P0` (critica
 
 - `upstream`: The bug is in an upstream library, such as Base Web, Glide Data Grid, Vega-Lite, Plotly, or Arrow.
 - `ai-review`: Adding it to an issue runs the [AI triage](#ai-triage). The workflow removes it again when it finishes.
-- `ai-autofix`: Adding it to an issue has an AI agent implement the bug fix or small enhancement and open a PR, through [`ai-implement-issue.yml`](../.github/workflows/ai-implement-issue.yml). The workflow comments on the issue instead when the change needs a product spec, is expected to change more than 3,000 lines, or can't be implemented as the issue stands. Add `papercut` to an enhancement that doesn't need a spec. To have it pick the next confirmed bug by priority and reactions, run the workflow manually without an issue number. The label stays on an issue while an agent works on it. On a PR, the label runs the [AI autofix](../.github/workflows/ai-autofix.yml) instead.
+- `ai-autofix`: Adding it to an issue has an AI agent implement the bug fix or small enhancement and open a PR (see [AI implementation](#ai-implementation)). The workflow removes it again when it finishes. On a PR, the label runs the [AI autofix](../.github/workflows/ai-autofix.yml) instead.
 
 ## Triage process
 
@@ -154,3 +154,11 @@ The workflow doesn't override a maintainer's triage:
 - It never closes issues.
 
 To re-triage an issue, for example after the reporter answered, add `status:needs-triage` and `ai-review` again. A confirmed or cannot-reproduce outcome replaces the previous outcome's status, priority, `type:regression`, and `upstream` labels, and an issue the agent reclassifies as another type loses them. With no outcome, the previous labels stay, so remove any that no longer apply. Review the labels the workflow applied, especially a P0 or P1 priority, which starts a short SLA on the Interrupt rotation dashboard.
+
+## AI implementation
+
+Adding the `ai-autofix` label to an issue runs [`ai-implement-issue.yml`](../.github/workflows/ai-implement-issue.yml), which implements the issue and opens a PR. A maintainer has to approve the PR before it merges. To fix the next confirmed bug by priority and reactions, run the workflow manually without an issue number.
+
+The workflow comments on the issue instead of opening a PR when the change needs a product spec, is expected to change more than 3,000 lines, or can't be implemented as the issue stands. Add `papercut` to an enhancement that doesn't need a spec.
+
+The AI review blocks user-facing enhancements that have no merged spec and no named approver. Approve the specific change in an issue comment before you add the label, so that the agent can name you in the PR description. If the review already blocked the PR, add the approval to its description, then add `ai-final-review` to the PR.

@@ -9,7 +9,8 @@
 # 2. claim: adds `ai-autofix` to the issue, so no other agent picks it in the meantime.
 # 3. implement: an agent follows the implementing-bug-fix or implementing-feature skill.
 #    It can still stop, for example when a bug doesn't reproduce.
-# 4. finalize: removes the label and comments on the issue when the run stopped or failed.
+# 4. finalize: removes the label. Comments on the issue when the run stopped, or when a run
+#    started by the label failed.
 #
 # Both agents run with a read-only token. publish-bot-prs.yml opens the PR after this run.
 # automerge-bot-prs.yml then starts ai-autofix.yml for CI failures and review blockers,
@@ -48,6 +49,10 @@ env:
 
 permissions:
   contents: read
+
+# The agent runs code based on issue text that anyone can write. Keep it from saving caches
+# that the release jobs on develop restore.
+cache-mode: read
 
 concurrency:
   # Every label on an issue starts a run. Runs for other labels skip all jobs, so give them
@@ -116,12 +121,16 @@ jobs:
               | "#\(.number)"]
             | join(", ")' <<< "$ISSUE")"
 
+          COMMENT=""
           if [[ "$STATE" != "OPEN" ]]; then
-            echo "decision=stop" >> "$GITHUB_OUTPUT"
-            echo "comment=This issue is closed. Reopen it before you start the implementation." >> "$GITHUB_OUTPUT"
+            COMMENT="This issue is closed. Reopen it before you start the implementation."
           elif [[ -n "$OPEN_PRS" ]]; then
+            COMMENT="An open PR already targets this issue: $OPEN_PRS."
+          fi
+          if [[ -n "$COMMENT" ]]; then
+            echo "::notice::$COMMENT"
             echo "decision=stop" >> "$GITHUB_OUTPUT"
-            echo "comment=An open PR already targets this issue: $OPEN_PRS." >> "$GITHUB_OUTPUT"
+            echo "comment=$COMMENT" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Checkout Streamlit code
@@ -230,12 +239,13 @@ jobs:
           fi
 
           if [ -z "$ISSUE_NUMBER" ] && [ "$DECISION" = "implement" ]; then
-            # Later jobs label and comment on this issue, so check that it is a confirmed bug.
+            # Later jobs label and comment on this issue, so check that it is a confirmed bug
+            # and that no other run claimed it in the meantime.
             ISSUE_NUMBER="$(jq -r '.issue_number // empty' work-tmp/assessment.json)"
             if ! [[ "$ISSUE_NUMBER" =~ ^[1-9][0-9]*$ ]] ||
               ! gh issue view "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --json state,labels |
-                jq -e '.state == "OPEN" and ([.labels[].name] | index("type:bug") and index("status:confirmed"))' > /dev/null; then
-              echo "::error::The agent selected '$ISSUE_NUMBER', which is not an open confirmed bug."
+                jq -e '.state == "OPEN" and ([.labels[].name] | index("type:bug") and index("status:confirmed") and (index("ai-autofix") | not))' > /dev/null; then
+              echo "::error::The agent selected '$ISSUE_NUMBER', which is not an open, unclaimed, confirmed bug."
               exit 1
             fi
             KIND=bug
@@ -291,7 +301,7 @@ jobs:
 
   implement:
     needs: [assess, claim]
-    # A failed or, in a dry run, skipped claim doesn't block the implementation.
+    # Also runs when the claim failed or was skipped for a dry run.
     if: ${{ !cancelled() && needs.assess.outputs.decision == 'implement' }}
     runs-on: ubuntu-latest-8-cores
     timeout-minutes: 210
@@ -408,24 +418,11 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p work-tmp/output
-          ACTION="$(jq -r '.action // empty' work-tmp/result.json 2> /dev/null || true)"
-          PROBLEM=""
-          if [ "$AGENT_OUTCOME" != "success" ]; then
-            PROBLEM="The agent step ended with outcome '$AGENT_OUTCOME'."
-          elif [ "$ACTION" = "open-pr" ] && [ ! -s work-tmp/pr-description.md ]; then
-            PROBLEM="The agent did not write a PR description."
-          elif [ "$ACTION" = "stop" ] && [ ! -s work-tmp/issue-comment.md ]; then
-            PROBLEM="The agent did not explain why it stopped."
-          elif [ "$ACTION" != "open-pr" ] && [ "$ACTION" != "stop" ]; then
-            PROBLEM="The result file is missing or has an unknown action."
-          fi
 
           # Stage everything relative to the starting commit, in case the agent committed.
           if git merge-base --is-ancestor "$BASE_SHA" HEAD; then
             git reset --quiet --soft "$BASE_SHA"
             git add -A
-          else
-            PROBLEM="${PROBLEM:-The agent moved HEAD off the starting commit.}"
           fi
 
           # E2E tests write missing snapshots to the tracked folder. Leave them out: the
@@ -441,13 +438,24 @@ jobs:
           fi
 
           git diff --cached --binary "$BASE_SHA" > work-tmp/output/changes.patch
-          CHANGED_LINES="$(git diff --cached --numstat "$BASE_SHA" | awk '{ lines += $1 + $2 } END { print lines + 0 }')"
-          if [ "$ACTION" = "open-pr" ] && [ -z "$PROBLEM" ]; then
-            if git diff --cached --quiet "$BASE_SHA"; then
-              PROBLEM="The agent chose open-pr but left no changes."
-            elif ! git diff --cached --quiet "$BASE_SHA" -- .github/workflows/; then
-              PROBLEM="The changes touch .github/workflows/, which the automation can't push."
-            fi
+
+          ACTION="$(jq -r '.action // empty' work-tmp/result.json 2> /dev/null || true)"
+          PROBLEM=""
+          if [ "$AGENT_OUTCOME" != "success" ]; then
+            PROBLEM="The agent step ended with outcome '$AGENT_OUTCOME'."
+          elif [ "$ACTION" = "open-pr" ] && [ ! -s work-tmp/pr-description.md ]; then
+            PROBLEM="The agent did not write a PR description."
+          elif [ "$ACTION" = "stop" ] && [ ! -s work-tmp/issue-comment.md ]; then
+            PROBLEM="The agent did not explain why it stopped."
+          elif [ "$ACTION" != "open-pr" ] && [ "$ACTION" != "stop" ]; then
+            PROBLEM="The result file is missing or has an unknown action."
+          elif [ "$(git rev-parse HEAD)" != "$BASE_SHA" ]; then
+            # The reset above skips a HEAD that doesn't descend from the starting commit.
+            PROBLEM="The agent moved HEAD off the starting commit."
+          elif [ "$ACTION" = "open-pr" ] && git diff --cached --quiet "$BASE_SHA"; then
+            PROBLEM="The agent chose open-pr but left no changes."
+          elif [ "$ACTION" = "open-pr" ] && ! git diff --cached --quiet "$BASE_SHA" -- .github/workflows/; then
+            PROBLEM="The changes touch .github/workflows/, which the automation can't push."
           fi
           if [ -n "$PROBLEM" ]; then
             echo "::error::$PROBLEM The unfinished changes are in the 'implementation-output' artifact."
@@ -472,6 +480,7 @@ jobs:
             fi
           } >> "$GITHUB_OUTPUT"
 
+          CHANGED_LINES="$(git diff --cached --numstat "$BASE_SHA" | awk '{ lines += $1 + $2 } END { print lines + 0 }')"
           {
             echo "## AI Implementation"
             echo "- Issue: #$ISSUE_NUMBER"
@@ -524,7 +533,8 @@ jobs:
             const { ISSUE_NUMBER, KIND, MODEL, NEW_SNAPSHOTS, REQUESTER } = process.env;
             const isBug = KIND === 'bug';
             const result = JSON.parse(fs.readFileSync('work-tmp/result.json', 'utf8'));
-            const description = fs.readFileSync('work-tmp/pr-description.md', 'utf8').trim();
+            // GitHub rejects PR bodies above 65,536 characters.
+            const description = fs.readFileSync('work-tmp/pr-description.md', 'utf8').trim().slice(0, 60000);
 
             // The agent chooses the title and labels. Keep the title to one line, and fall
             // back to defaults for labels outside the allowed set.
@@ -544,13 +554,12 @@ jobs:
               labels.push('update-snapshots');
             }
 
-            // GitHub rejects PR bodies above 65,536 characters.
-            const body = [description.slice(0, 60000)];
+            const body = [description];
             const closesIssue = new RegExp(
               `\\b(close[sd]?|fix(e[sd])?|resolve[sd]?):?\\s+(#|https://github\\.com/streamlit/streamlit/issues/)${ISSUE_NUMBER}\\b`,
               'i'
             );
-            if (!closesIssue.test(body[0])) {
+            if (!closesIssue.test(description)) {
               body.push(`- Closes #${ISSUE_NUMBER}`);
             }
             body.push(

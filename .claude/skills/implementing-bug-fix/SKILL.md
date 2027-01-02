@@ -47,7 +47,7 @@ gh issue list --repo streamlit/streamlit --search "is:issue state:open label:typ
 
 Walk the list by priority (P0 first), keeping the reaction order within each priority, and keep a skip list of issues rejected in this run.
 
-- Right before claiming a candidate, re-fetch it. Skip it if it is closed or assigned to someone other than the current user (`--add-assignee` does not fail when someone else is already assigned).
+- Right before claiming a candidate, re-fetch it. Skip it if it is closed, has the `ai-autofix` label (an agent in CI is working on it), or is assigned to someone other than the current user (`--add-assignee` does not fail when someone else is already assigned).
 - Skip a candidate when an open PR in `streamlit/streamlit` already targets it. Closed PRs and fork PRs do not count, so earlier failed attempts stay eligible.
 - If the list runs out, re-run the same query with a higher `--limit`. If nothing eligible remains, stop and report that.
 

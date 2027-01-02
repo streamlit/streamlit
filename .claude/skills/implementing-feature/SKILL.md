@@ -73,10 +73,10 @@ Keep a skip list of issue numbers rejected in this run. Reuse this original resu
 
    ```bash
    ME=$(gh api user --jq .login)
-   gh api repos/streamlit/streamlit/issues/<id> --jq '{state, assignees: [.assignees[].login]}'
+   gh api repos/streamlit/streamlit/issues/<id> --jq '{state, assignees: [.assignees[].login], labels: [.labels[].name]}'
    ```
 
-   Skip if the issue is closed, or if any assignee is not `$ME`.
+   Skip if the issue is closed, if it has the `ai-autofix` label (an agent in CI is working on it), or if any assignee is not `$ME`.
 3. Skip when an open PR already targets it:
 
    GitHub search allows at most five `AND`/`OR`/`NOT` operators per query, so split the variants:

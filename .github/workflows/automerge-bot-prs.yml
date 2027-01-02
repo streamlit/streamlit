@@ -389,14 +389,27 @@ jobs:
                 pull_number: pr.number,
                 per_page: 100,
               });
+              // author_association shows some maintainers as CONTRIBUTOR, so look up who has write
+              // access.
+              const reviewers = new Set(
+                reviews
+                  .filter((review) => review.state !== 'COMMENTED' && review.user.type === 'User')
+                  .map((review) => review.user.login)
+              );
+              const maintainers = new Set();
+              for (const username of reviewers) {
+                const { data } = await github.rest.repos.getCollaboratorPermissionLevel({ owner, repo, username });
+                if (['admin', 'write'].includes(data.permission)) {
+                  maintainers.add(username);
+                }
+              }
               // Only each trusted reviewer's latest decision counts. A comment doesn't withdraw an
               // approval, and a dismissed approval shows up as DISMISSED.
               const decisions = newestPer(
                 reviews.filter(
                   (review) =>
                     review.state !== 'COMMENTED' &&
-                    (review.user.login === actionsLogin ||
-                      ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(review.author_association))
+                    (review.user.login === actionsLogin || maintainers.has(review.user.login))
                 ),
                 (review) => review.user.login
               );
@@ -409,8 +422,9 @@ jobs:
               const maintainerApproved = maintainerApprovals.length > 0;
               // An approval for an earlier commit may predate the merged snapshot PR.
               const maintainerApprovedHead = maintainerApprovals.some((review) => review.commit_id === sha);
-              // ai-implement-issue.yml names its branches ai-issue-<issue number>-<run number>. A
-              // maintainer always has to approve those PRs, but after the AI final review.
+              // ai-implement-issue.yml names its branches ai-issue-<issue number>-<run number>. Those
+              // PRs skip the snapshot check, because they always need a maintainer's approval. They
+              // wait for it below, after the AI final review.
               const implementsIssue = pr.head.ref.startsWith('ai-issue-');
               if (
                 !maintainerApprovedHead &&
@@ -420,8 +434,9 @@ jobs:
                 return wait('changes E2E snapshots, which a maintainer has to approve at the latest commit');
               }
 
-              // An automated approval covers only the commit it was given for.
-              if (!maintainerApproved && !approvals.some((review) => review.commit_id === sha)) {
+              // An automated approval covers only the commit it was given for. An earlier maintainer
+              // approval replaces it, except for issue PRs.
+              if ((implementsIssue || !maintainerApproved) && !approvals.some((review) => review.commit_id === sha)) {
                 if (
                   pr.user.login === dependabotLogin &&
                   commits.every((commit) => trustedCommitAuthors.includes(commit.author?.login))
