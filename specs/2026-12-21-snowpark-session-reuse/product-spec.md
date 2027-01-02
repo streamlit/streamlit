@@ -81,11 +81,18 @@ df = conn.session().table("orders").filter("amount > 100").to_pandas()
 - **`get_active_session()`.** It works while the process has one Snowpark session: one
   standard connection with thread-safe mode on, and no reset since its session was created.
   Any second registered session brings back today's behavior: raising, or opening a new
-  login on SiS container runtimes. Several connections, caller's rights connections for
-  several concurrent viewers, thread-safe mode off, a reset, or a separate session created
-  with `Session.builder` each leave more than one session. Snowpark keeps every session
-  registered until it's closed or the process exits. Apps should call `conn.session()`
-  instead.
+  login on SiS container runtimes. Several standard connections, thread-safe mode off, a
+  reset, or a separate session created with `Session.builder` each leave more than one
+  session. Snowpark keeps every session registered until it's closed or the process exits.
+  Apps should call `conn.session()` instead.
+- **Caller's rights sessions aren't registered.** Snowpark's lookup returns the only
+  registered session without checking who it belongs to, so a registered caller's rights
+  session could let other viewers run queries as that viewer. `session()` unregisters each
+  caller's rights session as it's created, holding Snowpark's registry lock so no lookup
+  sees it in between. `get_active_session()` and other Snowpark APIs that use the active
+  session, such as Snowpark pandas, never get one. Apps pass it explicitly, for example
+  through the `session` parameter of `@udf`. The docstring limits the `Session.builder`
+  recipe to standard connections, because a session created that way stays registered.
 - **SiS on warehouses** is unchanged: `session()` returns `get_active_session()`.
 
 ### What callers now share
@@ -162,5 +169,5 @@ session per thread, so a pool wouldn't make queries faster.
 | No breaking API changes      | ✅ The signature is unchanged. The behavior change is described in [Compatibility](#compatibility).                                             |
 | No new dependencies          | ✅ No new dependency, and the Snowpark minimum stays at 1.17.0.                                                                                  |
 | Metrics collected            | Existing query telemetry. Each created session is watched once.                                                                                |
-| Any security/legal impact?   | Shared `query_history()` exposes other viewers' SQL text and query IDs on a standard connection. Caller's rights sessions stay per viewer.     |
+| Any security/legal impact?   | Shared `query_history()` exposes other viewers' SQL text and query IDs on a standard connection. Caller's rights sessions stay per viewer and are kept out of `get_active_session()`. |
 | Any docs changes needed?     | ✅ The `session()` docstring, and a release note.                                                                                                 |
