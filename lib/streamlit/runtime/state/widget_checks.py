@@ -32,9 +32,9 @@ The checks run in this order, and the first violation wins:
 
 Validators share small helpers, such as ``one_of`` and ``items_of`` for a
 widget with a closed set of options, ``within`` for bounds, ``item_count``
-and ``ordered`` for ranges, and ``text_length`` for ``max_chars``. A rule only
-one widget family needs, such as the date layouts the browser sends, lives with
-that widget.
+and ``ordered`` for ranges, ``text_length`` for ``max_chars``, and ``filled``
+for ``required``. A rule only one widget family needs, such as the date
+layouts the browser sends, lives with that widget.
 """
 
 from __future__ import annotations
@@ -42,6 +42,7 @@ from __future__ import annotations
 import math
 import traceback
 from collections import Counter
+from collections.abc import Sized
 from itertools import pairwise
 from types import MappingProxyType
 from typing import (
@@ -60,7 +61,7 @@ from streamlit.logger import get_logger
 from streamlit.runtime.state.common import ValueFieldName, unpack_widget_state_value
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Iterable, Mapping, Sequence, Sized
+    from collections.abc import Collection, Iterable, Mapping, Sequence
 
     from streamlit.proto.WidgetStates_pb2 import WidgetState as WidgetStateProto
     from streamlit.runtime.state.common import WidgetMetadata
@@ -99,6 +100,8 @@ ViolationKind: TypeAlias = Literal[
     "malformed",
     # The text is longer than the widget's `max_chars`.
     "too_long",
+    # The value empties a `required` widget.
+    "empty_required",
 ]
 
 
@@ -137,7 +140,14 @@ _DEFAULT_FIELDS: Final[Mapping[ValueFieldName, frozenset[ValueFieldName]]] = {
 # of a keyed widget's identity, so a rerun that changes it gives the widget a
 # new ID.
 _RACE_KINDS: Final[frozenset[ViolationKind]] = frozenset(
-    {"disabled", "not_an_option", "too_many_items", "out_of_range", "unavailable"}
+    {
+        "disabled",
+        "not_an_option",
+        "too_many_items",
+        "out_of_range",
+        "unavailable",
+        "empty_required",
+    }
 )
 
 # A single label needs no position, so `one_of`'s reports share one Violation.
@@ -160,6 +170,7 @@ def malformed(expected: str) -> Violation:
 _NOT_FINITE: Final = malformed("a finite number")
 _NOT_WHOLE: Final = malformed("a whole number")
 _UNORDERED: Final = Violation("bad_shape", MappingProxyType({"order": True}))
+_EMPTY_REQUIRED: Final = Violation("empty_required")
 _UNREADABLE: Final = Violation("unreadable")
 _DISABLED: Final = Violation("disabled")
 
@@ -217,6 +228,10 @@ _EXPLANATIONS: Final[Mapping[ViolationKind, str]] = {
     ),
     "malformed": f"It is not in a form the widget's frontend sends. {_NEVER_SENT}",
     "too_long": f"It is longer than the widget's max_chars. {_NEVER_SENT}",
+    "empty_required": (
+        "It empties a required widget. A rerun can make a widget required just "
+        "before a user's change arrives."
+    ),
 }
 
 
@@ -457,6 +472,34 @@ def ordered(values: Sequence[Any]) -> Violation | None:
     if all(low <= high for low, high in pairwise(values)):
         return None
     return _UNORDERED
+
+
+def is_empty(value: Any) -> bool:
+    """Whether a value is empty as a ``required`` widget counts it.
+
+    ``None``, ``""``, and an empty list, tuple, or protobuf array are empty. A
+    text widget, such as ``st.text_input``, strips its text with
+    ``str.strip()`` before the check, so text of only whitespace is empty.
+    """
+    if value is None:
+        return True
+    if isinstance(value, Sized):
+        return len(value) == 0
+    return False
+
+
+def filled(value: Any, *, required: bool) -> Violation | None:
+    """Refuse an empty value for a required widget.
+
+    A validator sees only changed values, so this refuses a change to empty.
+    An untouched required widget keeps its empty default, as in the browser.
+
+    Returns
+    -------
+    Violation or None
+        ``empty_required``, or ``None``.
+    """
+    return _EMPTY_REQUIRED if required and is_empty(value) else None
 
 
 def check_client_value(

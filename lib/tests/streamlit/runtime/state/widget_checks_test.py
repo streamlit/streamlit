@@ -541,6 +541,8 @@ def test_e2e_tests_log_every_refusal_at_warning(
         # max_chars is part of a keyed widget's identity, so no rerun lowers it
         # under the user.
         ("too_long", logging.WARNING),
+        # A key keeps the ID while `required` turns on.
+        ("empty_required", logging.DEBUG),
         ("bad_shape", logging.WARNING),
         ("malformed", logging.WARNING),
     ],
@@ -787,6 +789,41 @@ def test_ordered(values: tuple[float, ...], is_ordered: bool) -> None:
     array = _state(double_array_value=list(values)).double_array_value.data
     result = widget_checks.ordered(array)
     assert result == (None if is_ordered else Violation("bad_shape", {"order": True}))
+
+
+@pytest.mark.parametrize(
+    ("value", "empty"),
+    [
+        (None, True),
+        ("", True),
+        # A text widget strips whitespace before the check.
+        (" ", False),
+        ([], True),
+        ((), True),
+        (_labels(), True),
+        (_labels("2026-01-01"), False),
+        (0, False),
+        (dt.date(2026, 1, 1), False),
+    ],
+)
+def test_is_empty(value: Any, empty: bool) -> None:
+    """None, empty text, and no items are empty; anything else is not."""
+    assert widget_checks.is_empty(value) is empty
+
+
+@pytest.mark.parametrize(
+    ("value", "required", "expected"),
+    [
+        ("", True, Violation("empty_required")),
+        (None, True, Violation("empty_required")),
+        ("a", True, None),
+        # An optional widget can be emptied.
+        ("", False, None),
+    ],
+)
+def test_filled(value: Any, required: bool, expected: Violation | None) -> None:
+    """Only a required widget refuses an empty value."""
+    assert widget_checks.filled(value, required=required) == expected
 
 
 def test_every_violation_kind_has_a_log_explanation() -> None:

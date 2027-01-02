@@ -30,7 +30,7 @@ from typing import (
 
 from streamlit.dataframe_util import convert_anything_to_list
 from streamlit.elements.lib import agent_spec
-from streamlit.elements.lib.form_utils import current_form_id
+from streamlit.elements.lib.form_utils import current_form_id, is_in_form
 from streamlit.elements.lib.layout_utils import (
     ButtonLikeSize,
     Width,
@@ -145,6 +145,8 @@ class _SingleSelectButtonGroupSerde(Generic[T]):
     default_option_index: int | None
     format_func: Callable[[Any], str]
     session_state_fallback: T | None
+    required: bool
+    in_form: bool
 
     def __init__(
         self,
@@ -155,6 +157,8 @@ class _SingleSelectButtonGroupSerde(Generic[T]):
         default_option_index: int | None = None,
         format_func: Callable[[Any], str] = str,
         session_state_fallback: T | None = None,
+        required: bool = False,
+        in_form: bool = False,
     ) -> None:
         self.options = options
         self.formatted_options = formatted_options
@@ -162,6 +166,8 @@ class _SingleSelectButtonGroupSerde(Generic[T]):
         self.default_option_index = default_option_index
         self.format_func = format_func
         self.session_state_fallback = session_state_fallback
+        self.required = required
+        self.in_form = in_form
 
     @cached_property
     def _label_counts(self) -> Counter[str]:
@@ -172,10 +178,22 @@ class _SingleSelectButtonGroupSerde(Generic[T]):
     def validate(
         self, ui_value: Sequence[str] | None, **_kwargs: Any
     ) -> Violation | None:
-        """Refuse a label a client was not shown, or more than one."""
-        if not ui_value:
+        """Refuse a label a client was not shown, more than one, or none.
+
+        A required widget is never cleared, except back to an empty default
+        inside a form.
+        """
+        if ui_value:
+            return widget_checks.items_of(self._label_counts, ui_value, max_items=1)
+        # No selection. An unset value reads as the default, and `[]` is a
+        # deselection, whatever the default.
+        if ui_value is None and self.default_option_index is not None:
             return None
-        return widget_checks.items_of(self._label_counts, ui_value, max_items=1)
+        if self.in_form and self.default_option_index is None:
+            # A form that clears on submit restores the empty default, and the
+            # browser submits the form while this widget is empty.
+            return None
+        return widget_checks.filled(None, required=self.required)
 
     def serialize(self, v: T | str | None) -> list[str]:
         """Serialize single-select value to a list of strings for wire format."""
@@ -629,6 +647,14 @@ class ButtonGroupMixin:
             If ``required=True`` is used with ``selection_mode="multi"``, an
             exception is raised.
 
+            .. note::
+               Outside a form, Streamlit refuses a change that clears a
+               required selection, even from a modified client. Inside a
+               form, a widget without a default can return to no selection,
+               as when a form with ``clear_on_submit=True`` clears it. A
+               widget that starts without a selection returns ``None`` until
+               the user picks an option.
+
         format_func : function
             Function to modify the display of the options. It receives
             the raw option as an argument and should output the label to be
@@ -1081,6 +1107,14 @@ class ButtonGroupMixin:
             If ``required=True`` is used with ``selection_mode="multi"``, an
             exception is raised.
 
+            .. note::
+               Outside a form, Streamlit refuses a change that clears a
+               required selection, even from a modified client. Inside a
+               form, a widget without a default can return to no selection,
+               as when a form with ``clear_on_submit=True`` clears it. A
+               widget that starts without a selection returns ``None`` until
+               the user picks an option.
+
         format_func : function
             Function to modify the display of the options. It receives
             the raw option as an argument and should output the label to be
@@ -1445,6 +1479,8 @@ class ButtonGroupMixin:
                 default_option_index=default_values[0] if default_values else None,
                 format_func=sent_format_func,
                 session_state_fallback=_ss_fallback_single,
+                required=required,
+                in_form=is_in_form(self.dg),
             )
             serializer = single_serde.serialize
             deserializer = cast("WidgetDeserializer[Any]", single_serde.deserialize)

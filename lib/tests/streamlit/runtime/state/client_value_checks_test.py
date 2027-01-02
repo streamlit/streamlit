@@ -945,6 +945,35 @@ def test_a_value_app_code_assigns_is_returned_in_its_run() -> None:
     assert at.session_state.moment == dt.datetime(1970, 2, 3, 4, 5)
 
 
+def _required_day_app() -> None:
+    import datetime as dt
+
+    import streamlit as st
+
+    if st.button("Clear", key="clear"):
+        st.session_state.day = None
+    required = st.toggle("Required", key="required")
+    st.date_input("Day", dt.date(2024, 1, 5), key="day", required=required)
+
+
+def test_a_required_widget_keeps_an_empty_held_value() -> None:
+    """An empty value stays when `required` turns on, or when app code assigns it.
+
+    `required` refuses a client's change to empty, not a value the widget holds.
+    """
+    at = AppTest.from_function(_required_day_app).run()
+
+    at.date_input(key="day").set_value(None)
+    at.toggle(key="required").set_value(True).run()
+    assert at.session_state.day is None
+    assert at.date_input(key="day").proto.set_value is False
+
+    at.date_input(key="day").set_value(dt.date(2024, 1, 6)).run()
+    at.button(key="clear").click().run()
+    at.run()
+    assert at.session_state.day is None
+
+
 def test_a_new_session_keeps_a_shared_label() -> None:
     """A browser map with shared labels, resent to a new session, keeps them."""
     first = AppTest.from_function(_shared_label_app).run()
@@ -2108,6 +2137,293 @@ def test_a_value_fixed_before_registration_skips_the_old_binding() -> None:
     assert not any(p.get("q") == "abc" or p.get("color") == "#ff0000" for p in sent)
     assert at.text_input(key="q").value == "abc"
     assert at.color_picker(key="color").value == "#ff0000"
+
+
+def _required_app() -> None:
+    import streamlit as st
+
+    def on_change(name: str) -> None:
+        st.session_state.calls = [*st.session_state.get("calls", []), name]
+
+    kw = {"required": True, "on_change": on_change}
+    st.text_input("Name", key="name", args=["name"], **kw)
+    st.text_area("Bio", key="bio", args=["bio"], **kw)
+    st.number_input("Age", value=None, key="age", args=["age"], **kw)
+    st.date_input("Day", value=None, key="day", args=["day"], **kw)
+    st.date_input("Trip", value=[], key="trip", args=["trip"], **kw)
+    st.time_input("Alarm", value=None, key="alarm", args=["alarm"], **kw)
+    st.datetime_input("When", value=None, key="when", args=["when"], **kw)
+    st.pills("Mood", ["calm", "busy"], key="mood", args=["mood"], **kw)
+    st.segmented_control("Mode", ["a", "b"], key="mode", args=["mode"], **kw)
+    st.selectbox("Pick", ["x", "y"], index=None, key="pick", args=["pick"], **kw)
+
+
+# A legal value for each widget in _required_app, which starts empty.
+_LEGAL_REQUIRED: dict[str, dict[str, Any]] = {
+    "name": {"string_value": "Ada"},
+    "bio": {"string_value": "Hi"},
+    "age": {"double_value": 30.0},
+    "day": {"string_array_value": _labels("2026-01-05")},
+    "trip": {"string_array_value": _labels("2026-01-05", "2026-01-09")},
+    "alarm": {"string_value": "08:15"},
+    "when": {"string_array_value": _labels("2026-01-05T10:15")},
+    "mood": {"string_array_value": _labels("calm")},
+    "mode": {"string_array_value": _labels("a")},
+    "pick": {"string_value": "x"},
+}
+
+
+@pytest.mark.parametrize(
+    ("key", "field"),
+    [
+        ("name", {"string_value": ""}),
+        ("name", {"string_value": "   "}),
+        # Next line (U+0085), which str.strip() removes, as the browser does.
+        ("name", {"string_value": chr(0x85)}),
+        ("bio", {"string_value": "\n\t"}),
+        # An unset value reads as the empty default.
+        ("name", {}),
+        ("age", {}),
+        ("day", {"string_array_value": _labels()}),
+        # A range is empty until both ends are set.
+        ("trip", {"string_array_value": _labels("2026-02-01")}),
+        ("trip", {"string_array_value": _labels()}),
+        ("alarm", {}),
+        ("when", {"string_array_value": _labels()}),
+        ("mood", {"string_array_value": _labels()}),
+        ("mood", {}),
+        ("mode", {"string_array_value": _labels()}),
+        ("pick", {}),
+    ],
+)
+def test_a_change_that_empties_a_required_widget_is_refused(
+    key: str, field: dict[str, Any]
+) -> None:
+    """Emptying a filled required widget runs no callback and re-syncs it."""
+    at = AppTest.from_function(_required_app).run()
+    _send_legal_values(at, _LEGAL_REQUIRED)
+
+    _assert_refused_and_resynced(at, key, field, _LEGAL_REQUIRED)
+
+
+def test_an_untouched_required_widget_keeps_its_empty_default(
+    refusal_logs: list[str],
+) -> None:
+    """The browser's echo of the empty defaults is unchanged, so nothing is refused.
+
+    A new session restores the same empty map without a refusal, too.
+    """
+    with patch_config_options({"global.e2eTest": True}):
+        at = AppTest.from_function(_required_app).run()
+        restored = at._tree.get_widget_states().widgets
+        at._run(widget_state=forged_many(*restored))
+
+        fresh = AppTest.from_function(_required_app)
+        fresh._run(widget_state=forged_many(*restored))
+
+    for app in (at, fresh):
+        assert not app.exception
+        assert "calls" not in app.session_state
+        assert app.text_input(key="name").value == ""
+        assert app.number_input(key="age").value is None
+        assert app.date_input(key="trip").value == ()
+        assert app.button_group[0].value is None
+        assert app.selectbox(key="pick").value is None
+    assert refusal_logs == []
+
+
+def _flipping_required_app() -> None:
+    import streamlit as st
+
+    def on_change() -> None:
+        st.session_state.calls = st.session_state.get("calls", 0) + 1
+
+    st.text_input(
+        "Name",
+        "Bob",
+        key="name",
+        required=st.session_state.get("strict", False),
+        on_change=on_change,
+    )
+
+
+def test_a_key_that_turns_required_on_keeps_its_empty_value(
+    refusal_logs: list[str],
+) -> None:
+    """Turning `required` on never makes the held value illegal.
+
+    `required` is outside a keyed widget's identity, so the empty text stays
+    until the user changes it, and only a later change to empty is refused.
+    """
+    at = AppTest.from_function(_flipping_required_app).run()
+    name_id = _widget_id(at, "name")
+    at._run(widget_state=forged(name_id, string_value=""))
+    assert at.session_state.calls == 1
+
+    with patch_config_options({"global.e2eTest": True}):
+        at.session_state["strict"] = True
+        at._run(widget_state=forged(name_id, string_value=""))
+        assert at.text_input(key="name").value == ""
+        assert refusal_logs == []
+
+        at._run(widget_state=forged(name_id, string_value="Ann"))
+        at._run(widget_state=forged(name_id, string_value=" "))
+
+    assert at.text_input(key="name").value == "Ann"
+    assert at.session_state.calls == 2
+    assert len(refusal_logs) == 1
+    assert "(empty_required" in refusal_logs[0]
+
+
+def _clearing_form_app() -> None:
+    import streamlit as st
+
+    with st.form("survey", clear_on_submit=True):
+        st.pills("Mood", ["calm", "busy"], key="mood", required=True)
+        st.pills("Pace", ["slow", "fast"], default="slow", key="pace", required=True)
+        st.form_submit_button("Send", key="send")
+
+
+def test_a_required_selection_in_a_form_can_return_to_an_empty_default(
+    refusal_logs: list[str],
+) -> None:
+    """A form that clears on submit restores the empty default, which the browser submits.
+
+    The browser does not keep the form from submitting while the pills are
+    empty. A default with a selection is restored instead, so `[]` is still
+    refused for one.
+    """
+    at = AppTest.from_function(_clearing_form_app).run()
+    mood_id, pace_id, send_id = (
+        _widget_id(at, key) for key in ("mood", "pace", "send")
+    )
+
+    def submit(**fields: list[str]) -> None:
+        at._run(
+            widget_state=forged_many(
+                *(
+                    WidgetState(id=widget_id, string_array_value=_labels(*labels))
+                    for widget_id, labels in zip(
+                        (mood_id, pace_id), fields.values(), strict=True
+                    )
+                ),
+                WidgetState(id=send_id, trigger_value=True),
+            )
+        )
+
+    with patch_config_options({"global.e2eTest": True}):
+        submit(mood=["calm"], pace=["fast"])
+        assert (at.session_state.mood, at.session_state.pace) == ("calm", "fast")
+
+        submit(mood=[], pace=["slow"])
+        assert at.session_state.mood is None
+        assert refusal_logs == []
+
+        submit(mood=["busy"], pace=[])
+
+    assert not at.exception
+    assert (at.session_state.mood, at.session_state.pace) == ("busy", "slow")
+    assert len(refusal_logs) == 1
+    assert "pace (empty_required)" in refusal_logs[0]
+
+
+def _clearing_selectbox_form_app() -> None:
+    import streamlit as st
+
+    with st.form("order", clear_on_submit=True):
+        st.selectbox("City", ["Paris", "Rome"], index=None, key="city", required=True)
+        st.form_submit_button("Send", key="send")
+
+
+def test_a_required_selectbox_in_a_form_cannot_return_to_empty(
+    refusal_logs: list[str],
+) -> None:
+    """Unlike pills, a required selectbox stays filled inside a form.
+
+    A form that clears on submit restores its empty default, but the browser
+    keeps the form from submitting while the selectbox is empty, so a submit
+    that clears it is refused.
+    """
+    at = AppTest.from_function(_clearing_selectbox_form_app).run()
+    city_id, send_id = (_widget_id(at, key) for key in ("city", "send"))
+
+    def submit(**city: str) -> None:
+        at._run(
+            widget_state=forged_many(
+                WidgetState(id=city_id, **city),
+                WidgetState(id=send_id, trigger_value=True),
+            )
+        )
+
+    with patch_config_options({"global.e2eTest": True}):
+        submit(string_value="Rome")
+        assert at.session_state.city == "Rome"
+        assert refusal_logs == []
+
+        submit()
+
+    assert not at.exception
+    assert at.session_state.city == "Rome"
+    assert len(refusal_logs) == 1
+    assert "city (empty_required)" in refusal_logs[0]
+
+
+def test_a_new_session_drops_programmatic_empty_text_for_a_required_widget() -> None:
+    """App code may empty a required widget, but a new session refuses the echo.
+
+    The new session checks the value against the widget's default when it
+    registers, and it has no programmatic value to explain the empty text.
+    """
+    script = (
+        "import streamlit as st\n"
+        "st.text_input('Name', 'Bob', key='name', required=True)\n"
+    )
+    first = AppTest.from_string(script).run()
+    first.session_state["name"] = ""
+    first.run()
+    assert first.text_input(key="name").value == ""
+    restored = first._tree.get_widget_states().widgets
+
+    fresh = AppTest.from_string(script)
+    fresh._run(widget_state=forged_many(*restored))
+
+    assert fresh.text_input(key="name").value == "Bob"
+    assert fresh.text_input(key="name").proto.set_value is True
+
+
+@pytest.mark.parametrize(
+    ("key", "url_value", "expected"),
+    [
+        ("name", "", "Bob"),
+        ("name", "   ", "Bob"),
+        # A range link with only its start is empty.
+        ("trip", "2026-02-01", (dt.date(2026, 1, 5), dt.date(2026, 1, 9))),
+        ("mood", "", "calm"),
+        ("pick", "", "y"),
+    ],
+)
+def test_a_bound_url_value_cannot_empty_a_required_widget(
+    key: str, url_value: str, expected: Any
+) -> None:
+    """A link that would empty a required widget is cleared, as a browser value is."""
+    at = AppTest.from_string(
+        "import datetime as dt\n"
+        "import streamlit as st\n"
+        "st.text_input('Name', 'Bob', key='name', required=True, "
+        "bind='query-params')\n"
+        "st.date_input('Trip', (dt.date(2026, 1, 5), dt.date(2026, 1, 9)), "
+        "key='trip', required=True, bind='query-params')\n"
+        "st.pills('Mood', ['calm', 'busy'], default='calm', key='mood', "
+        "required=True, bind='query-params')\n"
+        "st.selectbox('Pick', ['x', 'y'], index=1, key='pick', required=True, "
+        "bind='query-params')\n"
+    )
+    at.query_params[key] = url_value
+    at.run()
+
+    assert not at.exception
+    assert at.session_state[key] == expected
+    assert at.query_params.get(key) is None
 
 
 def _dynamic_format_func_app() -> None:
