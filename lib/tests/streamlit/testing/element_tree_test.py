@@ -1465,13 +1465,14 @@ def test_selectbox_select_index_none_option() -> None:
     def script():
         import streamlit as st
 
-        st.selectbox("selectbox", ["a", None], format_func=lambda o: o or "(none)")
+        st.selectbox("selectbox", ["a", None], format_func=lambda o: f"Option: {o}")
 
     at = AppTest.from_function(script).run()
     assert at.selectbox[0].value == "a"
 
     at.selectbox[0].select_index(1)
     assert at.selectbox[0].index == 1
+    assert at.selectbox[0].value is None
 
     at.run()
     assert at.selectbox[0].value is None
@@ -1489,6 +1490,24 @@ def test_selectbox_set_value_replaces_select_index() -> None:
 
     at.selectbox[0].select_index(1).set_value(3).run()
     assert at.selectbox[0].value == 3
+
+
+def test_selectbox_select_index_keeps_value_when_options_change() -> None:
+    """A reference fetched before the run keeps the picked option."""
+
+    def script():
+        import streamlit as st
+
+        options = st.session_state.get("options", ["a", "b", "c"])
+        st.selectbox("selectbox", options, key="selectbox")
+
+    at = AppTest.from_function(script).run()
+    selectbox = at.selectbox[0]
+
+    at.session_state["options"] = ["c"]
+    selectbox.select_index(2).run()
+    assert selectbox.value == "c"
+    assert at.selectbox[0].value == "c"
 
 
 def test_selectbox_select_index_in_form() -> None:

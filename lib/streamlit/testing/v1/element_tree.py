@@ -411,10 +411,15 @@ class InitialValue:
 
 
 @dataclass(frozen=True)
-class _StagedIndex:
-    """An option staged by position, whose label is sent without calling ``format_func``."""
+class _StagedOption:
+    """Option picked by ``select_index()`` but not yet sent to the app.
+
+    Keeping the position lets AppTest send the existing label instead of
+    running ``format_func`` on it again.
+    """
 
     index: int
+    option: Any
 
 
 # TODO: This class serves as a fallback option for elements that have not
@@ -2893,7 +2898,7 @@ class Radio(Widget, Generic[T]):
 class Selectbox(Widget, Generic[T]):
     """A representation of ``st.selectbox``."""
 
-    _value: T | _StagedIndex | InitialValue | None
+    _value: T | _StagedOption | InitialValue | None
 
     proto: SelectboxProto = field(repr=False)
     label: str
@@ -2911,7 +2916,7 @@ class Selectbox(Widget, Generic[T]):
     def index(self) -> int | None:
         """The index of the current selection. (int)"""  # noqa: D400
         # Checked before the value, because the staged option can be None.
-        if isinstance(self._value, _StagedIndex):
+        if isinstance(self._value, _StagedOption):
             return self._value.index
         if self.value is None:
             return None
@@ -2924,12 +2929,11 @@ class Selectbox(Widget, Generic[T]):
     @property
     def value(self) -> T | None:
         """The currently selected value from the options. (Any)"""  # noqa: D400
-        state = self.root.session_state
-        if isinstance(self._value, _StagedIndex):
-            assert state
-            return cast("T", state[TESTING_KEY][self.id]["options"][self._value.index])
+        if isinstance(self._value, _StagedOption):
+            return cast("T", self._value.option)
         if not isinstance(self._value, InitialValue):
             return self._value
+        state = self.root.session_state
         assert state
         return cast("T", state[self.id])
 
@@ -2952,7 +2956,11 @@ class Selectbox(Widget, Generic[T]):
         if index is None:
             return self.set_value(None)
         # The range lookup resolves negative indices and rejects out-of-range ones.
-        return super().set_value(_StagedIndex(range(len(self.options))[index]))
+        position = range(len(self.options))[index]
+        state = self.root.session_state
+        assert state
+        option = state[TESTING_KEY][self.id]["options"][position]
+        return super().set_value(_StagedOption(position, option))
 
     @property
     def _widget_state(self) -> WidgetState:
