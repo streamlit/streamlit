@@ -424,7 +424,7 @@ jobs:
               const maintainerApprovedHead = maintainerApprovals.some((review) => review.commit_id === sha);
               // ai-implement-issue.yml names its branches ai-issue-<issue number>-<run number>. Those
               // PRs skip the snapshot check, because they always need a maintainer's approval. They
-              // wait for it below, after the AI final review.
+              // wait for it below, so that the AI final review can run first.
               const implementsIssue = pr.head.ref.startsWith('ai-issue-');
               if (
                 !maintainerApprovedHead &&
@@ -434,8 +434,8 @@ jobs:
                 return wait('changes E2E snapshots, which a maintainer has to approve at the latest commit');
               }
 
-              // An automated approval covers only the commit it was given for. An earlier maintainer
-              // approval replaces it, except for issue PRs.
+              // An automated approval covers only the commit it was given for. A maintainer's approval
+              // replaces the AI final review. For issue PRs, it has to be for the latest commit.
               if ((implementsIssue || !maintainerApproved) && !approvals.some((review) => review.commit_id === sha)) {
                 if (
                   pr.user.login === dependabotLogin &&

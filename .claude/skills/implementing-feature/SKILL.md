@@ -69,7 +69,7 @@ gh issue list --repo streamlit/streamlit --search "is:issue state:open label:pap
 Keep a skip list of issue numbers rejected in this run. Reuse this original result list for the whole run (ranking can shift between calls). Walk it in order (already sorted by +1 reactions descending). If you exhaust it without an eligible issue, re-run the same query with a higher `--limit`. Do not start a new search after a rejection.
 
 1. Skip numbers already on the skip list.
-2. Re-fetch assignees immediately before claiming. `--add-assignee` only adds the current user; it does not fail or lock the issue if someone else is already assigned.
+2. Re-fetch the issue immediately before claiming. `--add-assignee` only adds the current user; it does not fail or lock the issue if someone else is already assigned.
 
    ```bash
    ME=$(gh api user --jq .login)

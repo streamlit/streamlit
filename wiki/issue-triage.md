@@ -157,7 +157,7 @@ To re-triage an issue, for example after the reporter answered, add `status:need
 
 ## AI implementation
 
-Adding the `ai-autofix` label to an issue runs [`ai-implement-issue.yml`](../.github/workflows/ai-implement-issue.yml), which implements the issue and opens a PR. A maintainer has to approve the PR before it merges. To fix the next confirmed bug by priority and reactions, run the workflow manually without an issue number.
+Adding the `ai-autofix` label to an issue runs [`ai-implement-issue.yml`](../.github/workflows/ai-implement-issue.yml), which implements the issue and opens a PR. A maintainer has to approve the PR before it merges. To fix the confirmed bug with the highest priority, run the workflow manually without an issue number. Reactions decide between bugs with the same priority.
 
 The workflow comments on the issue instead of opening a PR when the change needs a product spec, is expected to change more than 3,000 lines, or can't be implemented as the issue stands. Add `papercut` to an enhancement that doesn't need a spec.
 
