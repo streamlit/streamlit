@@ -16,6 +16,7 @@
 
 import { act, createEvent, screen, waitFor } from "@testing-library/react"
 
+import { mockFolderDrop } from "~lib/mocks/folderDrop"
 import { render } from "~lib/test_util"
 
 import FileDropzone, { type Props } from "./FileDropzone"
@@ -252,5 +253,47 @@ describe("FileDropzone widget", () => {
     expect(
       screen.queryByText("Drag and drop files here")
     ).not.toBeInTheDocument()
+  })
+
+  describe("folder drops", () => {
+    beforeEach(() => {
+      vi.stubGlobal("isSecureContext", true)
+    })
+
+    afterEach(() => {
+      vi.unstubAllGlobals()
+    })
+
+    it("passes files that Chromium hides from folder walks to onDrop", async () => {
+      const props = getProps({ acceptDirectory: true })
+      render(<FileDropzone {...props} />)
+      const dropzone = screen.getByTestId("stFileUploaderDropzone")
+
+      const { dataTransfer, endDrop } = mockFolderDrop([
+        {
+          name: "config",
+          files: [
+            new File(["a"], "settings.ini"),
+            new File(["b"], "notes.txt", { type: "text/plain" }),
+          ],
+        },
+      ])
+      const dropEvent = createEvent.drop(dropzone)
+      Object.defineProperty(dropEvent, "dataTransfer", { value: dataTransfer })
+      act(() => {
+        dropzone.dispatchEvent(dropEvent)
+      })
+      endDrop()
+
+      await waitFor(() => {
+        expect(props.onDrop).toHaveBeenCalledTimes(1)
+      })
+      const [accepted, rejected] = vi.mocked(props.onDrop).mock.calls[0]
+      expect(accepted.map(file => file.name).toSorted()).toEqual([
+        "notes.txt",
+        "settings.ini",
+      ])
+      expect(rejected).toEqual([])
+    })
   })
 })
