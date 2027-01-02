@@ -31,7 +31,7 @@ A Nightly Build run ID or URL. Without one, use the most recent failed run of `n
 - Read the failed logs (`gh run view <id> --log-failed`) and find the first real error in each failed job. Ignore cascading failures and skipped jobs.
 - Note which variants failed: Python version, browser, test file.
 - `js-unit-tests` and `playwright-e2e-tests` combine the results of other jobs, so their failure is usually a cascade. Look for the first error in `js-static-checks`, `js-test-shards`, `plan-playwright-shards`, or `playwright-shard`.
-- For Playwright failures, the run uploads a `playwright_test_results_*` artifact with videos, screenshots, and image diffs under `shard-<n>/`, and a `snapshot-updates/` folder holding the CI-rendered images. Download artifacts into `work-tmp/`, never into tracked folders.
+- For Playwright failures, the run combines the results of all shards into one `playwright_test_results_*` artifact. It has a `shard-<n>/` folder per failed shard with videos, screenshots, and image diffs, and one `snapshot-updates/` folder with the CI-rendered images from all shards. Download artifacts into `work-tmp/`, never into tracked folders.
 
 ### 2. Compare against history
 

@@ -92,9 +92,10 @@ fails, look for the cause in the jobs it depends on:
 
 Several shards can fail in one run. Read the log of each failed shard by job ID.
 
-For Playwright failures, the `playwright_test_results_<sha>` artifact has videos,
-screenshots, and image diffs under `shard-<n>/`, and the CI-rendered snapshots
-under `snapshot-updates/`. Download it into `work-tmp/`.
+For Playwright failures, the run combines the results of all shards into one
+`playwright_test_results_<sha>` artifact. It has a `shard-<n>/` folder per failed
+shard with videos, screenshots, and image diffs, and one `snapshot-updates/`
+folder with the CI-rendered snapshots from all shards. Download it into `work-tmp/`.
 
 ### 5. Download & Analyze Logs
 
