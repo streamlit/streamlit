@@ -16,12 +16,13 @@
 
 import type { CSSObject } from "@emotion/react"
 import styled from "@emotion/styled"
-import { Button } from "react-aria-components"
+import { Button, Text } from "react-aria-components"
 import {
   UNSTABLE_Toast as Toast,
   UNSTABLE_ToastRegion as ToastRegion,
 } from "react-aria-components/Toast"
 
+import { VISUALLY_HIDDEN_STYLES } from "~lib/theme/consts"
 import { hasLightBackgroundColor } from "~lib/theme/getColors"
 import type { EmotionTheme } from "~lib/theme/types"
 
@@ -90,6 +91,12 @@ export const StyledToast = styled(Toast)(({ theme }) => ({
   },
 })) as typeof Toast
 
+/**
+ * The toast's accessible name. Visually hidden because the message itself is
+ * the visible content.
+ */
+export const StyledToastTitle = styled(Text)(VISUALLY_HIDDEN_STYLES)
+
 export const StyledCloseButton = styled(Button)(({ theme }) => ({
   color: theme.colors.fadedText40,
   background: "none",
@@ -122,13 +129,15 @@ export const StyledViewButton = styled.button(({ theme }) => ({
   border: "none",
   boxShadow: "none",
   padding: theme.spacing.none,
-  "&:hover, &:active, &:focus": {
-    border: "none",
-    outline: "none",
-    boxShadow: "none",
-  },
+  borderRadius: theme.radii.sm,
   "&:hover": {
     color: theme.colors.primary,
+  },
+  "&:focus": {
+    outline: "none",
+  },
+  "&:focus-visible": {
+    boxShadow: theme.shadows.focusRing,
   },
 }))
 
@@ -152,6 +161,11 @@ export const StyledMessageWrapper = styled.div(({ theme }) => ({
   // Align text to the center of the icon when only 1 line.
   justifyContent: "center",
   overflow: "hidden",
+  // Keeps the focus rings of controls inside (View more/less, skills nudge
+  // actions) from being clipped by overflow: hidden. The equal negative margin
+  // leaves the layout unchanged.
+  padding: theme.sizes.focusRingWidth,
+  margin: `-${theme.sizes.focusRingWidth}`,
   minHeight: "100%",
   fontSize: theme.fontSizes.sm,
   lineHeight: theme.lineHeights.base,
@@ -161,14 +175,14 @@ interface StyledClampedTextProps {
   clamped: boolean
 }
 
-export const StyledClampedText = styled.div<StyledClampedTextProps>(
-  ({ clamped }) => ({
-    ...(clamped && {
-      display: "-webkit-box",
-      WebkitLineClamp: 3,
-      // eslint-disable-next-line @typescript-eslint/no-deprecated -- -webkit-line-clamp only works with -webkit-box-orient.
-      WebkitBoxOrient: "vertical",
-      overflow: "hidden",
-    }),
-  })
-)
+export const StyledClampedText = styled(Text, {
+  shouldForwardProp: prop => prop !== "clamped",
+})<StyledClampedTextProps>(({ clamped }) => ({
+  ...(clamped && {
+    display: "-webkit-box",
+    WebkitLineClamp: 3,
+    // eslint-disable-next-line @typescript-eslint/no-deprecated -- -webkit-line-clamp only works with -webkit-box-orient.
+    WebkitBoxOrient: "vertical",
+    overflow: "hidden",
+  }),
+}))

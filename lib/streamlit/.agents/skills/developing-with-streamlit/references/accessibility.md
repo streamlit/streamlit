@@ -75,7 +75,6 @@ Start from a shipped theme template and retint carefully; see [theme.md](theme.m
 These need Streamlit (or dependency) changes. Do not invent brittle CSS or HTML workarounds; use native commands and good author content instead.
 
 - Dataframe / data editor: column menus need a pointer, screen readers get incomplete cell names, and some toolbar buttons are hard to reach by keyboard.
-- `st.toast` has a weak accessible name and isn't reliably announced. Use on-page alerts for critical errors.
 - PDF viewer: scrolling the document and activating in-document links is not fully keyboard-operable.
 - Default borders and focus rings can fall below non-text contrast.
 
