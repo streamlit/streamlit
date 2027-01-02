@@ -92,6 +92,12 @@ export const StyledSkipToContentLink = styled.a(({ theme }) => ({
 }))
 /* eslint-enable streamlit-custom/no-hardcoded-theme-values */
 
+/**
+ * CSS custom property on the main scroll container that holds the height of
+ * the sticky bottom container. Set by `useStickyBottomHeight`.
+ */
+export const STICKY_BOTTOM_HEIGHT_PROPERTY = "--st-sticky-bottom-height"
+
 interface StyledAppViewMainProps {
   isEmbedded: boolean
   disableScrolling: boolean
@@ -112,13 +118,25 @@ export const StyledAppViewMain = styled.main<StyledAppViewMainProps>(
       alignItems: "center",
       height: `100dvh`,
 
-      // Keep keyboard-focused widgets below the header (WCAG 2.4.11). The
-      // header overlays this scrollport, so the browser treats a widget behind
-      // it as visible and skips scrolling. Container scroll-padding would also
-      // shift every scrollIntoView call, such as floating toolbar repositioning.
-      // WebKit ignores this margin for focused text and number inputs.
+      // Keep keyboard-focused widgets clear of the header and the sticky
+      // bottom container (WCAG 2.4.11). Both overlay this scrollport, so
+      // without scroll margins the browser treats a widget behind them as
+      // visible and skips scrolling. The bottom margin is the container's
+      // measured height (zero without one). Container scroll-padding would
+      // also shift every scrollIntoView call, such as floating toolbar
+      // repositioning.
+      //
+      // Known limitations:
+      // - Some browsers scroll a focused text control to its caret and ignore
+      //   both margins: WebKit for text and number inputs, text areas,
+      //   selectboxes and multiselects; Chromium for some text areas.
+      // - A margin applies to every scrollable ancestor, so a short
+      //   fixed-height st.container also reserves the bottom container's
+      //   height. Resetting it in nested containers would bring the bug back
+      //   for containers that sit behind the bottom container.
       "& :focus-visible": {
         scrollMarginTop: theme.sizes.headerHeight,
+        scrollMarginBottom: `var(${STICKY_BOTTOM_HEIGHT_PROPERTY}, 0px)`,
       },
 
       "&:focus": {
@@ -175,6 +193,13 @@ export const StyledStickyBottomContainer = styled.div(({ theme }) => ({
   bottom: 0,
   width: "100%",
   zIndex: theme.zIndices.bottom,
+
+  // Widgets in this container are already pinned to the bottom of the
+  // scrollport, so reset the margin that keeps main-area widgets clear of it.
+  // The doubled selector outranks the main container's.
+  "&& :focus-visible": {
+    scrollMarginBottom: 0,
+  },
 
   // move the bottom container to the end of pages in print-mode so that nothing
   // (e.g. a floating chat-input) overlays the actual app content
