@@ -1225,7 +1225,9 @@ class PopUploadFilesTest(DeltaGeneratorTestCase):
         info.file_id = "file42"
         info.file_urls.file_id = "file42"
 
-        result = check_client_value(state, metadata=metadata, previous=None)
+        result = check_client_value(
+            state, metadata=metadata, previous=None, is_rendered=True
+        )
 
         assert result.violation == Violation("too_long", {"max_chars": 2})
         assert file_mgr.get_files(session_id=session_id, file_ids=["file42"]) == []

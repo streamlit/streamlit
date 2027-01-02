@@ -1113,6 +1113,7 @@ class DateTimeInputSerde:
     min: datetime
     max: datetime
     step: int = 900
+    required: bool = False
 
     @property
     def _include_seconds(self) -> bool:
@@ -1124,13 +1125,14 @@ class DateTimeInputSerde:
         """Refuse what the browser never sends.
 
         The browser sends ``[]`` or one ``YYYY-MM-DDTHH:MM`` within the bounds,
-        adding ``:SS`` for a sub-minute ``step``. Either layout passes at any step.
+        adding ``:SS`` for a sub-minute ``step``. Either layout passes at any
+        step. A required input is never emptied.
         """
-        if ui_value is None:
-            return None
+        if not ui_value:
+            # None and `[]` read as the default, so they are empty only without one.
+            return widget_checks.filled(self.value, required=self.required)
         violation = widget_checks.item_count(ui_value, allowed=(0, 1))
-        if violation is not None or not ui_value:
-            # `[]` reads as the default.
+        if violation is not None:
             return violation
         parsed = _read_iso_datetime(ui_value[0])
         if isinstance(parsed, widget_checks.Violation):
@@ -1171,15 +1173,20 @@ class DateTimeInputSerde:
 class TimeInputSerde:
     value: time | None
     step: int = 900
+    required: bool = False
 
     @property
     def _wire_fmt(self) -> str:
         return "%H:%M:%S" if _step_includes_seconds(self.step) else "%H:%M"
 
     def validate(self, ui_value: str | None, **_kwargs: Any) -> Violation | None:
-        """Refuse a time that is not ``HH:MM`` or ``HH:MM:SS``, for any ``step``."""
+        """Refuse a time that is not ``HH:MM`` or ``HH:MM:SS``, for any ``step``.
+
+        A required input is never emptied.
+        """
         if ui_value is None:
-            return None
+            # An unset value reads as the default, so it is empty only without one.
+            return widget_checks.filled(self.value, required=self.required)
         parsed = _read_iso_time(ui_value)
         return parsed if isinstance(parsed, widget_checks.Violation) else None
 
@@ -1390,6 +1397,7 @@ def _validate_datetime_value(
 @dataclass
 class DateInputSerde:
     value: _DateInputValues
+    required: bool = False
     availability: _DateAvailability | None = None
 
     @staticmethod
@@ -1414,10 +1422,17 @@ class DateInputSerde:
         - A single input sends no date or one date.
         - A range sends no date, its start, or both ends in order.
 
-        Dates between a range's ends may be unavailable.
+        Dates between a range's ends may be unavailable. A required input gets
+        a date, or a range with both ends.
         """
-        if ui_value is None:
-            return None
+        # An unset value reads as the default, and `[]` as no date even with a
+        # default. A range is empty until both ends are set, as in the browser.
+        selected = self.value.value if ui_value is None else ui_value
+        if self.value.is_range and selected is not None and len(selected) < 2:
+            selected = None
+        violation = widget_checks.filled(selected, required=self.required)
+        if violation is not None or ui_value is None:
+            return violation
         violation = widget_checks.item_count(
             ui_value, allowed=(0, 1, 2) if self.value.is_range else (0, 1)
         )
@@ -1661,9 +1676,12 @@ class TimeWidgetsMixin:
             ``required=True`` for an empty required field.
 
             .. note::
-               This check runs in the user's browser and can be bypassed.
-               If requiredness is security-relevant, you must also check the
-               value on the server (in your app code) after it is submitted.
+               Streamlit refuses a change that empties a required field, even
+               from a modified client. A field the user never filled still
+               returns its empty default, and only the browser blocks a form
+               submit while such a field is empty. If requiredness is
+               security-relevant, also check for the empty default in your
+               app code.
 
         label_visibility : "visible", "hidden", or "collapsed"
             The visibility of the label. The default is ``"visible"``. If this
@@ -1907,7 +1925,7 @@ class TimeWidgetsMixin:
                 max_value="23 hours",
             )
 
-        serde = TimeInputSerde(parsed_time, step=step)
+        serde = TimeInputSerde(parsed_time, step=step, required=required)
         if parsed_time is not None:
             time_input_proto.default = parsed_time.strftime(serde._wire_fmt)
         time_input_proto.form_id = current_form_id(self.dg)
@@ -2220,9 +2238,12 @@ class TimeWidgetsMixin:
             ``required=True`` for an empty required field.
 
             .. note::
-               This check runs in the user's browser and can be bypassed.
-               If requiredness is security-relevant, you must also check the
-               value on the server (in your app code) after it is submitted.
+               Streamlit refuses a change that empties a required field, even
+               from a modified client. A field the user never filled still
+               returns its empty default, and only the browser blocks a form
+               submit while such a field is empty. If requiredness is
+               security-relevant, also check for the empty default in your
+               app code.
 
         label_visibility : "visible", "hidden", or "collapsed"
             The visibility of the label. The default is ``"visible"``. If this
@@ -2489,6 +2510,7 @@ class TimeWidgetsMixin:
             value=default_value_for_proto,
             min=datetime_values.min,
             max=datetime_values.max,
+            required=required,
             step=step_seconds,
         )
         widget_state = register_widget(
@@ -2884,9 +2906,12 @@ class TimeWidgetsMixin:
             an empty required range.
 
             .. note::
-               This check runs in the user's browser and can be bypassed.
-               If requiredness is security-relevant, you must also check the
-               value on the server (in your app code) after it is submitted.
+               Streamlit refuses a change that empties a required field, even
+               from a modified client. A field the user never filled still
+               returns its empty default, and only the browser blocks a form
+               submit while such a field is empty. If requiredness is
+               security-relevant, also check for the empty default in your
+               app code.
 
         label_visibility : "visible", "hidden", or "collapsed"
             The visibility of the label. The default is ``"visible"``. If this
@@ -3397,7 +3422,9 @@ class TimeWidgetsMixin:
         if isinstance(on_change, str) and on_change == "ignore":
             date_input_proto.ignore_rerun = True
 
-        serde = DateInputSerde(parsed_values, availability=proto_availability)
+        serde = DateInputSerde(
+            parsed_values, required=required, availability=proto_availability
+        )
 
         widget_state = register_widget(
             date_input_proto.id,
@@ -3496,7 +3523,17 @@ class TimeWidgetsMixin:
                 action="value",
                 # No initial date, and not required: a later value can be cleared.
                 clearable=parsed_values.value is None and not required,
-                value_schema=agent_spec.range_of(agent_spec.DATE, partial=True)
+                # A required range that holds both ends takes nothing less. One
+                # that is still empty or holds only its start stays partial, so
+                # its reported value can be sent back unchanged.
+                value_schema=agent_spec.range_of(
+                    agent_spec.DATE,
+                    partial=not (
+                        required
+                        and isinstance(current_value, (list, tuple))
+                        and len(current_value) == 2
+                    ),
+                )
                 if parsed_values.is_range
                 else agent_spec.DATE,
                 label=label,

@@ -79,6 +79,7 @@ class NumberInputSerde:
     data_type: int
     min_value: Number
     max_value: Number
+    required: bool = False
     # Whether the author set each bound. A refusal names only these, not the
     # JavaScript safe-number limit that stands in for an unset one.
     has_min: bool = True
@@ -89,11 +90,14 @@ class NumberInputSerde:
 
         The browser commits only finite numbers within the bounds it was sent,
         and only whole numbers for an integer input. The bounds include the
-        JavaScript safe-number limits that stand in for unset ones.
+        JavaScript safe-number limits that stand in for unset ones. A required
+        input is never emptied.
         """
         if ui_value is None:
-            # An unset value reads as the default.
-            return None
+            # An unset value reads as the default, as the browser commits the
+            # default when the user empties a field that has one. It is empty
+            # only without a default.
+            return widget_checks.filled(self.value, required=self.required)
         # Refuse NaN and infinity as malformed before the bounds check, which
         # would report them as out of range. An integer input also receives its
         # value as a double, so refuse a fraction such as 2.5.
@@ -564,9 +568,12 @@ class NumberInputMixin:
             ``required=True`` for an empty required field.
 
             .. note::
-               This check runs in the user's browser and can be bypassed.
-               If requiredness is security-relevant, you must also check the
-               value on the server (in your app code) after it is submitted.
+               Streamlit refuses a change that empties a required field, even
+               from a modified client. A field the user never filled still
+               returns its empty default, and only the browser blocks a form
+               submit while such a field is empty. If requiredness is
+               security-relevant, also check for the empty default in your
+               app code.
 
         label_visibility : "visible", "hidden", or "collapsed"
             The visibility of the label. The default is ``"visible"``. If this
@@ -944,6 +951,7 @@ class NumberInputMixin:
             data_type,
             min_value,
             max_value,
+            required=required,
             has_min=has_user_min,
             has_max=has_user_max,
         )
@@ -1032,7 +1040,6 @@ class NumberInputMixin:
                 placeholder=placeholder,
                 icon=icon,
                 disabled=disabled,
-                # Checked by the browser, not by this interface.
                 required=required,
                 label_visibility=label_visibility,
                 on_change="ignore" if on_change == "ignore" else "rerun",

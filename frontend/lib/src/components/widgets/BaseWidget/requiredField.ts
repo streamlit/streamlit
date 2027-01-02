@@ -42,9 +42,19 @@ export function requiredFieldError(
 }
 
 /**
+ * Text of only whitespace, as Python's `str.strip()` counts it: the characters
+ * `str.isspace()` matches. The server strips required text with `str.strip()`,
+ * so both agree on what is empty. Unlike `trim()`, it counts U+001C to U+001F
+ * and U+0085 as whitespace, and U+FEFF as text.
+ */
+const PYTHON_WHITESPACE_ONLY =
+  // eslint-disable-next-line no-control-regex -- Python strips U+001C to U+001F
+  /^[\t-\r\x1c-\x20\x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*$/
+
+/**
  * `required` treats `null` and whitespace-only text as empty.
  * Stricter than `st.text_input`'s `validate`, which skips only `null` and `""`.
  */
 export function isRequiredEmptyText(value: string | null): boolean {
-  return value === null || value.trim() === ""
+  return value === null || PYTHON_WHITESPACE_ONLY.test(value)
 }

@@ -68,15 +68,27 @@ if TYPE_CHECKING:
     from streamlit.type_util import SupportsStr
 
 
-def _validate_text(ui_value: str | None, max_chars: int | None) -> Violation | None:
-    """Refuse text past ``max_chars``.
+def _validate_text(
+    ui_value: str | None,
+    *,
+    value: str | None,
+    max_chars: int | None,
+    required: bool,
+) -> Violation | None:
+    """Refuse text that empties a required widget, or is past ``max_chars``.
 
-    The author's ``value`` needs no exemption: the widget cuts it to
-    ``max_chars`` before the browser shows it, so a form that clears to it
-    sends text within the limit. An unset value reads as that default.
+    Text that ``str.strip()`` leaves empty is empty, as in the browser. The
+    author's ``value`` needs no exemption from ``max_chars``: the widget cuts
+    it before the browser shows it, so a form that clears to it sends text
+    within the limit.
     """
-    if ui_value is None:
-        return None
+    # An unset value reads as the default.
+    text = value if ui_value is None else ui_value
+    violation = widget_checks.filled(
+        None if text is None else text.strip(), required=required
+    )
+    if violation is not None or ui_value is None:
+        return violation
     return widget_checks.text_length(ui_value, max_chars)
 
 
@@ -159,9 +171,15 @@ def _cut_to_max_chars(
 class TextInputSerde:
     value: str | None
     max_chars: int | None = None
+    required: bool = False
 
     def validate(self, ui_value: str | None, **_kwargs: Any) -> Violation | None:
-        return _validate_text(ui_value, self.max_chars)
+        return _validate_text(
+            ui_value,
+            value=self.value,
+            max_chars=self.max_chars,
+            required=self.required,
+        )
 
     def repair(self, wire: str | None, violation: Violation) -> str | None:
         return _repair_text(wire, violation)
@@ -180,9 +198,15 @@ class TextInputSerde:
 class TextAreaSerde:
     value: str | None
     max_chars: int | None = None
+    required: bool = False
 
     def validate(self, ui_value: str | None, **_kwargs: Any) -> Violation | None:
-        return _validate_text(ui_value, self.max_chars)
+        return _validate_text(
+            ui_value,
+            value=self.value,
+            max_chars=self.max_chars,
+            required=self.required,
+        )
 
     def repair(self, wire: str | None, violation: Violation) -> str | None:
         return _repair_text(wire, violation)
@@ -618,9 +642,12 @@ class TextWidgetsMixin:
             skip validation.
 
             .. note::
-               This check runs in the user's browser and can be bypassed.
-               If requiredness is security-relevant, you must also check the
-               value on the server (in your app code) after it is submitted.
+               Streamlit refuses a change that empties a required field, even
+               from a modified client. A field the user never filled still
+               returns its empty default, and only the browser blocks a form
+               submit while such a field is empty. If requiredness is
+               security-relevant, also check for the empty default in your
+               app code.
 
         label_visibility : "visible", "hidden", or "collapsed"
             The visibility of the label. The default is ``"visible"``. If this
@@ -1017,7 +1044,7 @@ class TextWidgetsMixin:
         if live_debounce_ms is not None:
             text_input_proto.live_debounce_ms = live_debounce_ms
 
-        serde = TextInputSerde(value, max_chars)
+        serde = TextInputSerde(value, max_chars, required=required)
 
         widget_state = register_widget(
             text_input_proto.id,
@@ -1064,11 +1091,11 @@ class TextWidgetsMixin:
                 placeholder=placeholder,
                 icon=icon,
                 disabled=disabled,
-                # `required` and `validate` are checked by the browser, not by
-                # this interface, so a client has to send values that pass
-                # them. `validate` is the effective rule, including the one
-                # `type` implies. `live` is left out: it only times the
-                # browser's commits, and every value a client sets reruns.
+                # `validate` is checked by the browser, not by this
+                # interface, so a client has to send values that pass it.
+                # It is the effective rule, including the one `type`
+                # implies. `live` is left out: it only times the browser's
+                # commits, and every value a client sets reruns.
                 required=required,
                 validate=(
                     [validate_regex, validate_message]
@@ -1287,9 +1314,12 @@ class TextWidgetsMixin:
             its default value until the user provides input.
 
             .. note::
-               This check runs in the user's browser and can be bypassed.
-               If requiredness is security-relevant, you must also check the
-               value on the server (in your app code) after it is submitted.
+               Streamlit refuses a change that empties a required field, even
+               from a modified client. A field the user never filled still
+               returns its empty default, and only the browser blocks a form
+               submit while such a field is empty. If requiredness is
+               security-relevant, also check for the empty default in your
+               app code.
 
         label_visibility : "visible", "hidden", or "collapsed"
             The visibility of the label. The default is ``"visible"``. If this
@@ -1488,7 +1518,7 @@ class TextWidgetsMixin:
         if isinstance(on_change, str) and on_change == "ignore":
             text_area_proto.ignore_rerun = True
 
-        serde = TextAreaSerde(value, max_chars)
+        serde = TextAreaSerde(value, max_chars, required=required)
         widget_state = register_widget(
             text_area_proto.id,
             on_change_handler=on_change_callback,
@@ -1541,8 +1571,6 @@ class TextWidgetsMixin:
                 help=text_area_proto.help or None,
                 placeholder=placeholder,
                 disabled=disabled,
-                # `required` is checked by the browser, not by this interface,
-                # so a client has to send values that pass it.
                 required=required,
                 label_visibility=label_visibility,
                 on_change="ignore" if on_change == "ignore" else "rerun",

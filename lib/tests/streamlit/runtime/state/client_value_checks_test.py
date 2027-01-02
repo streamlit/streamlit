@@ -21,6 +21,7 @@ real script runner, the way a browser message reaches the session.
 from __future__ import annotations
 
 import datetime as dt
+import json
 import logging
 import math
 from typing import TYPE_CHECKING, Any
@@ -30,6 +31,7 @@ import pandas as pd
 import pytest
 
 from streamlit.components.v1 import component_arrow
+from streamlit.components.v2.bidi_component.main import _make_trigger_id
 from streamlit.dataframe_util import is_pyarrow_version_less_than
 from streamlit.proto.Components_pb2 import ArrowTable as ArrowTableProto
 from streamlit.proto.WidgetStates_pb2 import WidgetState, WidgetStates
@@ -40,6 +42,7 @@ from tests.testutil import patch_config_options
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+    from pathlib import Path
 
 
 def forged(element_id: str, **field: Any) -> WidgetStates:
@@ -945,6 +948,35 @@ def test_a_value_app_code_assigns_is_returned_in_its_run() -> None:
     assert at.session_state.moment == dt.datetime(1970, 2, 3, 4, 5)
 
 
+def _required_day_app() -> None:
+    import datetime as dt
+
+    import streamlit as st
+
+    if st.button("Clear", key="clear"):
+        st.session_state.day = None
+    required = st.toggle("Required", key="required")
+    st.date_input("Day", dt.date(2024, 1, 5), key="day", required=required)
+
+
+def test_a_required_widget_keeps_an_empty_held_value() -> None:
+    """An empty value stays when `required` turns on, or when app code assigns it.
+
+    `required` refuses a client's change to empty, not a value the widget holds.
+    """
+    at = AppTest.from_function(_required_day_app).run()
+
+    at.date_input(key="day").set_value(None)
+    at.toggle(key="required").set_value(True).run()
+    assert at.session_state.day is None
+    assert at.date_input(key="day").proto.set_value is False
+
+    at.date_input(key="day").set_value(dt.date(2024, 1, 6)).run()
+    at.button(key="clear").click().run()
+    at.run()
+    assert at.session_state.day is None
+
+
 def test_a_new_session_keeps_a_shared_label() -> None:
     """A browser map with shared labels, resent to a new session, keeps them."""
     first = AppTest.from_function(_shared_label_app).run()
@@ -1742,6 +1774,18 @@ def test_an_empty_color_is_refused_while_the_default_is_held(
     assert "(malformed" in refusal_logs[0]
 
 
+@pytest.mark.parametrize("color", ["#abc", "#ABCDEF", "#00FF00"])
+def test_a_color_in_either_case_and_length_is_accepted(color: str) -> None:
+    """#rgb and #rrggbb in either case pass, and so does the author's value."""
+    at = AppTest.from_function(_color_app).run()
+    _send_legal_values(at, _LEGAL_COLOR)
+
+    at._run(widget_state=forged(_widget_id(at, "color"), string_value=color))
+
+    assert at.session_state.calls == ["color", "color"]
+    assert at.session_state.color == color
+
+
 def _written_color_app(disabled: bool, hidden: bool) -> None:
     import streamlit as st
 
@@ -1825,6 +1869,8 @@ def _text_app() -> None:
 
     st.text_input("Name", max_chars=3, key="name", on_change=on_change, args=["name"])
     st.text_area("Bio", max_chars=3, key="bio", on_change=on_change, args=["bio"])
+    # The browser reads 0 as no limit.
+    st.text_input("Free", max_chars=0, key="free", on_change=on_change, args=["free"])
     prompt = st.chat_input(
         "Say", max_chars=3, key="chat", on_submit=on_change, args=["chat"]
     )
@@ -1850,6 +1896,22 @@ def test_text_past_max_chars_is_refused(key: str, text: str) -> None:
     _send_legal_values(at, _LEGAL_TEXT)
 
     _assert_refused_and_resynced(at, key, {"string_value": text}, _LEGAL_TEXT)
+
+
+def test_text_within_max_chars_or_without_a_limit_is_accepted() -> None:
+    """Text at max_chars passes, and max_chars=0 takes any length."""
+    at = AppTest.from_function(_text_app).run()
+
+    at._run(
+        widget_state=forged_many(
+            WidgetState(id=_widget_id(at, "name"), string_value="a😀"),
+            WidgetState(id=_widget_id(at, "free"), string_value="x" * 1000),
+        )
+    )
+
+    assert at.session_state.calls == ["name", "free"]
+    assert at.session_state.name == "a😀"
+    assert at.session_state.free == "x" * 1000
 
 
 @pytest.mark.parametrize(("text", "accepted"), [("abcd", False), ("😀😀😀", True)])
@@ -2000,6 +2062,53 @@ def test_a_new_session_keeps_programmatic_text_cut_to_max_chars(
     assert refusal_logs == []
 
 
+def _long_default_app() -> None:
+    import streamlit as st
+
+    with st.form("profile", clear_on_submit=True):
+        # Five characters, of which "ab😀" fits in three.
+        st.text_input("Code", "ab😀cd", max_chars=3, key="code")
+        st.form_submit_button("Save", key="save")
+
+
+def _submit_code(at: AppTest, text: str) -> None:
+    at._run(
+        widget_state=forged_many(
+            WidgetState(id=_widget_id(at, "code"), string_value=text),
+            WidgetState(id=_widget_id(at, "save"), trigger_value=True),
+        )
+    )
+
+
+def test_a_default_past_max_chars_is_cut_before_the_browser_shows_it(
+    refusal_logs: list[str],
+) -> None:
+    """The browser is sent the default cut to max_chars, the text the app gets.
+
+    A form that clears on submit sends that cut default back with the next
+    submit, which passes. The uncut default is refused like any text past
+    max_chars.
+    """
+    at = AppTest.from_function(_long_default_app).run()
+    assert at.text_input(key="code").proto.default == "ab😀"
+    assert at.text_input(key="code").value == "ab😀"
+
+    with patch_config_options({"global.e2eTest": True}):
+        _submit_code(at, "x")
+        assert at.text_input(key="code").value == "x"
+        # The cleared form sends the default it was given back.
+        _submit_code(at, "ab😀")
+        assert at.text_input(key="code").value == "ab😀"
+        assert refusal_logs == []
+
+        _submit_code(at, "ab😀cd")
+
+    assert not at.exception
+    assert at.text_input(key="code").value == "ab😀"
+    assert len(refusal_logs) == 1
+    assert "(too_long" in refusal_logs[0]
+
+
 @pytest.mark.parametrize(
     ("key", "url_value", "expected"),
     [
@@ -2108,6 +2217,519 @@ def test_a_value_fixed_before_registration_skips_the_old_binding() -> None:
     assert not any(p.get("q") == "abc" or p.get("color") == "#ff0000" for p in sent)
     assert at.text_input(key="q").value == "abc"
     assert at.color_picker(key="color").value == "#ff0000"
+
+
+def _required_app() -> None:
+    import streamlit as st
+
+    def on_change(name: str) -> None:
+        st.session_state.calls = [*st.session_state.get("calls", []), name]
+
+    kw = {"required": True, "on_change": on_change}
+    st.text_input("Name", key="name", args=["name"], **kw)
+    st.text_area("Bio", key="bio", args=["bio"], **kw)
+    st.number_input("Age", value=None, key="age", args=["age"], **kw)
+    st.date_input("Day", value=None, key="day", args=["day"], **kw)
+    st.date_input("Trip", value=[], key="trip", args=["trip"], **kw)
+    st.time_input("Alarm", value=None, key="alarm", args=["alarm"], **kw)
+    st.datetime_input("When", value=None, key="when", args=["when"], **kw)
+    st.pills("Mood", ["calm", "busy"], key="mood", args=["mood"], **kw)
+    st.segmented_control("Mode", ["a", "b"], key="mode", args=["mode"], **kw)
+    st.selectbox("Pick", ["x", "y"], index=None, key="pick", args=["pick"], **kw)
+
+
+# A legal value for each widget in _required_app, which starts empty.
+_LEGAL_REQUIRED: dict[str, dict[str, Any]] = {
+    "name": {"string_value": "Ada"},
+    "bio": {"string_value": "Hi"},
+    "age": {"double_value": 30.0},
+    "day": {"string_array_value": _labels("2026-01-05")},
+    "trip": {"string_array_value": _labels("2026-01-05", "2026-01-09")},
+    "alarm": {"string_value": "08:15"},
+    "when": {"string_array_value": _labels("2026-01-05T10:15")},
+    "mood": {"string_array_value": _labels("calm")},
+    "mode": {"string_array_value": _labels("a")},
+    "pick": {"string_value": "x"},
+}
+
+
+@pytest.mark.parametrize(
+    ("key", "field"),
+    [
+        ("name", {"string_value": ""}),
+        ("name", {"string_value": "   "}),
+        # Next line (U+0085), which str.strip() removes, as the browser does.
+        ("name", {"string_value": chr(0x85)}),
+        ("bio", {"string_value": "\n\t"}),
+        # An unset value reads as the empty default.
+        ("name", {}),
+        ("age", {}),
+        ("day", {"string_array_value": _labels()}),
+        # A range is empty until both ends are set.
+        ("trip", {"string_array_value": _labels("2026-02-01")}),
+        ("trip", {"string_array_value": _labels()}),
+        ("alarm", {}),
+        ("when", {"string_array_value": _labels()}),
+        ("mood", {"string_array_value": _labels()}),
+        ("mood", {}),
+        ("mode", {"string_array_value": _labels()}),
+        ("pick", {}),
+    ],
+)
+def test_a_change_that_empties_a_required_widget_is_refused(
+    key: str, field: dict[str, Any]
+) -> None:
+    """Emptying a filled required widget runs no callback and re-syncs it."""
+    at = AppTest.from_function(_required_app).run()
+    _send_legal_values(at, _LEGAL_REQUIRED)
+
+    _assert_refused_and_resynced(at, key, field, _LEGAL_REQUIRED)
+
+
+def test_an_untouched_required_widget_keeps_its_empty_default(
+    refusal_logs: list[str],
+) -> None:
+    """The browser's echo of the empty defaults is unchanged, so nothing is refused.
+
+    A new session restores the same empty map without a refusal, too.
+    """
+    with patch_config_options({"global.e2eTest": True}):
+        at = AppTest.from_function(_required_app).run()
+        restored = at._tree.get_widget_states().widgets
+        at._run(widget_state=forged_many(*restored))
+
+        fresh = AppTest.from_function(_required_app)
+        fresh._run(widget_state=forged_many(*restored))
+
+    for app in (at, fresh):
+        assert not app.exception
+        assert "calls" not in app.session_state
+        assert app.text_input(key="name").value == ""
+        assert app.number_input(key="age").value is None
+        assert app.date_input(key="trip").value == ()
+        assert app.button_group[0].value is None
+        assert app.selectbox(key="pick").value is None
+    assert refusal_logs == []
+
+
+def test_a_new_session_keeps_filled_required_values() -> None:
+    """A reconnect restores filled required widgets without a callback."""
+    first = AppTest.from_function(_required_app).run()
+    _send_legal_values(first, _LEGAL_REQUIRED)
+    restored = first._tree.get_widget_states().widgets
+
+    fresh = AppTest.from_function(_required_app)
+    fresh._run(widget_state=forged_many(*restored))
+
+    assert not fresh.exception
+    assert "calls" not in fresh.session_state
+    assert fresh.text_input(key="name").value == "Ada"
+    assert fresh.number_input(key="age").value == 30.0
+    assert fresh.session_state.mood == "calm"
+    assert fresh.selectbox(key="pick").value == "x"
+
+
+def _flipping_required_app() -> None:
+    import streamlit as st
+
+    def on_change() -> None:
+        st.session_state.calls = st.session_state.get("calls", 0) + 1
+
+    st.text_input(
+        "Name",
+        "Bob",
+        key="name",
+        required=st.session_state.get("strict", False),
+        on_change=on_change,
+    )
+
+
+def test_a_key_that_turns_required_on_keeps_its_empty_value(
+    refusal_logs: list[str],
+) -> None:
+    """Turning `required` on never makes the held value illegal.
+
+    `required` is outside a keyed widget's identity, so the empty text stays
+    until the user changes it, and only a later change to empty is refused.
+    """
+    at = AppTest.from_function(_flipping_required_app).run()
+    name_id = _widget_id(at, "name")
+    at._run(widget_state=forged(name_id, string_value=""))
+    assert at.session_state.calls == 1
+
+    with patch_config_options({"global.e2eTest": True}):
+        at.session_state["strict"] = True
+        at._run(widget_state=forged(name_id, string_value=""))
+        assert at.text_input(key="name").value == ""
+        assert refusal_logs == []
+
+        at._run(widget_state=forged(name_id, string_value="Ann"))
+        at._run(widget_state=forged(name_id, string_value=" "))
+
+    assert at.text_input(key="name").value == "Ann"
+    assert at.session_state.calls == 2
+    assert len(refusal_logs) == 1
+    assert "(empty_required" in refusal_logs[0]
+
+
+def _clearing_form_app() -> None:
+    import streamlit as st
+
+    with st.form("survey", clear_on_submit=True):
+        st.pills("Mood", ["calm", "busy"], key="mood", required=True)
+        st.pills("Pace", ["slow", "fast"], default="slow", key="pace", required=True)
+        st.form_submit_button("Send", key="send")
+
+
+def test_a_required_selection_in_a_form_can_return_to_an_empty_default(
+    refusal_logs: list[str],
+) -> None:
+    """A form that clears on submit restores the empty default, which the browser submits.
+
+    The browser does not keep the form from submitting while the pills are
+    empty. A default with a selection is restored instead, so `[]` is still
+    refused for one.
+    """
+    at = AppTest.from_function(_clearing_form_app).run()
+    mood_id, pace_id, send_id = (
+        _widget_id(at, key) for key in ("mood", "pace", "send")
+    )
+
+    def submit(**fields: list[str]) -> None:
+        at._run(
+            widget_state=forged_many(
+                *(
+                    WidgetState(id=widget_id, string_array_value=_labels(*labels))
+                    for widget_id, labels in zip(
+                        (mood_id, pace_id), fields.values(), strict=True
+                    )
+                ),
+                WidgetState(id=send_id, trigger_value=True),
+            )
+        )
+
+    with patch_config_options({"global.e2eTest": True}):
+        submit(mood=["calm"], pace=["fast"])
+        assert (at.session_state.mood, at.session_state.pace) == ("calm", "fast")
+
+        submit(mood=[], pace=["slow"])
+        assert at.session_state.mood is None
+        assert refusal_logs == []
+
+        submit(mood=["busy"], pace=[])
+
+    assert not at.exception
+    assert (at.session_state.mood, at.session_state.pace) == ("busy", "slow")
+    assert len(refusal_logs) == 1
+    assert "pace (empty_required)" in refusal_logs[0]
+
+
+def _clearing_selectbox_form_app() -> None:
+    import streamlit as st
+
+    with st.form("order", clear_on_submit=True):
+        st.selectbox("City", ["Paris", "Rome"], index=None, key="city", required=True)
+        st.form_submit_button("Send", key="send")
+
+
+def test_a_required_selectbox_in_a_form_cannot_return_to_empty(
+    refusal_logs: list[str],
+) -> None:
+    """Unlike pills, a required selectbox stays filled inside a form.
+
+    A form that clears on submit restores its empty default, but the browser
+    keeps the form from submitting while the selectbox is empty, so a submit
+    that clears it is refused.
+    """
+    at = AppTest.from_function(_clearing_selectbox_form_app).run()
+    city_id, send_id = (_widget_id(at, key) for key in ("city", "send"))
+
+    def submit(**city: str) -> None:
+        at._run(
+            widget_state=forged_many(
+                WidgetState(id=city_id, **city),
+                WidgetState(id=send_id, trigger_value=True),
+            )
+        )
+
+    with patch_config_options({"global.e2eTest": True}):
+        submit(string_value="Rome")
+        assert at.session_state.city == "Rome"
+        assert refusal_logs == []
+
+        submit()
+
+    assert not at.exception
+    assert at.session_state.city == "Rome"
+    assert len(refusal_logs) == 1
+    assert "city (empty_required)" in refusal_logs[0]
+
+
+def test_a_new_session_drops_programmatic_empty_text_for_a_required_widget() -> None:
+    """App code may empty a required widget, but a new session refuses the echo.
+
+    The new session checks the value against the widget's default when it
+    registers, and it has no programmatic value to explain the empty text.
+    """
+    script = (
+        "import streamlit as st\n"
+        "st.text_input('Name', 'Bob', key='name', required=True)\n"
+    )
+    first = AppTest.from_string(script).run()
+    first.session_state["name"] = ""
+    first.run()
+    assert first.text_input(key="name").value == ""
+    restored = first._tree.get_widget_states().widgets
+
+    fresh = AppTest.from_string(script)
+    fresh._run(widget_state=forged_many(*restored))
+
+    assert fresh.text_input(key="name").value == "Bob"
+    assert fresh.text_input(key="name").proto.set_value is True
+
+
+@pytest.mark.parametrize(
+    ("key", "url_value", "expected"),
+    [
+        ("name", "", "Bob"),
+        ("name", "   ", "Bob"),
+        # A range link with only its start is empty.
+        ("trip", "2026-02-01", (dt.date(2026, 1, 5), dt.date(2026, 1, 9))),
+        ("mood", "", "calm"),
+        ("pick", "", "y"),
+    ],
+)
+def test_a_bound_url_value_cannot_empty_a_required_widget(
+    key: str, url_value: str, expected: Any
+) -> None:
+    """A link that would empty a required widget is cleared, as a browser value is."""
+    at = AppTest.from_string(
+        "import datetime as dt\n"
+        "import streamlit as st\n"
+        "st.text_input('Name', 'Bob', key='name', required=True, "
+        "bind='query-params')\n"
+        "st.date_input('Trip', (dt.date(2026, 1, 5), dt.date(2026, 1, 9)), "
+        "key='trip', required=True, bind='query-params')\n"
+        "st.pills('Mood', ['calm', 'busy'], default='calm', key='mood', "
+        "required=True, bind='query-params')\n"
+        "st.selectbox('Pick', ['x', 'y'], index=1, key='pick', required=True, "
+        "bind='query-params')\n"
+    )
+    at.query_params[key] = url_value
+    at.run()
+
+    assert not at.exception
+    assert at.session_state[key] == expected
+    assert at.query_params.get(key) is None
+
+
+# region Rendered-widget gate
+
+
+def _admin_app() -> None:
+    import streamlit as st
+
+    def delete_all() -> None:
+        st.session_state.deleted = True
+
+    if st.toggle("Admin", key="admin"):
+        st.button("Delete all", key="delete", on_click=delete_all)
+
+
+def test_a_hidden_admin_button_does_not_fire() -> None:
+    """A trigger for a button behind a condition that is now false runs nothing."""
+    at = AppTest.from_function(_admin_app).run()
+    at.toggle(key="admin").set_value(True).run()
+    delete_id = at.button(key="delete").id
+    at.toggle(key="admin").set_value(False).run()
+
+    at._run(widget_state=forged(delete_id, trigger_value=True))
+
+    assert "deleted" not in at.session_state
+    assert not at.button
+
+
+def test_a_shown_admin_button_still_fires_a_forged_click() -> None:
+    """The control for the hidden case: the same message fires a rendered button."""
+    at = AppTest.from_function(_admin_app).run()
+    at.toggle(key="admin").set_value(True).run()
+
+    at._run(widget_state=forged(at.button(key="delete").id, trigger_value=True))
+
+    assert at.session_state.deleted is True
+
+
+def _dialog_app() -> None:
+    import streamlit as st
+
+    def delete_all() -> None:
+        st.session_state.deleted = True
+
+    @st.dialog("Confirm")
+    def confirm() -> None:
+        st.button("Delete all", key="delete", on_click=delete_all)
+
+    if st.button("Open", key="open"):
+        confirm()
+
+
+def test_a_button_in_a_dialog_a_full_rerun_closed_does_not_fire() -> None:
+    """A dialog that a rerun did not open again no longer renders its widgets."""
+    at = AppTest.from_function(_dialog_app).run()
+    at.button(key="open").click().run()
+    delete_id = at.button(key="delete").id
+    at.run()
+
+    at._run(widget_state=forged(delete_id, trigger_value=True))
+
+    assert "deleted" not in at.session_state
+
+
+def _gated_app() -> None:
+    import streamlit as st
+
+    def go() -> None:
+        st.session_state.went = True
+
+    if not st.toggle("Logged in", key="logged_in"):
+        st.stop()
+    st.text_input("Name", key="name")
+    st.button("Go", key="go", on_click=go)
+
+
+def test_a_widget_after_st_stop_keeps_its_value_but_takes_no_click() -> None:
+    """st.stop() before a widget registers keeps its value and refuses its trigger."""
+    at = AppTest.from_function(_gated_app).run()
+    at.toggle(key="logged_in").set_value(True).run()
+    at.text_input(key="name").input("Ada").run()
+    go_id = at.button(key="go").id
+    at.toggle(key="logged_in").set_value(False).run()
+
+    at._run(widget_state=forged(go_id, trigger_value=True))
+
+    assert "went" not in at.session_state
+    at.toggle(key="logged_in").set_value(True).run()
+    assert at.text_input(key="name").value == "Ada"
+
+
+def _placeholder_app() -> None:
+    import streamlit as st
+
+    def go() -> None:
+        st.session_state.went = True
+
+    slot = st.empty()
+    slot.button("Go", key="go", on_click=go)
+    slot.empty()
+
+
+def test_a_widget_replaced_later_in_the_same_run_still_counts_as_rendered() -> None:
+    """A widget counts as rendered once it registers, even if the run replaces it."""
+    at = AppTest.from_function(_placeholder_app).run()
+    assert not at.button
+
+    at._run(widget_state=forged(_widget_id(at, "go"), trigger_value=True))
+
+    assert at.session_state.went is True
+
+
+def _write_two_pages(tmp_path: Path) -> Path:
+    main_script = tmp_path / "main.py"
+    other_page = tmp_path / "pages" / "other.py"
+    other_page.parent.mkdir()
+    main_script.write_text(
+        "import streamlit as st\n"
+        "def delete_all():\n"
+        "    st.session_state.deleted = st.session_state.get('deleted', 0) + 1\n"
+        "st.button('Delete all', key='delete', on_click=delete_all)\n",
+        encoding="utf-8",
+    )
+    other_page.write_text(
+        "import streamlit as st\nst.text('other')\n", encoding="utf-8"
+    )
+    return main_script
+
+
+def test_a_button_on_the_previous_page_does_not_fire(tmp_path: Path) -> None:
+    """Once the new page's run completes, the previous page's widgets take no click.
+
+    The page-change message itself is checked against the previous page, which
+    no run has covered since the browser showed it, so a click in it lands, as
+    it would have one message earlier.
+    """
+    at = AppTest.from_file(_write_two_pages(tmp_path)).run()
+    delete_id = at.button(key="delete").id
+
+    at.switch_page("pages/other.py")
+    at._run(widget_state=forged(delete_id, trigger_value=True))
+    assert at.session_state.deleted == 1
+    assert at.text[0].value == "other"
+
+    at._run(widget_state=forged(delete_id, trigger_value=True))
+    assert at.session_state.deleted == 1
+
+
+def _component_app() -> None:
+    import streamlit as st
+
+    component = st.components.v2.component(
+        "gate_trigger", html="<button>fire</button>", js="export default () => {}"
+    )
+
+    def on_fired() -> None:
+        st.session_state.fired = st.session_state.get("fired", 0) + 1
+
+    if st.toggle("Show", value=True, key="show"):
+        component(key="cmp", on_fired_change=on_fired)
+
+
+def test_a_components_v2_trigger_follows_its_component() -> None:
+    """The trigger aggregator a component registers is rendered with the component.
+
+    Its ID is derived from the component's, so it fires after a completed run,
+    and stops firing once a run hides the component.
+    """
+    at = AppTest.from_function(_component_app).run()
+    trigger = forged(
+        _make_trigger_id(_widget_id(at, "cmp"), "events"),
+        json_trigger_value=json.dumps({"event": "fired", "value": True}),
+    )
+
+    at._run(widget_state=trigger)
+    assert at.session_state.fired == 1
+
+    at.toggle(key="show").set_value(False).run()
+    at._run(widget_state=trigger)
+    assert at.session_state.fired == 1
+
+
+def _events_key_app() -> None:
+    import streamlit as st
+
+    component = st.components.v2.component(
+        "events_key", html="<button>fire</button>", js="export default () => {}"
+    )
+    component(key="cmp", on_fired_change=lambda: None)
+    st.session_state["cmp__events"] = {"event": "fired"}
+
+
+def test_assigning_a_rendered_components_events_key_says_it_is_read_only() -> None:
+    """The error names the events key and says why app code cannot assign it.
+
+    The key is derived from the component's, so the generic advice to assign it
+    before creating the widget would not apply.
+    """
+    at = AppTest.from_function(_events_key_app).run()
+
+    assert len(at.exception) == 1
+    error = at.exception[0]
+    assert error.proto.type.endswith("StreamlitValueAssignmentNotAllowedError")
+    assert "`st.session_state['cmp__events']` is read-only" in error.message
+    assert "events of a custom component" in error.message
+    assert "before creating the widget" not in error.message
+
+
+# endregion Rendered-widget gate
 
 
 def _dynamic_format_func_app() -> None:

@@ -296,9 +296,9 @@ class WidgetMetadata(Generic[T]):
     # beyond the accepted fields and the deserializer.
     validator: WidgetValidator | None = field(default=None, repr=False)
 
-    # How a bound widget repairs a URL value its validator refuses, such as a
-    # select slider's unknown label replaced by its default's. None repairs
-    # nothing, so URL seeding clears such a parameter.
+    # How a bound widget repairs a URL value its validator refuses, such as
+    # text cut to `max_chars`. None repairs nothing, so URL seeding clears such
+    # a parameter.
     url_repairer: WidgetUrlRepairer | None = field(default=None, repr=False)
 
     # How the server writes a bound widget's value to its URL parameter, so the

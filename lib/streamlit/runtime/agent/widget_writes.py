@@ -32,13 +32,13 @@ covers:
     (``widget_checks.check_client_value``): the widget's wire field, its
     deserializer, ``disabled``, and its own validator. The validator decides
     whether a value is one of its options, within its bounds and
-    ``max_chars``, in a layout its frontend sends, and a range of the right
-    length in order.
+    ``max_chars``, in a layout its frontend sends, a range of the right
+    length in order, and not empty for a ``required`` widget.
   - Only a value whose wire form equals the stored one skips the validator,
     so ``2.5`` for an integer input holding ``2`` still reaches it, although
     both read as ``2``. The unset form, which ``null`` sends unless it clears
     a widget, reads as the default without a conversion, so it is compared
-    after deserializing.
+    after deserializing: ``null`` to an empty required widget changes nothing.
   - Unlike a browser session, a request is also refused for a label several
     options share, unless it is unchanged.
   - A value that is unchanged is left out of the ``WidgetStates``, so
@@ -231,6 +231,16 @@ def _refused_disabled(_violation: Violation, sent: _Sent) -> AgentRequestError:
     return _disabled(sent.key)
 
 
+def _not_rendered(_violation: Violation, sent: _Sent) -> AgentRequestError:
+    # The snapshot check answers first for an element the snapshot does not
+    # show, so this is an element the latest run no longer rendered.
+    return AgentRequestError(
+        "not_on_page",
+        f"The element with key {sent.key!r} is not on the page: the latest run "
+        "did not render it. Read `actions` from the latest snapshot.",
+    )
+
+
 def _sent_item(violation: Violation, sent: _Sent) -> Any:
     """The item of the sent value that a violation's ``positions`` names."""
     positions = violation.detail.get("positions")
@@ -348,6 +358,20 @@ def _too_long(violation: Violation, sent: _Sent) -> AgentRequestError:
     )
 
 
+def _empty_required(_violation: Violation, sent: _Sent) -> AgentRequestError:
+    # Say why a value that is not plainly empty counts as empty. Only a text
+    # input refuses non-empty text, and only a date range a non-empty list.
+    if isinstance(sent.value, str) and sent.value:
+        why = " Text of only whitespace is empty."
+    elif isinstance(sent.value, list) and sent.value:
+        why = " A date range without both ends is empty."
+    else:
+        why = ""
+    return AgentRequestError(
+        "invalid_value", f"{sent.key!r} is required and cannot be emptied.{why}"
+    )
+
+
 # How each violation the shared check reports is refused. Only the option
 # messages quote what was sent: options are not secrets, and the client holds
 # the value. The others name the constraint, never the sent value, which may be
@@ -357,6 +381,7 @@ _VIOLATION_ERRORS: Final[
 ] = {
     "wrong_type": _refused_value,
     "unreadable": _refused_value,
+    "not_rendered": _not_rendered,
     "disabled": _refused_disabled,
     "not_an_option": _not_an_option,
     "too_many_items": _too_many_items,
@@ -367,6 +392,7 @@ _VIOLATION_ERRORS: Final[
     "bad_shape": _bad_shape,
     "malformed": _malformed,
     "too_long": _too_long,
+    "empty_required": _empty_required,
 }
 
 
@@ -422,6 +448,7 @@ def _check_with_widget(
         encoded,
         metadata=metadata,
         previous=stored,
+        is_rendered=session_state.is_widget_rendered(encoded.id),
         compare_wire=True,
         # Text typed into an open selector can format to an option's label, so
         # only the value the snapshot reported can be unchanged on the wire.

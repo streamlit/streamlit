@@ -100,6 +100,27 @@ def _render_option_widgets() -> None:
     )
 
 
+def _render_required_widgets() -> None:
+    """Required widgets, each empty or filled."""
+    st.text_input("Empty name", key="empty_name", required=True)
+    st.session_state.filled_name = "Ada"
+    st.text_input("Filled name", key="filled_name", required=True)
+    st.number_input("Empty age", value=None, key="empty_age", required=True)
+    st.session_state.filled_age = 30.0
+    st.number_input("Filled age", value=None, key="filled_age", required=True)
+    st.pills("Empty mood", ["calm", "busy"], key="empty_mood", required=True)
+    st.session_state.filled_mood = "calm"
+    st.pills("Filled mood", ["calm", "busy"], key="filled_mood", required=True)
+    st.date_input("Empty day", value=None, key="empty_day", required=True)
+    st.date_input("Trip", value=[], key="trip", required=True)
+    options = ["x", "y"]
+    st.selectbox("Empty pick", options, index=None, key="empty_pick", required=True)
+    st.session_state.filled_pick = "y"
+    st.selectbox("Filled pick", options, index=None, key="filled_pick", required=True)
+    st.session_state.first_pick = "y"
+    st.selectbox("First pick", options, key="first_pick", required=True)
+
+
 def _render_two_forms() -> None:
     """Two forms, one with two submit buttons, and controls outside both."""
     with st.form("profile"):
@@ -748,6 +769,68 @@ class WidgetWritesTest(SnapshotCase):
         )
         self._check({key: sent}, expected)
 
+    @parameterized.expand(
+        [
+            # `null` to a widget that is already empty changes nothing.
+            ("null_to_an_empty_text_input", "empty_name", None, ""),
+            ("null_to_an_empty_number", "empty_age", None, None),
+            ("null_to_empty_pills", "empty_mood", None, None),
+            ("null_to_an_empty_date", "empty_day", None, None),
+            ("null_to_an_empty_selectbox", "empty_pick", None, None),
+            ("text_to_an_empty_input", "empty_name", "Bob", "Bob"),
+            (
+                "empty_text",
+                "filled_name",
+                "",
+                _Refused("'filled_name' is required and cannot be emptied."),
+            ),
+            ("whitespace", "filled_name", " \t", _Refused("cannot be emptied")),
+            # `null` resets to the default, which is empty.
+            ("null_to_a_filled_text_input", "filled_name", None, _Refused("required")),
+            ("null_to_a_filled_number", "filled_age", None, _Refused("required")),
+            ("null_to_filled_pills", "filled_mood", None, _Refused("required")),
+            ("null_to_a_filled_selectbox", "filled_pick", None, _Refused("required")),
+            # A default option is not empty, so `null` resets to it.
+            ("null_to_a_selectbox_with_a_default", "first_pick", None, "x"),
+            (
+                "start_of_a_range",
+                "trip",
+                ["2026-01-05"],
+                _Refused("A date range without both ends is empty."),
+            ),
+        ]
+    )
+    def test_required(self, _name: str, key: str, sent: Any, expected: Any) -> None:
+        """A required widget can stay empty, but no request can empty it."""
+        _render_required_widgets()
+        self._check({key: sent}, expected)
+
+    @parameterized.expand(
+        [
+            ("empty_text", "filled_name", "", ""),
+            ("whitespace", "filled_name", " \t", " Text of only whitespace is empty."),
+            ("null_to_a_number", "filled_age", None, ""),
+            ("null_to_pills", "filled_mood", None, ""),
+            ("null_to_a_selectbox", "filled_pick", None, ""),
+            (
+                "start_of_a_range",
+                "trip",
+                ["2026-01-05"],
+                " A date range without both ends is empty.",
+            ),
+        ]
+    )
+    def test_a_required_refusal_explains_only_what_is_not_plainly_empty(
+        self, _name: str, key: str, sent: Any, why: str
+    ) -> None:
+        """Whitespace and a partial range get a reason; other empty values need none."""
+        _render_required_widgets()
+
+        error = self._refusal({key: sent})
+
+        assert error.code == "invalid_value"
+        assert error.message == f"{key!r} is required and cannot be emptied.{why}"
+
     def test_a_value_the_widget_cannot_read_is_refused(self) -> None:
         """A value the deserializer raises on would raise in every later run."""
         st.text_input("Code", key="code")
@@ -829,6 +912,26 @@ class WidgetWritesTest(SnapshotCase):
 
         error = self._refusal({"agree": True}, snapshot=snapshot)
         assert error.code == "disabled_widget"
+
+    def test_a_widget_the_latest_run_did_not_render_is_not_on_the_page(self) -> None:
+        """The shared check refuses a widget the snapshot shows but no run rendered.
+
+        The snapshot check answers first for an element it does not show, so
+        this only covers an element the session no longer counts as rendered.
+        """
+        st.checkbox("Agree", key="agree")
+        st.button("Go", key="go")
+        snapshot = self._build()
+        rendered_ids = self._session_state()._new_widget_state.rendered_ids
+        rendered_ids.discard(self._element_id("agree"))
+        rendered_ids.discard(self._element_id("go"))
+
+        for request in ({"widget_state": {"agree": True}}, {"trigger": {"key": "go"}}):
+            error = self._refusal(**request, snapshot=snapshot)
+            assert error.code == "not_on_page"
+            assert "the latest run did not render it" in error.message
+        # A value that reads as the stored one changes nothing, so it passes.
+        assert not self._write({"agree": False}, snapshot=snapshot).widgets
 
     @parameterized.expand(
         [
@@ -1358,6 +1461,8 @@ def test_check_with_widget_falls_back_to_none_when_no_stored_value() -> None:
         validator=validator,
     )
     sent = widget_writes._Sent(key="my_input", value="good", as_numbers=False)
+    # The latest run rendered the widget, as one the snapshot shows.
+    session_state._new_widget_state.rendered_ids.add("w-missing")
 
     widget_writes._check_with_widget(
         session_state,
@@ -1400,6 +1505,8 @@ def test_check_with_widget_skips_serializer_unless_echoes_snapshot() -> None:
         validator=validator,
     )
     session_state._old_state["w-stored"] = "same"
+    # The latest run rendered the widget, as one the snapshot shows.
+    session_state._new_widget_state.rendered_ids.add("w-stored")
     sent = widget_writes._Sent(key="my_input", value="same", as_numbers=False)
 
     # Default (echoes_snapshot=False): skips serializing stored value and runs
@@ -1432,6 +1539,7 @@ def test_check_with_widget_reports_change_when_stored_value_cannot_serialize() -
     """An echoed value still reaches the validator if the stored one cannot serialize."""
     session_state = SessionState()
     session_state._old_state["w-stored"] = "same"
+    session_state._new_widget_state.rendered_ids.add("w-stored")
     serializer = MagicMock(side_effect=RuntimeError("format failed"))
     validator = MagicMock(return_value=None)
     metadata: WidgetMetadata[str] = WidgetMetadata(
