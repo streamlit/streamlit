@@ -52,8 +52,11 @@ export function countCharacters(text: string): number {
  */
 export function isPastMaxChars(text: string, maxChars: number): boolean {
   // A code point is one or two UTF-16 code units, so text of at most
-  // `maxChars` code units can't be past the limit.
+  // `maxChars` code units can't be past the limit, and text of more than
+  // twice that always is.
   return (
-    maxChars > 0 && text.length > maxChars && countCharacters(text) > maxChars
+    maxChars > 0 &&
+    text.length > maxChars &&
+    (text.length > maxChars * 2 || countCharacters(text) > maxChars)
   )
 }

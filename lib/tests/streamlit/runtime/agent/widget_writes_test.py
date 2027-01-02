@@ -1088,9 +1088,7 @@ class WidgetWritesTest(SnapshotCase):
             (
                 "chat_empty_text",
                 {"key": "prompt", "value": ""},
-                _Refused(
-                    "'prompt' takes text, unless the message carries a file or audio"
-                ),
+                _Refused("'prompt' takes non-empty text."),
             ),
             ("chat_whitespace_is_fired", {"key": "prompt", "value": "  "}, "  "),
             ("chat_without_text", {"key": "prompt"}, _Refused("string `value`")),

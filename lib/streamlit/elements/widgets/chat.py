@@ -102,10 +102,9 @@ _ACCEPTED_AUDIO_MIME_TYPES: frozenset[str] = frozenset(
 
 _ChatInputValueItem: TypeAlias = str | list[UploadedFile] | UploadedFile | None
 
-# The browser sends a message only with text or an attachment.
-_EMPTY_MESSAGE: Final = widget_checks.malformed(
-    "text, unless the message carries a file or audio"
-)
+# The browser sends a message only with text or an attachment. The refusal asks
+# for text alone, because an agent request cannot carry an attachment.
+_EMPTY_MESSAGE: Final = widget_checks.malformed("non-empty text")
 
 
 @dataclass(repr=False)
@@ -746,9 +745,9 @@ class ChatMixin:
         max_chars : int or None
             The maximum number of characters that can be entered. If this is
             ``None`` (default) or ``0``, there is no maximum. Characters are
-            counted as ``len()`` counts them, so an emoji made of several, such
-            as a flag, counts as more than one. Longer text set through Session
-            State is cut to fit.
+            counted as Python's ``len()`` counts them (Unicode code points),
+            so an emoji made of several code points, such as a flag, counts as
+            more than one. Longer text set through Session State is cut to fit.
 
         max_upload_size : int or None
             The maximum allowed size of each uploaded file in megabytes.

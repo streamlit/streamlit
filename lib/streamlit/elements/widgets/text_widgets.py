@@ -478,9 +478,10 @@ class TextWidgetsMixin:
         max_chars : int or None
             The maximum number of characters that can be entered. If this is
             ``None`` (default) or ``0``, there is no maximum. Characters are
-            counted as ``len()`` counts them, so an emoji made of several, such
-            as a flag, counts as more than one. Longer text from ``value``,
-            Session State, or a URL parameter is cut to fit.
+            counted as Python's ``len()`` counts them (Unicode code points),
+            so an emoji made of several code points, such as a flag, counts as
+            more than one. Longer text from ``value``, Session State, or a URL
+            parameter is cut to fit.
 
         key : str, int, or None
             An optional string or integer to use as the unique key for
@@ -1204,9 +1205,10 @@ class TextWidgetsMixin:
         max_chars : int or None
             The maximum number of characters that can be entered. If this is
             ``None`` (default) or ``0``, there is no maximum. Characters are
-            counted as ``len()`` counts them, so an emoji made of several, such
-            as a flag, counts as more than one. Longer text from ``value``,
-            Session State, or a URL parameter is cut to fit.
+            counted as Python's ``len()`` counts them (Unicode code points),
+            so an emoji made of several code points, such as a flag, counts as
+            more than one. Longer text from ``value``, Session State, or a URL
+            parameter is cut to fit.
 
         key : str, int, or None
             An optional string or integer to use as the unique key for

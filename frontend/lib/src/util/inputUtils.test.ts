@@ -84,6 +84,9 @@ describe("isPastMaxChars", () => {
     ["abcd", 3, true],
     // Six UTF-16 code units, but three characters.
     ["\u{1F600}\u{1F600}\u{1F600}", 3, false],
+    // Five code units, at most twice the limit, so the characters are counted.
+    ["abc\u{1F600}", 3, true],
+    // Eight code units, more than twice the limit.
     ["\u{1F600}\u{1F600}\u{1F600}\u{1F600}", 3, true],
     // 0 means no limit.
     ["abcd", 0, false],

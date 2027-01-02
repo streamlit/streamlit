@@ -395,8 +395,8 @@ own "is rendered" fact, which the agent's `not_on_page` can sit on top of.
   does not support" and makes conformance tests against a browser session meaningful.
 - **A truthful schema.** The agent spec's follow-up of stating `minimum`, `maximum`,
   `maxLength`, and `maxItems` in `value_schema` was deferred until "the server refuses
-  what the schema rules out". After items 2 and 4 it does. `maxLength` matches
-  `max_chars` exactly, because both count code points.
+  what the schema rules out". After items 2 and 4 it does. `maxLength` matches a
+  positive `max_chars` exactly, because both count code points.
 - **A foundation for new interactions.** Data editor edits and dataframe selections
   ([agent follow-up #8](../2026-08-28-agent-app-interface/product-spec.md#follow-ups))
   need validation on the server before an agent may send them. Items 6 and

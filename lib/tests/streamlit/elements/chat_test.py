@@ -1099,10 +1099,7 @@ class ChatInputSerdeTest(DeltaGeneratorTestCase):
         if accepted:
             assert violation is None
         else:
-            assert violation == Violation(
-                "malformed",
-                {"expected": "text, unless the message carries a file or audio"},
-            )
+            assert violation == Violation("malformed", {"expected": "non-empty text"})
 
     def test_validate_accepts_whitespace_only_text(self) -> None:
         """Text of only whitespace can be sent, as in the browser."""
