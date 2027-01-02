@@ -107,7 +107,7 @@ A click adds at most one browser history entry, and none if the final URL is unc
 2. If several shortcuts match, the one with the most parameters in the URL wins, then the one with the most parameters overall, then the first in the menu.
 3. If none match, the target's own item is highlighted. If the target is hidden, nothing is.
 
-An empty preset, such as `{}` or `{"tags": []}`, is allowed because presets can come from data. It acts like the target's own item, and is highlighted in its place only if the target is hidden.
+Keys with an empty list are ignored, as if the preset didn't include them. An empty preset is allowed because presets can come from data. It acts like the target's own item, and is highlighted in its place only if the target is hidden.
 
 The highlight follows the URL, so it updates as soon as a user changes a bound widget, including inside a fragment.
 
