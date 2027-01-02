@@ -39,6 +39,7 @@ import {
   extractPageNameFromPathName,
   generateUID,
   getElementId,
+  getElementQueryParamKey,
   getEmbeddingIdClassName,
   getEmbedOptions,
   getEmbedUrlParams,
@@ -1262,6 +1263,20 @@ describe("getElementId", () => {
     expect(() => getElementId({ type: null } as unknown as Element)).toThrow(
       "value is null"
     )
+  })
+})
+
+describe("getElementQueryParamKey", () => {
+  it("returns the key of an element bound to a query param", () => {
+    const element = new Element({ checkbox: { queryParamKey: "my key" } })
+    expect(getElementQueryParamKey(element)).toBe("my key")
+  })
+
+  it.each([
+    ["an unbound widget", new Element({ checkbox: { label: "test" } })],
+    ["an element that isn't a widget", new Element({ alert: { body: "a" } })],
+  ])("returns undefined for %s", (_, element) => {
+    expect(getElementQueryParamKey(element)).toBeUndefined()
   })
 })
 

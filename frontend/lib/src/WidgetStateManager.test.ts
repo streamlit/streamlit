@@ -2937,6 +2937,48 @@ describe("Trigger JSON payloads (aggregated)", () => {
         }
       )
 
+      it.each([
+        ["tags=c", "my+key=x"],
+        ["?tags=c&tags=d&other=1", "my+key=x"],
+        ["my%20key=y", "tags=a&tags=b"],
+        ["?my+key=y", "tags=a&tags=b"],
+        ["tags=&my%20key=", ""],
+        ["other=1", "tags=a&tags=b&my+key=x"],
+      ])(
+        "leaves out the bound params that the link %j sets",
+        (linkQueryString, expected) => {
+          widgetMgr.registerQueryParamBinding(
+            "widget1",
+            "tags",
+            "string_array_value",
+            [],
+            true
+          )
+          widgetMgr.registerQueryParamBinding(
+            "widget2",
+            "my key",
+            "string_value",
+            "default",
+            false
+          )
+          window.history.replaceState(
+            {},
+            "",
+            "http://localhost:3000/?tags=a&tags=b&my+key=x"
+          )
+
+          const result = widgetMgr.filterParamsForPageChange(
+            "embed=true",
+            linkQueryString
+          )
+
+          // Compare pairs, because the order of the kept params isn't relevant.
+          expect([...new URLSearchParams(result)].toSorted()).toEqual(
+            [...new URLSearchParams(`embed=true&${expected}`)].toSorted()
+          )
+        }
+      )
+
       it("preserves repeated bound params from the current URL", () => {
         widgetMgr.registerQueryParamBinding(
           "widget1",

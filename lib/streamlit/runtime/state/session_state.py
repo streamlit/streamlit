@@ -2231,8 +2231,11 @@ class SessionState:
 
         Normal reruns:
         - Initial load: URL wins (enables shareable URLs)
-        - Subsequent reruns: session_state values win
+        - Subsequent reruns: session_state values set in this run win
         - User interaction (frontend value) always wins
+        - A param that equals the default or is invalid resets the widget to its
+          default, unless code set a value in ``st.session_state`` in this run
+        - A missing param leaves the widget's value alone
 
         History navigation (``is_history_navigation``):
         - URL wins, including when the param is missing or invalid
@@ -2247,7 +2250,7 @@ class SessionState:
         ``register_widget`` corrects the parameter.
 
         Returns True if the widget's value was resolved here (seeded from the URL,
-        or reset to the default on history navigation), False otherwise.
+        or reset to the default), False otherwise.
         """
         # Register the widget binding
         ctx = get_script_run_ctx()
@@ -2279,12 +2282,13 @@ class SessionState:
             metadata, user_key, widget_id, url_value
         ):
             return True
-        if not is_history_navigation:
+        if not is_history_navigation and (
+            url_value is None or user_key in self._new_session_state
+        ):
             return False
-        # The restored history entry carried no usable value for this param, so
-        # the default is what the URL asks for — even over a same-run
-        # st.session_state assignment. Initial load leaves that assignment in
-        # place when the param is absent.
+        # The URL carries no usable non-default value for this param, so the
+        # default is what it asks for. On history navigation that includes a
+        # missing param and wins over a same-run st.session_state assignment.
         default_value = metadata.deserializer(None)
         self._new_widget_state.set_from_value(widget_id, default_value)
         self._new_session_state[user_key] = default_value

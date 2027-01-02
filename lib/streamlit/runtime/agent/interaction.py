@@ -1441,14 +1441,14 @@ def _query_string_for_page_change(bindings: QueryParams, query_string: str) -> s
 def _widget_states_for_page_change(
     session_state: SessionState, query_params: dict[str, str | list[str]] | None
 ) -> list[WidgetStateProto]:
-    """Every widget's current value, as a browser sends it with a page change.
+    """The widget values a browser sends with a page change.
 
-    The runtime keeps the state and query-parameter binding of only the widgets
-    a page change lists, so without them a widget the new page shares, such as
-    one in the sidebar, would lose its parameter. A bound widget whose parameter
-    the request sets is left out: the runtime prefers a sent value over the
-    URL's, so the request's value would be ignored, where without a page change
-    it sets the widget.
+    The runtime keeps the state of only the widgets a page change lists and of
+    those the main script binds to a query parameter, so without them another
+    widget the new page shares, such as one in the sidebar, would lose its
+    value. A bound widget whose parameter the request sets is left out, as a
+    browser does when a link sets it: the runtime prefers a sent value over the
+    URL's, so the request's value would be ignored.
     """
     requested = set(query_params or ())
     bindings = session_state.query_params

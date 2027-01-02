@@ -221,6 +221,7 @@ export {
   extractPageNameFromPathName,
   generateUID,
   getElementId,
+  getElementQueryParamKey,
   getEmbedOptions,
   getEmbeddingIdClassName,
   getIFrameEnclosingApp,

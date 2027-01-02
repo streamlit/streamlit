@@ -59,6 +59,12 @@ def query_params_page() -> None:
     st.page_link(bound_page, label="Show B", query_params={"view": "b"})
     st.page_link(bound_page, label="Clear params")
 
+    # Links that set bound widgets: the page's own one, then the main script's.
+    st.page_link(bound_page, label="Number 5", query_params={"number": "5"})
+    st.page_link(bound_page, label="EU region", query_params={"region": "EU"})
+    st.page_link(bound_page, label="Default region", query_params={"region": "All"})
+    st.page_link(history, label="EU on other page", query_params={"region": "EU"})
+
 
 # Bound in the main script, so the param is shared by all pages.
 st.sidebar.radio("Region", options=["All", "EU"], key="region", bind="query-params")
