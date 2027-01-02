@@ -108,12 +108,15 @@ export interface EChartsSelectionInstance {
  * ``getModel`` is private on ECharts' public type. Declaring it here would
  * make ``EChartsType`` unassignable to ``EChartsSelectionInstance``.
  */
-interface BrushModelReader {
+interface ModelReader {
   getModel?: () => {
     eachComponent(
       query: { mainType: string },
       callback: (model: BrushComponentModel) => void
     ): void
+    getSeriesByIndex(
+      seriesIndex: number
+    ): { getData(dataType: string): unknown } | undefined
   }
 }
 
@@ -161,7 +164,7 @@ function runWithSynchronousBrushHitTest(
 ): void {
   const restores: Array<() => void> = []
   // Call as a method so ECharts keeps its ``this``.
-  ;(chart as BrushModelReader)
+  ;(chart as ModelReader)
     .getModel?.()
     .eachComponent({ mainType: "brush" }, model => {
       const option = model.option
@@ -243,13 +246,25 @@ const EMPTY_SELECTION_JSON = JSON.stringify({ selection: EMPTY_SELECTION })
  * Dispatch a native ``select``/``unselect`` action for each persisted point
  * entry. Used to re-apply (``select``) or clear (``unselect``) the visible point
  * selection after an option-replacing ``setOption`` or a remount.
+ *
+ * Skips entries whose data type the series doesn't have, such as an edge after
+ * the chart changed from a graph to a treemap. ECharts throws for them and then
+ * ignores all later updates of the chart.
  */
 function dispatchPointSelection(
   chart: EChartsSelectionInstance,
   entries: SelectedEntry[],
   action: "select" | "unselect"
 ): void {
+  const model = (chart as ModelReader).getModel?.()
   for (const entry of entries) {
+    if (
+      model &&
+      !isNullOrEmptyString(entry.dataType) &&
+      !model.getSeriesByIndex(entry.seriesIndex)?.getData(entry.dataType)
+    ) {
+      continue
+    }
     try {
       chart.dispatchAction({
         type: action,
@@ -262,6 +277,18 @@ function dispatchPointSelection(
     } catch (error) {
       LOG.warn(`Failed to ${action} persisted point selection`, error)
     }
+  }
+}
+
+/** Draw brush areas, or clear them when ``areas`` is empty. */
+function dispatchBrush(
+  chart: EChartsSelectionInstance,
+  brush: { brushIndex?: number; areas?: BrushSelection["areas"] }
+): void {
+  try {
+    chart.dispatchAction({ type: "brush", ...brush })
+  } catch (error) {
+    LOG.warn("Failed to update brush areas", error)
   }
 }
 
@@ -337,6 +364,7 @@ export function useEChartsSelections(
   // events ECharts fires meanwhile, so they don't commit as user gestures or
   // make a data-only rerun loop.
   const isRestoringRef = useRef(false)
+  const latestNativeSelectionRef = useRef<SelectedEntry[]>([])
   const latestBrushSelectionRef = useRef<BrushSelection[]>([])
   const committedBrushSelectionRef = useRef<BrushSelection[]>([])
   const flushPendingBrushForSubmitRef = useRef<(() => boolean) | null>(null)
@@ -438,15 +466,10 @@ export function useEChartsSelections(
         dispatchPointSelection(chart, nativeSelection, "select")
         runWithSynchronousBrushHitTest(chart, () => {
           for (const brush of brushesToRestore) {
-            try {
-              chart.dispatchAction({
-                type: "brush",
-                brushIndex: brush.brushIndex,
-                areas: brush.areas,
-              })
-            } catch (error) {
-              LOG.warn("Failed to restore persisted brush areas", error)
-            }
+            dispatchBrush(chart, {
+              brushIndex: brush.brushIndex,
+              areas: brush.areas,
+            })
           }
         })
       } finally {
@@ -539,11 +562,7 @@ export function useEChartsSelections(
         // gesture. Suppress the emit so we write empty once via this path.
         isRestoringRef.current = true
         try {
-          try {
-            chart.dispatchAction({ type: "brush", areas: [] })
-          } catch (error) {
-            LOG.warn("Failed to clear brush selection", error)
-          }
+          dispatchBrush(chart, { areas: [] })
           // Deselect any natively selected points as well.
           const selectedPoints = chartId
             ? widgetMgr.getElementState<SelectedEntry[]>(
@@ -629,18 +648,10 @@ export function useEChartsSelections(
             const nextAreas =
               pruned.find(item => item.brushIndex === brush.brushIndex)
                 ?.areas ?? []
-            try {
-              chart.dispatchAction({
-                type: "brush",
-                brushIndex: brush.brushIndex,
-                areas: nextAreas,
-              })
-            } catch (error) {
-              LOG.warn(
-                "Failed to prune pixel-only brush areas after resize",
-                error
-              )
-            }
+            dispatchBrush(chart, {
+              brushIndex: brush.brushIndex,
+              areas: nextAreas,
+            })
           }
         })
       } finally {
@@ -686,7 +697,7 @@ export function useEChartsSelections(
 
       // Native and brush selection are independent ECharts channels. Cache their
       // full snapshots separately, then expose a deterministic grouped union.
-      let latestNativeSelection: SelectedEntry[] = []
+      latestNativeSelectionRef.current = []
       let pendingBrushEnd: BrushEndParams | undefined
       latestBrushSelectionRef.current = []
       committedBrushSelectionRef.current = []
@@ -699,7 +710,7 @@ export function useEChartsSelections(
           SELECTED_POINTS_STATE_KEY
         )
         if (Array.isArray(persistedPoints)) {
-          latestNativeSelection = persistedPoints
+          latestNativeSelectionRef.current = persistedPoints
         }
 
         const persistedBrushSelection = widgetMgr.getElementState<
@@ -732,7 +743,7 @@ export function useEChartsSelections(
         writeSelection(
           buildSelectionState(
             resolveLiveOption(),
-            latestNativeSelection,
+            latestNativeSelectionRef.current,
             committedBrushSelectionRef.current
           )
         )
@@ -825,11 +836,11 @@ export function useEChartsSelections(
         }
         const params = raw as SelectChangedParams
         const selected = normalizeNativeSelection(
-          latestNativeSelection,
+          latestNativeSelectionRef.current,
           params,
           resolveLiveOption
         )
-        latestNativeSelection = selected
+        latestNativeSelectionRef.current = selected
         // Persist the dispatchable native selection so it can be re-applied
         // visually after an option-replacing setOption or a remount.
         if (chartId) {
@@ -925,7 +936,7 @@ export function useEChartsSelections(
 
       const clearBoundSelection = (): void => {
         emitSelectionDebounced.cancel()
-        latestNativeSelection = []
+        latestNativeSelectionRef.current = []
         latestBrushSelectionRef.current = []
         committedBrushSelectionRef.current = []
         pendingBrushEnd = undefined
