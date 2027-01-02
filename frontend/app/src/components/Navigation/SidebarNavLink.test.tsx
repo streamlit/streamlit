@@ -325,8 +325,8 @@ describe("SidebarNavLink", () => {
     })
 
     afterEach(() => {
-      // Close any open tooltip and let the shared warm-up cool down, so the
-      // next test's first hover waits for the full delay again.
+      // Close any open tooltip and let React Aria's shared tooltip timers
+      // finish, so no state leaks into the next test.
       act(() => {
         document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))
       })
@@ -365,7 +365,7 @@ describe("SidebarNavLink", () => {
       )
     })
 
-    it("opens the next item's tooltip right away once one has opened", async () => {
+    it("waits for the full hover delay again when moving to another item", async () => {
       const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
       render(
         <>
@@ -389,7 +389,12 @@ describe("SidebarNavLink", () => {
 
       await user.hover(second)
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(0)
+        await vi.advanceTimersByTimeAsync(NAV_HELP_TOOLTIP_HOVER_DELAY_MS - 1)
+      })
+      expect(screen.queryByTestId("stTooltipContent")).not.toBeInTheDocument()
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1)
       })
       expect(screen.getByTestId("stTooltipContent")).toHaveTextContent(
         "Second page."
