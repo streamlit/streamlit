@@ -787,7 +787,8 @@
         "no-constructor-return": "error",
         "typescript/no-unnecessary-condition": "error",
         // Without a compare function, numbers sort as strings: 10 comes before 9.
-        // Tests sort small fixtures where this order is correct.
+        // The rule ignores string arrays. Tests may use the default order on purpose
+        // to check text sorting.
         "typescript/require-array-sort-compare": "error"
       }
     },
