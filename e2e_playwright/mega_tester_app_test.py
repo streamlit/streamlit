@@ -218,10 +218,13 @@ def test_mega_tester_app_uploads_small_file(app_target: AppTarget) -> None:
 
     # The app starts with an expanded sidebar. Below the md breakpoint (768px), e.g.
     # in a narrow editor preview iframe, the sidebar is an overlay that makes the
-    # main area inert, so collapse it before interacting with the uploader. Decide
+    # main area inert, so close it before interacting with the uploader. Decide
     # from the app's width rather than the `inert` attribute: the frontend only
     # applies `inert` once it has measured its width, so reading it right away
     # could miss an overlay that is about to open.
+    # Close it with Escape pressed on the collapse button rather than clicking the
+    # button: `press` focuses the button directly, so it still works when host
+    # chrome (e.g. a dialog) covers the iframe and would intercept a click.
     main = app_target.get_by_test_id("stMain")
     is_overlay_sidebar = app_target.locator("body").evaluate(
         "() => window.innerWidth < 768"
@@ -230,7 +233,7 @@ def test_mega_tester_app_uploads_small_file(app_target: AppTarget) -> None:
         expect(main).to_have_attribute("inert", "")
         app_target.get_by_test_id("stSidebarCollapseButton").get_by_role(
             "button"
-        ).click()
+        ).press("Escape")
     expect(main).not_to_have_attribute("inert", "")
 
     uploader.scroll_into_view_if_needed()
