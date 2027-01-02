@@ -66,9 +66,9 @@ st.Page(
 )
 ```
 
-`query_params` accepts the same values as in `st.page_link` and `st.switch_page`: a dictionary or an iterable of key-value tuples, where a value is a string or an iterable of strings.
+`query_params` accepts the same values as in `st.page_link` and `st.switch_page`: a dictionary or an iterable of key-value tuples, where a value is a string or an iterable of strings. `embed` and `embed_options` raise, as they do there.
 
-Type overloads separate shortcuts from regular pages, so type checkers flag most of the invalid combinations listed under [Errors](#behavior).
+Type overloads separate shortcuts from regular pages, so type checkers flag most of the invalid combinations listed under **Errors** in [Behavior](#behavior).
 
 For a shortcut, the other parameters work as follows:
 
@@ -97,7 +97,7 @@ Like other URL changes, a click leaves disabled widgets unchanged and doesn't ru
 
 Pages without shortcuts keep today's click behavior. So does the logo.
 
-A click adds a browser history entry if it changes the URL, so Back returns to the previous preset. The menu item's link includes the query string, so "Open in new tab" and "Copy link" work.
+A click adds at most one browser history entry, and none if the final URL is unchanged, so Back returns to the previous preset. The menu item's link includes the query string, so "Open in new tab" and "Copy link" work.
 
 **Presets are starting points.** The parameters are applied on click and not enforced afterwards. Users can change the filter on the page as usual. A shortcut is not access control: anyone who can open the page can set any parameter.
 
@@ -106,6 +106,8 @@ A click adds a browser history entry if it changes the URL, so Back returns to t
 1. A shortcut matches when all of its parameters match the current ones. Extra parameters in the URL don't matter, and multiple values for a key can be in any order.
 2. If several shortcuts match, the one with the most parameters in the URL wins, then the one with the most parameters overall, then the first in the menu.
 3. If none match, the target's own item is highlighted. If the target is hidden, nothing is.
+
+An empty preset, such as `{}` or `{"tags": []}`, is allowed because presets can come from data. It acts like the target's own item, and is highlighted in its place only if the target is hidden.
 
 The highlight follows the URL, so it updates as soon as a user changes a bound widget, including inside a fragment.
 
@@ -122,7 +124,7 @@ Unlike a menu click, these commands don't clear bound parameters set by other sh
 **Errors.** These fail on every run, so they raise:
 
 - `query_params` without a `Page` as the first argument. The message shows how to define the target first.
-- A `Page` as the first argument without `query_params`, or with empty ones.
+- A `Page` as the first argument without `query_params`.
 - A missing `title`, or `url_path` or `default=True` on a shortcut.
 - A shortcut whose target is an external URL or another shortcut.
 - Calling `.run()` on a shortcut.
@@ -135,7 +137,7 @@ Two regular pages with the same URL pathname still raise, as they do today.
 
 **Other clients.**
 
-- The agent snapshot keeps listing each page once, because agents address pages by `url_path`. A page's visible shortcuts are listed on its entry with their `title`, `help`, and `query_params`. Agents open one with the existing `page` and `query_params` request fields. As with `st.page_link`, this keeps bound parameters set by other shortcuts if the page is already open. It also can't move a bound widget back to its default. Agents do both with a separate `widget_state` request.
+- The agent snapshot keeps listing each page once, because agents address pages by `url_path`. A page's visible shortcuts are listed on its entry with their `title`, `help`, and `query_params`. Agents open one with the existing `page` and `query_params` request fields. If the page is already open, such a request keeps bound parameters set by other shortcuts, like `st.page_link` does, and can't move a bound widget back to its default. To reset those widgets, an agent sends a separate `widget_state` request.
 - Hosts that receive the app's page list get only real pages. A shortcut would appear there as a duplicate that opens without its parameters.
 - AppTest has no menu clicks. Tests set `AppTest.query_params` to run a preset.
 
@@ -177,7 +179,7 @@ st.navigation(
 
 With `?status=open&priority=high`, both "Open" and "Urgent" match, and "Urgent" is highlighted because it has more parameters.
 
-`tickets` is the default page, so the app starts there. If its bound `status` widget defaults to `"open"`, the start page shows and highlights "Open". Otherwise it shows the unfiltered page with nothing highlighted.
+`tickets` is the default page, so the app starts there. If the default of its bound `status` widget matches a preset, such as `"open"`, the start page shows and highlights that preset. Otherwise, nothing is highlighted.
 
 Build the menu from data:
 
