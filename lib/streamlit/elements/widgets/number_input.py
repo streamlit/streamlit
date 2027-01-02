@@ -94,9 +94,9 @@ class NumberInputSerde:
         input is never emptied.
         """
         if ui_value is None:
-            # An unset value reads as the default, as the browser commits the
-            # default when the user empties a field that has one. It is empty
-            # only without a default.
+            # An unset value reads as the default, so it is empty only without
+            # one. The browser also commits the default when the user empties a
+            # field that has one.
             return widget_checks.filled(self.value, required=self.required)
         # Refuse NaN and infinity as malformed before the bounds check, which
         # would report them as out of range. An integer input also receives its

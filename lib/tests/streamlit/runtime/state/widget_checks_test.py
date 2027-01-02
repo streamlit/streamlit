@@ -806,24 +806,12 @@ def test_ordered(values: tuple[float, ...], is_ordered: bool) -> None:
         (dt.date(2026, 1, 1), False),
     ],
 )
-def test_is_empty(value: Any, empty: bool) -> None:
-    """None, empty text, and no items are empty; anything else is not."""
-    assert widget_checks.is_empty(value) is empty
-
-
-@pytest.mark.parametrize(
-    ("value", "required", "expected"),
-    [
-        ("", True, Violation("empty_required")),
-        (None, True, Violation("empty_required")),
-        ("a", True, None),
-        # An optional widget can be emptied.
-        ("", False, None),
-    ],
-)
-def test_filled(value: Any, required: bool, expected: Violation | None) -> None:
-    """Only a required widget refuses an empty value."""
-    assert widget_checks.filled(value, required=required) == expected
+def test_filled(value: Any, empty: bool) -> None:
+    """Only a required widget refuses None, empty text, or no items."""
+    assert widget_checks.filled(value, required=True) == (
+        Violation("empty_required") if empty else None
+    )
+    assert widget_checks.filled(value, required=False) is None
 
 
 def test_every_violation_kind_has_a_log_explanation() -> None:

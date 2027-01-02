@@ -151,12 +151,12 @@ class SelectboxSerde(Generic[T]):
     def validate(self, ui_value: str | None, **_kwargs: Any) -> Violation | None:
         """Refuse a label that is not one of the options a client was shown.
 
-        A required selectbox is never cleared.
+        A required selectbox is never cleared. Any label is a selection, even
+        blank text: the browser treats only a missing value as empty.
         """
         if ui_value is None:
             # An unset value reads as the default, which is empty only without
-            # a default option. Any label is a selection, even blank text: the
-            # browser treats only a missing value as empty.
+            # a default option.
             if self.default_option_index is not None and len(self.options) > 0:
                 return None
             return widget_checks.filled(None, required=self.required)

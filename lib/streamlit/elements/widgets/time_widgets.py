@@ -1422,7 +1422,7 @@ class DateInputSerde:
         - A single input sends no date or one date.
         - A range sends no date, its start, or both ends in order.
 
-        Dates between a range's ends may be unavailable. A required input gets
+        Dates between a range's ends may be unavailable. A required input needs
         a date, or a range with both ends.
         """
         # An unset value reads as the default, and `[]` as no date even with a

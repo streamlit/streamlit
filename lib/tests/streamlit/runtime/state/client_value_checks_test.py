@@ -2298,15 +2298,11 @@ def test_a_required_selection_in_a_form_can_return_to_an_empty_default(
         _widget_id(at, key) for key in ("mood", "pace", "send")
     )
 
-    def submit(**fields: list[str]) -> None:
+    def submit(*, mood: list[str], pace: list[str]) -> None:
         at._run(
             widget_state=forged_many(
-                *(
-                    WidgetState(id=widget_id, string_array_value=_labels(*labels))
-                    for widget_id, labels in zip(
-                        (mood_id, pace_id), fields.values(), strict=True
-                    )
-                ),
+                WidgetState(id=mood_id, string_array_value=_labels(*mood)),
+                WidgetState(id=pace_id, string_array_value=_labels(*pace)),
                 WidgetState(id=send_id, trigger_value=True),
             )
         )

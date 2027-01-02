@@ -207,12 +207,11 @@ class TestButtonGroupSerde:
         empty: bool,
     ) -> None:
         """A required single selection cannot be cleared, except to its default in a form."""
-        formatted_options = ["Apple", "Banana"]
 
         def _serde(*, required: bool) -> _SingleSelectButtonGroupSerde[str]:
             return _SingleSelectButtonGroupSerde[str](
                 ["apple", "banana"],
-                formatted_options=formatted_options,
+                formatted_options=["Apple", "Banana"],
                 formatted_option_to_option_index={"Apple": 0, "Banana": 1},
                 default_option_index=default_option_index,
                 required=required,

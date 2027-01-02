@@ -137,6 +137,8 @@ Manages all widget state on the frontend.
 
 **No change detection**: Setters do not skip unchanged values. A user commit outside a form (`fromUser: true`) schedules a rerun even when the value is the same, so each widget compares before committing (see "Commit widget values only when they change" in `frontend/AGENTS.md`).
 
+**Staged form values**: A user commit inside a form waits in the form's state until submit, while a non-user commit goes to the top-level state that the next rerun sends. A widget that remounts inside its form must not write its value on mount while `hasPendingFormValue` is true, or that rerun sends the staged value without a submit. `useBasicWidgetState` skips that write.
+
 **Element state**: Frontend-only state storage for components that need to persist state across remounts. Unlike widget state, element state is never sent to the server—it stays entirely in the browser. Useful when React components unmount and remount (e.g., during re-renders) but need to restore their previous UI state. Methods: `getElementState(elementId, key)`, `setElementState(elementId, key, value)`, `deleteElementState(elementId, key?)`. Inactive element states are cleaned up in `removeInactive()` after script runs.
 
 **Cross-layer identity semantics**: See [element-identity.md](element-identity.md) for how `WidgetStateManager` relates to element IDs, delta paths, remount behavior, and backend `SessionState`.

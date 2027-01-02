@@ -295,10 +295,10 @@ class WidgetValueTest(SnapshotCase):
         assert tabs_action["type"] == "tabs"
 
     def test_a_required_range_that_holds_both_ends_takes_two_items(self) -> None:
-        """Such a range refuses fewer than two dates, and its schema says so.
+        """Its schema sets ``minItems: 2``, as the validator refuses fewer dates.
 
-        One that is still empty holds fewer, and reports that value, which a
-        request may send back, so its schema keeps allowing it.
+        A required range that is still empty reports ``[]``, which a request
+        may send back, so its schema keeps allowing fewer items.
         """
         days = (dt.date(2026, 1, 1), dt.date(2026, 1, 5))
         st.date_input("Trip", days, required=True, key="trip")

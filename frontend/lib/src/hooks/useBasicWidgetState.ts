@@ -113,9 +113,9 @@ export function useBasicWidgetClientState<
   //   called setNextValueWithSource). And then it's immediately set to null
   //   internally.
   //
-  // A value the widget's form staged is already in WidgetStateManager, so a
-  // widget that remounts with one, for example after an element above its
-  // form moved it, writes nothing. Writing it as a server value would move it
+  // A widget that remounts while its form holds a staged value, for example
+  // after an element above the form moved it, writes nothing: the value is
+  // already in WidgetStateManager. Writing it as a server value would move it
   // out of the form, and the next rerun would send it without a submit.
   const [nextValueWithSource, setNextValueWithSource] =
     useState<ValueWithSource<T> | null>(() =>

@@ -474,32 +474,22 @@ def ordered(values: Sequence[Any]) -> Violation | None:
     return _UNORDERED
 
 
-def is_empty(value: Any) -> bool:
-    """Whether a value is empty as a ``required`` widget counts it.
-
-    ``None``, ``""``, and an empty list, tuple, or protobuf array are empty. A
-    text widget, such as ``st.text_input``, strips its text with
-    ``str.strip()`` before the check, so text of only whitespace is empty.
-    """
-    if value is None:
-        return True
-    if isinstance(value, Sized):
-        return len(value) == 0
-    return False
-
-
 def filled(value: Any, *, required: bool) -> Violation | None:
     """Refuse an empty value for a required widget.
 
-    A validator sees only changed values, so this refuses a change to empty.
-    An untouched required widget keeps its empty default, as in the browser.
+    ``None``, ``""``, and an empty list, tuple, or protobuf array are empty. A
+    text widget strips its text with ``str.strip()`` first, so text of only
+    whitespace is empty. A validator sees only changed values, so this refuses
+    a change to empty, and an untouched required widget keeps its empty
+    default, as in the browser.
 
     Returns
     -------
     Violation or None
         ``empty_required``, or ``None``.
     """
-    return _EMPTY_REQUIRED if required and is_empty(value) else None
+    empty = value is None or (isinstance(value, Sized) and len(value) == 0)
+    return _EMPTY_REQUIRED if required and empty else None
 
 
 def check_client_value(
