@@ -1,22 +1,23 @@
 # Opens the PRs that bot workflows request with .github/actions/request_bot_pr, and pushes
-# PR autofix commits requested by ai-autofix.yml, as streamlit-automation[bot].
+# PR fixes requested by ai-autofix.yml, and by autofix.yml for bot PRs, as
+# streamlit-automation[bot].
 #
 # A PR or commit pushed with GITHUB_TOKEN starts no CI, and github-actions[bot] can't
 # approve its own PRs. Commits, PRs, and trigger labels applied by the streamlit-automation
 # GitHub App start CI and label-triggered workflows like any other contributor action.
 #
 # Source workflows need no write access to code. Bot workflows upload a `bot-pr-request-*`
-# artifact; ai-autofix.yml uploads a `pr-push-request-*` artifact. When one finishes, this
+# artifact; the autofix workflows upload a `pr-push-request-*` artifact. When one finishes, this
 # workflow verifies the source run and request, pushes the commit/branch, and performs the
 # requested GitHub actions (opening/labeling a bot PR, or replying to review threads,
 # resolving bot-only threads, and applying allowlisted labels on the target PR).
 #
 # The App token comes from OIDC workload federation, so there is no private key to store.
-# Only this workflow can create one: a federation policy on the App trusts this file on
-# develop for the workflow_run and workflow_dispatch events, so renaming the file or
-# adding a trigger breaks it. The job that holds the token runs only first-party actions,
-# github-script, git, and gh, and restores no caches. The App has no workflows
-# permission, so this workflow refuses bundles that change .github/workflows/.
+# A federation policy on the App trusts this file on develop for the workflow_run and
+# workflow_dispatch events, so renaming the file or adding a trigger breaks it. The job
+# that holds the token runs only first-party actions, github-script, git, and gh, and
+# restores no caches. The App has no workflows permission, so this workflow refuses
+# bundles that change .github/workflows/.
 name: Publish Bot PRs
 
 on:
@@ -31,6 +32,7 @@ on:
       - AI Fix Nightly
       - AI Test Coverage
       - AI Update Docs
+      - Autofix
       - Update Browserslist DB
       - Update Emojis and Material Icons
       - Update Python Lock
@@ -38,7 +40,7 @@ on:
   workflow_dispatch:
     inputs:
       run_id:
-        description: "ID of a workflow run whose publish requests (bot PRs or AI autofix pushes) to publish, for example after a failed publish. Leave empty to only check that the App token works."
+        description: "ID of a workflow run whose publish requests (bot PRs or autofix pushes) to publish, for example after a failed publish. Leave empty to only check that the App token works."
         type: string
         required: false
         default: ""
@@ -88,7 +90,7 @@ jobs:
               '.github/workflows/update-browserslist-db.yml',
               '.github/workflows/update-python-lock.yml',
             ];
-            const prPushWorkflowPaths = ['.github/workflows/ai-autofix.yml'];
+            const prPushWorkflowPaths = ['.github/workflows/ai-autofix.yml', '.github/workflows/autofix.yml'];
 
             core.setOutput('count', '0');
             core.setOutput('request_type', '');
@@ -104,7 +106,7 @@ jobs:
             }
             const runId = Number(rawRunId);
 
-            // Most source runs—such as triage-only bot runs or skipped AI Autofix runs—request nothing.
+            // Most source runs—such as triage-only bot runs or skipped autofix runs—request nothing.
             const artifacts = await github.paginate(github.rest.actions.listWorkflowRunArtifacts, {
               owner,
               repo,
@@ -154,7 +156,7 @@ jobs:
               }
               requireDevelopAncestry = true;
             } else {
-              // A pull_request run executes the PR's own copy of ai-autofix.yml, so publishPrPush
+              // A pull_request run executes the PR's own copy of the workflow, so publishPrPush
               // only lets it push to that PR's branch. A manual run must come from develop.
               if (!prPushWorkflowPaths.includes(run.path)) {
                 problems.push(`${run.path} is not a PR push workflow`);
@@ -193,6 +195,7 @@ jobs:
             core.setOutput('request_type', requestType);
             core.setOutput('artifact_pattern', artifactPattern);
             core.setOutput('workflow_name', run.name);
+            core.setOutput('workflow_path', run.path);
             core.setOutput('run_url', run.html_url);
             core.setOutput('source_event', run.event);
             core.setOutput('source_head_branch', run.head_branch || '');
@@ -243,6 +246,7 @@ jobs:
           REQUESTS_DIR: ${{ runner.temp }}/publish-requests
           REQUEST_TYPE: ${{ steps.find.outputs.request_type }}
           WORKFLOW_NAME: ${{ steps.find.outputs.workflow_name }}
+          WORKFLOW_PATH: ${{ steps.find.outputs.workflow_path }}
           RUN_URL: ${{ steps.find.outputs.run_url }}
           SOURCE_EVENT: ${{ steps.find.outputs.source_event }}
           SOURCE_HEAD_BRANCH: ${{ steps.find.outputs.source_head_branch }}
@@ -257,6 +261,7 @@ jobs:
               REQUESTS_DIR,
               REQUEST_TYPE,
               WORKFLOW_NAME,
+              WORKFLOW_PATH,
               RUN_URL,
               SOURCE_RUN_ID,
               SOURCE_EVENT,
@@ -264,11 +269,13 @@ jobs:
               SOURCE_DISPLAY_TITLE,
             } = process.env;
             const appLogin = 'streamlit-automation[bot]';
-            // Bot workflows may set only change:*, impact:*, bot-pr, and update-snapshots.
-            // This workflow adds the autofix and ai-final-review trigger labels itself.
+            // autofix.yml only pushes formatter and lockfile fixes, so those get no PR comments.
+            const commentsOnPr = WORKFLOW_PATH !== '.github/workflows/autofix.yml';
+            // Bot workflows may set only change:*, impact:*, and update-snapshots.
+            // This workflow adds the autofix trigger label itself.
             const isAllowedBotPrLabel = (label) =>
               typeof label === 'string' &&
-              (/^(change|impact):[a-z-]+$/.test(label) || ['bot-pr', 'update-snapshots'].includes(label));
+              (/^(change|impact):[a-z-]+$/.test(label) || label === 'update-snapshots');
             const allowedPrPushLabels = new Set(['update-snapshots', 'ai-final-review']);
             const allowedBotPrefixes = ['github-actions', 'copilot', 'cursor', 'greptile', 'graphite'];
             const isAllowedBotLogin = (login) => {
@@ -374,7 +381,7 @@ jobs:
                 problems.push('the body must be a string of at most 65,000 characters');
               }
               if (!Array.isArray(request.labels) || !request.labels.every(isAllowedBotPrLabel)) {
-                problems.push(`labels must be change:*, impact:*, bot-pr, or update-snapshots: ${JSON.stringify(request.labels)}`);
+                problems.push(`labels must be change:*, impact:*, or update-snapshots: ${JSON.stringify(request.labels)}`);
               }
               const prefix = request.supersedes_branch_prefix;
               if (typeof prefix !== 'string' || (prefix && (prefix.length < 8 || !request.branch.startsWith(prefix)))) {
@@ -459,7 +466,6 @@ jobs:
                   if (
                     old.number < pr.number &&
                     old.user.login === appLogin &&
-                    old.labels.some((label) => label.name === 'bot-pr') &&
                     old.head.ref.startsWith(request.supersedes_branch_prefix) &&
                     old.head.repo?.full_name === `${owner}/${repo}`
                   ) {
@@ -475,16 +481,14 @@ jobs:
                 }
               }
 
-              // `autofix` makes autofix.yml open a PR with formatter fixes into this branch,
-              // and `ai-final-review` starts the AI final review, which only bot PRs get.
-              // Labels added with the App token start those workflows; labels added with
-              // GITHUB_TOKEN wouldn't.
-              const triggerLabels = request.labels.includes('bot-pr') ? ['autofix', 'ai-final-review'] : ['autofix'];
+              // `autofix` starts autofix.yml, which has this workflow push formatter fixes to the
+              // branch. A label added with GITHUB_TOKEN wouldn't start it. For PRs into develop,
+              // automerge-bot-prs.yml requests the AI final review once CI passed.
               await github.rest.issues.addLabels({
                 owner,
                 repo,
                 issue_number: pr.number,
-                labels: [...new Set([...request.labels, ...triggerLabels])],
+                labels: [...new Set([...request.labels, 'autofix'])],
               });
 
               const closed = superseded.length > 0 ? `, closed ${superseded.join(', ')}` : '';
@@ -762,7 +766,9 @@ jobs:
                   '',
                   marker,
                 ].join('\n');
-                await github.rest.issues.createComment({ owner, repo, issue_number: prNumber, body: movedBody });
+                if (commentsOnPr) {
+                  await github.rest.issues.createComment({ owner, repo, issue_number: prNumber, body: movedBody });
+                }
                 return {
                   target,
                   result: `Skipped: PR head moved (${expectedHeadSha.slice(0, 10)} -> ${pr.head.sha.slice(0, 10)})`,
@@ -853,7 +859,9 @@ jobs:
                 `*Automated PR autofix by \`${model}\` ([${WORKFLOW_NAME}](${RUN_URL})).*`,
                 marker,
               ].join('\n');
-              await github.rest.issues.createComment({ owner, repo, issue_number: prNumber, body: summaryBody });
+              if (commentsOnPr) {
+                await github.rest.issues.createComment({ owner, repo, issue_number: prNumber, body: summaryBody });
+              }
 
               return { target, result: statusParts.join('; ') };
             }
@@ -879,7 +887,7 @@ jobs:
                 errors += 1;
                 rows.push([path.basename(dir), `Error: ${error.message}`]);
                 core.error(`${path.basename(dir)}: ${error.message}`);
-                if (REQUEST_TYPE === 'pr-push' && failureNotice.verifiedPrNumber) {
+                if (REQUEST_TYPE === 'pr-push' && commentsOnPr && failureNotice.verifiedPrNumber) {
                   const publishRunUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
                   try {
                     await github.rest.issues.createComment({

@@ -107,7 +107,7 @@ jobs:
             ## Package updates
 
             ${{ steps.upgrade-lock.outputs.upgrade_log || '- No package updates reported by uv.' }}
-          labels: change:chore,impact:internal,bot-pr
+          labels: change:chore,impact:internal
           # Only the latest lock update stays open.
           supersedes_branch_prefix: update-python-lock-
 

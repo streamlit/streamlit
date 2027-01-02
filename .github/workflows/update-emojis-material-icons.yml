@@ -89,7 +89,7 @@ jobs:
           branch: ${{ steps.create-branch.outputs.branch_name }}
           title: "[chore] Update emojis/material icons"
           body: Automated PR to update emojis/material icons.
-          labels: change:chore,impact:users,update-snapshots,bot-pr
+          labels: change:chore,impact:users,update-snapshots
 
       - name: Write step summary
         env:

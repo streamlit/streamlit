@@ -1,6 +1,6 @@
 # AI Autofix workflow runs the fixing-pr subagent for a single pass when the
-# `ai-autofix` label is applied to a same-repo PR (or triggered manually via
-# workflow_dispatch).
+# `ai-autofix` label is applied to a same-repo PR, or on workflow_dispatch, which
+# automerge-bot-prs.yml uses for bot PRs.
 #
 # A lightweight wait-for-ci job on ubuntu-latest waits for any in-progress CI
 # runs on the PR's head commit before starting the 8-core agent runner. The agent

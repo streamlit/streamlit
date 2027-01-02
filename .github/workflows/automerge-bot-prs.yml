@@ -1,0 +1,595 @@
+# Takes the PRs that Dependabot and streamlit-automation[bot] (see publish-bot-prs.yml)
+# open against develop from CI to merged.
+#
+# Each run takes one step per PR, and a later run picks up from there:
+# 1. Merge the open [snapshots] PR into the PR's branch.
+# 2. Start ai-autofix.yml for merge conflicts. Dependabot resolves them with a rebase when
+#    only it and autofix.yml committed to its PR.
+# 3. Wait for CI. If it failed, run autofix.yml, then rerun the failed jobs once in case
+#    they are flaky, then start ai-autofix.yml. That workflow also handles an AI review
+#    that requested changes. It starts at most twice per PR, including for conflicts.
+# 4. Approve Dependabot PRs whose commits all come from bots that don't write code. Every
+#    other PR gets `ai-final-review`, which approves it when it finds no blockers.
+# 5. Squash-merge the approved PR, right away if this workflow approved it.
+#
+# A PR waits for a maintainer when it:
+# - was labeled do-not-merge by anyone but the AI review or AI QA
+# - changes E2E snapshots and no maintainer approved the latest commit
+# - changes .github/workflows/, which the App has no permission to merge
+# - changes other code-owned files. GitHub doesn't count GITHUB_TOKEN approvals as
+#   code-owner reviews.
+# - has changes requested by a maintainer, an AI final review that didn't approve it, or
+#   failures that two AI autofix runs didn't fix
+# - has a CI run that never started or keeps getting cancelled
+# The job summary lists the reason for each PR.
+#
+# Approvals use GITHUB_TOKEN. Everything else uses the App token, because GITHUB_TOKEN
+# events start no workflows: its label wouldn't start the AI review, its merges wouldn't
+# start CI or the develop push workflows, a Playwright run that it reran might not start
+# snapshot-autofix.yml, and an ai-autofix.yml run that it dispatched wouldn't start
+# publish-bot-prs.yml. A federation policy on the App trusts this file on develop for the
+# schedule and workflow_dispatch events, so renaming the file or adding a trigger breaks it.
+name: Automerge Bot PRs
+
+on:
+  schedule:
+    # Every 30 minutes, off the busy full and half hours.
+    - cron: "7,37 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "When true, only report each PR's next step. The App token is still created, so a dry run also checks the token setup."
+        type: boolean
+        required: false
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: automerge-bot-prs
+  cancel-in-progress: false
+
+jobs:
+  automerge:
+    if: github.repository == 'streamlit/streamlit'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      # Exchange the job's OIDC token for an App installation token.
+      id-token: write
+      # Approve Dependabot PRs.
+      pull-requests: write
+      statuses: read
+
+    steps:
+      - name: Plan next steps
+        id: plan
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const dryRun = process.env.DRY_RUN === 'true';
+            const appLogin = 'streamlit-automation[bot]';
+            const dependabotLogin = 'dependabot[bot]';
+            const actionsLogin = 'github-actions[bot]';
+            // Dependabot PRs with only these commit authors need no AI review. The App
+            // authors autofix.yml's fixes, and github-actions[bot] the squash merges of
+            // [snapshots] PRs. AI agents commit under other accounts.
+            const trustedCommitAuthors = [dependabotLogin, actionsLogin, appLogin];
+
+            const aiAutofixPath = '.github/workflows/ai-autofix.yml';
+            const aiReviewPath = '.github/workflows/ai-pr-review.yml';
+            const autofixPath = '.github/workflows/autofix.yml';
+            const playwrightPath = '.github/workflows/playwright.yml';
+            // These act on the PR rather than test it, so their failures don't count as CI
+            // failures.
+            const automationPaths = [aiAutofixPath, aiReviewPath, autofixPath, '.github/workflows/ai-qa-testing.yml'];
+            const labelCheckName = 'check-required-labels';
+
+            const maxAiAutofixRuns = 2;
+            const failedConclusions = ['failure', 'timed_out', 'action_required', 'startup_failure'];
+            // Label-gated workflows conclude as skipped when their label is absent.
+            const ranToEnd = (run) => ['success', 'failure'].includes(run.conclusion);
+            // Leaves a run that never passes to a maintainer instead of rerunning it forever.
+            const canRerun = (runs) => runs.every((run) => run.run_attempt < 3);
+            const finishedWithin = (run, minutes) => Date.now() - Date.parse(run.updated_at) < minutes * 60 * 1000;
+            // publish-bot-prs.yml pushes the fixes of autofix.yml and ai-autofix.yml after
+            // those runs finish. Leave it time to do that.
+            const mayStillPublish = (run) => finishedWithin(run, 10);
+            const wait = (reason) => ({ action: 'wait', reason });
+
+            const hasLabel = (pr, name) => pr.labels.some((label) => label.name === name);
+            // Keeps the newest item, which has the highest ID, for each key.
+            const newestPer = (items, getKey) => [
+              ...new Map(items.toSorted((a, b) => a.id - b.id).map((item) => [getKey(item), item])).values(),
+            ];
+
+            const openPrs = await github.paginate(github.rest.pulls.list, {
+              owner,
+              repo,
+              state: 'open',
+              per_page: 100,
+            });
+            const botPrs = openPrs.filter(
+              (pr) =>
+                [dependabotLogin, appLogin].includes(pr.user.login) &&
+                !pr.draft &&
+                pr.base.ref === 'develop'
+            );
+            // Only this workflow and manual runs dispatch ai-autofix.yml, so the newest 100
+            // runs reach back far enough.
+            const { data: aiAutofixDispatches } = await github.rest.actions.listWorkflowRuns({
+              owner,
+              repo,
+              workflow_id: 'ai-autofix.yml',
+              event: 'workflow_dispatch',
+              per_page: 100,
+            });
+
+            // Finds what CI says about the head commit: `waitFor` while it's unfinished,
+            // `cancelledRuns` that never ran to the end, and the names in `failed` with the
+            // `failedRuns` behind them.
+            async function readCi(sha, runs) {
+              if (runs.length === 0) {
+                return { waitFor: 'no CI runs yet' };
+              }
+              const unfinishedRun = runs.find((run) => run.status !== 'completed');
+              if (unfinishedRun) {
+                return { waitFor: `${unfinishedRun.name} is still ${unfinishedRun.status}` };
+              }
+              const testRuns = runs.filter((run) => !automationPaths.includes(run.path));
+
+              // A run that never started has no check runs, so it wouldn't show up below.
+              const blockedRun = testRuns.find((run) =>
+                ['action_required', 'startup_failure'].includes(run.conclusion)
+              );
+              if (blockedRun) {
+                return { waitFor: `${blockedRun.name} didn't start (${blockedRun.conclusion})` };
+              }
+
+              // Label events start new runs for the same commit and cancel each other's
+              // runs. A cancelled run matters only when no other run of its workflow
+              // finished.
+              const finishedWorkflows = new Set(
+                testRuns.filter((run) => run.conclusion !== 'cancelled').map((run) => run.workflow_id)
+              );
+              const cancelledRuns = newestPer(
+                testRuns.filter((run) => !finishedWorkflows.has(run.workflow_id)),
+                (run) => run.workflow_id
+              );
+
+              // Check runs also cover services outside GitHub Actions. As in GitHub's
+              // required checks, the newest result for each name counts. Skipped and
+              // cancelled checks tested nothing, so they don't replace an earlier result.
+              const automationSuites = new Set(
+                runs.filter((run) => automationPaths.includes(run.path)).map((run) => run.check_suite_id)
+              );
+              const checkRuns = (
+                await github.paginate(github.rest.checks.listForRef, {
+                  owner,
+                  repo,
+                  ref: sha,
+                  filter: 'latest',
+                  per_page: 100,
+                })
+              ).filter((check) => !automationSuites.has(check.check_suite?.id));
+              const unfinishedCheck = checkRuns.find((check) => check.status !== 'completed');
+              if (unfinishedCheck) {
+                return { waitFor: `check ${unfinishedCheck.name} is still ${unfinishedCheck.status}` };
+              }
+              const failedChecks = newestPer(
+                checkRuns.filter((check) => !['skipped', 'cancelled'].includes(check.conclusion)),
+                (check) => check.name
+              ).filter((check) => failedConclusions.includes(check.conclusion));
+
+              // Some services, such as Snyk, report commit statuses instead of check runs.
+              const { data: combinedStatus } = await github.rest.repos.getCombinedStatusForRef({
+                owner,
+                repo,
+                ref: sha,
+                per_page: 100,
+              });
+              // The combined state is also `pending` for a commit without statuses.
+              if (combinedStatus.total_count > 0 && combinedStatus.state === 'pending') {
+                return { waitFor: 'commit statuses are still pending' };
+              }
+
+              const failedSuites = new Set(failedChecks.map((check) => check.check_suite?.id));
+              return {
+                cancelledRuns,
+                failed: [
+                  ...failedChecks.map((check) => check.name),
+                  ...combinedStatus.statuses
+                    .filter((status) => ['failure', 'error'].includes(status.state))
+                    .map((status) => status.context),
+                ],
+                failedRuns: testRuns.filter((run) => failedSuites.has(run.check_suite_id)),
+              };
+            }
+
+            // Returns the PR's next step: an action plus the reason for it.
+            async function planNextStep(prNumber) {
+              // The first request after a push to the PR or develop makes GitHub check for
+              // conflicts, which takes a few seconds. `mergeable` is null until then.
+              const getPr = () => github.rest.pulls.get({ owner, repo, pull_number: prNumber });
+              let { data: pr } = await getPr();
+              for (let retries = 0; pr.mergeable === null && retries < 3; retries += 1) {
+                await new Promise((resolve) => setTimeout(resolve, 5000));
+                ({ data: pr } = await getPr());
+              }
+              const sha = pr.head.sha;
+
+              // The AI review and AI QA set do-not-merge as github-actions[bot] when they find
+              // blockers. A hold from anyone else is a maintainer's decision.
+              const isHeld = hasLabel(pr, 'do-not-merge');
+              if (isHeld) {
+                const events = await github.paginate(github.rest.issues.listEvents, {
+                  owner,
+                  repo,
+                  issue_number: pr.number,
+                  per_page: 100,
+                });
+                const holder = events.findLast(
+                  (event) => event.event === 'labeled' && event.label.name === 'do-not-merge'
+                )?.actor?.login;
+                if (holder !== actionsLogin) {
+                  return wait(`labeled do-not-merge by ${holder ?? 'an unknown account'}`);
+                }
+              }
+
+              const aiAutofixRuns = aiAutofixDispatches.workflow_runs.filter(
+                (run) => run.display_title === `AI Autofix PR #${pr.number}`
+              );
+              if (aiAutofixRuns.some((run) => run.status !== 'completed' || mayStillPublish(run))) {
+                return wait('AI Autofix is running or publishing its fixes');
+              }
+              const startAiAutofix = (problem) =>
+                aiAutofixRuns.length < maxAiAutofixRuns
+                  ? { action: 'ai-autofix', reason: problem }
+                  : wait(`${problem}, and ${aiAutofixRuns.length} AI Autofix runs didn't fix it`);
+
+              // snapshot-autofix.yml names its branches snapshots/<PR number>-<run ID>. The newest
+              // PR replaces older ones.
+              const [snapshotPr, ...olderSnapshotPrs] = openPrs
+                .filter(
+                  (fix) =>
+                    fix.user.login === actionsLogin &&
+                    fix.base.ref === pr.head.ref &&
+                    fix.head.ref.startsWith(`snapshots/${pr.number}-`)
+                )
+                .sort((x, y) => y.number - x.number);
+              if (snapshotPr && hasLabel(snapshotPr, 'do-not-merge')) {
+                return wait(`snapshot PR #${snapshotPr.number} is labeled do-not-merge`);
+              }
+              if (snapshotPr) {
+                return {
+                  action: 'merge-snapshots',
+                  reason: `merge #${snapshotPr.number} into the PR`,
+                  snapshotPr: { number: snapshotPr.number, sha: snapshotPr.head.sha },
+                  olderSnapshotPrs: olderSnapshotPrs.map((fix) => fix.number),
+                };
+              }
+
+              if (pr.mergeable === null) {
+                return wait('GitHub is still checking for merge conflicts');
+              }
+              const commits = await github.paginate(github.rest.pulls.listCommits, {
+                owner,
+                repo,
+                pull_number: pr.number,
+                per_page: 100,
+              });
+              if (!pr.mergeable) {
+                // Dependabot rebases its PR on a conflict unless someone else committed to it. It
+                // may discard commits with `[dependabot skip]`, which autofix.yml adds to its own.
+                const dependabotRebases =
+                  pr.user.login === dependabotLogin &&
+                  commits.every(
+                    (commit) =>
+                      commit.author?.login === dependabotLogin || commit.commit.message.includes('[dependabot skip]')
+                  );
+                return dependabotRebases
+                  ? wait('has merge conflicts, which Dependabot resolves with a rebase')
+                  : startAiAutofix('has merge conflicts');
+              }
+
+              // GitHub's REST run filters are not always reliable, so check them again locally.
+              const runs = (
+                await github.paginate(github.rest.actions.listWorkflowRunsForRepo, {
+                  owner,
+                  repo,
+                  head_sha: sha,
+                  event: 'pull_request',
+                  per_page: 100,
+                })
+              ).filter((run) => run.head_sha === sha && run.event === 'pull_request');
+              const ci = await readCi(sha, runs);
+              if (ci.waitFor) {
+                return wait(ci.waitFor);
+              }
+              const rerun = (reason, rerunRuns) => ({
+                action: 'rerun',
+                reason,
+                runs: rerunRuns.map((run) => ({ id: run.id, cancelled: run.conclusion === 'cancelled' })),
+              });
+              if (ci.cancelledRuns.length > 0) {
+                const names = ci.cancelledRuns.map((run) => run.name).join(', ');
+                return canRerun(ci.cancelledRuns)
+                  ? rerun(`${names} was cancelled`, ci.cancelledRuns)
+                  : wait(`${names} keeps getting cancelled`);
+              }
+
+              const failedTests = ci.failed.filter((name) => name !== labelCheckName);
+              if (failedTests.length > 0) {
+                const problem = `failed ${failedTests.join(', ')}`;
+                // snapshot-autofix.yml removes the label once it handled the failed run. After an
+                // hour, assume that it left the label behind.
+                const playwrightJustFailed = ci.failedRuns.some(
+                  (run) => run.path === playwrightPath && finishedWithin(run, 60)
+                );
+                if (playwrightJustFailed && hasLabel(pr, 'update-snapshots')) {
+                  return wait(`${problem}, and Snapshot Autofix hasn't finished`);
+                }
+                // Run autofix.yml once per commit, except for its own commits. It removes its label
+                // when it starts, so it doesn't run by itself for later commits, such as a
+                // Dependabot rebase.
+                const autofixRuns = runs.filter((run) => run.path === autofixPath && ranToEnd(run));
+                if (autofixRuns.some(mayStillPublish)) {
+                  return wait(`${problem}, and Autofix may still push a fix`);
+                }
+                if (autofixRuns.length === 0 && commits.at(-1).author?.login !== appLogin) {
+                  return { action: 'add-label', label: 'autofix', reason: problem };
+                }
+                const firstAttempts = ci.failedRuns.filter((run) => run.run_attempt === 1);
+                return firstAttempts.length > 0
+                  ? rerun(`${problem} on the first attempt`, firstAttempts)
+                  : startAiAutofix(problem);
+              }
+              // Only check-required-labels failed. It fails while do-not-merge is set, and nothing
+              // reruns it when the AI review removes the label with GITHUB_TOKEN.
+              if (ci.failed.length > 0 && !isHeld) {
+                return canRerun(ci.failedRuns)
+                  ? rerun(`${labelCheckName} may be out of date`, ci.failedRuns)
+                  : wait(`${labelCheckName} failed`);
+              }
+
+              // Final reviews that this workflow or publish-bot-prs.yml requested for the head
+              // commit. A run that failed or was cancelled, for example because a model timed
+              // out, gets one more try.
+              const aiReviewRuns = runs.filter(
+                (run) => run.path === aiReviewPath && run.actor?.login === appLogin && run.conclusion !== 'skipped'
+              );
+              const aiReviewDone = aiReviewRuns.some((run) => run.conclusion === 'success') || aiReviewRuns.length > 1;
+              const requestAiReview = { action: 'add-label', label: 'ai-final-review', reason: 'CI passed' };
+              if (isHeld) {
+                return aiReviewDone ? startAiAutofix('has blockers from the AI review') : requestAiReview;
+              }
+
+              const files = await github.paginate(github.rest.pulls.listFiles, {
+                owner,
+                repo,
+                pull_number: pr.number,
+                per_page: 100,
+              });
+              // A renamed file also lists its old path, which the PR removes.
+              const changedPaths = files.flatMap((file) => [file.filename, file.previous_filename].filter(Boolean));
+              if (changedPaths.some((file) => file.startsWith('.github/workflows/'))) {
+                return wait('changes workflow files, which a code owner has to approve and merge');
+              }
+
+              const reviews = await github.paginate(github.rest.pulls.listReviews, {
+                owner,
+                repo,
+                pull_number: pr.number,
+                per_page: 100,
+              });
+              // Only each trusted reviewer's latest decision counts. A comment doesn't withdraw an
+              // approval, and a dismissed approval shows up as DISMISSED.
+              const decisions = newestPer(
+                reviews.filter(
+                  (review) =>
+                    review.state !== 'COMMENTED' &&
+                    (review.user.login === actionsLogin ||
+                      ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(review.author_association))
+                ),
+                (review) => review.user.login
+              );
+              const rejections = decisions.filter((review) => review.state === 'CHANGES_REQUESTED');
+              if (rejections.length > 0) {
+                return wait(`changes requested by ${rejections.map((review) => review.user.login).join(', ')}`);
+              }
+              const approvals = decisions.filter((review) => review.state === 'APPROVED');
+              const maintainerApprovals = approvals.filter((review) => review.user.login !== actionsLogin);
+              const maintainerApproved = maintainerApprovals.length > 0;
+              // An approval for an earlier commit may predate the merged snapshot PR.
+              const maintainerApprovedHead = maintainerApprovals.some((review) => review.commit_id === sha);
+              if (!maintainerApprovedHead && changedPaths.some((file) => file.startsWith('e2e_playwright/__snapshots__/'))) {
+                return wait('changes E2E snapshots, which a maintainer has to approve at the latest commit');
+              }
+
+              // An automated approval covers only the commit it was given for.
+              if (!maintainerApproved && !approvals.some((review) => review.commit_id === sha)) {
+                if (
+                  pr.user.login === dependabotLogin &&
+                  commits.every((commit) => trustedCommitAuthors.includes(commit.author?.login))
+                ) {
+                  return { action: 'approve', reason: 'CI passed', sha };
+                }
+                return aiReviewDone ? wait("the AI final review didn't approve it") : requestAiReview;
+              }
+
+              if (pr.mergeable_state === 'blocked') {
+                return wait(
+                  'approved, but branch protection blocks the merge, for example until a code owner approves it'
+                );
+              }
+              return {
+                action: 'merge',
+                reason: `approved by ${approvals.map((review) => review.user.login).join(', ')}`,
+                sha,
+              };
+            }
+
+            const steps = [];
+            const rows = [];
+            let errors = 0;
+            for (const pr of botPrs) {
+              let step;
+              try {
+                step = await planNextStep(pr.number);
+              } catch (error) {
+                step = wait(`could not check the PR: ${error.message}`);
+                errors += 1;
+                core.error(`#${pr.number}: ${error.message}`);
+              }
+              const name = step.label ? `${step.action} ${step.label}` : step.action;
+              core.info(`#${pr.number}: ${name} (${step.reason})`);
+              rows.push([`#${pr.number}`, pr.title, name, step.reason]);
+              if (step.action !== 'wait') {
+                steps.push({ number: pr.number, ...step });
+              }
+            }
+            core.setOutput('steps', JSON.stringify(dryRun ? [] : steps));
+            core.setOutput('errors', errors);
+
+            await core.summary
+              .addHeading(`Automerge bot PRs${dryRun ? ' (dry run)' : ''}`)
+              .addTable([
+                [
+                  { data: 'PR', header: true },
+                  { data: 'Title', header: true },
+                  { data: 'Next step', header: true },
+                  { data: 'Reason', header: true },
+                ],
+                ...rows,
+              ])
+              .write();
+
+      - name: Approve PRs
+        if: steps.plan.outputs.steps != '[]'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          STEPS: ${{ steps.plan.outputs.steps }}
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            let errors = 0;
+            for (const step of JSON.parse(process.env.STEPS)) {
+              try {
+                if (step.action === 'approve') {
+                  await github.rest.pulls.createReview({
+                    owner,
+                    repo,
+                    pull_number: step.number,
+                    commit_id: step.sha,
+                    event: 'APPROVE',
+                    body: `Auto-approved: all CI passed for ${step.sha} ([workflow run](${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId})).`,
+                  });
+                  core.info(`#${step.number}: approved`);
+                }
+              } catch (error) {
+                errors += 1;
+                core.error(`#${step.number} (${step.action}): ${error.message}`);
+              }
+            }
+            if (errors > 0) {
+              core.setFailed(`${errors} step(s) failed.`);
+            }
+
+      # `!cancelled()` keeps a failed approval of one PR from holding up the others.
+      - name: Create App token
+        id: app-token
+        if: ${{ !cancelled() && steps.plan.outcome == 'success' && (inputs.dry_run || steps.plan.outputs.steps != '[]') }}
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.BOT_APP_CLIENT_ID }}
+          permission-actions: write
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Label and merge PRs, rerun CI, and start AI Autofix
+        if: ${{ !cancelled() && steps.app-token.outcome == 'success' && steps.plan.outputs.steps != '[]' }}
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          STEPS: ${{ steps.plan.outputs.steps }}
+        with:
+          github-token: ${{ steps.app-token.outputs.token }}
+          script: |
+            const { owner, repo } = context.repo;
+            // `sha` makes the merge fail if the PR got new commits since planning.
+            const squashMerge = (number, sha) =>
+              github.rest.pulls.merge({ owner, repo, pull_number: number, merge_method: 'squash', sha });
+
+            let errors = 0;
+            for (const step of JSON.parse(process.env.STEPS)) {
+              try {
+                if (step.action === 'merge-snapshots') {
+                  // Bot branches have no protection, so the snapshot PR needs no approval.
+                  await squashMerge(step.snapshotPr.number, step.snapshotPr.sha);
+                  for (const number of step.olderSnapshotPrs) {
+                    await github.rest.pulls.update({ owner, repo, pull_number: number, state: 'closed' });
+                  }
+                  core.info(`#${step.number}: merged #${step.snapshotPr.number}`);
+                } else if (step.action === 'add-label') {
+                  // Adding a label that is still set fires no event, so remove a leftover one.
+                  await github.rest.issues
+                    .removeLabel({ owner, repo, issue_number: step.number, name: step.label })
+                    .catch((error) => {
+                      if (error.status !== 404) {
+                        throw error;
+                      }
+                    });
+                  await github.rest.issues.addLabels({
+                    owner,
+                    repo,
+                    issue_number: step.number,
+                    labels: [step.label],
+                  });
+                  core.info(`#${step.number}: added ${step.label}`);
+                } else if (step.action === 'rerun') {
+                  for (const run of step.runs) {
+                    const rerun = run.cancelled
+                      ? github.rest.actions.reRunWorkflow
+                      : github.rest.actions.reRunWorkflowFailedJobs;
+                    await rerun({ owner, repo, run_id: run.id });
+                  }
+                  core.info(`#${step.number}: reran ${step.runs.map((run) => run.id).join(', ')}`);
+                } else if (step.action === 'ai-autofix') {
+                  await github.rest.actions.createWorkflowDispatch({
+                    owner,
+                    repo,
+                    workflow_id: 'ai-autofix.yml',
+                    ref: 'develop',
+                    inputs: { pr_number: String(step.number) },
+                  });
+                  core.info(`#${step.number}: started AI Autofix`);
+                } else if (['approve', 'merge'].includes(step.action)) {
+                  // If the approval above failed, branch protection rejects the merge.
+                  await squashMerge(step.number, step.sha);
+                  core.info(`#${step.number}: merged`);
+                }
+              } catch (error) {
+                // 405: not mergeable, for example because a PR merged just before conflicts with
+                // it or a code owner has to approve it. 409: the PR got new commits. The next run
+                // plans again.
+                if (['approve', 'merge'].includes(step.action) && [405, 409].includes(error.status)) {
+                  core.notice(`#${step.number}: not merged yet (${error.message})`);
+                  continue;
+                }
+                errors += 1;
+                core.error(`#${step.number} (${step.action}): ${error.message}`);
+              }
+            }
+            if (errors > 0) {
+              core.setFailed(`${errors} step(s) failed.`);
+            }
+
+      # Fails last so that an error in one PR doesn't hold up the others.
+      - name: Fail if a PR could not be checked
+        if: ${{ !cancelled() && steps.plan.outputs.errors > 0 }}
+        run: exit 1
