@@ -31,7 +31,7 @@ from typing import (
 
 from streamlit import config, runtime
 from streamlit.delta_generator_singletons import get_dg_singleton_instance
-from streamlit.elements.lib import agent_spec, browser_text
+from streamlit.elements.lib import agent_spec
 from streamlit.elements.lib.file_uploader_utils import (
     enforce_filename_restriction,
     normalize_upload_file_type,
@@ -402,18 +402,17 @@ class ChatInputSerde:
     ) -> Violation | None:
         """Refuse a message the browser never sends.
 
-        The browser sends text within ``max_chars``, in UTF-16 code units, and
-        sends no text only with an attached file or audio. Text of only
-        whitespace can be sent. The deserializer ignores a file or audio the
-        widget does not accept, so it does not count. An accepted one counts
-        even when the server no longer holds its upload, because the browser
-        did send it.
+        The browser sends text within ``max_chars``, and sends no text only
+        with an attached file or audio. Text of only whitespace can be sent.
+        The deserializer ignores a file or audio the widget does not accept, so
+        it does not count. An accepted one counts even when the server no
+        longer holds its upload, because the browser did send it.
         """
         if ui_value is None or not ui_value.HasField("data"):
             return None
         if ui_value.data == "" and not self._has_attachment(ui_value):
             return _EMPTY_MESSAGE
-        return browser_text.text_length(ui_value.data, self.max_chars)
+        return widget_checks.text_length(ui_value.data, self.max_chars)
 
     def _has_attachment(self, ui_value: ChatInputValueProto) -> bool:
         has_files = bool(ui_value.file_uploader_state.uploaded_file_info)
@@ -746,9 +745,10 @@ class ChatMixin:
 
         max_chars : int or None
             The maximum number of characters that can be entered. If this is
-            ``None`` (default) or ``0``, there is no maximum. Most emoji count
-            as two characters, as browsers count them. Longer text set through
-            Session State is cut to fit.
+            ``None`` (default) or ``0``, there is no maximum. Characters are
+            counted as ``len()`` counts them, so an emoji made of several, such
+            as a flag, counts as more than one. Longer text set through Session
+            State is cut to fit.
 
         max_upload_size : int or None
             The maximum allowed size of each uploaded file in megabytes.
@@ -1202,7 +1202,8 @@ class ChatMixin:
             # The browser fills the field with this text without checking
             # max_chars, and validate would refuse it on submit, so cut it to
             # the limit, as text_input and text_area do.
-            value = browser_text.truncate_utf16(value, max_chars)
+            if max_chars:
+                value = value[:max_chars]
             chat_input_proto.value = value
             chat_input_proto.set_value = True
 

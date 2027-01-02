@@ -31,10 +31,10 @@ The checks run in this order, and the first violation wins:
 5. The widget's own validator, ``WidgetMetadata.validator``.
 
 Validators share small helpers, such as ``one_of`` and ``items_of`` for a
-widget with a closed set of options, ``within`` for bounds, and ``item_count``
-and ``ordered`` for ranges. A rule only one widget family needs, such as the
-date layouts the browser sends, lives with that widget, and the UTF-16 count
-for ``max_chars`` is in ``streamlit.elements.lib.browser_text``.
+widget with a closed set of options, ``within`` for bounds, ``item_count``
+and ``ordered`` for ranges, and ``text_length`` for ``max_chars``. A rule only
+one widget family needs, such as the date layouts the browser sends, lives with
+that widget.
 """
 
 from __future__ import annotations
@@ -426,6 +426,22 @@ def item_count(values: Sized, *, allowed: Collection[int]) -> Violation | None:
     return Violation(
         "bad_shape", MappingProxyType({"item_counts": tuple(sorted(allowed))})
     )
+
+
+def text_length(text: str, max_chars: int | None) -> Violation | None:
+    """Check text against a widget's ``max_chars``.
+
+    The browser counts characters as ``len()`` does, one per Unicode code
+    point, and ``0`` or ``None`` means no limit.
+
+    Returns
+    -------
+    Violation or None
+        ``too_long`` with ``max_chars``, or ``None``.
+    """
+    if not max_chars or len(text) <= max_chars:
+        return None
+    return Violation("too_long", MappingProxyType({"max_chars": max_chars}))
 
 
 def ordered(values: Sequence[Any]) -> Violation | None:

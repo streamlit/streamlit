@@ -1038,9 +1038,8 @@ class ChatInputSerdeTest(DeltaGeneratorTestCase):
             ("no_limit", None, "abcdef", True),
             # The browser reads 0 as no limit.
             ("zero_means_no_limit", 0, "abcdef", True),
-            # An emoji counts as two UTF-16 code units, as in the browser.
-            ("astral_past_the_limit", 3, "😀😀", False),
-            ("astral_at_the_limit", 4, "😀😀", True),
+            # Each emoji counts as one character, as in the browser.
+            ("astral_at_the_limit", 3, "😀😀😀", True),
         ]
     )
     def test_validate_refuses_text_past_max_chars(

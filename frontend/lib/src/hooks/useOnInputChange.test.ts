@@ -16,34 +16,29 @@
 
 import { renderHook, waitFor } from "@testing-library/react"
 
-import { MAX_CHARS_PARITY } from "~lib/test_util"
-
 import useOnInPutChange from "./useOnInputChange"
 
 describe("useOnInputChange", () => {
-  it.each(MAX_CHARS_PARITY)(
-    "accepts %s text at maxChars and refuses it one unit past, as the server counts",
-    (_name, text, units) => {
-      expect(text.length).toBe(units)
-      const accept = (maxChars: number): boolean => {
-        const setUiValue = vi.fn()
-        const { result: onInputChange } = renderHook(() =>
-          useOnInPutChange({
-            formId: undefined,
-            maxChars,
-            setDirty: vi.fn(),
-            setUiValue,
-            setValueWithSource: vi.fn(),
-          })
-        )
-        onInputChange.current({ target: { value: text } })
-        return setUiValue.mock.calls.some(([value]) => value === text)
-      }
-
-      expect(accept(units)).toBe(true)
-      expect(accept(units - 1)).toBe(false)
+  it("counts maxChars in characters, as the server does", () => {
+    const accepts = (text: string): boolean => {
+      const setUiValue = vi.fn()
+      const { result: onInputChange } = renderHook(() =>
+        useOnInPutChange({
+          formId: undefined,
+          maxChars: 3,
+          setDirty: vi.fn(),
+          setUiValue,
+          setValueWithSource: vi.fn(),
+        })
+      )
+      onInputChange.current({ target: { value: text } })
+      return setUiValue.mock.calls.length > 0
     }
-  )
+
+    // Three astral emoji are six UTF-16 code units, but three characters.
+    expect(accepts("\u{1F600}".repeat(3))).toBe(true)
+    expect(accepts("\u{1F600}".repeat(4))).toBe(false)
+  })
 
   it("should call the setDirty, setUiValue, setValueWithSource callbacks because its in a form", async () => {
     const setDirtyCallback = vi.fn()

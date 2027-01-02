@@ -344,8 +344,7 @@ def _too_long(violation: Violation, sent: _Sent) -> AgentRequestError:
     return AgentRequestError(
         "invalid_value",
         f"{sent.key!r} takes at most {violation.detail.get('max_chars')} "
-        "characters, as its `max_chars` says. A character outside the Basic "
-        "Multilingual Plane, such as most emoji, counts as two.",
+        "characters (Unicode code points), as its `max_chars` says.",
     )
 
 

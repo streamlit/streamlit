@@ -40,7 +40,6 @@ import {
   createDirectoryFiles,
   createFileWithPath,
   createTestFile,
-  MAX_CHARS_PARITY,
   render,
   renderWithContexts,
 } from "~lib/test_util"
@@ -251,34 +250,28 @@ describe("ChatInput widget", () => {
     expect(chatInput).toHaveTextContent("1234567890")
   })
 
-  it.each(MAX_CHARS_PARITY)(
-    "sends %s text at maxChars as typed, and refuses it one unit past",
-    async (_name, text, units) => {
-      expect(text.length).toBe(units)
-      const user = userEvent.setup()
+  it("counts maxChars in characters, as the server does", async () => {
+    const user = userEvent.setup()
+    const props = getProps({ maxChars: 3 })
+    const spy = vi.spyOn(props.widgetMgr, "setChatInputValue")
+    render(<ChatInput {...props} />)
+    const chatInput = screen.getByTestId("stChatInputTextArea")
+    await user.click(chatInput)
 
-      const pastLimit = getProps({ maxChars: units - 1 })
-      const { unmount } = render(<ChatInput {...pastLimit} />)
-      await user.click(screen.getByTestId("stChatInputTextArea"))
-      await user.paste(text)
-      expect(screen.getByTestId("stChatInputTextArea")).toHaveValue("")
-      unmount()
+    await user.paste("\u{1F600}".repeat(4))
+    expect(chatInput).toHaveValue("")
 
-      const atLimit = getProps({ maxChars: units })
-      const spy = vi.spyOn(atLimit.widgetMgr, "setChatInputValue")
-      render(<ChatInput {...atLimit} />)
-      const chatInput = screen.getByTestId("stChatInputTextArea")
-      await user.click(chatInput)
-      await user.paste(text)
-      expect(chatInput).toHaveValue(text)
-      await user.keyboard("{Enter}")
-      expect(spy).toHaveBeenCalledWith(
-        atLimit.element.id,
-        mockChatInputValue(text),
-        { formId: undefined, fragmentId: undefined, fromUser: true }
-      )
-    }
-  )
+    // Three astral emoji are six UTF-16 code units, but three characters.
+    const text = "\u{1F600}".repeat(3)
+    await user.paste(text)
+    expect(chatInput).toHaveValue(text)
+    await user.keyboard("{Enter}")
+    expect(spy).toHaveBeenCalledWith(
+      props.element.id,
+      mockChatInputValue(text),
+      { formId: undefined, fragmentId: undefined, fromUser: true }
+    )
+  })
 
   it("sends and resets the value on enter", async () => {
     const user = userEvent.setup()

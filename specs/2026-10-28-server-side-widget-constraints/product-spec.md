@@ -395,9 +395,8 @@ own "is rendered" fact, which the agent's `not_on_page` can sit on top of.
   does not support" and makes conformance tests against a browser session meaningful.
 - **A truthful schema.** The agent spec's follow-up of stating `minimum`, `maximum`,
   `maxLength`, and `maxItems` in `value_schema` was deferred until "the server refuses
-  what the schema rules out". After items 2 and 4 it does. Only `maxLength` stays looser
-  than the server for text with emoji, because JSON Schema counts code points and
-  `max_chars` counts UTF-16 code units. The refusal names the real limit.
+  what the schema rules out". After items 2 and 4 it does. `maxLength` matches
+  `max_chars` exactly, because both count code points.
 - **A foundation for new interactions.** Data editor edits and dataframe selections
   ([agent follow-up #8](../2026-08-28-agent-app-interface/product-spec.md#follow-ups))
   need validation on the server before an agent may send them. Items 6 and
@@ -455,14 +454,15 @@ apart from one case in the last bullet. The other changes affect only forged val
   lost. The spec accepts that cost rather than exempt some disabled widgets. A link
   that presets a filter shown as locked still works if the app reads `st.query_params`
   and passes the value to a widget without `bind`.
-- **Text past `max_chars` is cut to `max_chars`,** counted in UTF-16 code units as the
-  browser counts, whatever its source: app code, a default, or a link. Today the app
+- **Text past `max_chars` is cut to `max_chars`,** counted in characters (code points)
+  as `len()` and today's cut count them, whatever its source: app code, a default, or a
+  link. The browser counts the same way, so it takes an astral character, such as most
+  emoji, as one character instead of two UTF-16 code units. Today the app
   gets the cut text from a default or a link at once, but text from app code only on a
   later rerun, once the browser echoes it. The browser shows the full text, and the echo
   fires `on_change` although nobody changed the widget. Now both show the cut text and no
   callback fires. A chat input's text from app code is cut the same way, so its field
-  shows the message that lands. Text with astral characters, such as emoji, keeps fewer
-  characters than today's cut, which counts code points. `max_chars=0` now means no
+  shows the message that lands. `max_chars=0` now means no
   limit on the server too, as it already does in the browser and in `st.chat_input`;
   today the browser accepts any text and the app gets `""`. Keeping that existing
   meaning is a deliberate exception to `$3`, which would raise for a meaningless zero.

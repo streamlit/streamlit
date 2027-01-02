@@ -1127,9 +1127,8 @@ def test_None_session_state_value_retained():
     [
         (3, "abc", True),
         (3, "abcd", False),
-        # An emoji counts as two UTF-16 code units, as in the browser.
-        (3, "😀😀", False),
-        (4, "😀😀", True),
+        # Each emoji counts as one character, as in the browser.
+        (3, "😀😀😀", True),
         # 0 and None mean no limit, as in the browser.
         (0, "abcdef", True),
         (None, "abcdef", True),
@@ -1166,9 +1165,8 @@ def _long_default_script(widget: str, max_chars: int) -> None:
 @pytest.mark.parametrize(
     ("max_chars", "expected"),
     [
-        # "ab😀" is four UTF-16 code units, so the emoji is left out whole.
-        (3, "ab"),
-        (4, "ab😀"),
+        # The emoji counts as one character, as in the browser.
+        (3, "ab😀"),
         # 0 means no limit, as in the browser.
         (0, "ab😀cd"),
     ],

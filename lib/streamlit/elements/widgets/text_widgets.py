@@ -18,7 +18,7 @@ from dataclasses import dataclass, replace
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any, Final, Literal, NamedTuple, cast, overload
 
-from streamlit.elements.lib import agent_spec, browser_text
+from streamlit.elements.lib import agent_spec
 from streamlit.elements.lib.form_utils import current_form_id
 from streamlit.elements.lib.layout_utils import (
     Height,
@@ -56,6 +56,7 @@ from streamlit.runtime.state import (
     get_session_state,
     register_widget,
     validate_on_change_mode,
+    widget_checks,
 )
 from streamlit.string_util import to_help_str, validate_icon_or_emoji
 from streamlit.time_util import time_to_seconds
@@ -68,7 +69,7 @@ if TYPE_CHECKING:
 
 
 def _validate_text(ui_value: str | None, max_chars: int | None) -> Violation | None:
-    """Refuse text past ``max_chars``, in UTF-16 code units as the browser counts.
+    """Refuse text past ``max_chars``.
 
     The author's ``value`` needs no exemption: the widget cuts it to
     ``max_chars`` before the browser shows it, so a form that clears to it
@@ -76,17 +77,16 @@ def _validate_text(ui_value: str | None, max_chars: int | None) -> Violation | N
     """
     if ui_value is None:
         return None
-    return browser_text.text_length(ui_value, max_chars)
+    return widget_checks.text_length(ui_value, max_chars)
 
 
 def _repair_text(wire: str | None, violation: Violation) -> str | None:
-    """Cut a link's text past ``max_chars``, as the browser counts it.
+    """Cut a link's text past ``max_chars``.
 
-    The cut keeps whole code points, so the repaired text passes the check.
     For any other violation, return ``None`` so URL seeding clears the parameter.
     """
     if violation.kind == "too_long" and isinstance(wire, str):
-        return browser_text.truncate_utf16(wire, violation.detail["max_chars"])
+        return wire[: violation.detail["max_chars"]]
     return None
 
 
@@ -109,11 +109,8 @@ def _cut_assigned_text(key: str | None, max_chars: int | None) -> None:
     if not session_state.is_new_state_value(key):
         return
     text = session_state[key]
-    if not isinstance(text, str):
-        return
-    cut = browser_text.truncate_utf16(text, max_chars)
-    if cut != text:
-        session_state[key] = cut
+    if isinstance(text, str) and len(text) > max_chars:
+        session_state[key] = text[:max_chars]
 
 
 def _cut_to_max_chars(
@@ -134,11 +131,9 @@ def _cut_to_max_chars(
     echo of it reads as unchanged and fires no ``on_change``.
     """
     text = widget_state.value
-    if text is None:
+    if text is None or not max_chars or len(text) <= max_chars:
         return widget_state
-    cut = browser_text.truncate_utf16(text, max_chars)
-    if cut == text:
-        return widget_state
+    cut = text[:max_chars]
     if key is not None:
         session_state = get_session_state()
         session_state.reset_state_value(key, cut)
@@ -480,9 +475,10 @@ class TextWidgetsMixin:
 
         max_chars : int or None
             The maximum number of characters that can be entered. If this is
-            ``None`` (default) or ``0``, there is no maximum. Most emoji count
-            as two characters, as browsers count them. Longer text from
-            ``value``, Session State, or a URL parameter is cut to fit.
+            ``None`` (default) or ``0``, there is no maximum. Characters are
+            counted as ``len()`` counts them, so an emoji made of several, such
+            as a flag, counts as more than one. Longer text from ``value``,
+            Session State, or a URL parameter is cut to fit.
 
         key : str, int, or None
             An optional string or integer to use as the unique key for
@@ -958,8 +954,8 @@ class TextWidgetsMixin:
         # Cut a default past max_chars before the browser shows it, as
         # _cut_to_max_chars cuts text app code writes. The element ID above
         # hashes the default as written.
-        if value is not None:
-            value = browser_text.truncate_utf16(value, max_chars)
+        if value is not None and max_chars:
+            value = value[:max_chars]
 
         if get_session_state().get_filtered_value(key) is None:
             value = None
@@ -1205,9 +1201,10 @@ class TextWidgetsMixin:
 
         max_chars : int or None
             The maximum number of characters that can be entered. If this is
-            ``None`` (default) or ``0``, there is no maximum. Most emoji count
-            as two characters, as browsers count them. Longer text from
-            ``value``, Session State, or a URL parameter is cut to fit.
+            ``None`` (default) or ``0``, there is no maximum. Characters are
+            counted as ``len()`` counts them, so an emoji made of several, such
+            as a flag, counts as more than one. Longer text from ``value``,
+            Session State, or a URL parameter is cut to fit.
 
         key : str, int, or None
             An optional string or integer to use as the unique key for
@@ -1453,8 +1450,8 @@ class TextWidgetsMixin:
 
         # Cut a default past max_chars before the browser shows it, as
         # text_input does. The element ID above hashes the default as written.
-        if value is not None:
-            value = browser_text.truncate_utf16(value, max_chars)
+        if value is not None and max_chars:
+            value = value[:max_chars]
 
         if get_session_state().get_filtered_value(key) is None:
             value = None

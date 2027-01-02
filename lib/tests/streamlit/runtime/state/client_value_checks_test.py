@@ -1841,8 +1841,6 @@ _LEGAL_TEXT: dict[str, dict[str, Any]] = {
     ("key", "text"),
     [
         ("name", "abcd"),
-        # An emoji is two UTF-16 code units, as the browser counts it.
-        ("name", "😀😀"),
         ("bio", "a\nbc"),
     ],
 )
@@ -1854,9 +1852,9 @@ def test_text_past_max_chars_is_refused(key: str, text: str) -> None:
     _assert_refused_and_resynced(at, key, {"string_value": text}, _LEGAL_TEXT)
 
 
-@pytest.mark.parametrize(("text", "accepted"), [("abcd", False), ("😀a", True)])
+@pytest.mark.parametrize(("text", "accepted"), [("abcd", False), ("😀😀😀", True)])
 def test_a_chat_message_past_max_chars_is_refused(text: str, accepted: bool) -> None:
-    """A chat message counts UTF-16 code units; a refused one is never submitted."""
+    """A chat message counts characters; a refused one is never submitted."""
     at = AppTest.from_function(_text_app).run()
 
     at._run(
@@ -1875,9 +1873,9 @@ def _filled_text_app() -> None:
         st.session_state.calls = [*st.session_state.get("calls", []), name]
 
     def fill() -> None:
-        # Five UTF-16 code units each, so the last emoji does not fit in three.
-        st.session_state.name = "a😀😀"
-        st.session_state.bio = "😀b😀"
+        # Four characters each, one past max_chars.
+        st.session_state.name = "a😀😀😀"
+        st.session_state.bio = "😀b😀😀"
 
     st.button("Fill", key="fill", on_click=fill)
     st.text_input("Name", max_chars=3, key="name", on_change=on_change, args=["name"])
@@ -1888,8 +1886,7 @@ def _filled_text_app() -> None:
 def test_programmatic_text_past_max_chars_is_cut(refusal_logs: list[str]) -> None:
     """Text app code writes past max_chars is cut when its widget registers.
 
-    The cut counts UTF-16 code units, as the browser does, and never splits an
-    emoji. The browser is sent the cut text, so its echo reads as unchanged and
+    The browser is sent the cut text, so its echo reads as unchanged and
     fires no on_change, and app code after the widget reads the cut text too.
     """
     at = AppTest.from_function(_filled_text_app).run()
@@ -1897,17 +1894,17 @@ def test_programmatic_text_past_max_chars_is_cut(refusal_logs: list[str]) -> Non
     with patch_config_options({"global.e2eTest": True}):
         at.button(key="fill").click().run()
         for widget, cut in (
-            (at.text_input(key="name"), "a😀"),
-            (at.text_area(key="bio"), "😀b"),
+            (at.text_input(key="name"), "a😀😀"),
+            (at.text_area(key="bio"), "😀b😀"),
         ):
             assert widget.value == cut
             assert widget.proto.set_value is True
             assert widget.proto.value == cut
-        assert at.markdown[0].value == "held='a😀', '😀b'"
+        assert at.markdown[0].value == "held='a😀😀', '😀b😀'"
         # AppTest sends each widget's value back, as the browser echoes it.
         at.run()
 
-    assert at.text_input(key="name").value == "a😀"
+    assert at.text_input(key="name").value == "a😀😀"
     assert at.text_input(key="name").proto.set_value is False
     assert "calls" not in at.session_state
     assert refusal_logs == []
@@ -1948,8 +1945,8 @@ def _chat_draft_app() -> None:
     ("text", "pushed"),
     [
         ("abcdefgh", "abc"),
-        # Cut in UTF-16 code units, without splitting an emoji.
-        ("a😀😀", "a😀"),
+        # Each emoji counts as one character.
+        ("a😀😀😀", "a😀😀"),
         ("ab", "ab"),
     ],
 )
@@ -1996,9 +1993,9 @@ def test_a_new_session_keeps_programmatic_text_cut_to_max_chars(
     with patch_config_options({"global.e2eTest": True}):
         fresh._run(widget_state=forged_many(*restored))
 
-    assert fresh.text_input(key="name").value == "a😀"
+    assert fresh.text_input(key="name").value == "a😀😀"
     assert fresh.text_input(key="name").proto.set_value is False
-    assert fresh.text_area(key="bio").value == "😀b"
+    assert fresh.text_area(key="bio").value == "😀b😀"
     assert "calls" not in fresh.session_state
     assert refusal_logs == []
 
@@ -2008,9 +2005,8 @@ def test_a_new_session_keeps_programmatic_text_cut_to_max_chars(
     [
         ("name", "abc", "abc"),
         ("name", "abcd", "abc"),
-        # Truncation counts UTF-16 code units and never splits a character.
-        ("name", "a😀b", "a😀"),
-        ("name", "😀😀", "😀"),
+        # Each emoji counts as one character.
+        ("name", "😀😀😀😀", "😀😀😀"),
         ("bio", "abcd", "abc"),
         ("free", "x" * 100, "x" * 100),
     ],

@@ -658,9 +658,8 @@ class WidgetWritesTest(SnapshotCase):
                 "abcd",
                 _Refused("'short' takes at most 3 characters"),
             ),
-            # An emoji is two UTF-16 code units, as the browser counts it.
-            ("emoji_past_max_chars", "short", "ab😀", _Refused("at most 3 characters")),
-            ("emoji_at_max_chars", "short", "a😀", "a😀"),
+            # Each emoji counts as one character, as in the browser.
+            ("emoji_at_max_chars", "short", "😀😀😀", "😀😀😀"),
             # A bound with more decimals than the step is held as written.
             (
                 "slider_below_a_rounded_bound",

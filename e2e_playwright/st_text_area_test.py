@@ -206,11 +206,11 @@ def test_text_area_limits_input_via_max_chars(app: Page):
 
 
 def test_text_area_max_chars_counts_as_the_server_does(app: Page):
-    """Text of exactly max_chars UTF-16 code units reaches the app unchanged.
+    """Text of exactly max_chars characters reaches the app unchanged.
 
-    The browser and the server both count UTF-16 code units, so astral emoji,
-    combining sequences, and line breaks at the limit are accepted, and the
-    parity gate fails the test if the server refuses one. One unit more is
+    The browser and the server both count characters (code points), so astral
+    emoji, combining marks, and line breaks at the limit are accepted, and the
+    parity gate fails the test if the server refuses one. One character more is
     blocked.
     """
     field = get_text_area(app, "Parity text area (max_chars=8)").locator("textarea")
