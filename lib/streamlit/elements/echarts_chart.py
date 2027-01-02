@@ -735,86 +735,36 @@ def _get_series_label(value: Any) -> str | int | float | None:
     return value if value != "" else None
 
 
-def _to_component_key(value: Any) -> str | None:
-    """Convert an ECharts component ``id`` or ``name`` to its string key."""
-    if isinstance(value, (str, int, float)) and not isinstance(value, bool):
-        return str(value)
-    return None
-
-
 def _brush_has_single_target(option: dict[str, Any], brush: dict[str, Any]) -> bool:
     """Return whether a brush covers exactly one Cartesian grid.
 
     A public area has no field for the grid it was drawn in, so it can only
-    be redrawn when the brush leaves no choice. Keep in sync with
-    ``getBrushBinding`` in
+    be redrawn when the brush leaves no choice. Only resolves references by
+    index, not by ID or name. Keep in sync with ``getBrushBinding`` in
     ``frontend/lib/src/components/elements/EChartsChart/selectionModel.ts``.
     """
-    grid_entries = list(_iter_config_entries(option.get("grid")))
-    implicit_grid_count = 1 if ("xAxis" in option or "yAxis" in option) else 0
-    grid_count = max(len(grid_entries), implicit_grid_count)
 
-    def get_targets(component_key: str, entries: list[dict[str, Any]]) -> list[int]:
-        index_option = brush.get(f"{component_key}Index")
-        id_option = brush.get(f"{component_key}Id")
-        name_option = brush.get(f"{component_key}Name")
-        if index_option is None and id_option is None and name_option is None:
-            return []
-        if index_option == "none" or index_option is False:
-            return []
-        max_count = grid_count if component_key == "grid" else len(entries)
-        if index_option == "all":
-            return list(range(max_count))
-        if index_option is not None:
-            raw_targets = (
-                index_option
-                if isinstance(index_option, (list, tuple))
-                else [index_option]
-            )
-            return [
-                int(item)
-                for item in raw_targets
-                if _is_index(item) and int(item) < max_count
-            ]
-        attr = "id" if id_option is not None else "name"
-        raw_keys = id_option if id_option is not None else name_option
-        raw_key_list = raw_keys if isinstance(raw_keys, (list, tuple)) else [raw_keys]
-        target_keys = {
-            key for item in raw_key_list if (key := _to_component_key(item)) is not None
-        }
-        if not target_keys:
-            return []
-        return [
-            i
-            for i, entry in enumerate(entries)
-            if _to_component_key(entry.get(attr)) in target_keys
-        ]
+    def get_targets(key: str, count: int) -> list[int]:
+        target = brush.get(key)
+        if target == "all":
+            return list(range(count))
+        targets = target if isinstance(target, (list, tuple)) else [target]
+        return [index for index in targets if _is_index(index)]
 
-    grid_index_by_id: dict[str, int] = {}
-    for i, grid in enumerate(grid_entries):
-        if (grid_key := _to_component_key(grid.get("id"))) is not None:
-            grid_index_by_id.setdefault(grid_key, i)
-
-    def resolve_axis_grid(axis: dict[str, Any]) -> int | None:
-        grid_index = axis.get("gridIndex")
-        if grid_index is not None:
-            return (
-                int(grid_index)
-                if _is_index(grid_index) and int(grid_index) < grid_count
-                else None
-            )
-        if (grid_key := _to_component_key(axis.get("gridId"))) is not None:
-            return grid_index_by_id.get(grid_key)
-        return 0 if grid_count > 0 else None
-
-    grids = set(get_targets("grid", grid_entries))
-    for component_key in ("xAxis", "yAxis"):
-        axes = list(_iter_config_entries(option.get(component_key)))
-        for index in get_targets(component_key, axes):
-            resolved_grid = resolve_axis_grid(axes[index])
-            if resolved_grid is not None:
-                grids.add(resolved_grid)
-    return len(grids) == 1
+    # A chart with axes has a grid even if the option doesn't configure one.
+    has_axes = "xAxis" in option or "yAxis" in option
+    grid_count = max(len(list(_iter_config_entries(option.get("grid")))), has_axes)
+    grids = set(get_targets("gridIndex", grid_count))
+    for axis_key in ("xAxis", "yAxis"):
+        axes = list(_iter_config_entries(option.get(axis_key)))
+        for index in get_targets(f"{axis_key}Index", len(axes)):
+            axis = axes[index] if index < len(axes) else {"gridIndex": None}
+            grid_index = axis.get("gridIndex", 0)
+            if not _is_index(grid_index) or axis.get("gridId") is not None:
+                # -1 stands for an unknown grid, so that the area isn't placed.
+                grid_index = -1
+            grids.add(grid_index)
+    return len(grids) == 1 and grids.pop() in range(grid_count)
 
 
 def _validate_areas(
@@ -844,7 +794,7 @@ def _validate_areas(
             if not _brush_has_single_target(option, brushes[brush_index]):
                 dropped.append(
                     f"`brush` {brush_index} must target exactly one Cartesian grid "
-                    "(for example, with `xAxisIndex` or `xAxisId`) to place an area"
+                    "by index (for example, with `xAxisIndex`) to place an area"
                 )
                 continue
         areas.append(
@@ -1931,7 +1881,8 @@ class EChartsMixin:
             - If a ``brush`` covers several grids, such as a price chart above
               a volume chart, its areas can't be set because they don't record
               their grid. The same applies to a ``brush`` without an axis or
-              grid target.
+              grid target, or if the chart refers to the axes or grids of the
+              brush by ID or name instead of by index.
             - Only the browser knows which items an area covers. The run that
               sets an area returns the validated selection without computing
               which items the area covers. If the browser adjusts the

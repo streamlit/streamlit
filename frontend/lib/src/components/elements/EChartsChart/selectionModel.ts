@@ -568,69 +568,11 @@ function toComponentList(value: unknown): Array<Record<string, unknown>> {
   )
 }
 
-/**
- * Convert an ECharts component ``id`` or ``name`` to its string key. Returns
- * ``null`` for the ones ECharts generates, which contain a NUL separator.
- */
-function toComponentKey(value: unknown): string | null {
-  if (typeof value === "number") {
-    return String(value)
-  }
-  if (typeof value === "string" && !value.includes("\0")) {
-    return value
-  }
-  return null
-}
-
-/**
- * Resolve a brush's ``*Index`` / ``*Id`` / ``*Name`` selector to matching
- * component indices, mirroring ECharts' ``queryReferringComponents``.
- */
-function resolveTargetIndices(
-  brush: Record<string, unknown>,
-  componentKey: "grid" | "xAxis" | "yAxis",
-  components: Array<Record<string, unknown>>
-): number[] {
-  const indexOption = brush[`${componentKey}Index`]
-  const idOption = brush[`${componentKey}Id`]
-  const nameOption = brush[`${componentKey}Name`]
-  if (
-    isNullOrUndefined(indexOption) &&
-    isNullOrUndefined(idOption) &&
-    isNullOrUndefined(nameOption)
-  ) {
-    return []
-  }
-  if (indexOption === "none" || indexOption === false) {
-    return []
-  }
-  if (indexOption === "all") {
-    return Array.from({ length: components.length }, (_, index) => index)
-  }
-  if (!isNullOrUndefined(indexOption)) {
-    return getNumberArray(indexOption).filter(
-      index =>
-        Number.isInteger(index) && index >= 0 && index < components.length
-    )
-  }
-  const attr = !isNullOrUndefined(idOption) ? "id" : "name"
-  const rawTargets = !isNullOrUndefined(idOption) ? idOption : nameOption
-  const targetKeys = new Set(
-    (Array.isArray(rawTargets) ? rawTargets : [rawTargets])
-      .map(toComponentKey)
-      .filter((key): key is string => key !== null)
-  )
-  if (targetKeys.size === 0) {
-    return []
-  }
-  const matched: number[] = []
-  components.forEach((component, index) => {
-    const key = toComponentKey(component[attr])
-    if (key !== null && targetKeys.has(key)) {
-      matched.push(index)
-    }
-  })
-  return matched
+/** Resolve a brush target, such as ``xAxisIndex``, to component indices. */
+function resolveTargetIndices(target: unknown, count: number): number[] {
+  return target === "all"
+    ? Array.from({ length: count }, (_, index) => index)
+    : getNumberArray(target)
 }
 
 /**
@@ -638,8 +580,9 @@ function resolveTargetIndices(
  *
  * ECharts can only place an area that names its grid, and the public payload
  * has no field for it. Returns ``null`` for a brush that covers several grids,
- * where the area could belong to any of them, or none. Keep in sync with
- * ``_brush_has_single_target`` in ``lib/streamlit/elements/echarts_chart.py``.
+ * where the area could belong to any of them, or none. Only resolves references
+ * by index, not by ID or name. Keep in sync with ``_brush_has_single_target`` in
+ * ``lib/streamlit/elements/echarts_chart.py``.
  */
 function getBrushBinding(
   liveOption: Record<string, unknown> | null,
@@ -649,42 +592,29 @@ function getBrushBinding(
   if (isNullOrUndefined(brush)) {
     return null
   }
-  const gridList = toComponentList(liveOption?.grid)
-  const resolveAxisGridIndex = (
-    axis: Record<string, unknown>
-  ): number | null => {
-    if (typeof axis.gridIndex === "number") {
-      return Number.isInteger(axis.gridIndex) &&
-        axis.gridIndex >= 0 &&
-        axis.gridIndex < gridList.length
-        ? axis.gridIndex
-        : null
-    }
-    const targetId = toComponentKey(axis.gridId)
-    if (targetId !== null) {
-      const matched = gridList.findIndex(
-        grid => toComponentKey(grid.id) === targetId
-      )
-      return matched >= 0 ? matched : null
-    }
-    return 0
-  }
+  const gridCount = toComponentList(liveOption?.grid).length
   const getGridsOfAxes = (axisKey: "xAxis" | "yAxis"): number[] => {
     const axes = toComponentList(liveOption?.[axisKey])
-    return resolveTargetIndices(brush, axisKey, axes)
-      .map(index => resolveAxisGridIndex(axes[index]))
-      .filter((gridIndex): gridIndex is number => gridIndex !== null)
+    return resolveTargetIndices(brush[`${axisKey}Index`], axes.length).map(
+      index => {
+        const axis = axes[index]
+        // -1 stands for an unknown grid, so that the area isn't placed.
+        if (isNullOrUndefined(axis) || !isNullOrUndefined(axis.gridId)) {
+          return -1
+        }
+        return typeof axis.gridIndex === "number" ? axis.gridIndex : 0
+      }
+    )
   }
   const grids = new Set([
-    ...resolveTargetIndices(brush, "grid", gridList),
+    ...resolveTargetIndices(brush.gridIndex, gridCount),
     ...getGridsOfAxes("xAxis"),
     ...getGridsOfAxes("yAxis"),
   ])
-  if (grids.size !== 1) {
-    return null
-  }
   const [gridIndex] = grids
-  return { gridIndex }
+  return grids.size === 1 && gridIndex >= 0 && gridIndex < gridCount
+    ? { gridIndex }
+    : null
 }
 
 /**

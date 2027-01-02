@@ -758,53 +758,6 @@ describe("selections set from Python", () => {
     expect(getValue().selected).toEqual([[0, "main", [2]]])
   })
 
-  it.each([
-    ["restoring it", undefined],
-    ["Python clears it", toJson()],
-  ])(
-    "keeps updating a chart whose selected edge is gone when %s",
-    (_, selectionState) => {
-      const { chart, instance, result, update } = setup({
-        animation: false,
-        series: [
-          {
-            type: "graph",
-            layout: "circular",
-            selectedMode: "multiple",
-            data: [{ name: "a" }, { name: "b" }],
-            links: [{ source: "a", target: "b" }],
-          },
-        ],
-      })
-      act(() => {
-        chart.dispatchAction({
-          type: "select",
-          seriesIndex: 0,
-          dataIndex: 0,
-          dataType: "edge",
-        })
-      })
-      flushTimers()
-
-      const treemap = {
-        animation: false,
-        series: [{ type: "treemap", data: [{ name: "A", value: 1 }] }],
-      }
-      chart.setOption(treemap as echarts.EChartsOption, true)
-      if (selectionState !== undefined) {
-        update({ spec: JSON.stringify(treemap), selectionState })
-      } else {
-        act(() => {
-          result.current.restoreSelection(instance)
-        })
-      }
-
-      // ECharts ignores every later update after it fails to select an item.
-      chart.setOption({ title: { text: "Updated" } })
-      expect(chart.getOption().title).toBeDefined()
-    }
-  )
-
   it("keeps graph nodes and edges separate", () => {
     const { update } = setup({
       animation: false,
@@ -951,44 +904,6 @@ describe("selections set from Python", () => {
     expect(getValue()).toEqual({ selected: [], areas: [] })
   })
 
-  it("skips empty brush dispatches on point-only charts while still clearing active brushes", () => {
-    const pointOnly = setup({
-      animation: false,
-      xAxis: { type: "category", data: ["a", "b", "c"] },
-      yAxis: {},
-      series: [{ type: "bar", selectedMode: "multiple", data: [1, 2, 3] }],
-    })
-    const pointOnlyDispatchSpy = vi.spyOn(pointOnly.chart, "dispatchAction")
-
-    pointOnly.update({ selectionState: toJson([[0, "main", [1]]]) })
-    pointOnly.update({ selectionState: toJson() })
-    flushTimers()
-
-    const brushCalls = pointOnlyDispatchSpy.mock.calls.filter(
-      ([payload]) => (payload as { type?: string }).type === "brush"
-    )
-    expect(brushCalls).toEqual([])
-
-    const withBrush = setup(SCATTER)
-    withBrush.update({
-      selectionState: toJson([], [[0, "lineX", [0.5, 2.5]]]),
-    })
-    flushTimers()
-    expect(getValue().areas).toHaveLength(1)
-
-    const withBrushDispatchSpy = vi.spyOn(withBrush.chart, "dispatchAction")
-    withBrush.update({ selectionState: toJson() })
-    flushTimers()
-
-    expect(withBrushDispatchSpy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        type: "brush",
-        areas: [],
-      })
-    )
-    expect(getValue().areas).toEqual([])
-  })
-
   it("reports the corrected value when items don't exist", () => {
     const { update } = setup(SCATTER)
     update({ selectionState: toJson([[0, "main", [1, 99]]]) })
@@ -1000,51 +915,21 @@ describe("selections set from Python", () => {
 
   it.each([
     ["a single grid of several", { xAxisIndex: 1 }, [[1, "main", [0]]], 1],
-    [
-      "an xAxisId on the second grid",
-      { xAxisId: "right-x" },
-      [[1, "main", [0]]],
-      1,
-    ],
-    [
-      "a yAxisId on the second grid",
-      { yAxisId: "right-y" },
-      [[1, "main", [0]]],
-      1,
-    ],
-    [
-      "a gridId and xAxisId on the second grid",
-      { gridId: "right-grid", xAxisId: "right-x" },
-      [[1, "main", [0]]],
-      1,
-    ],
-    [
-      "an xAxisName on the second grid",
-      { xAxisName: "Right X" },
-      [[1, "main", [0]]],
-      1,
-    ],
-    ["several grids by index", { xAxisIndex: "all" }, [], 0],
-    ["several grids by xAxisId", { xAxisId: ["left-x", "right-x"] }, [], 0],
-    [
-      "two grids via xAxisId and yAxisId",
-      { xAxisId: "left-x", yAxisId: "right-y" },
-      [],
-      0,
-    ],
+    ["several grids", { xAxisIndex: "all" }, [], 0],
+    ["an unknown axis", { xAxisIndex: -1 }, [], 0],
+    ["an axis by ID", { xAxisId: "right-x" }, [], 0],
+    ["an axis whose grid is set by ID", { xAxisIndex: [0, 2] }, [], 0],
     ["no component", {}, [], 0],
   ])("places an area for a brush on %s", (_, brush, selected, areaCount) => {
     const { update } = setup({
       animation: false,
-      grid: [
-        { id: "left-grid", width: 200 },
-        { id: "right-grid", left: 320, width: 200 },
-      ],
+      grid: [{ width: 200 }, { id: "right-grid", left: 320, width: 200 }],
       xAxis: [
-        { id: "left-x", name: "Left X", min: 0, max: 5 },
-        { id: "right-x", name: "Right X", gridIndex: 1, min: 0, max: 5 },
+        { min: 0, max: 5 },
+        { id: "right-x", gridIndex: 1, min: 0, max: 5 },
+        { gridId: "right-grid", min: 0, max: 5 },
       ],
-      yAxis: [{ id: "left-y" }, { id: "right-y", gridIndex: 1 }],
+      yAxis: [{}, { gridIndex: 1 }],
       brush,
       series: [
         { type: "scatter", data: [[1, 1]] },
@@ -1071,36 +956,4 @@ describe("selections set from Python", () => {
     expect(getValue().selected).toEqual(selected)
     expect(getValue().areas).toHaveLength(areaCount)
   })
-
-  it.each([
-    ["a single named grid", { xAxisIndex: 1 }, [[1, "main", [0]]], 1],
-    ["several named grids", { xAxisIndex: "all" }, [], 0],
-    ["a negative axis index", { xAxisIndex: -1 }, [], 0],
-  ])(
-    "resolves gridId bindings for a brush on %s",
-    (_, brush, selected, areaCount) => {
-      const { update } = setup({
-        animation: false,
-        grid: [
-          { id: "top", width: 200 },
-          { id: "bottom", left: 320, width: 200 },
-        ],
-        xAxis: [
-          { gridId: "top", min: 0, max: 5 },
-          { gridId: "bottom", min: 0, max: 5 },
-        ],
-        yAxis: [{ gridId: "top" }, { gridId: "bottom" }],
-        brush,
-        series: [
-          { type: "scatter", data: [[1, 1]] },
-          { type: "scatter", xAxisIndex: 1, yAxisIndex: 1, data: [[1, 1]] },
-        ],
-      })
-      update({ selectionState: toJson([], [[0, "lineX", [0.5, 2.5]]]) })
-      flushTimers()
-
-      expect(getValue().selected).toEqual(selected)
-      expect(getValue().areas).toHaveLength(areaCount)
-    }
-  )
 })

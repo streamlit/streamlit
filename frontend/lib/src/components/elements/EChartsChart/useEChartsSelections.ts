@@ -194,21 +194,6 @@ function brushSelectDispatcher(
 }
 
 /**
- * Whether the chart can have a brush. The stored areas don't tell whether one is
- * drawn, because ECharts reports a new brush only after its throttle.
- */
-function hasBrushComponent(chart: EChartsSelectionInstance): boolean {
-  let hasBrush = false
-  // Call as a method so ECharts keeps its ``this``.
-  ;(chart as ModelReader)
-    .getModel?.()
-    .eachComponent({ mainType: "brush" }, () => {
-      hasBrush = true
-    })
-  return hasBrush
-}
-
-/**
  * Run ``run`` with every brush component's throttle disabled, so the
  * ``brushSelected`` it triggers fires on this turn.
  *
@@ -674,7 +659,6 @@ export function useEChartsSelections(
       const captureHitTest = (raw: unknown): void => {
         brushSelection = (raw as BrushSelectedParams).batch ?? []
       }
-      const shouldUpdateBrushes = hasBrushComponent(chart)
       isRestoringRef.current = true
       try {
         dispatchPointSelection(
@@ -685,18 +669,16 @@ export function useEChartsSelections(
           ) ?? [],
           "unselect"
         )
-        if (shouldUpdateBrushes) {
-          chart.on("brushSelected", captureHitTest)
-          const scheduledHitTest = brushSelectDispatcher(chart)
-          runWithSynchronousBrushHitTest(chart, () => {
-            // Without a ``brushIndex``, this clears the areas of every brush.
-            dispatchBrush(chart, { areas: [] })
-            for (const [brushIndex, areas] of brushes) {
-              dispatchBrush(chart, { brushIndex, areas })
-            }
-          })
-          scheduledHitTest?.clear?.()
-        }
+        chart.on("brushSelected", captureHitTest)
+        const scheduledHitTest = brushSelectDispatcher(chart)
+        runWithSynchronousBrushHitTest(chart, () => {
+          // Without a ``brushIndex``, this clears the areas of every brush.
+          dispatchBrush(chart, { areas: [] })
+          for (const [brushIndex, areas] of brushes) {
+            dispatchBrush(chart, { brushIndex, areas })
+          }
+        })
+        scheduledHitTest?.clear?.()
         // A returned selection lists brushed items too. Selecting those would
         // keep them selected after the user moves the brush away.
         chart.on("selectchanged", captureNative)
@@ -707,9 +689,7 @@ export function useEChartsSelections(
         )
       } finally {
         isRestoringRef.current = false
-        if (shouldUpdateBrushes) {
-          chart.off("brushSelected", captureHitTest)
-        }
+        chart.off("brushSelected", captureHitTest)
         chart.off("selectchanged", captureNative)
       }
 
