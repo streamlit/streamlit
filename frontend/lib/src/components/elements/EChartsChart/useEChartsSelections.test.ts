@@ -4206,6 +4206,48 @@ describe("useEChartsSelections", () => {
     expect(widgetMgr.setStringValue).not.toHaveBeenCalled()
   })
 
+  it.each(["select", "unselect"])(
+    "keeps updating a chart after a type switch when it would %s a missing edge",
+    action => {
+      widgetMgr.getElementState.mockImplementation(
+        (_id: string, key: string) =>
+          key === "selectedPoints"
+            ? [{ seriesIndex: 0, dataType: "edge", dataIndex: [0] }]
+            : undefined
+      )
+      const chart = echarts.init(null, null, {
+        renderer: "svg",
+        ssr: true,
+        width: 600,
+        height: 400,
+      })
+      try {
+        // The stored edge comes from a graph that this chart showed before.
+        chart.setOption({
+          series: [{ type: "treemap", data: [{ name: "A", value: 1 }] }],
+        })
+        const instance = chart as unknown as EChartsSelectionInstance
+        const { result } = renderHook(() =>
+          useEChartsSelections(createElement("chart-id", "form-id"), widgetMgr)
+        )
+        act(() => {
+          result.current.bindSelections(instance)
+          if (action === "select") {
+            result.current.restoreSelection(instance)
+          } else {
+            result.current.onFormCleared()
+          }
+        })
+
+        // ECharts ignores every later update after it throws for an item.
+        chart.setOption({ title: { text: "Updated" } })
+        expect(chart.getOption().title).toBeDefined()
+      } finally {
+        chart.dispose()
+      }
+    }
+  )
+
   describe("when ECharts throws on a dispatched action", () => {
     const selectedPoints = [
       { seriesIndex: 0, dataIndex: [0] },
