@@ -1134,18 +1134,21 @@ class ScriptRunner:
             # Release the held refs before _on_script_finished collects orphans.
             # A rerun that replaced this run before its script started keeps
             # them held for the run that replaces it.
-            if ctx.has_script_started or rerun_exception_data is None:
+            replaced_before_script_started = (
+                rerun_exception_data is not None and not ctx.has_script_started
+            )
+            if not replaced_before_script_started:
                 # Restore held refs whenever the page still displays elements
                 # that depend on them: after a stop in callbacks, or after a
                 # stop or rerun cuts a fragment run short before it finishes
                 # redrawing (e.g., a lazy dataframe). The next run that redraws
                 # those elements releases the old refs for good.
+                fragment_run_cut_short = bool(rerun_data.fragment_id_queue) and (
+                    premature_stop or rerun_exception_data is not None
+                )
                 restore = (
                     finished_event == ScriptRunnerEvent.SCRIPT_STOPPED_IN_CALLBACKS
-                    or (
-                        bool(rerun_data.fragment_id_queue)
-                        and (premature_stop or rerun_exception_data is not None)
-                    )
+                    or fragment_run_cut_short
                 )
                 media_file_mgr.release_held_refs(
                     holder=self._ref_holder, restore=restore
@@ -1215,18 +1218,7 @@ class ScriptRunner:
         with self._join_wake_lock:
             self._join_wake_coordinator = None
 
-        if not premature_stop:
-            self._session_state.on_script_finished(
-                ctx.shared.widget_ids_this_run.snapshot(),
-                # Skip stale-widget cleanup when this run stopped for a rerun.
-                # st.rerun() can interrupt before later widgets register, so
-                # widget_ids_this_run would treat them as stale. The next run
-                # that completes still drops widgets that were not re-registered.
-                remove_stale_widgets=(
-                    ctx.has_script_started
-                    and event != ScriptRunnerEvent.SCRIPT_STOPPED_FOR_RERUN
-                ),
-            )
+        self._finish_session_state(ctx, event, premature_stop)
 
         # Signal that the script has finished. (We use SCRIPT_STOPPED_WITH_SUCCESS
         # even if we were stopped with an exception.)
@@ -1257,6 +1249,40 @@ class ScriptRunner:
         # script runs is low cost, since we aren't doing much work anyway.
         if config.get_option("runner.postScriptGC"):
             gc.collect(2)
+
+    def _finish_session_state(
+        self, ctx: ScriptRunContext, event: ScriptRunnerEvent, premature_stop: bool
+    ) -> None:
+        """Reset triggers and drop the state of widgets the run didn't redraw."""
+        if not premature_stop:
+            self._session_state.on_script_finished(
+                ctx.shared.widget_ids_this_run.snapshot(),
+                # Skip stale-widget cleanup when this run stopped for a rerun.
+                # st.rerun() can interrupt before later widgets register, so
+                # widget_ids_this_run would treat them as stale. The next run
+                # that completes still drops widgets that were not re-registered.
+                remove_stale_widgets=(
+                    ctx.has_script_started
+                    and event != ScriptRunnerEvent.SCRIPT_STOPPED_FOR_RERUN
+                ),
+            )
+        elif (
+            event == ScriptRunnerEvent.SCRIPT_STOPPED_IN_CALLBACKS
+            # A stop request can interrupt a fragment before its later widgets
+            # register, and a runner that replaced this one may already be
+            # using the session state.
+            and not self._requests.is_stop_requested()
+        ):
+            # The clients remove the widgets that the fragments run in the
+            # callbacks, such as a reopened dialog, didn't draw again. Drop
+            # their state too, so they don't come back with a value the browser
+            # no longer has. Widgets elsewhere on the page stay.
+            fragment_ids_run = sorted(ctx.shared.new_fragment_ids.snapshot())
+            self._session_state.on_script_finished(
+                ctx.shared.widget_ids_this_run.snapshot(),
+                remove_stale_widgets=bool(fragment_ids_run),
+                fragment_ids_run=fragment_ids_run,
+            )
 
     def _send_finished_event(
         self,

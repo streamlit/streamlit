@@ -366,7 +366,7 @@ class AppSessionTest(unittest.TestCase):
         session = _create_test_session()
         session._scriptrunner = MagicMock(spec=ScriptRunner)
         session._state = state
-        session._running_full_run = running_full_run
+        session._latest_run_is_full_run = running_full_run
 
         with patch("streamlit.runtime.app_session.ScriptRunner") as mock_scriptrunner:
             session.request_rerun(None)

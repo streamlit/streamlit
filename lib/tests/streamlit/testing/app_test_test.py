@@ -1798,6 +1798,60 @@ def test_stop_in_callback_reopened_dialog_drops_previous_content() -> None:
     assert at.title[0].value == "Main"
 
 
+def _stop_in_callback_row_editor_script(note_kwargs: dict[str, str]) -> None:
+    import streamlit as st
+
+    @st.dialog("Edit row")
+    def edit_row(row: int) -> None:
+        if row == 2:
+            st.text("read-only")
+            st.stop()
+        st.text(f"note={st.text_input('Note', **note_kwargs)!r}")
+
+    def open_row(row: int) -> None:
+        edit_row(row)
+        st.stop()
+
+    st.text_input("Filter", key="filter")
+    st.button("Row 1", key="row_1", on_click=open_row, args=(1,))
+    st.button("Row 2", key="row_2", on_click=open_row, args=(2,))
+
+
+@pytest.mark.parametrize(
+    ("note_kwargs", "value_after_reopen"),
+    [
+        ({}, ""),
+        ({"key": "note"}, ""),
+        ({"key": "note", "persist_state": "session"}, "edited"),
+    ],
+    ids=["unkeyed", "keyed", "persisted"],
+)
+def test_stop_in_callback_reopened_dialog_drops_omitted_widget_state(
+    note_kwargs: dict[str, str], value_after_reopen: str
+) -> None:
+    """A widget that a reopened dialog didn't draw loses its value, as after a
+    fragment run, unless it persists its state. Widgets on the kept page, which
+    the callback didn't draw either, keep theirs.
+    """
+    at = AppTest.from_function(
+        _stop_in_callback_row_editor_script, kwargs={"note_kwargs": note_kwargs}
+    ).run()
+    at.text_input(key="filter").set_value("kept").run()
+
+    at.button(key="row_1").click().run()
+    at.text_input[1].set_value("edited").run()
+    assert at.text.values == ["note='edited'"]
+
+    at.button(key="row_2").click().run()
+    assert at.text.values == ["read-only"]
+    assert [t.label for t in at.text_input] == ["Filter"]
+
+    at.button(key="row_1").click().run()
+    assert at.text.values == [f"note={value_after_reopen!r}"]
+    assert at.text_input[1].value == value_after_reopen
+    assert at.session_state["filter"] == "kept"
+
+
 def test_stop_in_callback_container_replaces_element() -> None:
     """A container that a stopping callback writes over an element replaces
     it instead of failing to parse.

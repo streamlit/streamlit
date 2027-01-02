@@ -208,27 +208,18 @@ class DataframeSourceManager:
         arrow_bytes = dataframe_util.convert_arrow_table_to_arrow_bytes(table)
         return arrow_bytes, offset
 
-    def clear_session_refs(
-        self,
-        session_id: str | None = None,
-        *,
-        fragment_ids: set[str] | list[str] | tuple[str, ...] | None = None,
-    ) -> None:
-        """Drop coordinate references for a session (does not delete sources).
+    def clear_session_refs(self, session_id: str | None = None) -> None:
+        """Drop a session's coordinate references, including held ones.
 
-        Call without ``fragment_ids`` on session shutdown, which also drops
-        the references a run holds. With ``fragment_ids``, only refs owned by
-        those fragments are dropped, while refs in the app body and other
-        fragments stay active. Sources are actually removed by
-        ``remove_orphaned_sources``.
+        Call on session shutdown. This does not delete sources:
+        ``remove_orphaned_sources`` does.
         """
         if session_id is None:
             session_id = _get_session_id()
 
         with self._lock:
-            self._pop_session_refs(session_id, fragment_ids)
-            if fragment_ids is None:
-                self._held_sources_by_session.pop(session_id, None)
+            self._sources_by_session_and_coord.pop(session_id, None)
+            self._held_sources_by_session.pop(session_id, None)
 
     def hold_session_refs(
         self,
@@ -254,6 +245,8 @@ class DataframeSourceManager:
 
         with self._lock:
             refs = self._pop_session_refs(session_id, fragment_ids)
+            if not refs:
+                return
             holds = self._held_sources_by_session.setdefault(session_id, {})
             # Merge into any refs this holder kept from a callback-triggered
             # rerun, letting newer refs at the same coordinates win.
@@ -269,12 +262,12 @@ class DataframeSourceManager:
         """Release the refs that ``hold_session_refs`` moved aside for
         ``holder``.
 
-        With ``restore``, they become the session's refs again, because the
-        run stopped in its callbacks and the page still shows those
-        dataframes. When two holders or a later registration share the same
-        coordinates, the newer registration wins regardless of restore order.
-        Otherwise, ``remove_orphaned_sources`` can delete the sources they
-        used.
+        With ``restore=True``, they become the session's active refs again (for
+        example, when a run ends without redrawing those dataframes, such as
+        stopping in its callbacks). When two holders or a later registration
+        share the same coordinates, the newer registration wins regardless of
+        restore order. With ``restore=False``, the refs are dropped, so
+        ``remove_orphaned_sources`` can delete unused sources.
         """
         if session_id is None:
             session_id = _get_session_id()

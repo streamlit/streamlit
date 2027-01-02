@@ -253,14 +253,15 @@ def test_clear_session_refs_only_affects_target_session() -> None:
     mgr.load_chunk(reg_s2.session_id, reg_s2.source_id, 0, 5, None)
 
 
-def test_clear_session_refs_only_affects_target_fragments() -> None:
+def test_hold_session_refs_only_affects_target_fragments() -> None:
     """Fragment reruns prune only refs owned by rerun fragments."""
     mgr = DataframeSourceManager()
     body = _register(mgr, coordinates="body", fragment_id=None)
     frag_a = _register(mgr, coordinates="frag-a", fragment_id="a")
     frag_b = _register(mgr, coordinates="frag-b", fragment_id="b")
 
-    mgr.clear_session_refs("s1", fragment_ids=["a"])
+    mgr.hold_session_refs("s1", holder="run", fragment_ids=["a"])
+    mgr.release_held_refs(holder="run", restore=False, session_id="s1")
     mgr.remove_orphaned_sources()
 
     with pytest.raises(DataframeSourceError):
@@ -270,12 +271,13 @@ def test_clear_session_refs_only_affects_target_fragments() -> None:
     mgr.load_chunk(frag_b.session_id, frag_b.source_id, 0, 5, None)
 
 
-def test_clear_session_refs_fragment_empty_list_is_noop() -> None:
+def test_hold_session_refs_fragment_empty_list_is_noop() -> None:
     """An empty fragment-id list leaves existing refs untouched."""
     mgr = DataframeSourceManager()
     reg = _register(mgr, coordinates="frag-a", fragment_id="a")
 
-    mgr.clear_session_refs("s1", fragment_ids=[])
+    mgr.hold_session_refs("s1", holder="run", fragment_ids=[])
+    mgr.release_held_refs(holder="run", restore=False, session_id="s1")
     mgr.remove_orphaned_sources()
 
     mgr.load_chunk(reg.session_id, reg.source_id, 0, 5, None)
@@ -307,25 +309,27 @@ def test_get_fragment_id_without_thread_state_returns_none() -> None:
         assert _get_fragment_id() is None
 
 
-def test_clear_session_refs_fragment_ids_unknown_session_is_noop() -> None:
+def test_hold_session_refs_fragment_ids_unknown_session_is_noop() -> None:
     """Passing fragment_ids for a session with no refs leaves other sources intact."""
     mgr = DataframeSourceManager()
     reg = _register(mgr, session_id="s1", coordinates="frag-a", fragment_id="a")
 
     # "unknown" was never registered, so it has no coordinate map and the call
     # returns early without touching the registered "s1" source.
-    mgr.clear_session_refs("unknown", fragment_ids=["a"])
+    mgr.hold_session_refs("unknown", holder="run", fragment_ids=["a"])
+    mgr.release_held_refs(holder="run", restore=False, session_id="unknown")
 
     assert mgr.get_source_count() == 1
     mgr.load_chunk(reg.session_id, reg.source_id, 0, 5, None)
 
 
-def test_clear_session_refs_fragment_removes_emptied_session_entry() -> None:
-    """Clearing a session's only fragment ref drops the session's coordinate map."""
+def test_hold_session_refs_fragment_removes_emptied_session_entry() -> None:
+    """Holding a session's only fragment ref drops the session's coordinate map."""
     mgr = DataframeSourceManager()
     reg = _register(mgr, session_id="s1", coordinates="frag-a", fragment_id="a")
 
-    mgr.clear_session_refs("s1", fragment_ids=["a"])
+    mgr.hold_session_refs("s1", holder="run", fragment_ids=["a"])
+    mgr.release_held_refs(holder="run", restore=False, session_id="s1")
 
     # The session's single coordinate was fragment-owned, so after removing it
     # the now-empty coordinate map is popped entirely.

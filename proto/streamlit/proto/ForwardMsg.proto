@@ -248,8 +248,8 @@ message RunDelivery {
   // Fragments whose bodies ran in the run's widget callbacks, such as a
   // dialog that a callback opened. Set only with FINISHED_IN_CALLBACKS. These
   // fragments replace their earlier content, as after a fragment run, while
-  // the rest of the page stays. Other elements the callbacks wrote, even
-  // inside a fragment, redraw no fragment.
+  // the rest of the page stays. Other callback writes, even inside a
+  // fragment, don't make that fragment drop its other content.
   repeated string fragment_ids_run_in_callbacks = 2;
 }
 

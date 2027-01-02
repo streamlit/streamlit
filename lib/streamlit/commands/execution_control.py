@@ -104,9 +104,9 @@ def stop() -> NoReturn:  # type: ignore[misc] # ty: ignore[invalid-implicit-retu
     The rest of the app reflects the new Session State values the next time it
     reruns. Keep the following in mind:
 
-    - Other elements that the callback displays start at the top of their
-      container, such as the main area or the sidebar, and replace the
-      elements there, including a whole container at that position.
+    - Elements other than dialogs and toasts that the callback displays are
+      written at the top of their container (such as the main area or the
+      sidebar) and replace what is there, even a whole container.
     - Don't change a widget's value through its key in such a callback. The
       widget keeps showing its old value and sends it back on the next rerun,
       which can also call the widget's ``on_change`` callback.
@@ -119,37 +119,50 @@ def stop() -> NoReturn:  # type: ignore[misc] # ty: ignore[invalid-implicit-retu
 
     Examples
     --------
-    >>> import streamlit as st
-    >>>
-    >>> name = st.text_input("Name")
-    >>> if not name:
-    >>>   st.warning('Please input a name.')
-    >>>   st.stop()
-    >>> st.success("Thank you for inputting a name.")
+    Stop the script until the user enters a name:
+
+    .. code-block:: python
+       :filename: streamlit_app.py
+
+       import streamlit as st
+
+       name = st.text_input("Name")
+       if not name:
+           st.warning("Please input a name.")
+           st.stop()
+       st.success("Thank you for inputting a name.")
 
     Call ``st.stop()`` at the end of a callback to open a dialog without
     rerunning the app:
 
-    >>> import streamlit as st
-    >>>
-    >>> @st.dialog("Details")
-    >>> def details(item):
-    >>>     st.write(f"Details for {item}")
-    >>>
-    >>> def show_details(item):
-    >>>     details(item)
-    >>>     st.stop()
-    >>>
-    >>> for item in ["Apples", "Pears"]:
-    >>>     st.button(item, on_click=show_details, args=(item,))
+    .. code-block:: python
+       :filename: streamlit_app.py
+
+       import streamlit as st
+
+
+       @st.dialog("Details")
+       def details(item):
+           st.write(f"Details for {item}")
+
+
+       def show_details(item):
+           details(item)
+           st.stop()
+
+
+       for item in ["Apples", "Pears"]:
+           st.button(item, on_click=show_details, args=(item,))
 
     """
     ctx = get_script_run_ctx()
 
     if ctx and ctx.script_requests:
-        if ThreadState.get().run_location == RunLocation.CALLBACK:
-            # Halt the callback without a stop request, so the script runner
-            # can still run the script when the page is only partly drawn.
+        if not ctx.has_script_started:
+            # Only widget callbacks, and the dialogs or fragments they call, run
+            # before the script starts. Halt them without a stop request, so the
+            # script runner can still run the script when the page is only
+            # partly drawn.
             raise StopException()
         ctx.script_requests.request_stop()
         _force_yield_point()

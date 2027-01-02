@@ -2245,6 +2245,37 @@ class ScriptRunnerTest(unittest.TestCase):
         mock_on_script_finished.assert_called_once()
         assert mock_on_script_finished.call_args.kwargs["remove_stale_widgets"] is True
 
+    @parameterized.expand([("stopped_by_callback", False), ("replaced", True)])
+    def test_stop_in_callbacks_cleans_up_only_fragments_that_ran(
+        self, _name: str, stop_requested: bool
+    ) -> None:
+        """A run that a callback stopped removes stale widgets only of the
+        fragments that ran in its callbacks. A runner that was told to stop, as
+        when another one replaces it, leaves the shared state alone, because its
+        callbacks may not have drawn all their widgets.
+        """
+        scriptrunner = TestScriptRunner("good_script.py")
+        if stop_requested:
+            scriptrunner.request_stop()
+        ctx = _finished_run_ctx(has_script_started=False)
+        ctx.shared.new_fragment_ids.snapshot.return_value = frozenset({"dialog"})
+        with patch.object(
+            SessionState, "on_script_finished"
+        ) as mock_on_script_finished:
+            scriptrunner._on_script_finished(
+                ctx,
+                ScriptRunnerEvent.SCRIPT_STOPPED_IN_CALLBACKS,
+                premature_stop=True,
+                run_descriptor=RunDescriptor.create(),
+            )
+
+        if stop_requested:
+            mock_on_script_finished.assert_not_called()
+        else:
+            mock_on_script_finished.assert_called_once_with(
+                frozenset(), remove_stale_widgets=True, fragment_ids_run=["dialog"]
+            )
+
     def test_dg_stack_preserved_for_fragment_rerun(self):
         """Tests that the dg_stack and cursor are preserved for a fragment rerun.
 

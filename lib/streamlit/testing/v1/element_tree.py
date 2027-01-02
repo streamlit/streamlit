@@ -3402,8 +3402,8 @@ class Block:
     proto: Any = field(repr=False)
     root: ElementTree = field(repr=False)
     _block_id: str = field(repr=False, default="", init=False)
-    # The ``Block`` proto's ``type`` field, set when a delta creates the block.
-    # Decides whether a later block at its position keeps its children.
+    # Which case of the Block proto's ``type`` oneof created this block, or
+    # None for a placeholder. See _keeps_children.
     _block_type: str | None = field(repr=False, default=None, init=False)
 
     def __init__(

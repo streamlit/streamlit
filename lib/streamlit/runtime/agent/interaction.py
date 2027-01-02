@@ -339,9 +339,10 @@ class AgentSessionClient(SessionClient):
     def _drop_deltas_redrawn_in_callbacks(
         self, fragment_ids_run: frozenset[str]
     ) -> None:
-        """Drop older deltas at or under the elements, and the containers of
-        the fragments in ``fragment_ids_run``, that a run's widget callbacks
-        wrote before the run stopped in them.
+        """After a run stops in its widget callbacks, drop the older deltas that
+        the callbacks' writes replace: those at or under each element the
+        callbacks wrote, and those under the containers of the fragments in
+        ``fragment_ids_run``.
 
         Nothing reran, so the rest of the page stays. An element the callbacks
         wrote, such as a toast or a placeholder's new value, replaces what was

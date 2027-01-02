@@ -316,17 +316,7 @@ class LocalScriptRunner(ScriptRunner):
         premature_stop: bool,
         run_descriptor: RunDescriptor,
     ) -> None:
-        # Do not drop unseen widgets when the script stopped for a rerun
-        # (later widgets never registered). Keep this gate in sync with
-        # ScriptRunner._on_script_finished.
-        if not premature_stop:
-            self._session_state.on_script_finished(
-                ctx.shared.widget_ids_this_run.snapshot(),
-                remove_stale_widgets=(
-                    ctx.has_script_started
-                    and event != ScriptRunnerEvent.SCRIPT_STOPPED_FOR_RERUN
-                ),
-            )
+        self._finish_session_state(ctx, event, premature_stop)
 
         # Signal that the script has finished. (We use SCRIPT_STOPPED_WITH_SUCCESS
         # even if we were stopped with an exception.)

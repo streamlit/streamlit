@@ -24,7 +24,7 @@ def test_st_stop_stops_script(app: Page):
     expect(app.get_by_test_id("stText")).to_have_text("Text before stop")
 
 
-def test_st_stop_in_callback_keeps_page_without_rerun(app: Page):
+def test_st_stop_in_callback_keeps_page_without_rerun(app: Page) -> None:
     """st.stop() in a callback runs the callback but doesn't rerun the app."""
     expect_markdown(app, "App runs: 1")
 

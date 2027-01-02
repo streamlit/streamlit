@@ -289,6 +289,8 @@ class MediaFileManager:
 
         with self._lock:
             refs = self._files_by_session_and_coord.pop(session_id, {})
+            if not refs:
+                return
             holds = self._held_files_by_session.setdefault(session_id, {})
             # Merge into any refs this holder kept from a callback-triggered
             # rerun, letting newer refs at the same coordinates win.
@@ -301,10 +303,11 @@ class MediaFileManager:
         """Release the references that `hold_session_refs` moved aside for
         ``holder``.
 
-        With ``restore``, they become the session's references again, because
-        the run stopped in its callbacks and the page still shows those files.
-        A file added at the same coordinates since then keeps its reference.
-        Otherwise, `remove_orphaned_files` can delete the files they used.
+        With ``restore=True``, they become the session's active references again
+        (for example, when a run ends without redrawing the page, such as
+        stopping in its callbacks). Any file added at the same coordinates since
+        the hold keeps its reference. With ``restore=False``, the references are
+        dropped, so `remove_orphaned_files` can delete unused files.
 
         Safe to call from any thread.
         """
@@ -313,13 +316,21 @@ class MediaFileManager:
 
         with self._lock:
             holds = self._held_files_by_session.get(session_id, {})
+            holders = list(holds)
             held_refs = holds.pop(holder, {})
             if not holds:
                 self._held_files_by_session.pop(session_id, None)
             if not restore or not held_refs:
                 return
+            # A hold takes all of the session's references, so a hold that
+            # started later has the newer file at any coordinates both hold.
+            newer_coordinates = set[str]().union(
+                *(holds[newer] for newer in holders[holders.index(holder) + 1 :])
+            )
             session_refs = self._files_by_session_and_coord[session_id]
             for coordinates, file_id in held_refs.items():
+                if coordinates in newer_coordinates:
+                    continue
                 # A deferred download keeps its callable, not a stored file,
                 # until the user clicks it. `remove_deferred` may have revoked
                 # the callable since.

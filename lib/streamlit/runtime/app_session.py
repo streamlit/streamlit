@@ -277,7 +277,7 @@ class AppSession:
         self._scriptrunner: ScriptRunner | None = None
         # Whether the latest run that started is a full-app run. request_rerun
         # reads it to tell whether replacing the runner cuts a page short.
-        self._running_full_run = False
+        self._latest_run_is_full_run = False
         # Whether a full run was cut short before it drew the whole page, and
         # no full run has completed since. A callback's st.stop() then still
         # runs the script, so the page isn't left partly drawn.
@@ -747,7 +747,7 @@ class AppSession:
                 # tell it to shut down. We'll then spin up a new ScriptRunner, below, to
                 # handle the rerun immediately.
                 if self._state == AppSessionState.APP_IS_RUNNING and (
-                    self._running_full_run
+                    self._latest_run_is_full_run
                 ):
                     self._page_is_incomplete = True
                 self._scriptrunner.request_stop()
@@ -1154,7 +1154,7 @@ class AppSession:
                 self._client_state.page_script_hash = page_script_hash
 
             self._clear_queue(fragment_ids_this_run)
-            self._running_full_run = not fragment_ids_this_run
+            self._latest_run_is_full_run = not fragment_ids_this_run
 
             msg = self._create_new_session_message(
                 page_script_hash, run_descriptor, pages

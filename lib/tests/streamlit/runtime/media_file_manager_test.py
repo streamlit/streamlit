@@ -336,6 +336,36 @@ class MediaFileManagerTest(TestCase):
         refs = self.media_file_manager._files_by_session_and_coord["mock_session_id"]
         assert set(refs.values()) == file_ids
 
+    @parameterized.expand([(["old", "new"],), (["new", "old"],)])
+    @mock.patch(
+        "streamlit.runtime.media_file_manager._get_session_id",
+        MagicMock(return_value="mock_session_id"),
+    )
+    def test_restore_keeps_newer_file_regardless_of_order(
+        self, restore_order: list[str]
+    ) -> None:
+        """When a replaced runner and its replacement both restore a file at the
+        same coordinates, the file that the replacement held wins.
+        """
+        first, second, third = list(ALL_FIXTURES.values())[:3]
+        self.media_file_manager.add(first["content"], first["mimetype"], "dialog")
+        self.media_file_manager.add(third["content"], third["mimetype"], "page")
+        session_refs = self.media_file_manager._files_by_session_and_coord
+        page_id = session_refs["mock_session_id"]["page"]
+
+        self.media_file_manager.hold_session_refs(holder="old")
+        # The old runner's callback redraws the dialog before it is replaced.
+        self.media_file_manager.add(second["content"], second["mimetype"], "dialog")
+        newer_id = session_refs["mock_session_id"]["dialog"]
+        self.media_file_manager.hold_session_refs(holder="new")
+
+        for holder in restore_order:
+            self.media_file_manager.release_held_refs(holder=holder, restore=True)
+        self.media_file_manager.remove_orphaned_files()
+
+        assert session_refs["mock_session_id"] == {"dialog": newer_id, "page": page_id}
+        assert set(self.media_file_manager._file_metadata) == {newer_id, page_id}
+
     @mock.patch(
         "streamlit.runtime.media_file_manager._get_session_id",
         MagicMock(return_value="mock_session_id"),

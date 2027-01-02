@@ -559,6 +559,9 @@ class PageTelemetryTest(DeltaGeneratorTestCase):
             ctx = get_script_run_ctx()
             assert ctx is not None
             ctx.reset()
+            # Call each command as the script body does. Before the script
+            # starts, as in a widget callback, st.stop() raises StopException.
+            ctx.on_script_start()
             ctx.gather_usage_stats = True
 
             # Call the API. This will often throw an exception due to missing
