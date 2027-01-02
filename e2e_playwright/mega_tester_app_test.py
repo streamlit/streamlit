@@ -228,12 +228,18 @@ def test_mega_tester_app_uploads_small_file(app_target: AppTarget) -> None:
         == "false"
     )
     if is_narrow and sidebar_expanded:
-        expect(main).to_have_attribute("inert", "")
-        # Press Escape rather than clicking: `press` focuses the button directly, so
-        # host chrome covering the iframe can't intercept it.
-        app_target.get_by_test_id("stSidebarCollapseButton").get_by_role(
-            "button"
-        ).press("Escape")
+        try:
+            expect(main).to_have_attribute("inert", "", timeout=5000)
+        except AssertionError:
+            # Apps that predate the modal overlay sidebar never mark `stMain` inert,
+            # and there the click on the uploader itself closes the sidebar.
+            pass
+        else:
+            # Press Escape rather than clicking: `press` focuses the button
+            # directly, so host chrome covering the iframe can't intercept it.
+            app_target.get_by_test_id("stSidebarCollapseButton").get_by_role(
+                "button"
+            ).press("Escape")
     expect(main).not_to_have_attribute("inert", "")
 
     uploader.scroll_into_view_if_needed()
