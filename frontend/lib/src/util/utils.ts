@@ -446,6 +446,18 @@ export function getElementId(element: Element): string | undefined {
   return undefined
 }
 
+/**
+ * If the element is bound to a URL query param, returns the param's key.
+ * Otherwise, returns undefined.
+ */
+export function getElementQueryParamKey(element: Element): string | undefined {
+  const queryParamKey = get(element as unknown as Record<string, unknown>, [
+    requireNonNull(element.type),
+    "queryParamKey",
+  ]) as unknown
+  return typeof queryParamKey === "string" ? queryParamKey : undefined
+}
+
 /** True if the given form ID is non-null and non-empty. */
 export function isValidFormId(formId?: string): formId is string {
   return notNullOrUndefined(formId) && formId.length > 0

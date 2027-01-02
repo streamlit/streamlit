@@ -275,6 +275,60 @@ def test_same_page_link_keeps_bound_params_and_clears_others(
     expect_no_exception(app)
 
 
+def test_page_link_sets_bound_widgets(app: Page, app_base_url: str) -> None:
+    """A link's query params replace bound params and set their widgets.
+
+    Regression test for https://github.com/streamlit/streamlit/issues/18717
+    """
+    goto_app(
+        app, build_app_url(app_base_url, path="/query-params", query={"number": "3"})
+    )
+    expect_prefixed_markdown(app, "Selected:", "3", exact_match=True)
+
+    _click_page_link(app, "Number 5")
+
+    expect(app).to_have_url(re.compile(r"\?number=5$"))
+    expect_prefixed_markdown(app, "Selected:", "5", exact_match=True)
+    expect(get_radio_option(app, "5").get_by_role("radio")).to_be_checked()
+
+    # The main-script widget takes the link's value. The page widget, which the
+    # link doesn't set, keeps its own.
+    _click_page_link(app, "EU region")
+
+    expect(app).to_have_url(re.compile(r"\?number=5&region=EU$"))
+    expect(get_radio_option(app, "EU").get_by_role("radio")).to_be_checked()
+    expect_prefixed_markdown(app, "Selected:", "5", exact_match=True)
+
+    # A default value resets the widget, and its param leaves the URL.
+    _click_page_link(app, "Default region")
+
+    expect(get_radio_option(app, "All").get_by_role("radio")).to_be_checked()
+    expect(app).to_have_url(re.compile(r"\?number=5$"))
+    expect_prefixed_markdown(app, "Selected:", "5", exact_match=True)
+    expect_no_exception(app)
+
+
+def test_page_link_to_another_page_sets_main_script_widget(
+    app: Page, app_base_url: str
+) -> None:
+    """A link to another page sets a main-script widget and keeps its param."""
+    goto_app(app, build_app_url(app_base_url, path="/query-params"))
+    expect(get_radio_option(app, "All").get_by_role("radio")).to_be_checked()
+
+    _click_page_link(app, "EU on other page")
+
+    expect(get_checkbox(app, "Toggle this")).to_be_visible()
+    expect(get_radio_option(app, "EU").get_by_role("radio")).to_be_checked()
+    expect(app).to_have_url(re.compile(r"[?&]region=EU(?:&|$)"))
+
+    # The next rerun keeps both the value and the param.
+    click_checkbox(app, "Toggle this")
+
+    expect(get_radio_option(app, "EU").get_by_role("radio")).to_be_checked()
+    expect(app).to_have_url(re.compile(r"[?&]region=EU(?:&|$)"))
+    expect_no_exception(app)
+
+
 def test_link_cannot_set_a_disabled_bound_widget(app: Page, app_base_url: str) -> None:
     """A link naming a widget the app shows as disabled is ignored.
 

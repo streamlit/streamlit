@@ -1279,11 +1279,16 @@ export class WidgetStateManager {
   /**
    * Filter query params for page navigation.
    * Preserves embed params and params bound to widgets, clears all others.
+   * Leaves out bound params that the link sets, since its values replace them.
    *
    * @param embedParams - The embed query params string (from preserveEmbedQueryParams)
+   * @param linkQueryString - The query string of the link, if it has one
    * @returns Filtered query string with embed + bound widget params
    */
-  public filterParamsForPageChange(embedParams: string): string {
+  public filterParamsForPageChange(
+    embedParams: string,
+    linkQueryString = ""
+  ): string {
     // If no widgets are bound, just return embed params
     if (this.paramKeyToWidgetId.size === 0) {
       return embedParams
@@ -1291,9 +1296,13 @@ export class WidgetStateManager {
 
     // Get current URL params for bound widgets
     const currentUrl = new URL(window.location.href)
+    const linkParams = new URLSearchParams(linkQueryString)
     const boundParamsObj: Record<string, string | string[]> = {}
 
     this.paramKeyToWidgetId.forEach((_, paramKey) => {
+      if (linkParams.has(paramKey)) {
+        return
+      }
       const values = currentUrl.searchParams.getAll(paramKey)
       if (values.length === 1) {
         boundParamsObj[paramKey] = values[0]

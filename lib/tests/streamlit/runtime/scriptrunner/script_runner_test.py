@@ -72,6 +72,8 @@ from streamlit.runtime.scriptrunner_utils.script_run_context import (
     get_script_run_ctx,
 )
 from streamlit.runtime.state.session_state import SessionState
+from streamlit.testing.v1 import AppTest
+from streamlit.util import calc_hash
 from tests import testutil
 
 if TYPE_CHECKING:
@@ -3267,6 +3269,90 @@ def test_callable_entrypoint_takes_precedence_over_pages_directory(
 
     assert runner.text_deltas() == ["from callable"]
     assert PagesManager.uses_pages_directory is None
+
+
+def test_page_change_keeps_main_script_bound_params_without_widget_states() -> None:
+    """Main-script bound params survive a page change that sends no state for them.
+
+    A link leaves out the widgets it sets, and containers such as ``st.tabs``
+    are never part of the states sent with a page change.
+    """
+
+    def script() -> None:
+        import streamlit as st
+
+        def home() -> None:
+            st.selectbox("Level", ["low", "high"], key="level", bind="query-params")
+
+        def other() -> None:
+            st.text(f"query params: {st.query_params.to_dict()}")
+
+        region = st.selectbox(
+            "Region", ["ALL", "EMEA", "APAC"], key="region", bind="query-params"
+        )
+        st.tabs(["One", "Two"], key="tab", bind="query-params")
+        st.text(f"region={region} tab={st.session_state.tab}")
+        st.navigation(
+            [
+                st.Page(home, title="Home", default=True),
+                st.Page(other, title="Other", url_path="other"),
+            ]
+        ).run()
+
+    at = AppTest.from_function(script)
+    at.query_params.update({"region": "EMEA", "tab": "Two", "level": "high"})
+    at.run()
+
+    at.query_params["region"] = "APAC"
+    at._page_hash = calc_hash("other")
+    at._run(WidgetStates())
+
+    assert not at.exception
+    assert [text.value for text in at.text] == [
+        "region=APAC tab=Two",
+        # `level` is bound on the page being left, so it is removed.
+        "query params: {'region': 'APAC', 'tab': 'Two'}",
+    ]
+
+
+def test_page_change_restores_bound_widget_without_state_or_param() -> None:
+    """A page change keeps a bound widget that sends neither its state nor param.
+
+    The browser sends neither for a widget it hasn't mounted, such as one in a
+    popover that the user hasn't opened.
+    """
+
+    def script() -> None:
+        import streamlit as st
+
+        def other() -> None:
+            st.text(f"query params: {st.query_params.to_dict()}")
+
+        region = st.selectbox(
+            "Region", ["ALL", "EMEA"], key="region", bind="query-params"
+        )
+        st.text(f"region={region}")
+        st.navigation(
+            [
+                st.Page(lambda: None, title="Home", url_path="home", default=True),
+                st.Page(other, title="Other", url_path="other"),
+            ]
+        ).run()
+
+    at = AppTest.from_function(script)
+    at.query_params["region"] = "EMEA"
+    at.run()
+    at.run()
+
+    at.query_params.clear()
+    at._page_hash = calc_hash("other")
+    at._run(WidgetStates())
+
+    assert not at.exception
+    assert [text.value for text in at.text] == [
+        "region=EMEA",
+        "query params: {'region': 'EMEA'}",
+    ]
 
 
 def test_invoke_script_entrypoint_logs_cleanup_error_and_still_rejects() -> None:

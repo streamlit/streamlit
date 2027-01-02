@@ -625,14 +625,15 @@ Rules:
 
   - The widget keeps its value for the session, so `"query_params": {}` clears only
     unbound parameters.
-  - A parameter equal to the widget's default is ignored, so `query_params` can move a
-    bound widget away from its default but not back; `widget_state` does that.
+  - A parameter equal to the widget's default, or one the widget cannot take, resets the
+    widget to its default and then leaves `query_params`. A value the app sets through
+    `st.session_state` in the same run wins over it.
   - Setting the widget drops its parameter rather than rewriting it, until the app
     writes it back. This is the difference: the runtime reads the address back on every
     rerun, and a stale copy would put the old value back over the edit.
   - A `page` change with `query_params` sets a shared bound widget, such as one in the
-    sidebar, to the parameter the request names, as it does without a page change. The
-    widget then drops its parameter as a set widget does.
+    sidebar, to the parameter the request names, as it does without a page change, and
+    the parameter stays in `query_params`.
 - **A label is not an identifier.** Nothing stops an app from giving two elements the
   same `label` — two `st.metric`s can share one, with one holding a count and the other a
   duration — so a client keying by label silently drops one. Position in the tree, or an

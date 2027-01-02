@@ -4389,6 +4389,71 @@ class HandleQueryParamBindingTest(DeltaGeneratorTestCase):
         assert seeded is True
         assert self.session_state._new_session_state["my_widget"] == "url_value"
 
+    @parameterized.expand([("default", "default"), ("invalid", "not_an_option")])
+    @patch(
+        "streamlit.runtime.state.session_state.get_script_run_ctx",
+        return_value=MockScriptRunCtx(),
+    )
+    def test_default_or_invalid_param_resets_previous_value(
+        self, _name: str, url_value: str, mock_ctx: MagicMock
+    ) -> None:
+        """A link to a default or invalid value resets the widget to its default."""
+        widget_id = "$$ID-hash-my_widget"
+        self.session_state._old_state[widget_id] = "alpha"
+        self.query_params.populate_from_query_string(f"my_widget={url_value}")
+        self.query_params.set_initial_query_params(f"my_widget={url_value}")
+
+        result = self.session_state.register_widget(
+            _create_test_widget_metadata(
+                widget_id, formatted_options=["default", "alpha"]
+            ),
+            user_key="my_widget",
+        )
+
+        assert result.value == "default"
+        assert result.value_changed is True
+        assert self.session_state["my_widget"] == "default"
+        assert not self.query_params.has_param("my_widget")
+
+    @parameterized.expand([("default", "default"), ("invalid", "not_an_option")])
+    @patch(
+        "streamlit.runtime.state.session_state.get_script_run_ctx",
+        return_value=MockScriptRunCtx(),
+    )
+    def test_default_or_invalid_param_keeps_value_set_in_this_run(
+        self, _name: str, url_value: str, mock_ctx: MagicMock
+    ) -> None:
+        """A value the script set before the widget call wins over such a param."""
+        self.session_state._new_session_state["my_widget"] = "alpha"
+        self.query_params.populate_from_query_string(f"my_widget={url_value}")
+        self.query_params.set_initial_query_params(f"my_widget={url_value}")
+
+        result = self.session_state.register_widget(
+            _create_test_widget_metadata(
+                "$$ID-hash-my_widget", formatted_options=["default", "alpha"]
+            ),
+            user_key="my_widget",
+        )
+
+        assert result.value == "alpha"
+
+    @patch(
+        "streamlit.runtime.state.session_state.get_script_run_ctx",
+        return_value=MockScriptRunCtx(),
+    )
+    def test_missing_param_keeps_previous_value(self, mock_ctx: MagicMock) -> None:
+        """A link that doesn't set the widget's param leaves its value alone."""
+        widget_id = "$$ID-hash-my_widget"
+        self.session_state._old_state[widget_id] = "alpha"
+        self.query_params.set_initial_query_params("other=1")
+
+        result = self.session_state.register_widget(
+            _create_test_widget_metadata(widget_id), user_key="my_widget"
+        )
+
+        assert result.value == "alpha"
+        assert result.value_changed is False
+
 
 class RegisterWidgetQueryParamProgrammaticSyncTest(DeltaGeneratorTestCase):
     """Programmatic session_state updates sync bound widgets to the URL."""

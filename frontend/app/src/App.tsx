@@ -92,6 +92,7 @@ import {
   type FormsData,
   generateUID,
   getElementId,
+  getElementQueryParamKey,
   getEmbeddingIdClassName,
   getEmbedOptions,
   getIFrameEnclosingApp,
@@ -2903,8 +2904,18 @@ export class App extends PureComponent<Props, State> {
       elements,
       mainScriptHash
     )
+    // The server prefers a widget's sent state over its query param. Leave out
+    // widgets whose param the link sets, so the link's value applies. History
+    // navigation sends all states, and the server lets the URL win there.
+    const linkParams = new URLSearchParams(
+      isHistoryNavigation === true ? "" : queryString
+    )
     const activeWidgetIds = new Set(
       Array.from(nextPageElements.getElements())
+        .filter(element => {
+          const queryParamKey = getElementQueryParamKey(element)
+          return queryParamKey === undefined || !linkParams.has(queryParamKey)
+        })
         .map(element => getElementId(element))
         .filter(notUndefined)
     )
@@ -3007,10 +3018,11 @@ export class App extends PureComponent<Props, State> {
         (isPageChange || isSamePageLinkNavigation) &&
         preserveQueryParams !== true
       ) {
-        // Keep embed and widget-bound params, drop the rest, then append the
-        // caller's query string (if any).
+        // Keep embed params and the widget-bound params that the caller's query
+        // string doesn't set, drop the rest, then append that query string.
         const filteredParams = this.widgetMgr.filterParamsForPageChange(
-          preserveEmbedQueryParams()
+          preserveEmbedQueryParams(),
+          queryStringOverride
         )
         queryString = getQueryString(queryStringOverride, filteredParams)
         if (isPageChange) {

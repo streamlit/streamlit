@@ -1397,9 +1397,17 @@ class ButtonMixin:
         query_params : dict, list of tuples, or None
             Query parameters to apply when navigating to the target page.
             This can be a dictionary or an iterable of key-value tuples. Values can
-            be strings or iterables of strings (for repeated keys). When this is
-            ``None`` (default), all non-embed query parameters are cleared during
-            navigation.
+            be strings or iterables of strings (for repeated keys). These
+            values replace the current query parameters, except for embed
+            parameters and parameters bound to widgets. If this is ``None``
+            (default), all unbound, non-embed query parameters are cleared.
+
+            Parameters bound through ``bind="query-params"`` follow their
+            widgets. A widget that stays on the page after navigation keeps its
+            parameter, unless ``query_params`` includes its key. In that case,
+            the widget takes the value from the link. If the current page and a
+            different target page each bind their own widget to the same key,
+            the value from the link is ignored.
 
         Examples
         --------

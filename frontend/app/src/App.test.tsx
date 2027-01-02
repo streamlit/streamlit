@@ -101,6 +101,7 @@ import {
   type SessionStatus,
   type StopAutoRerun,
   TextInput,
+  type WidgetStates,
 } from "@streamlit/protobuf"
 
 import { App, LOG, type Props } from "./App"
@@ -3492,7 +3493,7 @@ describe("App", () => {
       expect(setQueryParamCalls[0][0].queryParams).toBe("")
     })
 
-    describe("same-page st.page_link navigation", () => {
+    describe("st.page_link navigation", () => {
       let pushStateSpy: MockInstance
 
       beforeEach(() => {
@@ -3510,8 +3511,10 @@ describe("App", () => {
         getStoredValue<HostCommunicationManager>(HostCommunicationManager)
           .sendMessageToHost as Mock
 
-      const getLastRerun = (): { queryString: string } =>
-        getSendMessageMock().mock.calls.at(-1)?.[0].rerunScript
+      const getLastRerun = (): {
+        queryString: string
+        widgetStates: WidgetStates
+      } => getSendMessageMock().mock.calls.at(-1)?.[0].rerunScript
 
       const getSetQueryParamMessages = (): string[] =>
         getSendMessageToHostMock()
@@ -3520,12 +3523,14 @@ describe("App", () => {
 
       /**
        * Renders the app at `url` on its main page, which shows a page link
-       * to itself that carries `linkQueryString`, and returns the link. An
-       * empty `linkQueryString` is an `st.page_link` without `query_params`.
+       * that carries `linkQueryString`, and returns the link. An empty
+       * `linkQueryString` is an `st.page_link` without `query_params`. The
+       * link leads to the main page itself by default.
        */
-      const renderSamePageLink = async (
+      const renderPageLink = async (
         url: string,
-        linkQueryString: string
+        linkQueryString: string,
+        linkPageScriptHash = "toppage_hash"
       ): Promise<HTMLElement> => {
         window.history.pushState({}, "", url)
         renderApp(getProps())
@@ -3565,8 +3570,8 @@ describe("App", () => {
               type: "pageLink",
               pageLink: {
                 page: "streamlit_app",
-                label: "Same page link",
-                pageScriptHash: "toppage_hash",
+                label: "Page link",
+                pageScriptHash: linkPageScriptHash,
                 external: false,
                 queryString: linkQueryString,
               },
@@ -3579,7 +3584,7 @@ describe("App", () => {
         )
 
         const link = await screen.findByRole("link", {
-          name: "Same page link",
+          name: "Page link",
         })
         pushStateSpy.mockClear()
         getSendMessageToHostMock().mockClear()
@@ -3588,7 +3593,7 @@ describe("App", () => {
       }
 
       it("pushes the link's query params to the URL, state, and host", async () => {
-        const link = await renderSamePageLink("/?foo=bar", "page=a")
+        const link = await renderPageLink("/?foo=bar", "page=a")
         const user = userEvent.setup()
 
         await user.click(link)
@@ -3607,7 +3612,7 @@ describe("App", () => {
       })
 
       it("clears unbound query params when the link has none", async () => {
-        const link = await renderSamePageLink("/?foo=bar", "")
+        const link = await renderPageLink("/?foo=bar", "")
         const user = userEvent.setup()
 
         await user.click(link)
@@ -3619,7 +3624,7 @@ describe("App", () => {
       })
 
       it("keeps embed params in the URL and the rerun", async () => {
-        const link = await renderSamePageLink(
+        const link = await renderPageLink(
           "/?embed=true&embed_options=show_toolbar&foo=bar",
           "page=a"
         )
@@ -3638,7 +3643,7 @@ describe("App", () => {
       })
 
       it("does not add a history entry when the query string is unchanged", async () => {
-        const link = await renderSamePageLink("/?page=a", "page=a")
+        const link = await renderPageLink("/?page=a", "page=a")
         const user = userEvent.setup()
 
         await user.click(link)
@@ -3649,8 +3654,98 @@ describe("App", () => {
         expect(getSetQueryParamMessages()).toEqual(["?page=a"])
       })
 
+      describe("with widgets bound in the main script", () => {
+        const WIDGET_IDS = {
+          region: "$$ID-abc-region",
+          team: "$$ID-abc-team",
+          unbound: "$$ID-abc-unbound",
+        }
+
+        const renderBoundWidgets = async (): Promise<void> => {
+          Object.entries(WIDGET_IDS).forEach(([key, id], index) => {
+            sendForwardMessage(
+              "delta",
+              {
+                type: "newElement",
+                newElement: {
+                  type: "textInput",
+                  textInput: {
+                    id,
+                    label: key,
+                    default: "",
+                    queryParamKey: key === "unbound" ? undefined : key,
+                  },
+                },
+              },
+              {
+                deltaPath: [0, index + 1],
+                activeScriptHash: NEW_SESSION_JSON.mainScriptHash,
+              }
+            )
+          })
+          // The widgets register their query params when they mount.
+          await screen.findByRole("textbox", { name: "unbound" })
+          const widgetMgr =
+            getStoredValue<WidgetStateManager>(WidgetStateManager)
+          act(() => {
+            Object.values(WIDGET_IDS).forEach(id => {
+              widgetMgr.setStringValue(id, "old", {
+                formId: undefined,
+                fragmentId: undefined,
+                fromUser: false,
+              })
+            })
+          })
+          getSendMessageMock().mockClear()
+        }
+
+        const getSentWidgetIds = (): string[] =>
+          getLastRerun()
+            .widgetStates.widgets.map(widget => widget.id ?? "")
+            .toSorted()
+
+        it.each([
+          ["the current page", "toppage_hash"],
+          ["another page", "other_hash"],
+        ])("lets a link to %s set a bound widget", async (_, pageHash) => {
+          const link = await renderPageLink(
+            "/?region=EMEA&team=old&foo=bar",
+            "region=APAC&region=AMER",
+            pageHash
+          )
+          await renderBoundWidgets()
+
+          await userEvent.setup().click(link)
+
+          // Only the link's values are left for `region`. Its widget's state
+          // isn't sent, because the server would prefer it over the URL.
+          expect(getLastRerun().queryString).toBe(
+            "team=old&region=APAC&region=AMER"
+          )
+          expect(getSentWidgetIds()).toEqual([
+            WIDGET_IDS.team,
+            WIDGET_IDS.unbound,
+          ])
+        })
+
+        it("sends the state of every widget on history navigation", async () => {
+          await renderPageLink("/?region=EMEA", "region=APAC")
+          await renderBoundWidgets()
+
+          window.history.replaceState({}, "", "/?region=APAC")
+          act(() => {
+            window.dispatchEvent(new PopStateEvent("popstate"))
+          })
+
+          expect(getLastRerun().queryString).toBe("region=APAC")
+          expect(getSentWidgetIds()).toEqual(
+            Object.values(WIDGET_IDS).toSorted()
+          )
+        })
+      })
+
       it("keeps query params when a sidebar link to the current page is clicked", async () => {
-        await renderSamePageLink("/?foo=bar", "page=a")
+        await renderPageLink("/?foo=bar", "page=a")
         sendForwardMessage("navigation", {
           appPages: [
             {

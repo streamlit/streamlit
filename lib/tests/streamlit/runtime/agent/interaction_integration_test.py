@@ -793,8 +793,7 @@ async def test_a_page_change_keeps_bound_and_embed_parameters(
     assert home["query_params"] == {"region": ["APAC"], "embed": ["true"]}
     assert "page=report" in _texts(report_again)
     assert _keyed(report_again, "region")["value"] == "AMER"
-    # Dropped, as for any bound widget a request sets, until the app writes it.
-    assert "region" not in report_again["query_params"]
+    assert report_again["query_params"] == {"region": ["AMER"], "quarter": ["Q2"]}
 
 
 @pytest.mark.anyio
@@ -1800,20 +1799,22 @@ async def test_setting_a_bound_widget_drops_its_parameter(
     assert _keyed(rerun, "region")["value"] == "AMER"
 
 
+@pytest.mark.parametrize("region", ["EMEA", "Mars"], ids=["default", "invalid"])
 @pytest.mark.anyio
-async def test_a_bound_parameter_its_widget_cannot_take_is_dropped(
-    tmp_path: Path, options: dict[str, Any]
+async def test_a_default_or_invalid_bound_parameter_resets_its_widget(
+    tmp_path: Path, options: dict[str, Any], region: str
 ) -> None:
-    """A parameter that is not one of its widget's options leaves the widget
-    as it was and is gone from `query_params`, as the protocol describes.
+    """A parameter that is its widget's default, or not one of its options,
+    resets the widget and is gone from `query_params`, as the protocol describes.
     """
     async with _running_app(tmp_path, options, _NAVIGATION_SCRIPT) as app:
         first = await app.call({"query_params": {"region": ["APAC"]}})
         moved = await app.call(
-            {"session_id": first["session_id"], "query_params": {"region": ["Mars"]}}
+            {"session_id": first["session_id"], "query_params": {"region": [region]}}
         )
 
-    assert _keyed(moved, "region")["value"] == "APAC"
+    assert _keyed(first, "region")["value"] == "APAC"
+    assert _keyed(moved, "region")["value"] == "EMEA"
     assert "region" not in moved["query_params"]
 
 

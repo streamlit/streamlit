@@ -764,12 +764,13 @@ class ScriptRunner:
                     # This prevents stale params from previous pages from seeding
                     # widgets on the new page if keys collide.
                     qp.set_initial_query_params_from_current()
-                    if rerun_data.widget_states is None:
-                        # st.switch_page sends no widget states. Treat main-script
-                        # query-param bindings as still active so the cleanup
-                        # keeps their URL params. Page-local bindings stay stale
-                        # and are removed.
-                        widget_ids = qp.widget_ids_bound_in(main_script_hash)
+                    # Keep main-script bindings whose param is in the URL, even if
+                    # the request has no state for the widget: st.switch_page sends
+                    # no states, and the browser leaves out containers such as
+                    # st.tabs and the widgets that a link sets. A widget without a
+                    # param goes through the normal cleanup, which restores its
+                    # value and param when it registers again.
+                    widget_ids |= qp.widget_ids_with_param_bound_in(main_script_hash)
 
                 # Now safe to do normal cleanup - filtering already done
                 self._session_state.on_script_finished(widget_ids)
