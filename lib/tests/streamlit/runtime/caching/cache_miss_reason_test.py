@@ -536,11 +536,10 @@ def test_raising_release_during_clear_still_classifies_the_next_miss_as_new(
             return 1
 
         load()
-        # Past the ttl, clear reaps the entry from len() before popitem. The
-        # release callback raises on that path.
+        # Past the ttl, clear reaps the expired entry and its release hook
+        # raises. The removal record is still dropped.
         timer.return_value = 11
-        with pytest.raises(RuntimeError, match="release failed"):
-            load.clear()
+        load.clear()
         load()
 
     totals = _totals(ctx, "cache_resource")
