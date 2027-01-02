@@ -28,6 +28,8 @@ pg.run()
 
 ```python
 # report.py
+import streamlit as st
+
 region = st.selectbox(
     "Region", ["All", "EMEA", "APAC"], key="region", bind="query-params"
 )
@@ -66,28 +68,32 @@ st.Page(
 
 `query_params` accepts the same values as in `st.page_link` and `st.switch_page`: a dictionary or an iterable of key-value tuples, where a value is a string or an iterable of strings.
 
+Type overloads separate shortcuts from regular pages, so type checkers flag most of the invalid combinations listed under [Errors](#behavior).
+
 For a shortcut, the other parameters work as follows:
 
 | Parameter | On a shortcut |
 |---|---|
 | `title` | Required. Two items with the same label would be indistinguishable. |
 | `icon`, `help` | Inherited from the target when omitted, like in `st.page_link`. `""` shows none. |
-| `visibility` | Applies to the shortcut's own menu item. |
+| `visibility` | Applies to the shortcut's own menu item. `"hidden"` is the same as leaving the shortcut out of the menu. |
 | `url_path`, `default` | Not allowed. They belong to the target. |
 
-The shortcut's `url_path` property returns the target's.
+The shortcut's `url_path` property returns the target's. `Page` doesn't get a `query_params` property for now.
 
 ### Behavior
 
-**Identity.** A shortcut is not a page. It has no URL pathname, script, or widget state of its own. Moving between shortcuts to the same page is a rerun of that page, so its other widgets, Session State, and scroll position are kept. `/report?region=EMEA` is the only URL for that view, and opening it directly gives the same result as clicking "EMEA".
+**Identity.** A shortcut is not a page. It has no URL pathname, script, or widget state of its own. Moving between shortcuts to the same page is a rerun of that page, so its other widgets, Session State, and scroll position are kept. In the example above, `report` is the default page, so `/?region=EMEA` is the URL for that view. Opening it directly applies the same preset.
 
-**Clicking an item.** Each menu item for a page with shortcuts stands for a complete preset. Clicking one:
+**Clicking an item.** Each menu item for a page with shortcuts stands for a complete preset of the parameters that the page's shortcuts set. Clicking one:
 
 1. Removes every query parameter that *any* menu shortcut to that page sets, and resets widgets bound to those parameters to their defaults.
 2. Applies the clicked item's own parameters, including to bound widgets.
 3. Treats all remaining parameters like `st.page_link` does: embed parameters and other bound parameters stay, and the rest are cleared.
 
 The target's own item follows the same steps with no parameters to apply. Without step 1, clicking "All regions" while "EMEA" is open would do nothing, because the menu keeps the current parameters when the current page is clicked. Likewise, going from a `region` shortcut to a `status` shortcut would silently keep the region.
+
+Like other URL changes, a click leaves disabled widgets unchanged and doesn't run `on_change` callbacks.
 
 Pages without shortcuts keep today's click behavior. So does the logo.
 
@@ -98,16 +104,18 @@ A click adds a browser history entry if it changes the URL, so Back returns to t
 **Highlighting.** One item is highlighted for the current page:
 
 1. A shortcut matches when all of its parameters match the current ones. Extra parameters in the URL don't matter, and multiple values for a key can be in any order.
-2. If several shortcuts match, the one with the most parameters wins, then the first in the menu.
+2. If several shortcuts match, the one with the most parameters in the URL wins, then the one with the most parameters overall, then the first in the menu.
 3. If none match, the target's own item is highlighted. If the target is hidden, nothing is.
 
-The highlight follows the URL, so it updates as soon as a user changes a bound widget, including inside a fragment. Hidden shortcuts are ignored.
+The highlight follows the URL, so it updates as soon as a user changes a bound widget, including inside a fragment.
 
-Bound widgets remove their parameter from the URL while they hold their default value. A parameter therefore also matches when it is missing from the URL and the widget bound to it has a default equal to the preset value. Otherwise `{"region": "EMEA", "year": "2027"}` would never be highlighted if 2027 is the default year.
+Bound widgets remove their parameter from the URL while they hold their default value. A parameter therefore also matches when it is missing from the URL and the widget bound to it has a default equal to the preset value. Otherwise `{"region": "EMEA", "year": "2027"}` would never be highlighted if 2027 is the default year. A preset that only repeats defaults shows the same view as the target's item, so it is highlighted instead of that item.
 
-**`st.navigation`.** It returns the target page, never the shortcut, so `pg == report` holds for every preset, and the browser tab shows the target's title. The page reads `st.query_params` or its bound widgets to tell presets apart. Automatic default-page selection skips shortcuts.
+**`st.navigation`.** It returns the target page, never the shortcut, so `pg == report` holds for every preset, and the browser tab shows the target's title. The page reads `st.query_params` or its bound widgets to tell presets apart. Automatic default-page selection skips shortcuts. Visible shortcuts count as menu items for `expanded` and for the rule that hides a menu with only one visible item.
 
-**`st.page_link` and `st.switch_page`.** Passing a shortcut is the same as passing its target with the shortcut's `query_params`. An explicit `query_params` argument replaces the preset entirely, and `{}` opens the target without parameters. `st.page_link` uses the shortcut's title, icon, and help as defaults. The shortcut doesn't have to be in the menu, but its target has to be registered. `st.switch_page` still raises if a parameter is bound to a widget on the current page.
+**`st.page_link` and `st.switch_page`.** Passing a shortcut is the same as passing its target with the shortcut's `query_params`. An explicit `query_params` argument replaces the preset entirely, and `{}` applies no preset. `st.page_link` uses the shortcut's title, icon, and help as defaults. The shortcut doesn't have to be in the menu, but its target has to be registered. `st.switch_page` still raises if a parameter is bound to a widget on the current page.
+
+Unlike a menu click, these commands don't clear bound parameters set by other shortcuts. With "EMEA" open, a link to a shortcut that only sets `status` keeps the region. This matches what they do today for bound parameters they don't set.
 
 **Unbound widgets.** A page can read `st.query_params` directly, but a keyed widget without `bind` keeps its current value when the preset changes. The docs should recommend `bind="query-params"` for presets.
 
@@ -117,8 +125,9 @@ Bound widgets remove their parameter from the URL while they hold their default 
 - A `Page` as the first argument without `query_params`, or with empty ones.
 - A missing `title`, or `url_path` or `default=True` on a shortcut.
 - A shortcut whose target is an external URL or another shortcut.
-- A shortcut passed to `st.navigation` without its target. The message suggests adding the target with `visibility="hidden"`.
 - Calling `.run()` on a shortcut.
+
+A shortcut passed to `st.navigation` without its target also raises. This can depend on the user if the app builds its page list per user, but there is no page to open. The message suggests adding the target with `visibility="hidden"`.
 
 Two regular pages with the same URL pathname still raise, as they do today.
 
@@ -126,8 +135,9 @@ Two regular pages with the same URL pathname still raise, as they do today.
 
 **Other clients.**
 
-- The agent snapshot keeps listing each page once, because agents address pages by `url_path`. A page's visible shortcuts are listed on its entry with their `title`, `help`, and `query_params`. Agents open one with the existing `page` and `query_params` request fields.
+- The agent snapshot keeps listing each page once, because agents address pages by `url_path`. A page's visible shortcuts are listed on its entry with their `title`, `help`, and `query_params`. Agents open one with the existing `page` and `query_params` request fields. As with `st.page_link`, this keeps bound parameters set by other shortcuts if the page is already open. It also can't move a bound widget back to its default. Agents do both with a separate `widget_state` request.
 - Hosts that receive the app's page list get only real pages. A shortcut would appear there as a duplicate that opens without its parameters.
+- AppTest has no menu clicks. Tests set `AppTest.query_params` to run a preset.
 
 ### Prerequisite
 
@@ -166,6 +176,8 @@ st.navigation(
 ```
 
 With `?status=open&priority=high`, both "Open" and "Urgent" match, and "Urgent" is highlighted because it has more parameters.
+
+`tickets` is the default page, so the app starts there. If its bound `status` widget defaults to `"open"`, the start page shows and highlights "Open". Otherwise it shows the unfiltered page with nothing highlighted.
 
 Build the menu from data:
 
@@ -217,4 +229,4 @@ st.navigation({"Customers": [customer, *favorites]}).run()
 | No new dependencies | ✅ |
 | Metrics collected | ✅ `st.Page` is already tracked. Query parameter values must not be sent. |
 | Any security/legal impact? | The browser receives the query parameters of every shortcut in the menu, so they shouldn't contain secrets. Presets don't restrict access. |
-| Any docs changes needed? | ✅ `st.Page`, `st.navigation`, and the multipage apps guide. |
+| Any docs changes needed? | ✅ `st.Page`, `st.navigation`, `st.page_link`, `st.switch_page`, and the multipage apps guide. |
