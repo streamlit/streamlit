@@ -39,13 +39,17 @@ import { useFocusWithin } from "react-aria"
 // Aria's FocusScope and tooltip already use, so they share one modality state.
 import { isFocusVisible } from "react-aria/private/interactions/useFocusVisible"
 import { TooltipTriggerStateContext } from "react-aria-components"
-import { useTooltipTriggerState } from "react-stately"
+import {
+  type TooltipTriggerState,
+  useTooltipTriggerState,
+} from "react-stately"
 
 import { FLOATING_OVERLAY_PORTAL_ID } from "~lib/components/core/Portal/constants"
 import {
   SHIFT_VIEWPORT_PADDING,
   useFloatingOverlay,
 } from "~lib/hooks/useFloatingOverlay"
+import useTimeout from "~lib/hooks/useTimeout"
 
 import {
   StyledTooltip,
@@ -116,6 +120,12 @@ export interface TooltipProps {
    * where shift cannot move a too-wide popup back on screen.
    */
   fitAvailableWidth?: boolean
+  /**
+   * Wait the full `onMouseEnterDelay` each time hover opens the tooltip. By
+   * default, hover opens it right away while another tooltip is open or has just
+   * closed.
+   */
+  alwaysDelayHover?: boolean
 }
 
 /** Shared ref to the trigger's DOM element, readable inside the tooltip portal. */
@@ -143,6 +153,53 @@ const FIT_AVAILABLE_WIDTH_MIDDLEWARE = [
   ...HIDE_MIDDLEWARE,
 ]
 
+interface TooltipStateOptions {
+  delay: number
+  closeDelay: number
+  alwaysDelayHover: boolean
+}
+
+/**
+ * React Aria's tooltip state, with an option to always wait the full hover delay.
+ *
+ * React Aria skips the hover delay while any tooltip is open or has just
+ * closed, and when the pointer returns to a trigger within `closeDelay`. With
+ * `alwaysDelayHover`, this hook times each new hover itself, so neither shortcut
+ * can skip the delay. If the tooltip is still open when the pointer returns, it
+ * stays open.
+ */
+function useTooltipState({
+  delay,
+  closeDelay,
+  alwaysDelayHover,
+}: TooltipStateOptions): TooltipTriggerState {
+  const state = useTooltipTriggerState({ delay, closeDelay })
+  const { clear: cancelOpen, restart: scheduleOpen } = useTimeout(
+    () => state.open(true),
+    delay,
+    { autoStart: false }
+  )
+
+  if (!alwaysDelayHover) return state
+
+  return {
+    ...state,
+    open(immediate = false) {
+      // Opening an already open tooltip cancels its pending close.
+      if (immediate || state.isOpen) {
+        cancelOpen()
+        state.open(true)
+      } else {
+        scheduleOpen()
+      }
+    },
+    close(immediate) {
+      cancelOpen()
+      state.close(immediate)
+    },
+  }
+}
+
 interface TriggerAreaProps {
   tag: "div" | "span"
   style: CSSProperties
@@ -160,7 +217,7 @@ interface TriggerAreaProps {
  * TriggerArea renders the hoverable/focusable wrapper that activates the tooltip.
  *
  * Hover: onPointerEnter/Leave call state.open(false)/close(false) which use the
- * delay configured on useTooltipTriggerState. With `openOnTouch` false, a touch
+ * delay configured on useTooltipState. With `openOnTouch` false, a touch
  * pointer does not open it.
  *
  * Focus: useFocusWithin closes the tooltip when focus leaves the trigger. When
@@ -281,19 +338,21 @@ function Tooltip({
   hideFromAssistiveTech = false,
   openOnTouch = true,
   fitAvailableWidth = false,
+  alwaysDelayHover = false,
 }: TooltipProps): ReactElement {
   const triggerRef = useRef<Element | null>(null)
   const tooltipId = useId()
 
-  const state = useTooltipTriggerState({
+  const state = useTooltipState({
     delay: onMouseEnterDelay ?? 200,
     closeDelay: closeDelay ?? 300,
+    alwaysDelayHover,
   })
   // eslint-disable-next-line @typescript-eslint/strict-boolean-expressions -- `content` is a ReactNode; empty content (null, "", false) disables the tooltip
   const isDisabled = !content
 
   // Stable ref so effects always call close() on the latest state without
-  // re-subscribing listeners on every render (useTooltipTriggerState returns
+  // re-subscribing listeners on every render (useTooltipState returns
   // a new object reference each render).
   const stateRef = useRef(state)
   stateRef.current = state

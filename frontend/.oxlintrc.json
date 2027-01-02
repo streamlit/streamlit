@@ -400,6 +400,7 @@
         "@eslint-react/dom-no-missing-iframe-sandbox": "error",
         "@eslint-react/dom-no-unsafe-target-blank": "error",
         "default-case-last": "error",
+        "default-param-last": "error",
         "eslint-core/no-restricted-globals": [
           "error",
           {
@@ -526,6 +527,7 @@
           }
         ],
         "max-classes-per-file": "off",
+        "no-alert": "error",
         "no-console": "error",
         "eslint-core/no-else-return": [
           "error",
@@ -536,6 +538,7 @@
         "no-empty-function": "off",
         "no-extend-native": "error",
         "no-labels": "error",
+        "no-loop-func": "error",
         "no-param-reassign": "off",
         "no-plusplus": "off",
         "no-proto": "error",
@@ -572,6 +575,8 @@
         ],
         "no-shadow": "off",
         "no-template-curly-in-string": "error",
+        "no-unmodified-loop-condition": "error",
+        "no-unreachable-loop": "error",
         "no-unused-vars": [
           "error",
           {
@@ -589,6 +594,12 @@
           }
         ],
         "no-var": "error",
+        "oxc/bad-bitwise-operator": "error",
+        "oxc/misrefactored-assign-op": "error",
+        "promise/no-multiple-resolved": "error",
+        "react/checked-requires-onchange-or-readonly": "error",
+        "react/no-unknown-property": "error",
+        "react/style-prop-object": "error",
         "sort-imports": [
           "error",
           {
@@ -635,8 +646,10 @@
         "typescript/no-unsafe-call": "off",
         "typescript/no-unsafe-member-access": "off",
         "typescript/no-unsafe-return": "off",
+        "typescript/prefer-find": "error",
         "typescript/prefer-optional-chain": "error",
         "typescript/prefer-readonly": "warn",
+        "typescript/related-getter-setter-pairs": "error",
         "typescript/return-await": ["error", "in-try-catch"],
         "typescript/switch-exhaustiveness-check": [
           "error",
@@ -645,7 +658,14 @@
           }
         ],
         "typescript/unbound-method": "off",
-        "typescript/use-unknown-in-catch-callback-variable": "error"
+        "typescript/use-unknown-in-catch-callback-variable": "error",
+        "unicorn/no-accessor-recursion": "error",
+        "unicorn/no-array-fill-with-reference-type": "error",
+        "unicorn/no-array-method-this-argument": "error",
+        "unicorn/no-confusing-array-with": "error",
+        "unicorn/no-negation-in-equality-check": "error",
+        "unicorn/prefer-blob-reading-methods": "error",
+        "unicorn/require-number-to-fixed-digits-argument": "error"
       }
     },
     {
@@ -763,7 +783,13 @@
       "files": ["**/*.{ts,tsx}"],
       "excludeFiles": ["**/*.test.{ts,tsx}"],
       "rules": {
-        "typescript/no-unnecessary-condition": "error"
+        // Tests return a mock instance from a constructor.
+        "no-constructor-return": "error",
+        "typescript/no-unnecessary-condition": "error",
+        // Without a compare function, numbers sort as strings: 10 comes before 9.
+        // The rule ignores string arrays. Tests may use the default order on purpose
+        // to check text sorting.
+        "typescript/require-array-sort-compare": "error"
       }
     },
     {
