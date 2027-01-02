@@ -736,16 +736,20 @@ class AppTest:
             self._page_hash = ""
             self._last_run_msgs = script_runner.forward_msgs()
             self._tree._runner = self
-            # A failed run that never reaches st.navigation leaves a
-            # main-page-only fallback, and so does a fragment run, which
-            # skips st.navigation. Keep the last navigation registry in those
-            # cases so switch_page() does not silently hash the filename. A
-            # successful full run that no longer calls st.navigation must
-            # drop the stale map.
+            # These runs skip st.navigation and leave a main-page-only
+            # fallback:
+            # - a failed run that never reaches it
+            # - a fragment run
+            # - a run that stopped in its callbacks
+            # Keep the last navigation registry in those cases so
+            # switch_page() does not silently hash the filename. A successful
+            # full run that no longer calls st.navigation must drop the stale
+            # map.
             new_pages = pages_manager.get_pages()
             if any("url_pathname" in info for info in new_pages.values()) or (
                 self.session_state[SCRIPT_RUN_WITHOUT_ERRORS_KEY]
                 and not script_runner.ran_only_fragments()
+                and not script_runner.stopped_in_callbacks()
             ):
                 self._registered_pages = new_pages
         # Last event is SHUTDOWN, so the corresponding data includes query string

@@ -86,10 +86,13 @@ class SafeSessionState:
         widget_ids_this_run: frozenset[str],
         *,
         remove_stale_widgets: bool = True,
+        fragment_ids_run: list[str] | None = None,
     ) -> None:
         with self._lock:
             self._state.on_script_finished(
-                widget_ids_this_run, remove_stale_widgets=remove_stale_widgets
+                widget_ids_this_run,
+                remove_stale_widgets=remove_stale_widgets,
+                fragment_ids_run=fragment_ids_run,
             )
 
     def maybe_check_serializable(self) -> None:

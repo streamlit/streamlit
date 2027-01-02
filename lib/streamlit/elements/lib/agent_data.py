@@ -27,9 +27,10 @@ is registered in the same media-file storage that backs ``st.image``,
 ``st.audio``, and eager ``st.download_button``, and served from the same
 ``/media/...`` endpoint. Registration happens while the script runs, so the
 file is attributed to the running session and picked up by the existing
-lifecycle: ``clear_session_refs`` at the start of each full run drops the
-previous run's references, and ``remove_orphaned_files`` at the end collects
-whatever is no longer referenced. Every non-empty stream within
+lifecycle: ``hold_session_refs`` moves the previous run's references aside at
+the start of each full run, ``release_held_refs`` drops them (or restores them
+if the run stops in its callbacks), and ``remove_orphaned_files`` at the end
+collects whatever is no longer referenced. Every non-empty stream within
 ``server.maxMessageSize`` is registered, even when its preview is already
 complete: completeness is a question about row count, not bytes.
 

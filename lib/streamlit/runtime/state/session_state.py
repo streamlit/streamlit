@@ -1625,6 +1625,7 @@ class SessionState:
         widget_ids_this_run: frozenset[str],
         *,
         remove_stale_widgets: bool = True,
+        fragment_ids_run: list[str] | None = None,
     ) -> None:
         """Called by ScriptRunner when a script run ends, whether or not its body ran.
         Updates widgets to prepare for the next script run.
@@ -1645,10 +1646,16 @@ class SessionState:
             The next completed run removes stale widgets instead. SessionState
             still resets triggers either way, so a fired callback's event is
             never delivered twice.
+        fragment_ids_run: list[str] or None
+            The fragments to limit stale-widget removal to. If this is None
+            (default), the fragments the run was started for are used, or the
+            whole app for a full run. Pass it when fragments ran without the
+            script body, such as a dialog opened by a callback that then
+            called ``st.stop()``.
         """
         self._reset_triggers()
         if remove_stale_widgets:
-            self._remove_stale_widgets(widget_ids_this_run)
+            self._remove_stale_widgets(widget_ids_this_run, fragment_ids_run)
 
     def _reset_triggers(self) -> None:
         """Set all trigger values in our state dictionary to False."""
@@ -1668,11 +1675,20 @@ class SessionState:
                 else:
                     self._old_state[state_id] = None
 
-    def _remove_stale_widgets(self, active_widget_ids: frozenset[str]) -> None:
-        """Remove widget state for widgets whose ids aren't in `active_widget_ids`."""
+    def _remove_stale_widgets(
+        self,
+        active_widget_ids: frozenset[str],
+        fragment_ids_run: list[str] | None = None,
+    ) -> None:
+        """Remove widget state for widgets whose ids aren't in `active_widget_ids`.
+
+        See ``on_script_finished`` for ``fragment_ids_run``.
+        """
         ctx = get_script_run_ctx()
         if ctx is None:
             return
+        if fragment_ids_run is None:
+            fragment_ids_run = ctx.fragment_ids_this_run
 
         # Before any cleanup, capture the current value for bound stale widgets.
         # The most recent value may live in _new_widget_state (e.g. from
@@ -1699,7 +1715,7 @@ class SessionState:
                 and _is_stale_widget(
                     self._new_widget_state.widget_metadata.get(key),
                     active_widget_ids,
-                    ctx.fragment_ids_this_run,
+                    fragment_ids_run,
                 )
             ):
                 user_key = wid_key_map[key]
@@ -1723,14 +1739,14 @@ class SessionState:
             is_stale=lambda wid: _is_stale_widget(
                 self._new_widget_state.widget_metadata.get(wid),
                 active_widget_ids,
-                ctx.fragment_ids_this_run,
+                fragment_ids_run,
             ),
         ):
             self._old_state.pop(user_key, None)
 
         self._new_widget_state.remove_stale_widgets(
             active_widget_ids,
-            ctx.fragment_ids_this_run,
+            fragment_ids_run,
         )
 
         # Remove entries from _old_state corresponding to stale widgets.
@@ -1742,7 +1758,7 @@ class SessionState:
                 or not _is_stale_widget(
                     self._new_widget_state.widget_metadata.get(k),
                     active_widget_ids,
-                    ctx.fragment_ids_this_run,
+                    fragment_ids_run,
                 )
             )
         }
@@ -1769,7 +1785,7 @@ class SessionState:
         # so bindings for non-active pages are already filtered by script hash.
         self.query_params.remove_stale_bindings(
             active_widget_ids,
-            ctx.fragment_ids_this_run,
+            fragment_ids_run,
             self._new_widget_state.widget_metadata,
         )
 
