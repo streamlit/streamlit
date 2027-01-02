@@ -785,7 +785,8 @@ describe("Tooltip element", () => {
     }
 
     afterEach(() => {
-      // Let React Aria's shared warm-up cool down before the next test.
+      // React Aria skips the hover delay for a short time after any tooltip
+      // closes. Wait that out, so the next test starts with the normal delay.
       act(() => {
         document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))
       })
@@ -821,6 +822,18 @@ describe("Tooltip element", () => {
 
       advance(1)
       expect(screen.getByText("Second help")).toBeVisible()
+    })
+
+    it("does not open when the pointer leaves before the delay ends", async () => {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+      const [first] = renderTooltipPair(true)
+
+      await user.hover(first)
+      advance(DELAY_MS - 1)
+      await user.unhover(first)
+      advance(DELAY_MS)
+
+      expect(screen.queryByText("First help")).not.toBeInTheDocument()
     })
 
     it("restarts the delay when the pointer leaves and returns before opening", async () => {

@@ -121,8 +121,9 @@ export interface TooltipProps {
    */
   fitAvailableWidth?: boolean
   /**
-   * Wait the full `onMouseEnterDelay` on every hover. By default, hover opens
-   * the tooltip right away while another tooltip is open or has just closed.
+   * Wait the full `onMouseEnterDelay` each time hover opens the tooltip. By
+   * default, hover opens it right away while another tooltip is open or has just
+   * closed.
    */
   alwaysDelayHover?: boolean
 }
@@ -163,8 +164,9 @@ interface TooltipStateOptions {
  *
  * React Aria skips the hover delay while any tooltip is open or has just
  * closed, and when the pointer returns to a trigger within `closeDelay`. With
- * `alwaysDelayHover`, this hook times the hover itself and then opens the
- * tooltip immediately, so neither shortcut applies.
+ * `alwaysDelayHover`, this hook times each new hover itself, so neither shortcut
+ * can skip the delay. If the tooltip is still open when the pointer returns, it
+ * stays open.
  */
 function useTooltipState({
   delay,
