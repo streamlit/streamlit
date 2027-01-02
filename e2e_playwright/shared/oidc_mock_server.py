@@ -11,16 +11,13 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-import argparse
 import base64
 import json
 import time
 import uuid
 from collections.abc import Callable
-from functools import partial
 from typing import Any
 from urllib.parse import parse_qs
-from wsgiref.simple_server import make_server
 
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
@@ -188,28 +185,3 @@ def oidc_app(
     headers = [("Content-Type", "text/plain")]
     start_response(status, headers)
     return [b"Not Found"]
-
-
-if __name__ == "__main__":
-    # read script arguments
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--port", type=int, default=9999)
-    parser.add_argument("--success", action="store_true", dest="success")
-    parser.add_argument("--failure", action="store_false", dest="success")
-    parser.add_argument(
-        "--large-tokens",
-        action="store_true",
-        dest="large_tokens",
-        help="Issue large id/access JWTs with many group claims.",
-    )
-
-    args = parser.parse_args()
-    port = args.port
-
-    httpd = make_server(
-        "",
-        port,
-        partial(oidc_app, success=args.success, large_tokens=args.large_tokens),
-    )
-    print(f"Serving on port {port}...")
-    httpd.serve_forever()

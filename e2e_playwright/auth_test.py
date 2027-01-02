@@ -14,25 +14,23 @@
 
 from __future__ import annotations
 
-import time
+import threading
+from functools import partial
 from tempfile import NamedTemporaryFile
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlparse
+from wsgiref.simple_server import make_server
 
 import pytest
-import requests
 from playwright.sync_api import Page, expect
 
-from e2e_playwright.conftest import (
-    AsyncSubprocess,
-    build_app_url,
-    find_available_port,
-    wait_for_app_run,
-)
+from e2e_playwright.conftest import build_app_url, wait_for_app_run
 from e2e_playwright.shared.app_utils import expect_markdown, get_button
+from e2e_playwright.shared.oidc_mock_server import oidc_app
 
 if TYPE_CHECKING:
     from collections.abc import Generator
+    from wsgiref.simple_server import WSGIServer
 
 # Filled in with str.format, so literal braces are doubled.
 AUTH_SECRETS_TEMPLATE = """
@@ -51,70 +49,40 @@ logout_params = {{ logout_hint = "{{email}}", id_token_hint = "" }}
 """
 
 
-def wait_for_oidc_server_to_start(port: int, timeout: int = 60) -> bool:
-    """Wait for the OIDC mock server to start.
+@pytest.fixture(scope="module")
+def oidc_server() -> Generator[WSGIServer, None, None]:
+    """Fixture that serves the OIDC mock server from a thread for the module.
 
-    Parameters
-    ----------
-    port : int
-        The port on which the OIDC server is running.
-    timeout : int
-        The number of seconds to wait for the server to start.
-
-    Returns
-    -------
-    bool
-        True if the server started successfully, False otherwise.
+    Binding port 0 lets the OS pick a free loopback port, and the socket keeps
+    it until teardown. A port picked ahead of time can be taken by another
+    socket before the server binds it.
     """
-    print(f"Waiting for OIDC server to start on port {port}...")
-    start_time = time.time()
-    url = f"http://localhost:{port}/.well-known/openid-configuration"
-    while time.time() - start_time < timeout:
-        try:
-            response = requests.get(url, timeout=1)
-            if response.status_code == 200:
-                return True
-        except requests.RequestException:
-            # Connection errors are expected while the mock server is starting
-            pass
-        time.sleep(0.5)
-    return False
+    server = make_server("127.0.0.1", 0, oidc_app)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield server
+    server.shutdown()
+    server.server_close()
+    thread.join()
 
 
 @pytest.fixture(scope="module")
-def oidc_server_port() -> int:
+def oidc_server_port(oidc_server: WSGIServer) -> int:
     """Fixture that returns the port of the OIDC server."""
-    return find_available_port()
+    return oidc_server.server_port
 
 
-@pytest.fixture(scope="module")
-def fake_oidc_server(
-    request: pytest.FixtureRequest, oidc_server_port: int
-) -> Generator[AsyncSubprocess, None, None]:
-    """Fixture that starts and stops the OIDC app server."""
-
+@pytest.fixture
+def fake_oidc_server(request: pytest.FixtureRequest, oidc_server: WSGIServer) -> None:
+    """Fixture that sets how the OIDC mock server answers during a test."""
     scenario = getattr(request, "param", "success")
-    cmd = [
-        "python",
-        "shared/oidc_mock_server.py",
-        "--port",
-        str(oidc_server_port),
-        "--failure" if scenario == "failure" else "--success",
-    ]
-    if scenario == "success_large_tokens":
-        cmd.append("--large-tokens")
-
-    oidc_server_proc = AsyncSubprocess(cmd, cwd=".")
-
-    oidc_server_proc.start()
-    if not wait_for_oidc_server_to_start(oidc_server_port):
-        oidc_server_proc.terminate()
-        raise RuntimeError(
-            f"OIDC mock server failed to start on port {oidc_server_port}"
+    oidc_server.set_app(
+        partial(
+            oidc_app,
+            success=scenario != "failure",
+            large_tokens=scenario == "success_large_tokens",
         )
-    yield oidc_server_proc
-    oidc_server_stdout = oidc_server_proc.terminate()
-    print(oidc_server_stdout, flush=True)
+    )
 
 
 @pytest.fixture(scope="module")
