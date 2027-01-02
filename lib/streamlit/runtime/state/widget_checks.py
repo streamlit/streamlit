@@ -479,9 +479,9 @@ def filled(value: Any, *, required: bool) -> Violation | None:
 
     ``None``, ``""``, and an empty list, tuple, or protobuf array are empty. A
     text widget strips its text with ``str.strip()`` first, so text of only
-    whitespace is empty. A validator sees only changed values, so this refuses
-    a change to empty, and an untouched required widget keeps its empty
-    default, as in the browser.
+    whitespace is empty. ``check_client_value`` calls validators only for
+    changed values, so this refuses a change to empty, and an untouched
+    required widget keeps its empty default, as in the browser.
 
     Returns
     -------

@@ -349,8 +349,9 @@ def _too_long(violation: Violation, sent: _Sent) -> AgentRequestError:
 
 
 def _empty_required(_violation: Violation, sent: _Sent) -> AgentRequestError:
-    # Say why a value that is not plainly empty counts as empty. Only a text
-    # widget refuses non-empty text, and only a date range a non-empty list.
+    # Explain a refusal of a value that does not look empty: only a text widget
+    # refuses non-empty (whitespace-only) text, and only a date range refuses a
+    # non-empty list (a start without an end).
     if isinstance(sent.value, str) and sent.value:
         why = " Text of only whitespace is empty."
     elif isinstance(sent.value, list) and sent.value:

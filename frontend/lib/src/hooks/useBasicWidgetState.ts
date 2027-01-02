@@ -115,8 +115,9 @@ export function useBasicWidgetClientState<
   //
   // A widget that remounts while its form holds a staged value, for example
   // after an element above the form moved it, writes nothing: the value is
-  // already in WidgetStateManager. Writing it as a server value would move it
-  // out of the form, and the next rerun would send it without a submit.
+  // already in WidgetStateManager. Writing it as a server value would copy it
+  // into the state every rerun sends, so the next rerun would send it without
+  // a submit.
   const [nextValueWithSource, setNextValueWithSource] =
     useState<ValueWithSource<T> | null>(() =>
       widgetMgr.hasPendingFormValue(element)

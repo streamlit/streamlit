@@ -354,3 +354,15 @@ with st.form("relabeled_form"):
     )
     st.form_submit_button("Save track")
 st.write("Relabeled track:", relabeled_channel)
+
+# A required field in a form that clears on submit. The first submit shows a
+# message above the form, so the field remounts while the form holds its
+# cleared value, which a rerun from outside the form must not send.
+if st.session_state.get("remount_name"):
+    st.write("Saved a name")
+with st.form("remount_form", clear_on_submit=True):
+    remount_name = st.text_input("Remount name", key="remount_name", required=True)
+    st.form_submit_button("Save name")
+outside_rerun = st.button("Rerun outside the form")
+st.write("Remount name:", remount_name)
+st.write("Outside rerun:", outside_rerun)

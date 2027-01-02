@@ -131,7 +131,7 @@ class SelectboxSerde(Generic[T]):
         accept_new_options : bool, optional
             Whether a client may send text that is not one of the options.
         required : bool, optional
-            Whether a client may clear the selection.
+            Whether a client is refused a change that clears the selection.
         """
 
         self.options = options
@@ -155,8 +155,8 @@ class SelectboxSerde(Generic[T]):
         blank text: the browser treats only a missing value as empty.
         """
         if ui_value is None:
-            # An unset value reads as the default, which is empty only without
-            # a default option.
+            # An unset value reads as the default, which is empty without a
+            # default option or without options.
             if self.default_option_index is not None and len(self.options) > 0:
                 return None
             return widget_checks.filled(None, required=self.required)

@@ -956,8 +956,8 @@ export class WidgetStateManager {
   }
 
   /**
-   * True if the widget's form holds a value for it that waits for the form's
-   * submit.
+   * True if the widget's form holds a staged value for it, waiting for the
+   * form's submit.
    */
   public hasPendingFormValue(widget: WidgetInfo): boolean {
     if (!isValidFormId(widget.formId)) {

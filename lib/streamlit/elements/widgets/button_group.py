@@ -178,10 +178,10 @@ class _SingleSelectButtonGroupSerde(Generic[T]):
     def validate(
         self, ui_value: Sequence[str] | None, **_kwargs: Any
     ) -> Violation | None:
-        """Refuse a label a client was not shown, more than one, or none.
+        """Refuse a label a client was not shown, more than one, or, for a
+        required widget, none.
 
-        A required widget is never cleared, except back to an empty default
-        inside a form.
+        Inside a form, a required widget may still return to an empty default.
         """
         if ui_value:
             return widget_checks.items_of(self._label_counts, ui_value, max_items=1)

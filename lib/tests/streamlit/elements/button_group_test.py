@@ -206,7 +206,9 @@ class TestButtonGroupSerde:
         ui_value: list[str] | None,
         empty: bool,
     ) -> None:
-        """A required single selection cannot be cleared, except to its default in a form."""
+        """A required single selection cannot be cleared, except back to an
+        empty default in a form.
+        """
 
         def _serde(*, required: bool) -> _SingleSelectButtonGroupSerde[str]:
             return _SingleSelectButtonGroupSerde[str](
