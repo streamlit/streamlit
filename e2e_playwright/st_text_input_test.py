@@ -525,6 +525,98 @@ def test_text_input_does_not_trigger_rerun_when_value_does_not_change_and_click_
     expect(app.get_by_text("Rerun counter: 2", exact=True)).to_be_visible()
 
 
+def test_regular_button_leaves_unfocused_text_input_values_pending(app: Page):
+    field = get_element_by_key(app, "text_input_9").get_by_role("textbox")
+    bound_field = get_element_by_key(app, "bound_text").get_by_role("textbox")
+    expect(app.get_by_text("Rerun counter: 1", exact=True)).to_be_visible()
+
+    for input_field in (field, bound_field):
+        input_field.evaluate("(input) => { input.value = 'name@example.test' }")
+        expect(input_field).to_have_value("name@example.test")
+        expect(input_field).not_to_be_focused()
+
+    click_button(app, "Trigger text input rerun")
+
+    expect(app.get_by_text("Rerun counter: 2", exact=True)).to_be_visible()
+    expect_markdown(app, "text input changed: False")
+    expect(app).not_to_have_url(re.compile(r"[?&]bound_text="))
+
+
+def test_text_input_keeps_a_silent_fill_on_hover(app: Page):
+    field = get_element_by_key(app, "text_input_13").get_by_role("textbox")
+    submit = app.get_by_role("button", name="submit", exact=True)
+
+    field.evaluate("(input) => { input.value = 'first fill' }")
+    field.hover()
+    expect(field).to_have_value("first fill")
+
+    field.evaluate("(input) => { input.value = 'second fill' }")
+    submit.hover()
+    expect(field).to_have_value("second fill")
+    expect(field).not_to_be_focused()
+    expect(app.get_by_text("Rerun counter: 1", exact=True)).to_be_visible()
+
+    submit.click()
+    wait_for_app_run(app)
+
+    expect_prefixed_markdown(
+        app, "text input 13 (value from form) - value:", "second fill"
+    )
+    expect(app.get_by_text("Rerun counter: 2", exact=True)).to_be_visible()
+
+
+def test_text_input_commits_a_silent_fill_on_tab_after_a_click(app: Page):
+    field = get_text_input(app, "text input 11 (type=password)").get_by_test_id(
+        "stTextInputField"
+    )
+    field.click()
+    field.evaluate("(input) => { input.value = 'filled password' }")
+
+    # The first Tab moves focus to the password visibility button.
+    # The second Tab leaves the widget and commits the value.
+    field.press("Tab")
+    expect(field).to_have_value("filled password")
+    app.keyboard.press("Tab")
+
+    expect_markdown(app, "value 11: filled password")
+
+
+def test_text_input_form_submits_a_silent_fill_after_keyboard_focus(app: Page):
+    field = get_element_by_key(app, "text_input_13").get_by_role("textbox")
+    # Use Tab to trigger :focus-visible before the fill.
+    field.focus()
+    field.press("Shift+Tab")
+    app.keyboard.press("Tab")
+    expect(field).to_be_focused()
+
+    field.evaluate("(input) => { input.value = 'form fill' }")
+    click_form_button(app, re.compile(r"^submit$"))
+
+    expect_prefixed_markdown(
+        app, "text input 13 (value from form) - value:", "form fill"
+    )
+
+
+def test_text_input_password_toggle_keeps_a_silent_fill(app: Page):
+    widget = get_text_input(app, "text input 11 (type=password)")
+    field = widget.get_by_test_id("stTextInputField")
+
+    for button, input_type, value in (
+        ("Show password", "text", "first fill"),
+        ("Hide password", "password", "second fill"),
+    ):
+        field.evaluate("(input, value) => { input.value = value }", value)
+        expect(field).to_have_value(value)
+        widget.get_by_role("button", name=button).click()
+        expect(field).to_have_attribute("type", input_type)
+        expect(field).to_have_value(value)
+        expect(app.get_by_text("Rerun counter: 1", exact=True)).to_be_visible()
+
+    field.press("Enter")
+    wait_for_app_run(app)
+    expect_markdown(app, "value 11: second fill")
+
+
 def test_empty_text_input_behaves_correctly(app: Page):
     """Test that st.text_input behaves correctly when empty."""
     # Should return None as value:

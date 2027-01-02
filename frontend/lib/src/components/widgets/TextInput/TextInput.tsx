@@ -32,7 +32,6 @@ import {
 import { ErrorOutline } from "@emotion-icons/material-outlined"
 import { Cancel } from "@emotion-icons/material-rounded"
 import { getLogger } from "loglevel"
-import { TextField } from "react-aria-components"
 
 import { TextInput as TextInputProto } from "@streamlit/protobuf"
 import { isNullOrEmptyString } from "@streamlit/utils"
@@ -173,6 +172,7 @@ function TextInput({
 
   const dirtyRef = useRef(dirty)
   dirtyRef.current = dirty
+  const inputRef = useRef<HTMLInputElement>(null)
   const uiValueRef = useRef(uiValue)
   uiValueRef.current = uiValue
   const lastCommittedValueRef = useRef<string | null>(
@@ -217,7 +217,8 @@ function TextInput({
   const onFormCleared = useCallback(() => {
     uiValueRef.current = element.default ?? null
     setUiValue(element.default ?? null)
-    setDirtyAndRef(true)
+    // Let a Python submit callback replace the reset value.
+    setDirtyAndRef(false)
     setHasUserError(false)
     setHasRequiredError(false)
   }, [element.default, setDirtyAndRef])
@@ -525,19 +526,68 @@ function TextInput({
     [commitOrScheduleLive]
   )
 
+  const onChange = useOnInputChange({
+    formId,
+    maxChars,
+    setDirty: setDirtyAndRef,
+    setUiValue: setUiValueAndRef,
+    setValueWithSource,
+    additionalAction: handleAcceptedChange,
+  })
+
+  useEffect(() => {
+    const input = inputRef.current
+    if (disabled || !input) {
+      return undefined
+    }
+
+    // An autofill can fire a native event that React does not report as a
+    // change. Read the value before a render can replace it.
+    const handleValueChange = (): void => {
+      const value = readChangedInputValue(input, uiValueRef.current, maxChars)
+      if (value !== undefined) {
+        onChange({ target: { value } })
+      }
+    }
+    input.addEventListener("input", handleValueChange, true)
+    input.addEventListener("change", handleValueChange, true)
+    return () => {
+      input.removeEventListener("input", handleValueChange, true)
+      input.removeEventListener("change", handleValueChange, true)
+    }
+  }, [disabled, maxChars, onChange])
+
+  /**
+   * Copy a fill that sends no event into React state and mark it dirty.
+   * The caller commits the value.
+   */
+  const reconcileInputValue = useCallback((): void => {
+    const input = inputRef.current
+    if (disabled || !input || isComposingRef.current) {
+      return
+    }
+    const value = readChangedInputValue(input, uiValueRef.current, maxChars)
+    if (value !== undefined) {
+      setDirtyAndRef(true)
+      setUiValueAndRef(value)
+      setHasRequiredError(false)
+      setHasUserError(false)
+    }
+  }, [disabled, maxChars, setDirtyAndRef, setUiValueAndRef])
+
   const formSubmitValidatorRef = useRef<() => boolean>(() => true)
   formSubmitValidatorRef.current = () => {
+    reconcileInputValue()
     if (!validateBeforeCommit(uiValueRef.current)) {
       return false
     }
 
-    if (dirtyRef.current) {
-      widgetMgr.setStringValue(element.id, uiValueRef.current, {
-        formId: element.formId,
-        fragmentId,
-        fromUser: true,
-      })
-      lastCommittedValueRef.current = uiValueRef.current
+    if (!disabled && dirtyRef.current) {
+      // Store the value before the submit handler copies the form state.
+      const stagedValue = { value: uiValueRef.current, fromUser: true }
+      updateWidgetMgrState(element, widgetMgr, stagedValue, fragmentId)
+      setValueWithSource({ ...stagedValue, alreadyStored: true })
+      lastCommittedValueRef.current = stagedValue.value
       setDirtyAndRef(false)
     }
 
@@ -551,18 +601,20 @@ function TextInput({
     : dirty && !isLive
 
   const shouldShowInstructions =
-    focused && width > convertRemToPx(theme.breakpoints.hideWidgetDetails)
+    focused &&
+    !disabled &&
+    width > convertRemToPx(theme.breakpoints.hideWidgetDetails)
 
   const handleFocus = useCallback((): void => {
+    reconcileInputValue()
     setFocused(true)
-  }, [])
+  }, [reconcileInputValue])
 
   const handleBlur = useCallback(
-    (e: FocusEvent<HTMLInputElement>): void => {
-      // When keyboard Tab moves focus to the password toggle, focus stays
-      // within the widget — don't commit yet, the user is still composing.
-      if (elementRef.current?.contains(e.relatedTarget) === true) {
-        setFocused(false)
+    (event: FocusEvent<HTMLDivElement>): void => {
+      reconcileInputValue()
+      setFocused(false)
+      if (disabled || event.currentTarget.contains(event.relatedTarget)) {
         return
       }
 
@@ -580,21 +632,22 @@ function TextInput({
         cancelLiveCommit()
         tryCommitOutsideForm()
       }
-
-      setFocused(false)
     },
     [
       cancelLiveCommit,
       commitWidgetValue,
-      elementRef,
+      disabled,
       inForm,
+      reconcileInputValue,
       tryCommitOutsideForm,
     ]
   )
 
   const handleToggleShowPassword = useCallback((): void => {
+    // Preserve a silent fill when changing the input type.
+    reconcileInputValue()
     setShowPassword(prev => !prev)
-  }, [])
+  }, [reconcileInputValue])
 
   const handleClear = useCallback((): void => {
     // Commits "" immediately so search results update. Unreachable when
@@ -624,15 +677,6 @@ function TextInput({
     setUiValueAndRef,
     value,
   ])
-
-  const onChange = useOnInputChange({
-    formId,
-    maxChars,
-    setDirty: setDirtyAndRef,
-    setUiValue: setUiValueAndRef,
-    setValueWithSource,
-    additionalAction: handleAcceptedChange,
-  })
 
   const handleCompositionStart = useCallback((): void => {
     isComposingRef.current = true
@@ -665,16 +709,11 @@ function TextInput({
       }
 
       event.preventDefault()
+      reconcileInputValue()
 
       if (inForm) {
         if (allowEnterToSubmit) {
-          // No explicit commit is needed here: `useOnInputChange` already
-          // pushes the latest value to the form's widget state on every
-          // keystroke, and the registered form submit validator commits the
-          // final value when validation is configured. Clear dirty only when
-          // submit succeeds so `useUpdateUiValue` can sync post-submit
-          // script-driven value changes (e.g. session_state updates in a
-          // callback). On validation failure, dirty stays true.
+          // Clear dirty so the input can display a new value from Python.
           if (widgetMgr.submitForm(formId, fragmentId)) {
             setDirtyAndRef(false)
           }
@@ -699,6 +738,7 @@ function TextInput({
       formId,
       fragmentId,
       inForm,
+      reconcileInputValue,
       setDirtyAndRef,
       tryCommitOutsideForm,
       widgetMgr,
@@ -715,7 +755,7 @@ function TextInput({
   }, [configError])
 
   useEffect(() => {
-    if (!inForm || (!element.required && !hasValidationConfig)) {
+    if (!inForm) {
       return undefined
     }
 
@@ -725,20 +765,14 @@ function TextInput({
     return () => {
       widgetMgr.removeFormSubmitValidator(formId, element.id)
     }
-  }, [
-    element.id,
-    element.required,
-    formId,
-    hasValidationConfig,
-    inForm,
-    widgetMgr,
-  ])
+  }, [element.id, formId, inForm, widgetMgr])
 
   return (
     <StyledTextInput
       className="stTextInput"
       data-testid="stTextInput"
       ref={elementRef}
+      onBlur={handleBlur}
     >
       {liveEnabled && (
         <LivePendingCommitAck
@@ -760,104 +794,96 @@ function TextInput({
           <WidgetLabelHelpIcon content={element.help} label={element.label} />
         )}
       </WidgetLabel>
-      {/*
-       * Keep React Aria out of native constraint validation so a native
-       * `type="email"`/`"url"` `typeMismatch` does not create a second invalid
-       * state alongside our regex `validate` tooltip. TextInput already owns
-       * `aria-invalid` and the error UI, so we also deliberately do NOT set
-       * `isInvalid` here.
-       */}
-      <TextField isDisabled={disabled} validationBehavior="aria">
-        <StyledInputRoot
-          data-testid="stTextInputRootElement"
-          $isFocused={focused}
-          $hasIcon={!!icon}
-          $hasError={Boolean(displayedError)}
-        >
-          {icon && (
-            <StyledStartEnhancer $isMaterialIcon={isMaterialIcon(icon)}>
+      <StyledInputRoot
+        data-testid="stTextInputRootElement"
+        $isFocused={focused && !disabled}
+        $hasIcon={!!icon}
+        $hasError={Boolean(displayedError)}
+      >
+        {icon && (
+          <StyledStartEnhancer $isMaterialIcon={isMaterialIcon(icon)}>
+            <DynamicIcon
+              data-testid="stTextInputIcon"
+              iconValue={icon}
+              size="base"
+            />
+          </StyledStartEnhancer>
+        )}
+        <StyledInputElement
+          ref={inputRef}
+          id={id}
+          data-testid="stTextInputField"
+          aria-label={element.label}
+          aria-required={element.required ? true : undefined}
+          aria-invalid={displayedError !== null ? true : undefined}
+          aria-describedby={displayedError !== null ? errorId : undefined}
+          value={uiValue ?? ""}
+          placeholder={placeholder}
+          type={showPassword ? "text" : getTypeString(element)}
+          // Label the mobile keyboard's return key for search inputs. This is
+          // the one type-aligned keyboard hint we set; other types rely on
+          // the native input `type` alone.
+          enterKeyHint={
+            element.type === TextInputProto.Type.SEARCH ? "search" : undefined
+          }
+          autoComplete={element.autocomplete}
+          disabled={disabled}
+          onFocus={handleFocus}
+          // The native listeners read changes first. React requires onChange
+          // on a controlled input.
+          onChange={reconcileInputValue}
+          onKeyDown={handleKeyDown}
+          onCompositionStart={handleCompositionStart}
+          onCompositionEnd={handleCompositionEnd}
+        />
+        <StyledEndEnhancers>
+          {displayedError !== null && (
+            <StyledErrorEnhancer data-testid="stTextInputErrorIcon">
+              <Tooltip
+                content={displayedError}
+                placement={Placement.TOP_RIGHT}
+                error
+              >
+                <Icon content={ErrorOutline} size="base" />
+              </Tooltip>
+            </StyledErrorEnhancer>
+          )}
+          {showClearButton && (
+            <StyledClearButton
+              type="button"
+              data-testid="stTextInputClearButton"
+              aria-label="Clear entry"
+              tabIndex={-1}
+              // Prevent mousedown from moving focus off the input before the
+              // click fires, which would otherwise commit the dirty value via
+              // handleBlur and cause a spurious extra rerun.
+              onMouseDown={preventFocusLoss}
+              onClick={handleClear}
+            >
+              <Cancel size={theme.iconSizes.base} aria-hidden="true" />
+            </StyledClearButton>
+          )}
+          {isPassword && (
+            <StyledPasswordToggle
+              type="button"
+              onMouseDown={preventFocusLoss}
+              onClick={handleToggleShowPassword}
+              aria-label={showPassword ? "Hide password" : "Show password"}
+              aria-pressed={showPassword}
+              disabled={disabled}
+            >
               <DynamicIcon
-                data-testid="stTextInputIcon"
-                iconValue={icon}
+                iconValue={
+                  showPassword
+                    ? ":material/visibility_off:"
+                    : ":material/visibility:"
+                }
                 size="base"
               />
-            </StyledStartEnhancer>
+            </StyledPasswordToggle>
           )}
-          <StyledInputElement
-            id={id}
-            data-testid="stTextInputField"
-            aria-label={element.label}
-            aria-required={element.required ? true : undefined}
-            aria-invalid={displayedError !== null ? true : undefined}
-            aria-describedby={displayedError !== null ? errorId : undefined}
-            value={uiValue ?? ""}
-            placeholder={placeholder}
-            type={showPassword ? "text" : getTypeString(element)}
-            // Label the mobile keyboard's return key for search inputs. This is
-            // the one type-aligned keyboard hint we set; other types rely on
-            // the native input `type` alone.
-            enterKeyHint={
-              element.type === TextInputProto.Type.SEARCH
-                ? "search"
-                : undefined
-            }
-            autoComplete={element.autocomplete}
-            onFocus={handleFocus}
-            onBlur={handleBlur}
-            onChange={onChange}
-            onKeyDown={handleKeyDown}
-            onCompositionStart={handleCompositionStart}
-            onCompositionEnd={handleCompositionEnd}
-          />
-          <StyledEndEnhancers>
-            {displayedError !== null && (
-              <StyledErrorEnhancer data-testid="stTextInputErrorIcon">
-                <Tooltip
-                  content={displayedError}
-                  placement={Placement.TOP_RIGHT}
-                  error
-                >
-                  <Icon content={ErrorOutline} size="base" />
-                </Tooltip>
-              </StyledErrorEnhancer>
-            )}
-            {showClearButton && (
-              <StyledClearButton
-                type="button"
-                data-testid="stTextInputClearButton"
-                aria-label="Clear entry"
-                tabIndex={-1}
-                // Prevent mousedown from moving focus off the input before the
-                // click fires, which would otherwise commit the dirty value via
-                // handleBlur and cause a spurious extra rerun.
-                onMouseDown={preventFocusLoss}
-                onClick={handleClear}
-              >
-                <Cancel size={theme.iconSizes.base} aria-hidden="true" />
-              </StyledClearButton>
-            )}
-            {isPassword && (
-              <StyledPasswordToggle
-                type="button"
-                onMouseDown={preventFocusLoss}
-                onClick={handleToggleShowPassword}
-                aria-label={showPassword ? "Hide password" : "Show password"}
-                aria-pressed={showPassword}
-                disabled={disabled}
-              >
-                <DynamicIcon
-                  iconValue={
-                    showPassword
-                      ? ":material/visibility_off:"
-                      : ":material/visibility:"
-                  }
-                  size="base"
-                />
-              </StyledPasswordToggle>
-            )}
-          </StyledEndEnhancers>
-        </StyledInputRoot>
-      </TextField>
+        </StyledEndEnhancers>
+      </StyledInputRoot>
       {displayedError !== null && (
         // The error message is shown visually in a tooltip on hover. The tooltip
         // trigger isn't focusable, so we also expose the message to assistive
@@ -890,6 +916,34 @@ function getStateFromWidgetMgr(
   element: TextInputProto
 ): string | null {
   return widgetMgr.getStringValue(element) ?? null
+}
+
+/**
+ * Return the field value if it differs from what the browser displays for uiValue.
+ * Return undefined if they match or if the new value exceeds maxChars.
+ * For a value that exceeds maxChars, restore the displayed value.
+ */
+function readChangedInputValue(
+  input: HTMLInputElement,
+  uiValue: string | null,
+  maxChars: number
+): string | undefined {
+  const value = input.value
+  // Single-line controls remove line breaks. Email and URL also trim ASCII
+  // whitespace. Compare against the value the browser can display.
+  const currentValue = (uiValue ?? "").replaceAll(/[\r\n]/g, "")
+  const displayedValue =
+    input.type === "email" || input.type === "url"
+      ? currentValue.replaceAll(/^[\t\f ]+|[\t\f ]+$/g, "")
+      : currentValue
+  if (value === displayedValue) {
+    return undefined
+  }
+  if (maxChars !== 0 && value.length > maxChars) {
+    input.value = displayedValue
+    return undefined
+  }
+  return value
 }
 
 function getDefaultStateFromProto(element: TextInputProto): string | null {

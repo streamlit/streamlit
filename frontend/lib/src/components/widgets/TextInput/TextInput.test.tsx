@@ -176,11 +176,7 @@ describe("TextInput widget", () => {
     await user.type(input, "not-an-email")
     await user.click(document.body)
 
-    // `validationBehavior="aria"` keeps React Aria from reflecting the native
-    // `typeMismatch` into `data-invalid`; the regex `validate` mechanism is the
-    // single source of the invalid state. Without a `validateRegex`, no error
-    // treatment should appear at all.
-    expect(input).not.toHaveAttribute("data-invalid")
+    // Streamlit shows a validation error only when its own rule fails.
     expect(input).not.toHaveAttribute("aria-invalid")
     expect(
       screen.queryByTestId("stTextInputErrorIcon")
@@ -459,7 +455,7 @@ describe("TextInput widget", () => {
     expect(screen.getByRole("button", { name: "Hide password" })).toHaveFocus()
   })
 
-  it("tabbing from input to password toggle does not commit a dirty value", async () => {
+  it("commits a password when focus leaves the widget", async () => {
     const user = userEvent.setup()
     const props = getProps({ type: TextInputProto.Type.PASSWORD })
     vi.spyOn(props.widgetMgr, "setStringValue")
@@ -471,13 +467,90 @@ describe("TextInput widget", () => {
     await user.type(passwordInput, "secret")
     expect(props.widgetMgr.setStringValue).toHaveBeenCalledTimes(1) // mount only
 
-    // Tab to the toggle — focus leaves the input but stays within the widget
     await user.tab()
     const toggleButton = screen.getByRole("button", { name: "Show password" })
     expect(toggleButton).toHaveFocus()
 
-    // No commit should have happened — dirty value is still pending
     expect(props.widgetMgr.setStringValue).toHaveBeenCalledTimes(1)
+
+    await user.tab()
+
+    expect(props.widgetMgr.setStringValue).toHaveBeenCalledTimes(2)
+    expect(props.widgetMgr.getStringValue(props.element)).toBe("secret")
+  })
+
+  it.each(["Tab", "Enter"])("commits a silent fill on %s", async key => {
+    const user = userEvent.setup()
+    const props = getProps()
+    render(<TextInput {...props} />)
+    const input = screen.getByRole<HTMLInputElement>("textbox")
+    await user.click(input)
+    input.value = "filled"
+
+    await user.keyboard(`{${key}}`)
+
+    expect(props.widgetMgr.getStringValue(props.element)).toBe("filled")
+  })
+
+  it("keeps a native fill pending until the user presses Enter", async () => {
+    const user = userEvent.setup()
+    const sendRerunBackMsg = vi.fn()
+    const widgetMgr = new WidgetStateManager({
+      sendRerunBackMsg,
+      formsDataChanged: vi.fn(),
+    })
+    const props = getProps({}, { widgetMgr })
+    const { rerender } = render(<TextInput {...props} />)
+    const input = screen.getByRole<HTMLInputElement>("textbox")
+    input.value = "filled"
+    fireEvent(input, new Event("input", { bubbles: true }))
+
+    const element = TextInputProto.create({
+      ...props.element,
+      placeholder: "Updated placeholder",
+    })
+    rerender(<TextInput {...props} element={element} />)
+
+    expect(input).toHaveAttribute("placeholder", "Updated placeholder")
+    expect(widgetMgr.getStringValue(props.element)).toBe("")
+    expect(input).toHaveValue("filled")
+    expect(sendRerunBackMsg).not.toHaveBeenCalled()
+
+    await user.click(input)
+    await user.keyboard("{Enter}")
+
+    expect(widgetMgr.getStringValue(props.element)).toBe("filled")
+  })
+
+  it("preserves a default that the browser trims", () => {
+    const props = getProps({
+      default: " name@example.test ",
+      type: TextInputProto.Type.EMAIL,
+    })
+    render(<TextInput {...props} />)
+
+    const input = screen.getByRole("textbox")
+    expect(input).toHaveValue("name@example.test")
+    act(() => {
+      input.focus()
+      input.blur()
+    })
+    expect(props.widgetMgr.getStringValue(props.element)).toBe(
+      " name@example.test "
+    )
+  })
+
+  it("keeps a valid edit when a silent fill exceeds maxChars", async () => {
+    const user = userEvent.setup()
+    const props = getProps({ maxChars: 5 })
+    render(<TextInput {...props} />)
+    const input = screen.getByRole<HTMLInputElement>("textbox")
+    await user.type(input, "valid")
+    input.value = "too long"
+    await user.tab()
+
+    expect(input).toHaveValue("valid")
+    expect(props.widgetMgr.getStringValue(props.element)).toBe("valid")
   })
 
   it("password toggle is disabled when the widget is disabled", () => {
@@ -750,6 +823,83 @@ describe("TextInput widget", () => {
       props.element.id,
       props.element.default,
       { formId: props.element.formId, fragmentId: undefined, fromUser: true }
+    )
+  })
+
+  it("submits a Python value that refills a clear-on-submit form", () => {
+    const sendRerunBackMsg = vi.fn()
+    const widgetMgr = new WidgetStateManager({
+      sendRerunBackMsg,
+      formsDataChanged: vi.fn(),
+    })
+    const props = getProps({ formId: "form" }, { widgetMgr })
+    widgetMgr.setFormSubmitBehaviors("form", true)
+    const { rerender } = render(<TextInput {...props} />)
+    const input = screen.getByRole<HTMLInputElement>("textbox")
+    input.value = "filled"
+
+    act(() => {
+      widgetMgr.submitForm("form", undefined)
+    })
+
+    expect(sendRerunBackMsg).toHaveBeenLastCalledWith(
+      { widgets: [{ id: props.element.id, stringValue: "filled" }] },
+      undefined,
+      undefined,
+      undefined
+    )
+    expect(input).toHaveValue("")
+
+    const element = TextInputProto.create({
+      ...props.element,
+      setValue: true,
+      value: "callback value",
+    })
+    rerender(<TextInput {...props} element={element} />)
+    const valueBeforeSubmit = input.value
+
+    act(() => {
+      widgetMgr.submitForm("form", undefined)
+    })
+
+    expect(sendRerunBackMsg).toHaveBeenLastCalledWith(
+      { widgets: [{ id: props.element.id, stringValue: "callback value" }] },
+      undefined,
+      undefined,
+      undefined
+    )
+    expect(valueBeforeSubmit).toBe("callback value")
+  })
+
+  it("keeps and submits a form draft when Python sets a value", async () => {
+    const user = userEvent.setup()
+    const sendRerunBackMsg = vi.fn()
+    const widgetMgr = new WidgetStateManager({
+      sendRerunBackMsg,
+      formsDataChanged: vi.fn(),
+    })
+    const props = getProps({ formId: "form" }, { widgetMgr })
+    vi.spyOn(widgetMgr, "allowFormEnterToSubmit").mockReturnValue(true)
+    const { rerender } = render(<TextInput {...props} />)
+    const input = screen.getByRole<HTMLInputElement>("textbox")
+    await user.type(input, "draft")
+    expect(sendRerunBackMsg).not.toHaveBeenCalled()
+
+    const element = TextInputProto.create({
+      ...props.element,
+      setValue: true,
+      value: "Python value",
+    })
+    rerender(<TextInput {...props} element={element} />)
+    expect(input).toHaveValue("draft")
+
+    await user.keyboard("{Enter}")
+
+    expect(sendRerunBackMsg).toHaveBeenCalledExactlyOnceWith(
+      { widgets: [{ id: props.element.id, stringValue: "draft" }] },
+      undefined,
+      undefined,
+      undefined
     )
   })
 
@@ -1300,6 +1450,7 @@ describe("TextInput widget", () => {
       widgetMgr.submitForm("form", undefined)
     })
 
+    expect(setStringValueSpy).toHaveBeenCalledTimes(1)
     expect(setStringValueSpy).toHaveBeenCalledWith(props.element.id, "abcd", {
       formId: props.element.formId,
       fragmentId: undefined,
