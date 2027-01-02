@@ -215,6 +215,24 @@ def test_mega_tester_app_uploads_small_file(app_target: AppTarget) -> None:
     round trip itself rather than at a hosting body-size limit.
     """
     uploader = app_target.locator(".st-key-file_input")
+
+    # The app starts with an expanded sidebar. Below the md breakpoint (768px), e.g.
+    # in a narrow editor preview iframe, the sidebar is an overlay that makes the
+    # main area inert, so collapse it before interacting with the uploader. Decide
+    # from the app's width rather than the `inert` attribute: the frontend only
+    # applies `inert` once it has measured its width, so reading it right away
+    # could miss an overlay that is about to open.
+    main = app_target.get_by_test_id("stMain")
+    is_overlay_sidebar = app_target.locator("body").evaluate(
+        "() => window.innerWidth < 768"
+    )
+    if is_overlay_sidebar:
+        expect(main).to_have_attribute("inert", "")
+        app_target.get_by_test_id("stSidebarCollapseButton").get_by_role(
+            "button"
+        ).click()
+    expect(main).not_to_have_attribute("inert", "")
+
     uploader.scroll_into_view_if_needed()
 
     with app_target.page.expect_file_chooser() as file_chooser_info:
