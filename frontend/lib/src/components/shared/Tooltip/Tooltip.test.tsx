@@ -758,4 +758,122 @@ describe("Tooltip element", () => {
       expect(screen.getByTestId("stTooltipContent")).toBeVisible()
     })
   })
+
+  describe("alwaysDelayHover", () => {
+    const DELAY_MS = 1000
+
+    /** Renders two tooltips and returns their hover targets. */
+    const renderTooltipPair = (alwaysDelayHover: boolean): HTMLElement[] => {
+      const props = { onMouseEnterDelay: DELAY_MS, alwaysDelayHover }
+      render(
+        <>
+          <Tooltip {...getProps({ ...props, content: "First help" })}>
+            <button type="button">first</button>
+          </Tooltip>
+          <Tooltip {...getProps({ ...props, content: "Second help" })}>
+            <button type="button">second</button>
+          </Tooltip>
+        </>
+      )
+      return screen.getAllByTestId("stTooltipHoverTarget")
+    }
+
+    const advance = (ms: number): void => {
+      act(() => {
+        vi.advanceTimersByTime(ms)
+      })
+    }
+
+    afterEach(() => {
+      // React Aria skips the hover delay for a short time after any tooltip
+      // closes. Wait that out, so the next test starts with the normal delay.
+      act(() => {
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))
+      })
+      advance(DELAY_MS)
+    })
+
+    it("opens the next tooltip right away by default", async () => {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+      const [first, second] = renderTooltipPair(false)
+
+      await user.hover(first)
+      advance(DELAY_MS)
+      expect(screen.getByText("First help")).toBeVisible()
+
+      await user.hover(second)
+      advance(0)
+      expect(screen.getByText("Second help")).toBeVisible()
+      expect(screen.queryByText("First help")).not.toBeInTheDocument()
+    })
+
+    it("waits for the full delay on the next tooltip", async () => {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+      const [first, second] = renderTooltipPair(true)
+
+      await user.hover(first)
+      advance(DELAY_MS)
+      expect(screen.getByText("First help")).toBeVisible()
+
+      await user.hover(second)
+      advance(DELAY_MS - 1)
+      expect(screen.queryByText("First help")).not.toBeInTheDocument()
+      expect(screen.queryByText("Second help")).not.toBeInTheDocument()
+
+      advance(1)
+      expect(screen.getByText("Second help")).toBeVisible()
+    })
+
+    it("does not open when the pointer leaves before the delay ends", async () => {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+      const [first] = renderTooltipPair(true)
+
+      await user.hover(first)
+      advance(DELAY_MS - 1)
+      await user.unhover(first)
+      advance(DELAY_MS)
+
+      expect(screen.queryByText("First help")).not.toBeInTheDocument()
+    })
+
+    it("restarts the delay when the pointer leaves and returns before opening", async () => {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+      const [first] = renderTooltipPair(true)
+
+      await user.hover(first)
+      advance(DELAY_MS / 2)
+      await user.unhover(first)
+      advance(100)
+      await user.hover(first)
+      advance(DELAY_MS - 1)
+      expect(screen.queryByText("First help")).not.toBeInTheDocument()
+
+      advance(1)
+      expect(screen.getByText("First help")).toBeVisible()
+    })
+
+    it("stays open when the pointer returns before an open tooltip closes", async () => {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+      const [first] = renderTooltipPair(true)
+
+      await user.hover(first)
+      advance(DELAY_MS)
+      await user.unhover(first)
+      advance(100)
+      await user.hover(first)
+      // Stop before the hover delay ends, so a reopened tooltip cannot pass.
+      advance(DELAY_MS - 1)
+
+      expect(screen.getByText("First help")).toBeVisible()
+    })
+
+    it("opens immediately on keyboard focus", async () => {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+      renderTooltipPair(true)
+
+      await user.tab()
+
+      expect(screen.getByText("First help")).toBeVisible()
+    })
+  })
 })
