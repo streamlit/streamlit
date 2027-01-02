@@ -40,6 +40,12 @@ uv run pytest lib/tests/streamlit/my_example_test.py
 uv run pytest lib/tests/streamlit/my_example_test.py -k test_that_something_works
 ```
 
+- CI runs the unit tests in parallel with pytest-xdist, so the order of tests and the worker that runs them can change. Tests must not depend on state that another test leaves behind, such as environment variables or singletons, or on fixed sleeps. Reproduce the CI setup with:
+
+```bash
+PYTEST_ADDOPTS="-n logical --dist worksteal" make python-tests
+```
+
 ## Typing tests
 
 Public-API typing tests in `lib/tests/streamlit/typing/` are not pytest tests.

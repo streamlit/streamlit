@@ -81,8 +81,20 @@ gh run view {RUN_ID} --json jobs --jq '.jobs[] | select(.conclusion == "failure"
 gh run view {RUN_ID} --json jobs --jq '.jobs[] | select(.conclusion == "failure") | {name: .name, steps: [.steps[] | select(.conclusion == "failure") | .name]}'
 ```
 
-If `js-unit-tests` reports a failed frontend check or test shard, inspect the
-failed `js-static-checks` or `js-test-shards` job for the cause.
+Two required checks only combine the results of other jobs. When one of them
+fails, look for the cause in the jobs it depends on:
+
+- `js-unit-tests`: `js-static-checks` or `js-test-shards (<n>)`.
+- `playwright-e2e-tests`: `playwright-shard (<n>)` for test failures, or
+  `plan-playwright-shards` for errors while collecting tests, such as a broken
+  import in a test file. If those jobs passed, the error is in the combined job
+  itself, such as a failed artifact download.
+
+Several shards can fail in one run. Read the log of each failed shard by job ID.
+
+For Playwright failures, the `playwright_test_results_<sha>` artifact has videos,
+screenshots, and image diffs under `shard-<n>/`, and the CI-rendered snapshots
+under `snapshot-updates/`. Download it into `work-tmp/`.
 
 ### 5. Download & Analyze Logs
 

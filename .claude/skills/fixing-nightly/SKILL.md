@@ -30,7 +30,8 @@ A Nightly Build run ID or URL. Without one, use the most recent failed run of `n
 - List the failed jobs and failed steps of the run's latest attempt. `gh run view <id> --attempt <n>` shows earlier attempts.
 - Read the failed logs (`gh run view <id> --log-failed`) and find the first real error in each failed job. Ignore cascading failures and skipped jobs.
 - Note which variants failed: Python version, browser, test file.
-- For Playwright failures, the run uploads a `playwright_test_results_*` artifact with traces and a `snapshot-updates/` folder holding the CI-rendered images. Download artifacts into `work-tmp/`, never into tracked folders.
+- `js-unit-tests` and `playwright-e2e-tests` combine the results of other jobs, so their failure is usually a cascade. Look for the first error in `js-static-checks`, `js-test-shards`, `plan-playwright-shards`, or `playwright-shard`.
+- For Playwright failures, the run uploads a `playwright_test_results_*` artifact with videos, screenshots, and image diffs under `shard-<n>/`, and a `snapshot-updates/` folder holding the CI-rendered images. Download artifacts into `work-tmp/`, never into tracked folders.
 
 ### 2. Compare against history
 
@@ -50,6 +51,7 @@ A Nightly Build run ID or URL. Without one, use the most recent failed run of `n
 Keep these in mind:
 
 - Playwright retries a failing test once (`--reruns 1` in `playwright.yml`), except failures whose message contains `Missing snapshot` (`--rerun-except` in `e2e_playwright/pytest.ini`). A retried failure in the log failed twice in that attempt. It can still be flaky when it is isolated to one browser and passes in other runs.
+- Each Playwright shard runs different test files, in all three browsers. A test that fails in only one shard is not a sign of flakiness, because no other shard runs it. Compare browsers and other runs instead. The Vitest shards also split the test files.
 - Do not rerun publishing failures. Part of the release may already be on PyPI, and PyPI rejects files that already exist, so a rerun fails the same way.
 - If any failure in the run is a real breakage, choose **fix**. A rerun cannot turn the nightly green while one job is broken.
 - Allow at most 3 attempts per run (the original plus 2 reruns). After that, a remaining flaky failure needs a fix or a report.

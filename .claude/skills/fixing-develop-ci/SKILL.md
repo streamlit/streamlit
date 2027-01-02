@@ -34,7 +34,8 @@ A commit SHA on `develop`, or the URL of one of its failed runs. Without one, us
 - Start with the check-run annotations (`gh api repos/streamlit/streamlit/check-runs/<job-id>/annotations`). They usually name the error and cost less than logs. Read the failed logs (`gh run view <id> --log-failed`) when the annotations are not enough.
 - A failed run whose jobs all show `cancelled`, with a "not acquired by Runner" annotation, is a runner outage.
 - Note which variants failed: Python version, browser, OS, test file.
-- For Playwright failures, the run uploads a `playwright_test_results_*` artifact with traces and a `snapshot-updates/` folder holding the CI-rendered images. Download artifacts into `work-tmp/`, never into tracked folders.
+- `js-unit-tests` and `playwright-e2e-tests` combine the results of other jobs, so their failure is usually a cascade. Look for the first error in `js-static-checks`, `js-test-shards`, `plan-playwright-shards`, or `playwright-shard`.
+- For Playwright failures, the run uploads a `playwright_test_results_*` artifact with videos, screenshots, and image diffs under `shard-<n>/`, and a `snapshot-updates/` folder holding the CI-rendered images. Download artifacts into `work-tmp/`, never into tracked folders.
 
 ### 2. Compare against the merged PR and history
 
@@ -54,6 +55,7 @@ A commit SHA on `develop`, or the URL of one of its failed runs. Without one, us
 Keep these in mind:
 
 - Playwright retries a failing test once (`--reruns 1` in `playwright.yml`), except failures whose message contains `Missing snapshot` (`--rerun-except` in `e2e_playwright/pytest.ini`). A retried failure in the log failed twice in that attempt. It can still be flaky when it is isolated to one browser and passes in other runs.
+- Each Playwright shard runs different test files, in all three browsers. A test that fails in only one shard is not a sign of flakiness, because no other shard runs it. Compare browsers and other runs instead. The Vitest shards also split the test files.
 - If any failure is a real breakage, choose **fix**. Merging the fix runs every workflow again, so rerunning the other failed runs adds nothing.
 - Allow at most 3 attempts per run (the original plus 2 reruns). After that, a remaining flaky failure needs a fix or a report.
 - Before fixing, check whether the failure is already handled: commits on `develop` since the failing commit that touch the failing area, and open PRs that mention the failing test or error. This includes PRs on `ai-fix-develop-ci-*` and `ai-fix-nightly-*` branches. If one exists, choose **report** and link it.
