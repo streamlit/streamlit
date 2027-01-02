@@ -675,12 +675,14 @@ class QueryParams(MutableMapping[str, str]):
         """
         return self._bindings_by_widget.get(widget_id)
 
-    def widget_ids_bound_in(self, script_hash: str) -> frozenset[str]:
-        """Return the IDs of bound widgets registered by the given script."""
+    def widget_ids_with_param_bound_in(self, script_hash: str) -> frozenset[str]:
+        """Return the IDs of widgets that the given script bound to a query
+        parameter that currently exists.
+        """
         return frozenset(
             widget_id
             for widget_id, binding in self._bindings_by_widget.items()
-            if binding.script_hash == script_hash
+            if binding.script_hash == script_hash and self.has_param(binding.param_key)
         )
 
     def has_param(self, param_key: str) -> bool:

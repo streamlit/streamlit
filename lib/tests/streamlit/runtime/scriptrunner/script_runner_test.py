@@ -3315,6 +3315,46 @@ def test_page_change_keeps_main_script_bound_params_without_widget_states() -> N
     ]
 
 
+def test_page_change_restores_bound_widget_without_state_or_param() -> None:
+    """A page change keeps a bound widget that sends neither its state nor param.
+
+    The browser sends neither for a widget it hasn't mounted, such as one in a
+    popover that the user hasn't opened.
+    """
+
+    def script() -> None:
+        import streamlit as st
+
+        def other() -> None:
+            st.text(f"query params: {st.query_params.to_dict()}")
+
+        region = st.selectbox(
+            "Region", ["ALL", "EMEA"], key="region", bind="query-params"
+        )
+        st.text(f"region={region}")
+        st.navigation(
+            [
+                st.Page(lambda: None, title="Home", url_path="home", default=True),
+                st.Page(other, title="Other", url_path="other"),
+            ]
+        ).run()
+
+    at = AppTest.from_function(script)
+    at.query_params["region"] = "EMEA"
+    at.run()
+    at.run()
+
+    at.query_params.clear()
+    at._page_hash = calc_hash("other")
+    at._run(WidgetStates())
+
+    assert not at.exception
+    assert [text.value for text in at.text] == [
+        "region=EMEA",
+        "query params: {'region': 'EMEA'}",
+    ]
+
+
 def test_invoke_script_entrypoint_logs_cleanup_error_and_still_rejects() -> None:
     """``_invoke_script_entrypoint`` logs generator cleanup errors and still raises the API error."""
 

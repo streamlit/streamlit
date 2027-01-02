@@ -926,7 +926,7 @@ def _request_schema() -> dict[str, Any]:
                 "a list of strings, or one string for a single value. A parameter "
                 'bound to a widget (`bind="query-params"`) sets that widget, so '
                 "one creating call can open a parameterized report. One equal to "
-                "its widget's default resets the widget, and then leaves "
+                "its widget's default resets the widget, and is then removed from "
                 "`query_params`. Streamlit repairs a parameter its widget cannot "
                 "take where it can, for example by sorting a reversed slider "
                 "range. Otherwise it drops the parameter with a `200` and resets "

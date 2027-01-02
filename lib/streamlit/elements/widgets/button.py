@@ -1402,9 +1402,12 @@ class ButtonMixin:
             parameters and parameters bound to widgets. If this is ``None``
             (default), all unbound, non-embed query parameters are cleared.
 
-            A parameter bound to a widget through ``bind="query-params"`` keeps
-            its value unless ``query_params`` includes its key. In that case,
-            the widget takes the value from the link.
+            Parameters bound through ``bind="query-params"`` follow their
+            widgets. A widget that stays on the page after navigation keeps its
+            parameter, unless ``query_params`` includes its key. In that case,
+            the widget takes the value from the link. If the current page and a
+            different target page each bind their own widget to the same key,
+            the value from the link is ignored.
 
         Examples
         --------
