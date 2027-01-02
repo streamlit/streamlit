@@ -89,6 +89,20 @@ message PageProfile {
   // Snowflake queries during this script run. Unset when no Snowflake query
   // ID was recorded.
   SnowflakeQueries snowflake_queries = 27;
+  // The fragments that ran in a fragment-only run. Unset for full runs and
+  // when no fragment ran.
+  FragmentRerun fragment_rerun = 28;
+}
+
+// The fragments that ran in one fragment-only run, each identified by its
+// fragment ID, the same ID as Delta.fragment_id. A fragment that its parent
+// runs inline isn't listed.
+message FragmentRerun {
+  // The fragments in the order they ran, for at most _MAX_FRAGMENT_RERUN_IDS
+  // (in metrics_util.py) fragments.
+  repeated string fragment_ids = 1;
+  // Fragments that ran after the list was full.
+  int64 dropped = 2;
 }
 
 // Snowflake queries from one script run, in the order they finished.
@@ -302,6 +316,9 @@ message ParallelFragmentRun {
   // Time of the longest single timed query in this run, measured the same way
   // as query_time, so it's never more than query_time.
   int64 longest_query_time = 13;
+  // The fragment's ID, as in FragmentRerun.fragment_ids. Empty in
+  // ParallelFragmentUsage.overflow.
+  string fragment_id = 14;
 }
 
 // Agent API activity in one server process. Cumulative since this process

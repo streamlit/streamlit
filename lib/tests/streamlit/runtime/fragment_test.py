@@ -2204,6 +2204,7 @@ def test_run_parallel_fragment_records_its_own_run(gather_usage_stats: bool) -> 
     recorded = mock_ctx.shared.parallel_fragments.runs
     if gather_usage_stats:
         assert len(recorded) == 1
+        assert recorded[0].fragment_id == "test_id"
         assert stats_seen == [recorded[0].stats]
         assert recorded[0].end is not None
     else:
