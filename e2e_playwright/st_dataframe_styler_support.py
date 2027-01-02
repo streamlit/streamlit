@@ -188,3 +188,19 @@ st.dataframe(
     },
     hide_index=True,
 )
+
+st.header("Pandas Styler: NaN column label")
+
+# A pivot over a key column with missing values produces a NaN column label.
+with st.container(key="styler_nan_column_label"):
+    st.dataframe(
+        pd.pivot_table(
+            pd.DataFrame(
+                {"key": ["x", np.nan], "row": ["p", "q"], "value": [1.0, 2.0]}
+            ),
+            index="row",
+            columns="key",
+            values="value",
+            dropna=False,
+        ).style.format(precision=2)
+    )

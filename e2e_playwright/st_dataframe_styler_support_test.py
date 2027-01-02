@@ -15,12 +15,13 @@
 from playwright.sync_api import Page, expect
 
 from e2e_playwright.conftest import ImageCompareFunction
+from e2e_playwright.shared.app_utils import get_element_by_key
 
 
 def test_dataframe_pd_styler(themed_app: Page, assert_snapshot: ImageCompareFunction):
     """Test that st.dataframe supports styling and display values via Pandas Styler."""
     elements = themed_app.get_by_test_id("stDataFrame")
-    expect(elements).to_have_count(7)
+    expect(elements).to_have_count(8)
 
     # The dataframe component might require a bit more time for rendering the canvas
     themed_app.wait_for_timeout(250)
@@ -32,3 +33,10 @@ def test_dataframe_pd_styler(themed_app: Page, assert_snapshot: ImageCompareFunc
     assert_snapshot(elements.nth(4), name="st_dataframe-styler_link_display_value")
     assert_snapshot(elements.nth(5), name="st_dataframe-column_config_over_styler")
     assert_snapshot(elements.nth(6), name="st_dataframe-styler_text_color")
+
+    # A NaN column label renders the dataframe instead of a JSON parse error.
+    nan_label_container = get_element_by_key(themed_app, "styler_nan_column_label")
+    expect(nan_label_container.get_by_test_id("stDataFrame")).to_be_visible()
+    expect(
+        nan_label_container.get_by_test_id("stAlertContentError")
+    ).not_to_be_attached()
