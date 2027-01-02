@@ -238,6 +238,7 @@ describe("useEChartsSelections", () => {
       setStringValue: vi.fn(),
       getElementState: vi.fn(),
       setElementState: vi.fn(),
+      deleteElementState: vi.fn(),
       addFormSubmitValidator: vi.fn(),
       removeFormSubmitValidator: vi.fn(),
     } as unknown as Mocked<WidgetStateManager>
@@ -253,6 +254,12 @@ describe("useEChartsSelections", () => {
       vi.advanceTimersByTime(DEBOUNCE_TIME_MS + 50)
     })
   }
+
+  /** Element-state writes, without the mark that the widget was initialized. */
+  const getSelectionStateWrites = (): unknown[][] =>
+    widgetMgr.setElementState.mock.calls.filter(
+      ([, key]) => key !== "selectionInitialized"
+    )
 
   const expectSelectionWrite = (
     selected: unknown[],
@@ -2175,6 +2182,7 @@ describe("useEChartsSelections", () => {
       const { result } = renderHook(() =>
         useEChartsSelections(createElement(), widgetMgr)
       )
+      widgetMgr.setElementState.mockClear()
 
       act(() => {
         // Bind before the option-replacing setOption and restore, the
@@ -2248,7 +2256,12 @@ describe("useEChartsSelections", () => {
           wrapper: ({ children }) =>
             createReactElement(
               ScriptRunContext.Provider,
-              { value: { scriptRunId } as ScriptRunContextProps },
+              {
+                value: {
+                  scriptRunId,
+                  fragmentIdsThisRun: [] as string[],
+                } as ScriptRunContextProps,
+              },
               children
             ),
         }
@@ -2383,7 +2396,12 @@ describe("useEChartsSelections", () => {
           wrapper: ({ children }) =>
             createReactElement(
               ScriptRunContext.Provider,
-              { value: { scriptRunId } as ScriptRunContextProps },
+              {
+                value: {
+                  scriptRunId,
+                  fragmentIdsThisRun: [] as string[],
+                } as ScriptRunContextProps,
+              },
               children
             ),
         }
@@ -2561,6 +2579,7 @@ describe("useEChartsSelections", () => {
           disabled
         )
       )
+      widgetMgr.setElementState.mockClear()
       const chart = createFakeChart()
       chart.dispatchAction.mockImplementation(
         (payload: Record<string, unknown>) => {
@@ -4252,9 +4271,10 @@ describe("useEChartsSelections", () => {
         .mockImplementation(() => {})
       widgetMgr.getElementState.mockImplementation(
         (_id: string, key: string) =>
-          key === "selectedPoints"
-            ? selectedPoints
-            : [pixelOnlyBrush, coordBrush]
+          ({
+            selectedPoints,
+            brushSelection: [pixelOnlyBrush, coordBrush],
+          })[key]
       )
     })
 
@@ -4423,7 +4443,7 @@ describe("useEChartsSelections", () => {
     })
 
     expect(chart.dispatchAction).not.toHaveBeenCalled()
-    expect(widgetMgr.setElementState).not.toHaveBeenCalled()
+    expect(getSelectionStateWrites()).toEqual([])
     expect(widgetMgr.setStringValue).not.toHaveBeenCalled()
   })
 
@@ -4460,7 +4480,7 @@ describe("useEChartsSelections", () => {
     flush()
 
     expect(chart.dispatchAction).not.toHaveBeenCalled()
-    expect(widgetMgr.setElementState).not.toHaveBeenCalled()
+    expect(getSelectionStateWrites()).toEqual([])
   })
 
   it("clears the stored selection when its form is cleared before a chart binds", () => {
@@ -4473,7 +4493,7 @@ describe("useEChartsSelections", () => {
       result.current.onFormCleared()
     })
 
-    expect(widgetMgr.setElementState.mock.calls).toEqual([
+    expect(getSelectionStateWrites()).toEqual([
       ["chart-id", "brushSelection", []],
       ["chart-id", "selectedPoints", []],
     ])

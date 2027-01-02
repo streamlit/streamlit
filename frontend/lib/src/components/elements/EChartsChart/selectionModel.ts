@@ -15,8 +15,11 @@
  */
 
 import { isEqual, isPlainObject } from "lodash-es"
+import { getLogger } from "loglevel"
 
 import { isNullOrUndefined } from "~lib/util/utils"
+
+const LOG = getLogger("EChartsSelectionModel")
 
 /**
  * The shared selection-state contract serialized to the widget state. Keys are
@@ -202,6 +205,15 @@ const TREE_SERIES_TYPES: ReadonlySet<unknown> = new Set([
   "tree",
   "treemap",
   "sunburst",
+])
+
+/**
+ * Series whose data ECharts splits into linked ``node`` and ``edge`` tables.
+ */
+const LINKED_SERIES_TYPES: ReadonlySet<unknown> = new Set([
+  "graph",
+  "sankey",
+  "chord",
 ])
 
 interface SelectionGroup {
@@ -547,6 +559,198 @@ export function buildSelectionState(
     ),
     areas: buildAreas(brushSelection),
   }
+}
+
+/** Normalize an option value that is one object or a list of them. */
+function toComponentList(value: unknown): Array<Record<string, unknown>> {
+  return (Array.isArray(value) ? value : [value]).filter(
+    (item): item is Record<string, unknown> => isPlainObject(item)
+  )
+}
+
+/** Resolve a brush target, such as ``xAxisIndex``, to component indices. */
+function resolveTargetIndices(target: unknown, count: number): number[] {
+  return target === "all"
+    ? Array.from({ length: count }, (_, index) => index)
+    : getNumberArray(target)
+}
+
+/**
+ * Find the single Cartesian grid that a brush covers.
+ *
+ * ECharts can only place an area that names its grid, and the public payload
+ * has no field for it. Returns ``null`` for a brush that covers several grids,
+ * where the area could belong to any of them, or none. Only resolves references
+ * by index, not by ID or name. Keep in sync with ``_brush_has_single_target`` in
+ * ``lib/streamlit/elements/echarts_chart.py``.
+ */
+function getBrushBinding(
+  liveOption: Record<string, unknown> | null,
+  brushIndex: number
+): { gridIndex: number } | null {
+  const brush = toComponentList(liveOption?.brush)[brushIndex]
+  if (isNullOrUndefined(brush)) {
+    return null
+  }
+  const gridCount = toComponentList(liveOption?.grid).length
+  const getGridsOfAxes = (axisKey: "xAxis" | "yAxis"): number[] => {
+    const axes = toComponentList(liveOption?.[axisKey])
+    return resolveTargetIndices(brush[`${axisKey}Index`], axes.length).map(
+      index => {
+        const axis = axes[index]
+        // -1 stands for an unknown grid, so that the area isn't placed.
+        if (isNullOrUndefined(axis) || !isNullOrUndefined(axis.gridId)) {
+          return -1
+        }
+        return typeof axis.gridIndex === "number" ? axis.gridIndex : 0
+      }
+    )
+  }
+  const grids = new Set([
+    ...resolveTargetIndices(brush.gridIndex, gridCount),
+    ...getGridsOfAxes("xAxis"),
+    ...getGridsOfAxes("yAxis"),
+  ])
+  const [gridIndex] = grids
+  return grids.size === 1 && gridIndex >= 0 && gridIndex < gridCount
+    ? { gridIndex }
+    : null
+}
+
+/**
+ * Convert a public selection payload into points and brush areas (by brush
+ * index) that ECharts can dispatch. This inverts ``buildSelectionState``, except
+ * that ``points`` still includes the items the brushes cover: only a hit-test
+ * can tell those apart.
+ */
+export function parseProgrammaticSelection(
+  selection: EChartsSelectionState,
+  liveOption: Record<string, unknown> | null
+): { points: SelectedEntry[]; brushes: Map<number, BrushArea[]> } {
+  const points: SelectedEntry[] = []
+  for (const entry of selection.selected) {
+    const seriesIndex = entry.series_index as number
+    const rawDataType = entry.data_type as string
+    const seriesOption = getSeriesOption(liveOption, seriesIndex)
+    const seriesType = seriesOption?.type
+    const isLinked = LINKED_SERIES_TYPES.has(seriesType)
+    const isTree = TREE_SERIES_TYPES.has(seriesType)
+
+    if (seriesOption !== null) {
+      if (!isLinked && rawDataType !== "main") {
+        // Dispatching an incompatible dataType (for example "edge" on a
+        // treemap) throws inside ECharts' action handler before its update
+        // guard resets, freezing future setOption calls.
+        LOG.warn(
+          `Ignored selection for series ${seriesIndex}: data_type "${rawDataType}" is not supported by series type "${String(seriesType)}".`
+        )
+        continue
+      }
+      if (
+        isLinked &&
+        rawDataType !== "main" &&
+        rawDataType !== "node" &&
+        rawDataType !== "edge"
+      ) {
+        LOG.warn(
+          `Ignored selection for series ${seriesIndex}: unsupported data_type "${rawDataType}".`
+        )
+        continue
+      }
+    } else if (rawDataType !== "main") {
+      LOG.warn(
+        `Ignored selection for missing series ${seriesIndex} with data_type "${rawDataType}".`
+      )
+      continue
+    }
+
+    // Resolve omitted/"main" data_type on linked series (for example under
+    // baseOption) to "node" so ECharts receives a typed action instead of
+    // falling back to its shared node/edge snapshot.
+    const resolvedDataType =
+      isLinked && rawDataType === "main" ? "node" : rawDataType
+
+    points.push({
+      seriesIndex,
+      // ECharts rejects "main" on series with typed data and treats a missing
+      // type as "main" everywhere else.
+      ...(resolvedDataType === "main" ? {} : { dataType: resolvedDataType }),
+      dataIndex: (entry.data_indices as number[]).map(index =>
+        isTree ? index + 1 : index
+      ),
+    })
+  }
+
+  const brushes = new Map<number, BrushArea[]>()
+  for (const area of selection.areas) {
+    const brushIndex = area.brush_index as number
+    const binding = getBrushBinding(liveOption, brushIndex)
+    if (binding === null) {
+      // Python logs this too, unless the brush depends on a timeline or media
+      // variant.
+      LOG.warn(
+        `Ignored a selection area: brush ${brushIndex} doesn't cover exactly one grid.`
+      )
+      continue
+    }
+    const areas = brushes.get(brushIndex) ?? []
+    areas.push({
+      brushType: area.brush_type as string,
+      coordRange: area.coord_range,
+      ...binding,
+    })
+    brushes.set(brushIndex, areas)
+  }
+  return { points, brushes }
+}
+
+/** Leave out the points that the brushes already cover. */
+export function excludeBrushHits(
+  points: SelectedEntry[],
+  brushSelection: BrushSelection[]
+): SelectedEntry[] {
+  const hits = brushSelection.flatMap(brush => brush.selected ?? [])
+  return points
+    .map(entry => {
+      const hitIndices = new Set(
+        hits
+          .filter(
+            hit =>
+              hit.seriesIndex === entry.seriesIndex &&
+              normalizeDataType(hit.dataType) ===
+                normalizeDataType(entry.dataType)
+          )
+          .flatMap(hit => hit.dataIndex)
+      )
+      return {
+        ...entry,
+        dataIndex: entry.dataIndex.filter(index => !hitIndices.has(index)),
+      }
+    })
+    .filter(entry => entry.dataIndex.length > 0)
+}
+
+/**
+ * Return whether both selections have the same selected groups (including
+ * series metadata) and area count. Ignores area coordinates because ECharts
+ * rounds ``coord_range`` on category axes.
+ */
+export function selectionsMatchForHitReport(
+  left: EChartsSelectionState,
+  right: EChartsSelectionState
+): boolean {
+  const getItems = (selection: EChartsSelectionState): unknown[] =>
+    selection.selected.map(group => [
+      group.series_index,
+      group.series_id ?? null,
+      group.series_name ?? null,
+      group.data_type,
+      group.data_indices,
+    ])
+  return (
+    left.areas.length === right.areas.length &&
+    isEqual(getItems(left), getItems(right))
+  )
 }
 
 export function prunePixelOnlyBrushAreas(

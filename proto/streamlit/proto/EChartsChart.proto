@@ -50,7 +50,16 @@ message EChartsChart {
   // each one as `{"name": "<content hash>"}`; identical frames share one entry.
   repeated ArrowNamedDataSet datasets = 8;
 
-  // Next ID: 9
+  // Selection to apply (JSON, same schema as the widget value). Set only on the
+  // first run that renders the chart after the app assigned a selection through
+  // session state. When absent, the frontend keeps its own selection.
+  optional string selection_state = 9;
+
+  // Default selection (JSON, same schema as the widget value). The frontend
+  // applies it when the chart first renders and when a form resets the chart.
+  optional string selection_default = 10;
+
+  // Next ID: 11
 
   // Available renderers:
   enum Renderer {

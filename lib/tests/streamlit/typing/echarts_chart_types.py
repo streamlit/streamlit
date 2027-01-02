@@ -81,6 +81,30 @@ if TYPE_CHECKING:
     assert_type(echarts_chart(spec, on_select=lambda: None), EChartsState)
 
     # =====================================================================
+    # Test selection_default parameter (requires on_select)
+    # =====================================================================
+
+    assert_type(
+        echarts_chart(spec, on_select="rerun", selection_default=None), EChartsState
+    )
+    assert_type(
+        echarts_chart(
+            spec,
+            on_select=my_callback,
+            selection_default={
+                "selection": {"selected": [{"series_index": 0, "data_indices": [1]}]}
+            },
+        ),
+        EChartsState,
+    )
+    # A returned selection can be used as the default of another chart.
+    assert_type(
+        echarts_chart(spec, on_select="rerun", selection_default=echarts_state),
+        EChartsState,
+    )
+    echarts_chart(spec, selection_default=echarts_state)  # type: ignore[call-overload]  # ty: ignore[invalid-argument-type]
+
+    # =====================================================================
     # Test width parameter ("stretch", "content", or int)
     # =====================================================================
 

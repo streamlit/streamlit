@@ -231,7 +231,7 @@ For widgets whose keys are read-only (see [Read-only widget keys](#read-only-wid
 
 ### Read-only widget keys
 
-Some widgets are read-only in session state (buttons and button-like triggers, file and media inputs, `st.data_editor`, `st.form` keys, and chart or `ButtonColumn` selections). Creating one after assigning to its key raises `StreamlitValueAssignmentNotAllowedError`. Keep that key read-only and store values you need to set in a **different** session state key:
+Some widgets are read-only in session state (buttons and button-like triggers, file and media inputs, `st.data_editor`, `st.form` keys, `ButtonColumn` clicks, and selections of charts other than `st.echarts_chart`). Creating one after assigning to its key raises `StreamlitValueAssignmentNotAllowedError`. Keep that key read-only and store values you need to set in a **different** session state key:
 
 ```python
 def mark_done():

@@ -27,12 +27,13 @@ from e2e_playwright.shared.app_utils import (
     check_top_level_class,
     click_button,
     click_form_button,
+    get_checkbox,
     get_element_by_key,
 )
 
 # Total number of st.echarts_chart elements rendered by st_echarts_chart.py
 # (including the ones inside the collapsed expander and the form).
-_EXPECTED_CHART_COUNT = 46
+_EXPECTED_CHART_COUNT = 47
 _XSS_PAYLOAD = "<img src=x onerror=alert(1)>"
 _XSS_LINES_PAYLOAD = "<img src=x onerror=alert(2)>"
 _XSS_TEMPLATE_PAYLOAD = "<img src=x onerror=alert(3)>"
@@ -737,3 +738,46 @@ def test_treemap_selection_addresses_series_data(app: Page):
     wait_for_app_run(app)
     expect(app.get_by_text("echarts treemap selection: []")).to_be_visible()
     expect(app.get_by_test_id("stException")).to_have_count(0)
+
+
+@pytest.mark.only_browser("chromium")
+def test_selection_set_from_python(app: Page):
+    """Python can seed, replace, brush, and clear a selection the user can extend."""
+
+    def expect_state(indices: list[int], areas: int, callbacks: int) -> None:
+        text = f"echarts set: {indices}, areas: {areas}, callbacks: {callbacks}"
+        expect(app.get_by_text(text)).to_be_visible()
+
+    chart = _get_chart(app, "set_selection_chart")
+    expect(chart.locator("canvas")).to_be_visible()
+    expect_state([1], areas=0, callbacks=0)
+
+    click_button(app, "Select third")
+    expect_state([2], areas=0, callbacks=0)
+    # The browser's copy of the value must not count as a user selection.
+    click_button(app, "rerun helper")
+    expect_state([2], areas=0, callbacks=0)
+
+    # A click extends what Python set, so the browser really selected it.
+    chart.scroll_into_view_if_needed()
+    chart.click()
+    wait_for_app_run(app)
+    expect_state([1, 2], areas=0, callbacks=1)
+
+    # Only the browser knows the brushed items, so one extra run reports them.
+    # That report must not count as a user selection either.
+    click_button(app, "Brush first two")
+    expect_state([0, 1], areas=1, callbacks=1)
+    # Nor may it stop the first run before the checkbox receives its new value.
+    expect(get_checkbox(app, "Below set chart").locator("input")).to_be_checked()
+
+    chart.locator("canvas").dblclick()
+    wait_for_app_run(app)
+    expect_state([], areas=0, callbacks=2)
+
+    click_button(app, "Select third")
+    click_button(app, "Clear selection")
+    expect_state([], areas=0, callbacks=2)
+    click_button(app, "rerun helper")
+    expect_state([], areas=0, callbacks=2)
+    expect(app.get_by_test_id("stEChartsChartError")).to_have_count(0)
