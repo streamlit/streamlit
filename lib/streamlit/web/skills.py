@@ -1,4 +1,4 @@
-# Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+# Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2027)
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -1827,6 +1827,7 @@ _META_SKILL_DIGESTS: Final[dict[str, frozenset[str]]] = {
             "8b0bbc64abe53c777c82a6855edda919da30de4367a6c6735d95f62d9e502a65",
             # Streamlit 1.70.
             "9cd07b58dbe45161200760bd63707679328d9d0ea5e3cd6d5bdd362fe4d0962c",
+            "253a4f6ab33434a19d8f37f652419700309d769346524eff0a8b9fdca9ecc343",
         }
     ),
 }
