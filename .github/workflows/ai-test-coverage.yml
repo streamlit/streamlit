@@ -1,5 +1,5 @@
 # AI Test Coverage workflow runs both frontend and Python coverage improvement skills in parallel.
-# It skips a suite whose coverage on develop already meets the minimum.
+# It skips a suite whose coverage on develop already meets the threshold.
 name: AI Test Coverage
 
 on:
@@ -70,16 +70,19 @@ jobs:
         with:
           persist-credentials: false
 
+      # If a lookup fails, the coverage of its suite is unknown and the agent runs.
       - name: Find latest frontend coverage
         id: frontend-run
+        continue-on-error: true
         uses: ./.github/actions/find_latest_workflow_artifact
         with:
           workflow: js-tests.yml
           artifact_name: vitest_coverage_json
 
-      # Combines all Python versions, the integration tests, and the minimum dependency tests.
+      # This report combines all Python versions, the integration tests, and the minimum dependency tests.
       - name: Find latest Python coverage
         id: python-run
+        continue-on-error: true
         uses: ./.github/actions/find_latest_workflow_artifact
         with:
           workflow: python-tests.yml
@@ -108,9 +111,9 @@ jobs:
               result="unknown coverage, running the agent"
             elif jq -en --argjson pct "$pct" --argjson threshold "$THRESHOLD" '$pct >= $threshold' > /dev/null; then
               run=false
-              result="$(printf '%.2f' "$pct")% meets the $THRESHOLD% minimum, skipped"
+              result="$(printf '%.2f' "$pct")% meets the $THRESHOLD% threshold, skipped"
             else
-              result="$(printf '%.2f' "$pct")% is below the $THRESHOLD% minimum, running the agent"
+              result="$(printf '%.2f' "$pct")% is below the $THRESHOLD% threshold, running the agent"
             fi
 
             echo "run_$suite=$run" >> "$GITHUB_OUTPUT"

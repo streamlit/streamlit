@@ -71,7 +71,7 @@ Once all tests pass and coverage target is met:
 
 **DO test:** Conditional logic, error handling, edge cases (None, empty, zero, max), public API functions, complex branches.
 
-**DON'T test:** Simple accessors, protobufs, implementation details, already well-covered code.
+**DON'T test:** Simple accessors, protobufs, implementation details, code that existing tests already cover.
 
 **Coverage exclusions:** Use `# pragma: no cover` sparingly for code that genuinely doesn't need testing. Always include a reason (e.g., `# pragma: no cover - defensive`):
 - Platform-specific branches that can't run in CI (`# pragma: no cover - platform-specific`)
