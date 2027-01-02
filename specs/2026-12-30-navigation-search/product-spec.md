@@ -250,10 +250,10 @@ another field.
 - **Limit:** the first 50 results are shown. If there are more, a note asks the user to refine the
   query, so a cut-off list doesn't look complete ($43).
 - **Failures:** if the function raises, times out, or returns an unsupported type, the dialog shows
-  "Search failed" in place of its results. Page results keep working. Any iterable is supported, in
-  iteration order, but a bare `str` is rejected rather than split into characters. The server logs
-  the exception type and location, but not the message, which can contain the query. The browser
-  receives neither.
+  "Search failed" in place of its results. Page results keep working. Functions should return a
+  `Sequence`. Other iterables are tolerated at runtime, but a bare `str` is rejected rather than split
+  into characters. The server logs the exception type and location, but not the message, which can
+  contain the query. The browser receives neither.
 
 #### Writing the search function
 
