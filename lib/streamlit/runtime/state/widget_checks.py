@@ -488,8 +488,8 @@ def is_empty(value: Any) -> bool:
     """Whether a value is empty as a ``required`` widget counts it.
 
     ``None``, ``""``, and an empty list, tuple, or protobuf array are empty. A
-    widget whose browser also treats text of only whitespace as empty, such as
-    ``st.text_input``, trims it before the check.
+    text widget, such as ``st.text_input``, strips its text with
+    ``str.strip()`` before the check, so text of only whitespace is empty.
     """
     if value is None:
         return True

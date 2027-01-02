@@ -1168,8 +1168,10 @@ def test_text_serde_validate_counts_max_chars_like_the_browser(
         ("Ada", None, True),
         # An empty default is still empty, although the author wrote it.
         ("   ", "   ", False),
-        # The browser's trim() keeps U+0085, which Python's strip() removes.
-        ("", chr(0x85), True),
+        # Whitespace is what str.strip() removes, in the browser too: U+0085
+        # is whitespace, and a byte order mark is not.
+        ("", chr(0x85), False),
+        ("", chr(0xFEFF), True),
     ],
 )
 def test_text_serde_validate_refuses_emptying_a_required_widget(

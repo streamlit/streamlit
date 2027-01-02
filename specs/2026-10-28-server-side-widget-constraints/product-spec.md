@@ -231,7 +231,8 @@ value from a client satisfies all of the following:
   what the widget holds: an untouched required widget still reads as empty (`None`, `""`,
   or `()`), exactly as in the browser, so an app still has to handle that case. Empty
   follows the browser's rule: `None`, `""` or text of only whitespace in a text input
-  or text area, `()`, or an `st.date_input` range with only its start date. Neither
+  or text area, `()`, or an `st.date_input` range with only its start date. Whitespace
+  is what Python's `str.strip()` removes, and the browser follows the same rule. Neither
   a client nor a link can clear it, with one exception: inside a form, a required
   `st.pills` or `st.segmented_control` without a default can return to that empty
   default, because a form with `clear_on_submit` restores it and the browser does not

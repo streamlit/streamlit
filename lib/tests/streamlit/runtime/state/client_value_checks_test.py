@@ -2258,8 +2258,8 @@ _LEGAL_REQUIRED: dict[str, dict[str, Any]] = {
     [
         ("name", {"string_value": ""}),
         ("name", {"string_value": "   "}),
-        # The byte order mark, which the browser's trim() removes.
-        ("name", {"string_value": chr(0xFEFF)}),
+        # Next line (U+0085), which str.strip() removes, as the browser does.
+        ("name", {"string_value": chr(0x85)}),
         ("bio", {"string_value": "\n\t"}),
         # An unset value reads as the empty default.
         ("name", {}),

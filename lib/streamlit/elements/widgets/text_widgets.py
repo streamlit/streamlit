@@ -18,7 +18,7 @@ from dataclasses import dataclass, replace
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any, Final, Literal, NamedTuple, cast, overload
 
-from streamlit.elements.lib import agent_spec, browser_text
+from streamlit.elements.lib import agent_spec
 from streamlit.elements.lib.form_utils import current_form_id
 from streamlit.elements.lib.layout_utils import (
     Height,
@@ -77,15 +77,15 @@ def _validate_text(
 ) -> Violation | None:
     """Refuse text that empties a required widget, or is past ``max_chars``.
 
-    Text of only whitespace is empty, as the browser trims it. The author's
-    ``value`` needs no exemption from ``max_chars``: the widget cuts it before
-    the browser shows it, so a form that clears to it sends text within the
-    limit.
+    Text that ``str.strip()`` leaves empty is empty, as in the browser. The
+    author's ``value`` needs no exemption from ``max_chars``: the widget cuts
+    it before the browser shows it, so a form that clears to it sends text
+    within the limit.
     """
     # An unset value reads as the default.
     text = value if ui_value is None else ui_value
     violation = widget_checks.filled(
-        None if text is None else browser_text.browser_trim(text), required=required
+        None if text is None else text.strip(), required=required
     )
     if violation is not None or ui_value is None:
         return violation

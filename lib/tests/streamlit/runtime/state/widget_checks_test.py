@@ -817,7 +817,7 @@ def test_ordered(values: tuple[float, ...], is_ordered: bool) -> None:
     [
         (None, True),
         ("", True),
-        # A widget that treats whitespace as empty trims it first.
+        # A text widget strips whitespace before the check.
         (" ", False),
         (" a ", False),
         ([], True),
