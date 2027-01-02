@@ -844,6 +844,7 @@ class ConfigTest(unittest.TestCase):
                 "server.agentMaxSessions",
                 "server.agentPreviewRows",
                 "server.agentSessionTTL",
+                "server.agentViewAssetsUrl",
                 "server.agentWaitTimeout",
                 "server.allowedHosts",
                 "server.allowRunOnSave",
@@ -853,6 +854,7 @@ class ConfigTest(unittest.TestCase):
                 "server.customComponentBaseUrlPath",
                 "server.disconnectedSessionTTL",
                 "server.enableAgentApi",
+                "server.enableAgentMcpApps",
                 "server.enableCORS",
                 "server.enableExpensiveMemoryStats",
                 "server.enableStaticServing",
@@ -903,6 +905,72 @@ class ConfigTest(unittest.TestCase):
             match=r"server.port does not work when global.developmentMode is true.",
         ):
             config._check_conflicts()
+
+    @parameterized.expand(
+        [
+            "/assets/",
+            "localhost:8600/dev",
+            "ftp://host/x",
+            "https://",
+            "http://assets.example/dev",
+            "http://localhost.example/dev",
+            "http://10.0.0.1:8600/dev",
+            "https://user:pass@assets.example/dev",
+            "https://user@assets.example/dev",
+            "http://user:pass@localhost:8600/dev",
+            "https://assets.example/dev?token=1",
+            "https://assets.example/dev#top",
+            "https://assets.example/dev?",
+            "https://assets.example/dev#",
+        ]
+    )
+    def test_check_conflicts_agent_view_assets_url_is_a_plain_https_or_loopback_url(
+        self, value
+    ):
+        config._set_option("server.agentViewAssetsUrl", value, "test")
+        with pytest.raises(RuntimeError, match=r"server.agentViewAssetsUrl"):
+            config._check_conflicts()
+
+    @parameterized.expand(
+        [
+            "https://assets.example/dev",
+            "http://localhost:8600/dev",
+            "http://127.0.0.1:8600/dev/",
+            "http://[::1]:8600/dev",
+        ]
+    )
+    def test_check_conflicts_agent_view_assets_url_accepts_https_and_loopback(
+        self, value
+    ):
+        config._set_option("server.agentViewAssetsUrl", value, "test")
+        config._check_conflicts()
+
+    @patch("streamlit.logger.get_logger")
+    def test_check_conflicts_warns_when_mcp_apps_is_on_without_the_agent_api(
+        self, get_logger
+    ):
+        config._set_option("server.enableAgentApi", False, "test")
+        config._set_option("server.enableAgentMcpApps", True, "test")
+        mock_logger = get_logger()
+
+        config._check_conflicts()
+
+        warnings = _warning_text(mock_logger)
+        assert "server.enableAgentMcpApps" in warnings
+        assert "server.enableAgentApi" in warnings
+
+    @parameterized.expand([(True, True), (False, False), (True, False)])
+    @patch("streamlit.logger.get_logger")
+    def test_check_conflicts_does_not_warn_about_mcp_apps_otherwise(
+        self, agent_api, mcp_apps, get_logger
+    ):
+        config._set_option("server.enableAgentApi", agent_api, "test")
+        config._set_option("server.enableAgentMcpApps", mcp_apps, "test")
+        mock_logger = get_logger()
+
+        config._check_conflicts()
+
+        assert "enableAgentMcpApps" not in _warning_text(mock_logger)
 
     @patch("streamlit.logger.get_logger")
     def test_check_conflicts_cors_disabled_does_not_claim_an_override(self, get_logger):
@@ -1261,10 +1329,12 @@ class ConfigTest(unittest.TestCase):
         """The agent API options are public and default to the documented values."""
         expected_defaults = {
             "server.enableAgentApi": False,
+            "server.enableAgentMcpApps": False,
             "server.agentWaitTimeout": 30,
             "server.agentSessionTTL": 900,
             "server.agentMaxSessions": 100,
             "server.agentPreviewRows": 100,
+            "server.agentViewAssetsUrl": "",
             "server.trustedUserHeaders": {},
         }
         for key, default_val in expected_defaults.items():
