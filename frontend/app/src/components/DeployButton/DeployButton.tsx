@@ -18,7 +18,7 @@ import type { FC, MouseEvent } from "react"
 
 import { BaseButton, BaseButtonKind } from "@streamlit/lib"
 
-import { DeployButtonContainer } from "./styled-components"
+import { StyledDeployButtonContainer } from "./styled-components"
 
 interface IDeployButtonProps {
   onClick: (event: MouseEvent<HTMLButtonElement>) => void
@@ -28,9 +28,9 @@ const DeployButton: FC<IDeployButtonProps> = ({ onClick }) => {
   return (
     <div className="stAppDeployButton" data-testid="stAppDeployButton">
       <BaseButton kind={BaseButtonKind.HEADER_BUTTON} onClick={onClick}>
-        <DeployButtonContainer>
+        <StyledDeployButtonContainer>
           <span>Deploy</span>
-        </DeployButtonContainer>
+        </StyledDeployButtonContainer>
       </BaseButton>
     </div>
   )

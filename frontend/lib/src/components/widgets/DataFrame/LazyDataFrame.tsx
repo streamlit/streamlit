@@ -16,7 +16,7 @@
 
 import { type ComponentProps, lazy, type ReactElement, Suspense } from "react"
 
-import { SquareSkeleton } from "~lib/components/elements/Skeleton/styled-components"
+import { StyledSquareSkeleton } from "~lib/components/elements/Skeleton/styled-components"
 
 const DataFrame = lazy(() => import("./DataFrame"))
 
@@ -34,7 +34,7 @@ export function LazyDataFrame(
   return (
     <Suspense
       fallback={
-        <SquareSkeleton
+        <StyledSquareSkeleton
           data-testid="stSkeleton"
           aria-hidden="true"
           height={pixelHeight ? `${pixelHeight}px` : undefined}

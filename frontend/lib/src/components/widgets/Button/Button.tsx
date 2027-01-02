@@ -18,7 +18,7 @@ import { memo, type ReactElement, useCallback } from "react"
 
 import type { Button as ButtonProto } from "@streamlit/protobuf"
 
-import { Box } from "~lib/components/shared/Base/styled-components"
+import { StyledSizedBox } from "~lib/components/shared/Base/styled-components"
 import BaseButton, {
   BaseButtonKind,
   BaseButtonSize,
@@ -74,7 +74,7 @@ function Button(props: Props): ReactElement {
   })
 
   return (
-    <Box className="stButton" data-testid="stButton">
+    <StyledSizedBox className="stButton" data-testid="stButton">
       <BaseButtonTooltip
         help={element.help}
         // The element wrapper determines the width so
@@ -99,7 +99,7 @@ function Button(props: Props): ReactElement {
           />
         </BaseButton>
       </BaseButtonTooltip>
-    </Box>
+    </StyledSizedBox>
   )
 }
 

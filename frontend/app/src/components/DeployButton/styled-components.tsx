@@ -16,7 +16,7 @@
 
 import styled from "@emotion/styled"
 
-export const DeployButtonContainer = styled.div(({ theme }) => ({
+export const StyledDeployButtonContainer = styled.div(({ theme }) => ({
   display: "flex",
   gap: theme.spacing.sm,
   alignItems: "center",

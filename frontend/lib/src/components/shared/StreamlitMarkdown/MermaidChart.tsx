@@ -35,7 +35,7 @@ import { getLogger } from "loglevel"
 import { isNullOrEmptyString } from "@streamlit/utils"
 
 import { LibConfigContext } from "~lib/components/core/LibConfigContext"
-import { SquareSkeleton } from "~lib/components/elements/Skeleton/styled-components"
+import { StyledSquareSkeleton } from "~lib/components/elements/Skeleton/styled-components"
 import { ElementFullscreenContext } from "~lib/components/shared/ElementFullscreen/ElementFullscreenContext"
 import ErrorBoundary from "~lib/components/shared/ErrorBoundary/ErrorBoundary"
 import withFullScreenWrapper from "~lib/components/shared/FullScreenWrapper/withFullScreenWrapper"
@@ -706,7 +706,7 @@ const MermaidChart = memo(function MermaidChart({
           aria-busy="true"
           aria-label="Loading mermaid diagram"
         >
-          <SquareSkeleton data-testid="stSkeleton" aria-hidden="true" />
+          <StyledSquareSkeleton data-testid="stSkeleton" aria-hidden="true" />
         </StyledMermaidContainer>
       </StyledToolbarElementContainer>
     )

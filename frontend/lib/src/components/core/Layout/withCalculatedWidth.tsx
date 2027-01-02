@@ -17,7 +17,7 @@ import type { ComponentType, ReactElement } from "react"
 
 import hoistNonReactStatics from "hoist-non-react-statics"
 
-import { Box } from "~lib/components/shared/Base/styled-components"
+import { StyledSizedBox } from "~lib/components/shared/Base/styled-components"
 import { useCalculatedDimensions } from "~lib/hooks/useCalculatedDimensions"
 
 /**
@@ -31,9 +31,9 @@ export const withCalculatedWidth = <P extends { width?: number }>(
     const { width, elementRef } = useCalculatedDimensions()
 
     return (
-      <Box ref={elementRef}>
+      <StyledSizedBox ref={elementRef}>
         <WrappedComponent {...(props as P)} width={width} />
-      </Box>
+      </StyledSizedBox>
     )
   }
   EnhancedComponent.displayName = `withCalculatedWidth(${

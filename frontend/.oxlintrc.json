@@ -474,6 +474,18 @@
           {
             "selector": "CallExpression[callee.name='withTheme']",
             "message": "The use of withTheme HOC is not allowed for functional components. Please use the useEmotionTheme hook instead."
+          },
+          {
+            "selector": "JSXOpeningElement[name.name='FloatingPortal']:not(:has(> JSXAttribute[name.name='id']))",
+            "message": "Pass an id to <FloatingPortal>, usually FLOATING_OVERLAY_PORTAL_ID. A portal without an id becomes inert while a modal such as st.dialog is open."
+          },
+          {
+            "selector": "VariableDeclarator[id.name!=/^Styled/]:matches([init.callee.object.name='styled'], [init.callee.callee.name='styled'], [init.tag.object.name='styled'], [init.tag.callee.name='styled'])",
+            "message": "Start the name of a styled component with `Styled`."
+          },
+          {
+            "selector": ":matches(Literal[value=/\\[data-testid/], TemplateElement[value.raw=/\\[data-testid/])",
+            "message": "Do not use data-testid in CSS selectors. Test IDs are only for tests. Use a styled component, a prop, or a CSS class instead."
           }
         ],
         "guard-for-in": "error",
@@ -797,6 +809,31 @@
       "excludeFiles": ["**/*.test.{ts,tsx}", "lib/src/test_util.tsx"],
       "rules": {
         "react/jsx-no-constructed-context-values": "error"
+      }
+    },
+    // Same as the `no-restricted-syntax` options above, but without the `data-testid`
+    // selector: tests can query by test ID. Keep the other entries in sync.
+    {
+      "files": ["**/*.test.{ts,tsx}"],
+      "rules": {
+        "eslint-core/no-restricted-syntax": [
+          "error",
+          "ForInStatement",
+          "LabeledStatement",
+          "WithStatement",
+          {
+            "selector": "CallExpression[callee.name='withTheme']",
+            "message": "The use of withTheme HOC is not allowed for functional components. Please use the useEmotionTheme hook instead."
+          },
+          {
+            "selector": "JSXOpeningElement[name.name='FloatingPortal']:not(:has(> JSXAttribute[name.name='id']))",
+            "message": "Pass an id to <FloatingPortal>, usually FLOATING_OVERLAY_PORTAL_ID. A portal without an id becomes inert while a modal such as st.dialog is open."
+          },
+          {
+            "selector": "VariableDeclarator[id.name!=/^Styled/]:matches([init.callee.object.name='styled'], [init.callee.callee.name='styled'], [init.tag.object.name='styled'], [init.tag.callee.name='styled'])",
+            "message": "Start the name of a styled component with `Styled`."
+          }
+        ]
       }
     },
     {

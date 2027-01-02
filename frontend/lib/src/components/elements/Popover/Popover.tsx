@@ -32,7 +32,7 @@ import { isNullOrEmptyString, notNullOrUndefined } from "@streamlit/utils"
 
 import IsSidebarContext from "~lib/components/core/IsSidebarContext"
 import { FLOATING_OVERLAY_PORTAL_ID } from "~lib/components/core/Portal/constants"
-import { Box } from "~lib/components/shared/Base/styled-components"
+import { StyledSizedBox } from "~lib/components/shared/Base/styled-components"
 import BaseButton, {
   BaseButtonKind,
   BaseButtonSize,
@@ -511,7 +511,11 @@ const Popover: React.FC<React.PropsWithChildren<PopoverProps>> = ({
   )
 
   return (
-    <Box data-testid="stPopover" className="stPopover" ref={elementRef}>
+    <StyledSizedBox
+      data-testid="stPopover"
+      className="stPopover"
+      ref={elementRef}
+    >
       <div ref={setReferenceRef}>
         <BaseButtonTooltip help={element.help} containerWidth={true}>
           <BaseButton
@@ -587,7 +591,7 @@ const Popover: React.FC<React.PropsWithChildren<PopoverProps>> = ({
           </StyledPopoverBody>
         </FloatingPortal>
       )}
-    </Box>
+    </StyledSizedBox>
   )
 }
 

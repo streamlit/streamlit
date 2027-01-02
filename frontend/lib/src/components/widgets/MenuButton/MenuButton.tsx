@@ -30,7 +30,7 @@ import type { Key } from "react-aria-components"
 import type { MenuButton as MenuButtonProto } from "@streamlit/protobuf"
 
 import { FLOATING_OVERLAY_PORTAL_ID } from "~lib/components/core/Portal/constants"
-import { Box } from "~lib/components/shared/Base/styled-components"
+import { StyledSizedBox } from "~lib/components/shared/Base/styled-components"
 import BaseButton, {
   BaseButtonKind,
   BaseButtonSize,
@@ -112,7 +112,7 @@ function MenuButton(props: Props): ReactElement {
   })
 
   // Merge containerRef (for restoreFocusFn's querySelector) with setReferenceRef
-  // (for floating-ui positioning + outside-click hit-testing) on the same <Box>.
+  // (for floating-ui positioning + outside-click hit-testing) on the same <StyledSizedBox>.
   const setContainerRef = useCallback(
     (node: HTMLDivElement | null): void => {
       containerRef.current = node
@@ -165,7 +165,7 @@ function MenuButton(props: Props): ReactElement {
   )
 
   return (
-    <Box
+    <StyledSizedBox
       ref={setContainerRef}
       className="stMenuButton"
       data-testid="stMenuButton"
@@ -251,7 +251,7 @@ function MenuButton(props: Props): ReactElement {
           </StyledMenuPopover>
         </FloatingPortal>
       )}
-    </Box>
+    </StyledSizedBox>
   )
 }
 
