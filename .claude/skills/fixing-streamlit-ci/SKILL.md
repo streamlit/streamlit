@@ -105,6 +105,10 @@ folders, so download the artifact from the failed run by run ID, into `work-tmp/
 
 ### 5. Download & Analyze Logs
 
+For a Playwright failure, read **Test failures** in the job summary or the complete log
+from `gh run view --log`. Use the tested revision, result artifact, and command to reproduce
+the failure. The `playwright_test_stats` artifact also lists the test IDs under `failed_tests`.
+
 **Primary method:**
 
 ```bash

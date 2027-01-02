@@ -61,6 +61,11 @@ Committed screenshots live under `e2e_playwright/__snapshots__/linux/`. A local 
 
 Open the run summary for the [Playwright E2E Tests workflow](../.github/workflows/playwright.yml). The `playwright-e2e-tests` check combines the shard results and reports the test time and retries for each shard.
 
+The **Test failures** section links to the result artifact when available.
+It lists the tested revision and a command for each reported test ID.
+Use the commands in the summary to fetch the tested revision, check it out, and build the frontend.
+Then run the command from the repository root.
+
 <img width="700" alt="image" src="https://github.com/streamlit/streamlit/assets/2852129/3c7f7739-7ced-4d93-b131-9628c83bc49e">
 
 Download `playwright_test_results_<sha>` from the Artifacts section. The suffix uses the first six characters of the head commit SHA for the run or pull request. Look under `shard-<n>/` for available failure diagnostics, such as videos and diff images. Look under `snapshot-updates/` for replacement images.

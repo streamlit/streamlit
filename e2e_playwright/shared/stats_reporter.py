@@ -33,6 +33,7 @@ Schema version history:
     - 1.2: Added snapshot statistics (total_snapshots count)
     - 1.3: Added collected test IDs, call durations for each test, and fixture
            durations for each test file
+    - 1.4: Added test IDs and browsers for failed tests
     - 2.0: CI combines all shard reports with scripts/playwright_shards.py
 """
 
@@ -441,7 +442,7 @@ class StatsReporterPlugin:
         xdist_stats = self._compute_worker_stats()
 
         return {
-            "schema_version": "1.3",
+            "schema_version": "1.4",
             "summary": {
                 "total_tests": total_tests,
                 "passed": passed,
@@ -462,6 +463,11 @@ class StatsReporterPlugin:
             "slowest_teardown": slowest_teardown,
             "test_modules": test_modules,
             "collected_test_ids": self.collected_test_ids,
+            "failed_tests": [
+                {"nodeid": result.nodeid, "browser": result.browser}
+                for result in final_results
+                if result.outcome in {"failed", "error"}
+            ],
             "test_durations_seconds": durations,
             "rerun_details": rerun_tests,
             "environment": env_info,

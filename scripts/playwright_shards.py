@@ -432,6 +432,11 @@ def _merge_stats(
         **slowest,
         "test_modules": sorted(test_modules, key=itemgetter("module")),
         "rerun_details": rerun_details,
+        "failed_tests": [
+            {**test, "shard": shard}
+            for shard, stats in results.items()
+            for test in stats.get("failed_tests", [])
+        ],
         "environment": first_stats.get("environment", {}),
         "xdist_workers": _merge_worker_stats(results),
         "memory": memory,

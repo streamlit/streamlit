@@ -259,6 +259,7 @@ jobs:
           if-no-files-found: ignore
           overwrite: true
       - name: Upload failed test results
+        id: failed-results
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() && needs.plan-playwright-shards.result == 'success' }}
         continue-on-error: ${{ steps.combine.outcome == 'success' && needs.playwright-shard.result == 'success' }}
@@ -268,6 +269,18 @@ jobs:
           path: ${{ runner.temp }}/playwright-combined/test-results
           if-no-files-found: ignore
           overwrite: true
+      - name: Show how to reproduce browser test failures
+        if: >-
+          ${{ !cancelled() && needs.plan-playwright-shards.result == 'success'
+            && (steps.combine.outcome == 'failure' || needs.playwright-shard.result == 'failure') }}
+        continue-on-error: true
+        env:
+          TESTED_REVISION: ${{ needs.plan-playwright-shards.outputs.revision }}
+          ARTIFACT_URL: ${{ steps.failed-results.outputs.artifact-url }}
+        run: |
+          uv run --no-sync python scripts/report_playwright_failures.py \
+            "$RUNNER_TEMP/playwright-combined/test-stats.json" \
+            --revision "$TESTED_REVISION" --artifact-url "$ARTIFACT_URL"
       - name: Check plan and shard status
         if: ${{ !cancelled() }}
         env:
