@@ -174,15 +174,14 @@ $ xcode-select --install
 # Install Homebrew
 $ /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
 
-# Install the Protobuf compiler
-$ brew install protobuf
-
 # (Recommended) Install GitHub CLI - used by AI agents for PR and issue management
 $ brew install gh
 
 # (Recommended) Install ripgrep - used by AI agents for fast log/code search
 $ brew install ripgrep
 ```
+
+Install a [compatible Protobuf compiler](#protoc-version-is-too-old-or-incompatible-with-the-python-protobuf-package).
 
 **Installing nvm**
 
@@ -194,7 +193,7 @@ Install `nvm` now using those instructions. In step 2 ("Grab the code") you will
 ```bash
 # Install some essentials
 $ sudo apt-get update
-$ sudo apt-get install -y sudo make build-essential curl git rsync unzip protobuf-compiler
+$ sudo apt-get install -y sudo make build-essential curl git rsync unzip protobuf-compiler libprotobuf-dev
 
 # Install nvm (Node version from .nvmrc is installed after cloning)
 $ curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/install.sh | bash
@@ -214,7 +213,7 @@ $ sudo apt-get install -y ripgrep
 
 ```bash
 # Install some essentials
-$ sudo dnf install -y make gcc-c++ curl git rsync unzip protobuf-compiler
+$ sudo dnf install -y make gcc-c++ curl git rsync unzip protobuf-compiler protobuf-devel
 
 # Install nvm (Node version from .nvmrc is installed after cloning)
 $ curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/install.sh | bash
@@ -294,6 +293,15 @@ The basic developer workflow is that you run a React development server (default
 
 ```bash
 make all-dev
+```
+
+For Python-only development with the default dev group, generate the Python
+protobufs after installing the dependencies. This setup skips the browser install
+and the frontend build.
+
+```bash
+INSTALL_PLAYWRIGHT=false make python-init
+make protobuf-python
 ```
 
 ### 2. Build the frontend

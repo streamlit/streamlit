@@ -51,7 +51,8 @@ help:
 
 .PHONY: all
 # Install all dependencies, build frontend, and install editable Streamlit.
-all: init frontend
+all: init
+	$(MAKE) frontend
 
 .PHONY: all-dev
 # Install all dependencies, editable Streamlit, and the type declarations for lint, but do not build the frontend.
@@ -72,7 +73,8 @@ all-dev: init
 
 .PHONY: init
 # Install all dependencies and build protobufs.
-init: python-init frontend-init protobuf
+init: python-init frontend-init
+	$(MAKE) protobuf
 
 
 .PHONY: clean
@@ -98,10 +100,8 @@ clean:
 	rm -rf frontend/lib/dist
 	rm -rf frontend/connection/dist
 	rm -rf frontend/component-v2-lib/dist
-	rm -rf ~/.cache/pre-commit
 	rm -rf e2e_playwright/test-results
 	rm -rf e2e_playwright/performance-results
-	find . -name .streamlit -not \( -path './e2e_playwright/.streamlit' -o -path './e2e_playwright/config/.streamlit' \) -type d -exec rm -rfv {} \; || true
 	cd lib; rm -rf .coverage .coverage\.*
 
 .PHONY: protobuf
@@ -674,7 +674,7 @@ autofix:
 
 .PHONY: package
 # Create Python wheel files in `dist/`.
-package: init frontend
+package: all
 	$(MAKE) package-from-build
 
 .PHONY: package-from-build
