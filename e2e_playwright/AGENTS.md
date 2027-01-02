@@ -10,11 +10,9 @@ We use playwright with pytest to e2e test Streamlit library. E2E tests verify th
   - `*_test.py`: Playwright pytest file that runs the app and tests it
 - If the test is specific to a Streamlit element, prefix the filename with `st_<element_name>`
 - Tests can use screenshot comparisons for visual verification
-- All screenshots are stored in `e2e_playwright/__snapshots__/<os>/`
-- Other e2e test results are stored in `e2e_playwright/test-results/` which includes:
-  - `e2e_playwright/test-results/<test_name>/`: Video and traces related to the failed test.
-  - `e2e_playwright/test-results/snapshot-tests-failures/<os>/<test_script>/<test_name>/`: Expected, actual, and diff screenshots of the failed snapshot test.
-  - `e2e_playwright/test-results/snapshot-updates/<os>/<test_script>/<test_name>/`: All updated screenshots of the failed test.
+- Baseline screenshots live in `e2e_playwright/__snapshots__/<os>/`.
+- Focused runs print the directory for their artifacts. The full suite uses `e2e_playwright/test-results/`.
+- See `wiki/running-e2e-tests.md` for artifact paths.
 
 ## Key Fixtures and Utilities
 
@@ -118,5 +116,6 @@ A correct browser must never have a widget value refused by the server. The auto
 - Single test file: `make run-e2e-test e2e_playwright/name_of_the_test.py`
 - Single test: `make run-e2e-test e2e_playwright/name_of_the_test.py::test_name`
 - Pass any pytest arguments via `PYTEST_ADDOPTS`, e.g. `PYTEST_ADDOPTS='-k test_name -vvv' make run-e2e-test e2e_playwright/name_of_the_test.py`
-- If frontend logic was changed, it will require running `make frontend-fast` to update the frontend.
+- The focused runner updates stale frontend assets and prints the directory for each run.
+- Use `make run-e2e-test-linux TEST=<test file>` in Linux to preview changes to the committed snapshots. See `wiki/running-e2e-tests.md` for details.
 - You can ignore missing or mismatched snapshot errors while iterating. On a pull request, add the `update-snapshots` label and merge the snapshot PR the workflow opens. Do not hand-edit snapshot images.

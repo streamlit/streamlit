@@ -99,7 +99,7 @@ clean:
 	rm -rf frontend/connection/dist
 	rm -rf frontend/component-v2-lib/dist
 	rm -rf ~/.cache/pre-commit
-	rm -rf e2e_playwright/test-results
+	rm -rf e2e_playwright/test-results e2e_playwright/work-tmp/focused
 	rm -rf e2e_playwright/performance-results
 	find . -name .streamlit -not \( -path './e2e_playwright/.streamlit' -o -path './e2e_playwright/config/.streamlit' \) -type d -exec rm -rfv {} \; || true
 	cd lib; rm -rf .coverage .coverage\.*
@@ -401,41 +401,28 @@ update-min-deps:
 	INSTALL_PLAYWRIGHT=false PYTHON_DEPENDENCY_GROUP=dev $(MAKE) python-init >/dev/null
 	uv run --no-sync python scripts/get_min_versions.py >scripts/assets/min-constraints-gen.txt
 
-.PHONY: debug-e2e-test
-# Run a playwright e2e test in debug mode. Use it via `make debug-e2e-test st_command_test.py`.
-debug-e2e-test:
-	@if [[ ! "$(filter-out $@,$(MAKECMDGOALS))" == *"_test"* ]]; then \
-		echo "Error: Test script name must contain '_test' in the filename"; \
-		exit 1; \
-	fi
-	@echo "Running test: $(filter-out $@,$(MAKECMDGOALS)) in debug mode."
-	@if [[ -n "$$PYTEST_ADDOPTS" ]]; then \
-		echo "Using PYTEST_ADDOPTS=$$PYTEST_ADDOPTS"; \
-	fi
-	@TEST_SCRIPT=$$(echo $(filter-out $@,$(MAKECMDGOALS)) | sed 's|^e2e_playwright/||'); \
-	cd e2e_playwright && PWDEBUG=1 uv run pytest $$TEST_SCRIPT --tracing on || ( \
-		echo "If you implemented changes in the frontend, make sure to call \`make frontend-fast\` to use the up-to-date frontend build in the test."; \
-		echo "You can find test-results in ./e2e_playwright/test-results"; \
-		exit 1 \
-	)
+FOCUSED_E2E_TARGETS := run-e2e-test debug-e2e-test trace-e2e-test run-e2e-test-linux
+$(FOCUSED_E2E_TARGETS): export E2E_TEST_SELECTORS = $(filter-out $@,$(MAKECMDGOALS))
 
 .PHONY: run-e2e-test
-# Run a playwright e2e test. Use it via `make run-e2e-test st_command_test.py`.
+# Run a focused browser test. Use via `make run-e2e-test TEST=st_command_test.py`.
 run-e2e-test:
-	@if [[ ! "$(filter-out $@,$(MAKECMDGOALS))" == *"_test"* ]]; then \
-		echo "Error: Test script name must contain '_test' in the filename"; \
-		exit 1; \
-	fi
-	@echo "Running test: $(filter-out $@,$(MAKECMDGOALS))"
-	@if [[ -n "$$PYTEST_ADDOPTS" ]]; then \
-		echo "Using PYTEST_ADDOPTS=$$PYTEST_ADDOPTS"; \
-	fi
-	@TEST_SCRIPT=$$(echo $(filter-out $@,$(MAKECMDGOALS)) | sed 's|^e2e_playwright/||'); \
-	cd e2e_playwright && uv run pytest $$TEST_SCRIPT --tracing retain-on-failure --reruns 0 || ( \
-		echo "If you implemented changes in the frontend, make sure to call \`make frontend-fast\` to use the up-to-date frontend build in the test."; \
-		echo "You can find test-results in ./e2e_playwright/test-results"; \
-		exit 1 \
-	)
+	@uv run --locked python scripts/run_e2e_test.py run
+
+.PHONY: debug-e2e-test
+# Run a focused browser test in debug mode.
+debug-e2e-test:
+	@uv run --locked python scripts/run_e2e_test.py debug
+
+.PHONY: trace-e2e-test
+# Record a trace. Set TEST to one pytest test ID. Set OPEN_TRACE=false to skip the viewer.
+trace-e2e-test:
+	@uv run --locked python scripts/run_e2e_test.py trace
+
+.PHONY: run-e2e-test-linux
+# Run a focused browser test on Linux with the CI profiler build and preview snapshots.
+run-e2e-test-linux:
+	@uv run --locked python scripts/run_e2e_test.py linux
 
 .PHONY: playwright-tests
 # Run the browser suite used by CI.
@@ -443,36 +430,6 @@ playwright-tests:
 	@cd e2e_playwright && uv run pytest --ignore ./custom_components \
 		--ignore ./load_testing --browser webkit --browser chromium \
 		--browser firefox -m "not performance" $(E2E_TEST_ARGS)
-
-.PHONY: trace-e2e-test
-# Run e2e test with tracing and view it. Use via `make trace-e2e-test <test_file.py>::<test_func>`.
-trace-e2e-test:
-	@if [[ -z "$(filter-out $@,$(MAKECMDGOALS))" ]]; then \
-		echo "Error: Please specify a single test to run"; \
-		echo "Usage: make trace-e2e-test <test_file.py>::<test_function>"; \
-		echo "Example: make trace-e2e-test st_audio_input_test.py::test_audio_input_renders"; \
-		exit 1; \
-	fi
-	@TEST_ARG=$$(echo $(filter-out $@,$(MAKECMDGOALS)) | sed 's|^e2e_playwright/||'); \
-	if [[ ! "$$TEST_ARG" == *"::"* ]]; then \
-		echo "Error: You must specify a single test function, not an entire test file"; \
-		echo "Usage: make trace-e2e-test <test_file.py>::<test_function>"; \
-		echo "Example: make trace-e2e-test st_audio_input_test.py::test_audio_input_renders"; \
-		exit 1; \
-	fi; \
-	echo "Clearing previous traces..."; \
-	rm -rf e2e_playwright/test-results/traces; \
-	mkdir -p e2e_playwright/test-results/traces; \
-	echo "Running test with tracing: $$TEST_ARG"; \
-	(cd e2e_playwright && uv run pytest $$TEST_ARG --tracing=on --output=test-results/traces || true); \
-	echo ""; \
-	echo "Launching trace viewer..."; \
-	TRACE_FILE=$$(find e2e_playwright/test-results/traces -name "trace.zip" -type f 2>/dev/null | head -n 1); \
-	if [[ -n "$$TRACE_FILE" ]]; then \
-		uv run python -m playwright show-trace "$$TRACE_FILE"; \
-	else \
-		echo "No trace file found. Check e2e_playwright/test-results/traces/ directory."; \
-	fi
 
 .PHONY: lighthouse-tests
 # Run Lighthouse performance tests.
@@ -689,7 +646,7 @@ package-from-build:
 	rm -f lib/README.md
 
 # Targets that accept positional arguments (e.g., `make debug my-script.py`)
-TARGETS_WITH_ARGS := debug debug-e2e-test run-e2e-test trace-e2e-test
+TARGETS_WITH_ARGS := debug $(FOCUSED_E2E_TARGETS)
 
 # Catch-all target to allow passing arguments to the above targets.
 # Without this, Make interprets arguments as targets and exits with error code 2.

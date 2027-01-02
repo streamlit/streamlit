@@ -65,7 +65,7 @@ Keep these in mind:
 **fix:**
 
 1. Start from the latest `develop`. The failing commit may be behind it, and a newer commit may have changed the failing area.
-2. Reproduce the failure with the matching `make` target or test command. For E2E tests, build the frontend with `make frontend-with-profiler` (as CI does) and run `make run-e2e-test <file>`.
+2. Reproduce the failure with the matching `make` target or test command. For E2E tests on Linux, run `make run-e2e-test-linux TEST=<file> E2E_BROWSER=<browser>` to use the CI profiler build.
 3. Fix the root cause forward with the smallest change. Do not revert merged PRs, skip or delete tests, loosen assertions or snapshot thresholds, or add `@pytest.mark.flaky` to turn the build green. For flaky E2E tests, follow the `fixing-flaky-e2e-tests` skill.
 4. Update snapshots only when the visual change is intended, such as a commit that deliberately changed the UI. Take Linux snapshots from the run's `snapshot-updates/` artifact instead of rendering them on another OS, and copy only the images for the failing tests.
 5. Verify: rerun the failing tests and `make check`.

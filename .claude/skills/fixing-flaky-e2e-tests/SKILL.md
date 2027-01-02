@@ -51,9 +51,10 @@ grep -l "pytest.mark.flaky" e2e_playwright/<test_file>.py
 Run the test up to 25 times with the affected browser(s). The loop breaks on first failure and captures full output:
 
 ```bash
+target=run-e2e-test
+if [[ "$(uname -s)" == Linux ]]; then target=run-e2e-test-linux; fi
 for i in {1..25}; do
-  result=$(make run-e2e-test e2e_playwright/test_file.py::test_name -- --browser firefox 2>&1)
-  if echo "$result" | grep -q "FAILED"; then
+  if ! result=$(make "$target" TEST='test_file.py::test_name' E2E_BROWSER=firefox 2>&1); then
     echo "=== FAILURE ON RUN $i ==="
     echo "$result"
     break
@@ -66,11 +67,10 @@ If all 25 runs pass, skip this test and move to the next one.
 
 ### 2. Check test artifacts
 
-After failure, examine:
-- `e2e_playwright/test-results/` - traces, screenshots, videos
-- `e2e_playwright/test-results/snapshot-updates/` - actual vs expected snapshots
-
-**For persistent snapshot flakiness**: If a test keeps failing due to snapshot mismatches, compare the actual vs expected images in `e2e_playwright/test-results/snapshot-updates/`. Look for:
+After a failure, open the run directory from the test output. Look under
+`artifacts/` for traces, screenshots, and videos. For persistent snapshot
+mismatches, compare the actual and expected images in
+`artifacts/snapshot-tests-failures/`. Look for:
 - Pixel-level differences (use an image diff tool or overlay)
 - Subtle layout shifts, font rendering variations, or timing artifacts
 - Browser-specific rendering quirks (especially Firefox subpixel issues)
@@ -201,8 +201,10 @@ After applying fix, verify with multiple runs:
 
 ```bash
 # Run 10+ times to ensure stability
+target=run-e2e-test
+if [[ "$(uname -s)" == Linux ]]; then target=run-e2e-test-linux; fi
 for i in {1..10}; do
-  make run-e2e-test e2e_playwright/test_file.py::test_name -- --browser firefox 2>&1 | grep -E "(PASSED|FAILED)"
+  make "$target" TEST='test_file.py::test_name' E2E_BROWSER=firefox || break
 done
 ```
 
