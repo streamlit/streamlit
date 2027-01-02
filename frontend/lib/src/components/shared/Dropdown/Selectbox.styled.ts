@@ -23,6 +23,10 @@ import {
   getPopoverContainerStyle,
   getSecondaryIconButtonColorStyles,
 } from "~lib/components/shared/Base/styled-components"
+import {
+  getMinHitAreaStyles,
+  type InputSizeTokens,
+} from "~lib/components/shared/InputSize/inputSize"
 import { VISUALLY_HIDDEN_STYLES } from "~lib/theme/consts"
 import type { EmotionTheme } from "~lib/theme/types"
 
@@ -42,7 +46,9 @@ function getRightInset(theme: EmotionTheme): string {
  * on other Streamlit input widgets. `[data-invalid]` (set by React Aria from
  * the ComboBox's `isInvalid`) shows the invalid-input chrome.
  */
-export const StyledGroup = styled(Group)(({ theme }) => ({
+export const StyledGroup = styled(Group, {
+  shouldForwardProp: (prop: string) => !prop.startsWith("$"),
+})<{ $size: InputSizeTokens }>(({ theme, $size }) => ({
   // Positioning context for the absolutely positioned StyledStartEnhancer.
   position: "relative",
   display: "flex",
@@ -52,7 +58,7 @@ export const StyledGroup = styled(Group)(({ theme }) => ({
   // Use a fixed height so that subpixel line-height rounding in
   // WebKit/Chromium cannot push the element 1px over the minimum.
   // overflow:hidden prevents any content from leaking.
-  height: theme.sizes.minElementHeight,
+  height: $size.height,
   overflow: "hidden",
   borderLeftWidth: theme.sizes.borderWidth,
   borderRightWidth: theme.sizes.borderWidth,
@@ -91,20 +97,21 @@ export const StyledVisuallyHidden = styled.span(VISUALLY_HIDDEN_STYLES)
  * open the dropdown. Size, inset, and color match the st.text_input and
  * st.number_input start icon.
  */
-export const StyledStartEnhancer = styled.div<{ $isMaterialIcon: boolean }>(
-  ({ theme, $isMaterialIcon }) => ({
-    position: "absolute",
-    top: 0,
-    bottom: 0,
-    left: theme.spacing.sm,
-    display: "flex",
-    alignItems: "center",
-    minWidth: theme.iconSizes.base,
-    pointerEvents: "none",
-    // Fade Material icons so they read as decoration, not a control.
-    color: $isMaterialIcon ? theme.colors.fadedText60 : "inherit",
-  })
-)
+export const StyledStartEnhancer = styled.div<{
+  $isMaterialIcon: boolean
+  $size: InputSizeTokens
+}>(({ theme, $isMaterialIcon, $size }) => ({
+  position: "absolute",
+  top: 0,
+  bottom: 0,
+  left: $size.iconInset,
+  display: "flex",
+  alignItems: "center",
+  minWidth: theme.iconSizes[$size.iconSize],
+  pointerEvents: "none",
+  // Fade Material icons so they read as decoration, not a control.
+  color: $isMaterialIcon ? theme.colors.fadedText60 : "inherit",
+}))
 
 /**
  * The text input inside the ComboBox. Grows to fill available space and
@@ -124,25 +131,27 @@ export const StyledInput = styled(Input, {
   $placeholderColor?: string
   $typingDisabled?: boolean
   $hasIcon?: boolean
+  $size: InputSizeTokens
 }>(
   ({
     theme,
     $placeholderColor,
     $typingDisabled = false,
     $hasIcon = false,
+    $size,
   }) => ({
     flexGrow: 1,
     flexShrink: 1,
     minWidth: theme.spacing.threeXS,
-    padding: theme.spacing.sm,
+    padding: `${$size.paddingBlock} ${theme.spacing.sm}`,
     ...($hasIcon && {
-      paddingLeft: `calc(${theme.spacing.sm} + ${theme.iconSizes.base} + ${theme.spacing.md})`,
+      paddingLeft: `calc(${$size.iconInset} + ${theme.iconSizes[$size.iconSize]} + ${$size.paddingInlineStart})`,
     }),
     border: "none",
     outline: "none",
     background: "transparent",
     fontSize: theme.fontSizes.sm,
-    lineHeight: theme.lineHeights.inputWidget,
+    lineHeight: $size.lineHeight,
     fontWeight: theme.fontWeights.normal,
     color: theme.colors.bodyText,
     caretColor: $typingDisabled ? "transparent" : theme.colors.bodyText,
@@ -161,17 +170,20 @@ export const StyledInput = styled(Input, {
 )
 
 /** Chevron button that opens/closes the dropdown list. */
-export const StyledOpenButton = styled(Button)(({ theme }) => ({
+export const StyledOpenButton = styled(Button, {
+  shouldForwardProp: (prop: string) => !prop.startsWith("$"),
+})<{ $size: InputSizeTokens }>(({ theme, $size }) => ({
   display: "flex",
   alignItems: "center",
   justifyContent: "center",
   flexShrink: 0,
-  paddingRight: theme.spacing.sm,
+  paddingRight: $size.trailingPaddingInline,
   paddingLeft: theme.spacing.twoXS,
   border: "none",
   background: "transparent",
   cursor: "pointer",
   color: theme.colors.bodyText,
+  ...getMinHitAreaStyles(theme, $size),
   "&[data-disabled]": {
     cursor: "not-allowed",
     color: theme.colors.fadedText40,
@@ -182,17 +194,20 @@ export const StyledOpenButton = styled(Button)(({ theme }) => ({
  * Clear-value button rendered between the input and the open button when
  * `clearable` is true and a value is selected.
  */
-export const StyledClearButton = styled(Button)(({ theme }) => ({
+export const StyledClearButton = styled(Button, {
+  shouldForwardProp: (prop: string) => !prop.startsWith("$"),
+})<{ $size: InputSizeTokens }>(({ theme, $size }) => ({
   display: "flex",
   alignItems: "center",
   justifyContent: "center",
   flexShrink: 0,
   padding: theme.spacing.threeXS,
-  width: theme.sizes.clearIconSize,
+  width: $size.clearButtonWidth,
   border: "none",
   background: "transparent",
   cursor: "pointer",
   ...getSecondaryIconButtonColorStyles(theme),
+  ...getMinHitAreaStyles(theme, $size),
 }))
 
 /**
@@ -237,7 +252,9 @@ export const StyledPopover = styled(Popover)<{ $isInSidebar?: boolean }>(
  * when the dropdown is closed. Apply row styles here so Emotion processes
  * them once per listbox render.
  */
-export const StyledListBox = styled(ListBox)(({ theme }) => ({
+export const StyledListBox = styled(ListBox, {
+  shouldForwardProp: (prop: string) => !prop.startsWith("$"),
+})<{ $size: InputSizeTokens }>(({ theme, $size }) => ({
   outline: "none",
   maxHeight: `min(${theme.sizes.maxDropdownHeight}, 70vh)`,
   overflowY: "auto",
@@ -251,7 +268,7 @@ export const StyledListBox = styled(ListBox)(({ theme }) => ({
   "& [data-selectbox-option]": {
     display: "flex",
     alignItems: "center",
-    height: theme.sizes.dropdownItemHeight,
+    height: $size.dropdownItemHeight,
     paddingLeft: theme.sizes.tagMarginInsideBorder,
     paddingRight: getRightInset(theme),
     cursor: "pointer",
@@ -261,6 +278,9 @@ export const StyledListBox = styled(ListBox)(({ theme }) => ({
     color: theme.colors.bodyText,
     outline: "none",
     position: "relative",
+    "& [data-item-hl]": {
+      height: $size.dropdownHighlightHeight,
+    },
     // Delegate the highlight to the inner pill wrapper.
     "&[data-hovered] [data-item-hl], &[data-focused] [data-item-hl]": {
       backgroundColor: theme.colors.darkenedBgMix15,

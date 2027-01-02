@@ -16,6 +16,7 @@
 
 syntax = "proto3";
 
+import "streamlit/proto/ButtonLikeSize.proto";
 import "streamlit/proto/LabelVisibility.proto";
 
 message Slider {
@@ -66,5 +67,8 @@ message Slider {
   // the next rerun. Bound widgets still update the URL immediately. Ignored
   // inside a form, where the form owns commit timing.
   bool ignore_rerun = 20;
-  // Next: 21
+  // Public `size` preset (control height). UNSPECIFIED means `size` was not set
+  // and renders as large.
+  streamlit.ButtonLikeSize size = 21;
+  // Next: 22
 }

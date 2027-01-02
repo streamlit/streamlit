@@ -32,6 +32,10 @@ import { isNullOrEmptyString } from "@streamlit/utils"
 
 import IsSidebarContext from "~lib/components/core/IsSidebarContext"
 import { LibConfigContext } from "~lib/components/core/LibConfigContext"
+import {
+  InputSizeContext,
+  useInputSize,
+} from "~lib/components/shared/InputSize/inputSize"
 import { requiredFieldError } from "~lib/components/widgets/BaseWidget/requiredField"
 import { WidgetLabel } from "~lib/components/widgets/BaseWidget/WidgetLabel"
 import { WidgetLabelHelpIcon } from "~lib/components/widgets/BaseWidget/WidgetLabelHelpIcon"
@@ -82,6 +86,7 @@ function DateInput({
   fragmentId,
 }: Props): ReactElement {
   const isInSidebar = useContext(IsSidebarContext)
+  const inputSize = useInputSize(element.size)
   const [error, setError] = useState<string | null>(null)
   const [dirty, setDirty] = useState(false)
   const [hasRequiredError, setHasRequiredError] = useState(false)
@@ -533,60 +538,64 @@ function DateInput({
           <WidgetLabelHelpIcon content={element.help} label={element.label} />
         )}
       </WidgetLabel>
-      {element.isRange ? (
-        <RangeDateInput
-          startValue={rangeStartValue}
-          endValue={rangeEndValue}
-          onChange={handleRangeChange}
-          minDate={minDateCalendar}
-          maxDate={maxDateCalendar}
-          format={element.format}
-          disabled={disabled}
-          clearable={clearable}
-          required={element.required}
-          suppressCommittedSync={dirty}
-          onEdit={handleEdit}
-          label={element.label}
-          error={displayedError}
-          locale={locale}
-          isInSidebar={isInSidebar}
-          showBuiltInQuickSelect={showBuiltInQuickSelect}
-          customQuickSelectPresets={customQuickSelectPresets}
-          focusedValue={focusedValue}
-          onFocusChange={setFocusedValue}
-          onValidate={handleValidate}
-          onClose={handleClose}
-          formCommit={inForm ? handleRangeChange : undefined}
-          formResetKey={formResetKey}
-          isDateUnavailable={isDateUnavailable ?? undefined}
-        />
-      ) : (
-        <SingleDateInput
-          value={singleValue}
-          onChange={handleSingleChange}
-          minDate={minDateCalendar}
-          maxDate={maxDateCalendar}
-          format={element.format}
-          disabled={disabled}
-          clearable={clearable}
-          allowEmptyCommit={allowEmptyCommit}
-          required={element.required}
-          suppressCommittedSync={dirty}
-          onEdit={handleEdit}
-          label={element.label}
-          error={displayedError}
-          locale={locale}
-          isInSidebar={isInSidebar}
-          customQuickSelectPresets={customQuickSelectPresets}
-          focusedValue={focusedValue}
-          onFocusChange={setFocusedValue}
-          onValidate={handleValidate}
-          onClose={handleClose}
-          formCommit={inForm ? handleSingleChange : undefined}
-          formResetKey={formResetKey}
-          isDateUnavailable={isDateUnavailable ?? undefined}
-        />
-      )}
+      <InputSizeContext.Provider value={inputSize}>
+        {element.isRange ? (
+          <RangeDateInput
+            startValue={rangeStartValue}
+            endValue={rangeEndValue}
+            onChange={handleRangeChange}
+            minDate={minDateCalendar}
+            maxDate={maxDateCalendar}
+            format={element.format}
+            disabled={disabled}
+            clearable={clearable}
+            required={element.required}
+            suppressCommittedSync={dirty}
+            onEdit={handleEdit}
+            label={element.label}
+            error={displayedError}
+            size={inputSize}
+            locale={locale}
+            isInSidebar={isInSidebar}
+            showBuiltInQuickSelect={showBuiltInQuickSelect}
+            customQuickSelectPresets={customQuickSelectPresets}
+            focusedValue={focusedValue}
+            onFocusChange={setFocusedValue}
+            onValidate={handleValidate}
+            onClose={handleClose}
+            formCommit={inForm ? handleRangeChange : undefined}
+            formResetKey={formResetKey}
+            isDateUnavailable={isDateUnavailable ?? undefined}
+          />
+        ) : (
+          <SingleDateInput
+            value={singleValue}
+            onChange={handleSingleChange}
+            minDate={minDateCalendar}
+            maxDate={maxDateCalendar}
+            format={element.format}
+            disabled={disabled}
+            clearable={clearable}
+            allowEmptyCommit={allowEmptyCommit}
+            required={element.required}
+            suppressCommittedSync={dirty}
+            onEdit={handleEdit}
+            label={element.label}
+            error={displayedError}
+            size={inputSize}
+            locale={locale}
+            isInSidebar={isInSidebar}
+            customQuickSelectPresets={customQuickSelectPresets}
+            focusedValue={focusedValue}
+            onFocusChange={setFocusedValue}
+            onValidate={handleValidate}
+            onClose={handleClose}
+            formCommit={inForm ? handleSingleChange : undefined}
+            formResetKey={formResetKey}
+            isDateUnavailable={isDateUnavailable ?? undefined}
+          />
+        )}
+      </InputSizeContext.Provider>
     </div>
   )
 }

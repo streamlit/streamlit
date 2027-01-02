@@ -16,6 +16,7 @@
 
 import styled, { type CSSObject } from "@emotion/styled"
 
+import type { InputSizeTokens } from "~lib/components/shared/InputSize/inputSize"
 import {
   StyledFileChip,
   StyledFileChipList,
@@ -28,15 +29,16 @@ import { convertRemToPx } from "~lib/theme/utils"
 interface StyledFileDropzone {
   isDisabled: boolean
   isDragActive: boolean
+  $size: InputSizeTokens
 }
 
 export const StyledFileDropzoneSection = styled.section<StyledFileDropzone>(
-  ({ isDisabled, isDragActive, theme }) => ({
+  ({ isDisabled, isDragActive, theme, $size }) => ({
     position: "relative",
     display: "flex",
     gap: theme.spacing.lg,
     alignItems: "flex-start",
-    padding: theme.spacing.md,
+    padding: `${$size.bulky.dropzonePaddingBlock} ${theme.spacing.md}`,
     backgroundColor: theme.colors.secondaryBg,
     borderRadius: theme.radii.default,
     border:
@@ -44,7 +46,7 @@ export const StyledFileDropzoneSection = styled.section<StyledFileDropzone>(
         ? `${theme.sizes.borderWidth} solid ${theme.colors.widgetBorderColor}`
         : undefined,
     height: "auto",
-    minHeight: theme.sizes.largestElementHeight,
+    minHeight: $size.bulky.minHeight,
     ":focus": {
       outline: "none",
     },

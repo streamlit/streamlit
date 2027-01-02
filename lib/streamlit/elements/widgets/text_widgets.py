@@ -21,9 +21,11 @@ from typing import TYPE_CHECKING, Final, Literal, NamedTuple, cast, overload
 from streamlit.elements.lib import agent_spec
 from streamlit.elements.lib.form_utils import current_form_id
 from streamlit.elements.lib.layout_utils import (
+    ButtonLikeSize,
     Height,
     WidthWithoutContent,
     create_layout_config,
+    get_button_like_size_proto,
 )
 from streamlit.elements.lib.policies import (
     check_widget_policies,
@@ -283,6 +285,7 @@ class TextWidgetsMixin:
         validate: str | tuple[str, str] | None = None,
         live: str | bool = False,
         width: WidthWithoutContent = "stretch",
+        size: ButtonLikeSize | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
     ) -> str:
@@ -312,6 +315,7 @@ class TextWidgetsMixin:
         validate: str | tuple[str, str] | None = None,
         live: str | bool = False,
         width: WidthWithoutContent = "stretch",
+        size: ButtonLikeSize | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
     ) -> str | None:
@@ -341,6 +345,7 @@ class TextWidgetsMixin:
         validate: str | tuple[str, str] | None = None,
         live: str | bool = False,
         width: WidthWithoutContent = "stretch",
+        size: ButtonLikeSize | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
     ) -> str | None:
@@ -622,6 +627,20 @@ class TextWidgetsMixin:
               the parent container, the width of the widget matches the width
               of the parent container.
 
+        size : "small", "medium", "large", or None
+            The size preset of the input control. This sets the control's
+            height, padding, and icon sizes, and the height of any dropdown
+            menu items. The label and font size don't change. This can be one
+            of the following:
+
+            - ``None`` (default): The control renders at ``"large"``.
+            - ``"small"``: A 1.5rem (24px) tall control for dense layouts.
+            - ``"medium"``: A 2rem (32px) tall control.
+            - ``"large"``: A 2.5rem (40px) tall control.
+
+            Each size matches the height of a button with the same ``size``,
+            so inputs and buttons line up in a horizontal container.
+
         bind : "query-params" or None
             Binding mode for syncing the widget's value with a URL query
             parameter. If this is ``None`` (default), the widget's value
@@ -744,6 +763,7 @@ class TextWidgetsMixin:
             validate=validate,
             live=live,
             width=width,
+            size=size,
             bind=bind,
             persist_state=persist_state,
             ctx=ctx,
@@ -770,11 +790,13 @@ class TextWidgetsMixin:
         validate: str | tuple[str, str] | None = None,
         live: str | bool = False,
         width: WidthWithoutContent = "stretch",
+        size: ButtonLikeSize | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
         ctx: ScriptRunContext | None = None,
     ) -> str | None:
         key = to_key(key)
+        size_proto = get_button_like_size_proto(size)
 
         on_change_callback = validate_on_change_mode(
             on_change,
@@ -852,6 +874,7 @@ class TextWidgetsMixin:
             value = None
 
         text_input_proto = TextInputProto()
+        text_input_proto.size = size_proto
         text_input_proto.id = element_id
         text_input_proto.label = label
         if value is not None:
@@ -986,6 +1009,7 @@ class TextWidgetsMixin:
         required: bool = False,
         label_visibility: LabelVisibility = "visible",
         width: WidthWithoutContent = "stretch",
+        size: ButtonLikeSize | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
     ) -> str:
@@ -1009,6 +1033,7 @@ class TextWidgetsMixin:
         required: bool = False,
         label_visibility: LabelVisibility = "visible",
         width: WidthWithoutContent = "stretch",
+        size: ButtonLikeSize | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
     ) -> str | None:
@@ -1032,6 +1057,7 @@ class TextWidgetsMixin:
         required: bool = False,
         label_visibility: LabelVisibility = "visible",
         width: WidthWithoutContent = "stretch",
+        size: ButtonLikeSize | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
     ) -> str | None:
@@ -1186,6 +1212,17 @@ class TextWidgetsMixin:
               the parent container, the width of the widget matches the width
               of the parent container.
 
+        size : "small", "medium", "large", or None
+            The size preset of the text area. This sets the padding and the
+            minimum height of the field. The label and font size don't
+            change. A ``height`` you set still takes precedence over the
+            minimum height. This can be one of the following:
+
+            - ``None`` (default): The text area renders at ``"large"``.
+            - ``"small"``: Compact padding and a 2.5rem (40px) minimum height.
+            - ``"medium"``: A 3rem (48px) minimum height.
+            - ``"large"``: A 4.25rem (68px) minimum height.
+
         bind : "query-params" or None
             Binding mode for syncing the widget's value with a URL query
             parameter. If this is ``None`` (default), the widget's value
@@ -1268,6 +1305,7 @@ class TextWidgetsMixin:
             required=required,
             label_visibility=label_visibility,
             width=width,
+            size=size,
             bind=bind,
             persist_state=persist_state,
             ctx=ctx,
@@ -1290,11 +1328,13 @@ class TextWidgetsMixin:
         required: bool = False,
         label_visibility: LabelVisibility = "visible",
         width: WidthWithoutContent = "stretch",
+        size: ButtonLikeSize | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
         ctx: ScriptRunContext | None = None,
     ) -> str | None:
         key = to_key(key)
+        size_proto = get_button_like_size_proto(size)
         on_change_callback = validate_on_change_mode(
             on_change,
             supported_modes=("rerun", "ignore"),
@@ -1333,6 +1373,7 @@ class TextWidgetsMixin:
             value = None
 
         text_area_proto = TextAreaProto()
+        text_area_proto.size = size_proto
         text_area_proto.id = element_id
         text_area_proto.label = label
         if value is not None:
@@ -1388,6 +1429,9 @@ class TextWidgetsMixin:
             # These numbers are for the entire element including the label and
             # padding.
             height = 122 if label_visibility != "collapsed" else 94
+            # Smaller sizes use less vertical padding (in px, top and bottom
+            # combined), so shrink the default to keep the same text area.
+            height -= {"small": 8, "medium": 4}.get(size or "large", 0)
 
         layout_config = create_layout_config(
             width=width, height=height, allow_content_height=True

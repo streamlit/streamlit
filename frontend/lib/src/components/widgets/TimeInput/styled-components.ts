@@ -22,6 +22,7 @@ import {
   getBorderColor,
   getSecondaryIconButtonColorStyles,
 } from "~lib/components/shared/Base/styled-components"
+import type { InputSizeTokens } from "~lib/components/shared/InputSize/inputSize"
 
 /** Outermost wrapper for layout. */
 export const StyledTimeFieldContainer = styled.div({
@@ -41,41 +42,45 @@ export const StyledTimeField = styled(TimeField)({
  * focuses the nearest segment for a press on other wrapper chrome, such as the
  * error icon, so the field stays focused.
  */
-export const StyledTimeInputWrapper = styled.div(({ theme }) => ({
-  display: "flex",
-  alignItems: "center",
-  width: "100%",
-  height: theme.sizes.minElementHeight,
-  borderRadius: theme.radii.default,
-  borderWidth: theme.sizes.borderWidth,
-  borderStyle: "solid",
-  borderColor: getBorderColor(theme.colors, false),
-  backgroundColor: theme.colors.secondaryBg,
-  cursor: "text",
-  fontSize: theme.fontSizes.sm,
-  lineHeight: theme.lineHeights.inputWidget,
-  "&:focus-within": {
-    borderColor: getBorderColor(theme.colors, true),
-    outline: "none",
-  },
-  "&[data-has-error]": {
-    borderColor: theme.colors.redTextColor,
-    backgroundColor: theme.colors.redBackgroundColor,
-  },
-  "&[data-disabled]": {
-    color: theme.colors.fadedText40,
-    cursor: "not-allowed",
-  },
-}))
+export const StyledTimeInputWrapper = styled.div<{ $size: InputSizeTokens }>(
+  ({ theme, $size }) => ({
+    display: "flex",
+    alignItems: "center",
+    width: "100%",
+    height: $size.height,
+    borderRadius: theme.radii.default,
+    borderWidth: theme.sizes.borderWidth,
+    borderStyle: "solid",
+    borderColor: getBorderColor(theme.colors, false),
+    backgroundColor: theme.colors.secondaryBg,
+    cursor: "text",
+    fontSize: theme.fontSizes.sm,
+    lineHeight: $size.lineHeight,
+    "&:focus-within": {
+      borderColor: getBorderColor(theme.colors, true),
+      outline: "none",
+    },
+    "&[data-has-error]": {
+      borderColor: theme.colors.redTextColor,
+      backgroundColor: theme.colors.redBackgroundColor,
+    },
+    "&[data-disabled]": {
+      color: theme.colors.fadedText40,
+      cursor: "not-allowed",
+    },
+  })
+)
 
 /** React Aria input that fills the wrapper. A press on its padding focuses the last segment. */
-export const StyledTimeFieldInput = styled(DateInput)(({ theme }) => ({
+export const StyledTimeFieldInput = styled(DateInput, {
+  shouldForwardProp: (prop: string) => !prop.startsWith("$"),
+})<{ $size: InputSizeTokens }>(({ theme, $size }) => ({
   display: "flex",
   alignItems: "center",
   flex: 1,
-  paddingTop: theme.spacing.sm,
-  paddingBottom: theme.spacing.sm,
-  paddingLeft: `calc(${theme.spacing.sm} + ${theme.sizes.tagMarginInsideBorder})`,
+  paddingTop: $size.paddingBlock,
+  paddingBottom: $size.paddingBlock,
+  paddingLeft: $size.segmentInset,
   paddingRight: theme.spacing.sm,
   outline: "none",
 }))
@@ -114,36 +119,40 @@ export const StyledTimeSegment = styled(DateSegment)(({ theme }) => {
 })
 
 /** Error icon, flex item to the right of the time segments. */
-export const StyledErrorIconContainer = styled.div(({ theme }) => ({
+export const StyledErrorIconContainer = styled.div<{
+  $size: InputSizeTokens
+}>(({ theme, $size }) => ({
   display: "flex",
   alignItems: "center",
   color: theme.colors.redTextColor,
   paddingLeft: theme.spacing.twoXS,
-  paddingRight: theme.spacing.sm,
+  paddingRight: $size.trailingPaddingInline,
   flexShrink: 0,
 }))
 
 /** Clear button, flex item to the right of the time segments (or error icon). */
-export const StyledClearButton = styled.button(({ theme }) => ({
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-  background: "none",
-  border: "none",
-  // Round the button so the focus ring follows its shape, matching the Multiselect clear button.
-  borderRadius: theme.radii.default,
-  cursor: "pointer",
-  padding: `0 ${theme.spacing.twoXS}`,
-  marginRight: theme.spacing.sm,
-  flexShrink: 0,
-  ...getSecondaryIconButtonColorStyles(theme),
-  "&:focus": {
-    outline: "none",
-  },
-  "&:focus-visible": {
-    boxShadow: theme.shadows.focusRing,
-  },
-}))
+export const StyledClearButton = styled.button<{ $size: InputSizeTokens }>(
+  ({ theme, $size }) => ({
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    background: "none",
+    border: "none",
+    // Round the button so the focus ring follows its shape, matching the Multiselect clear button.
+    borderRadius: theme.radii.default,
+    cursor: "pointer",
+    padding: `0 ${theme.spacing.twoXS}`,
+    marginRight: $size.trailingPaddingInline,
+    flexShrink: 0,
+    ...getSecondaryIconButtonColorStyles(theme),
+    "&:focus": {
+      outline: "none",
+    },
+    "&:focus-visible": {
+      boxShadow: theme.shadows.focusRing,
+    },
+  })
+)
 
 /* eslint-disable streamlit-custom/no-hardcoded-theme-values */
 /** Visually hidden but accessible to screen readers. */

@@ -32,6 +32,7 @@ import { isNullOrEmptyString } from "@streamlit/utils"
 
 import Icon from "~lib/components/shared/Icon/Icon"
 import InputInstructions from "~lib/components/shared/InputInstructions/InputInstructions"
+import { useInputSize } from "~lib/components/shared/InputSize/inputSize"
 import Tooltip, { Placement } from "~lib/components/shared/Tooltip/Tooltip"
 import {
   isRequiredEmptyText,
@@ -261,6 +262,7 @@ const TextArea: FC<Props> = ({
   }, [dirty, element.id, hasError, uiValue, widgetMgr])
 
   const theme = useEmotionTheme()
+  const inputSize = useInputSize(element.size)
 
   // Track if we've done the initial height calculation with a valid width.
   // This prevents recalculating on every window resize, which would override manual user resizes.
@@ -441,9 +443,10 @@ const TextArea: FC<Props> = ({
           $maxHeight={isAutoHeight ? autoExpandMaxHeight : ""}
           $resize={isStretchHeight ? "none" : "vertical"}
           $hasError={hasError}
+          $size={inputSize}
         />
         {requiredError !== null && (
-          <StyledErrorIcon data-testid="stTextAreaErrorIcon">
+          <StyledErrorIcon data-testid="stTextAreaErrorIcon" $size={inputSize}>
             <Tooltip
               content={requiredError}
               placement={Placement.TOP_RIGHT}

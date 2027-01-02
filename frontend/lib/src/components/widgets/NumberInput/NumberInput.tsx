@@ -39,6 +39,7 @@ import {
 } from "~lib/components/shared/Icon/DynamicIcon"
 import Icon from "~lib/components/shared/Icon/Icon"
 import InputInstructions from "~lib/components/shared/InputInstructions/InputInstructions"
+import { useInputSize } from "~lib/components/shared/InputSize/inputSize"
 import StreamlitMarkdown from "~lib/components/shared/StreamlitMarkdown/StreamlitMarkdown"
 import Tooltip, { Placement } from "~lib/components/shared/Tooltip/Tooltip"
 import { requiredFieldError } from "~lib/components/widgets/BaseWidget/requiredField"
@@ -93,6 +94,7 @@ const NumberInput: React.FC<Props> = ({
   fragmentId,
 }: Props): ReactElement => {
   const theme = useEmotionTheme()
+  const inputSize = useInputSize(element.size)
 
   const {
     dataType: elementDataType,
@@ -540,7 +542,7 @@ const NumberInput: React.FC<Props> = ({
   // is same when input controls hidden
   const iconAdjustment =
     // Account for icon size + its left/right padding
-    convertRemToPx(theme.iconSizes.base) +
+    convertRemToPx(theme.iconSizes[inputSize.iconSize]) +
     2 * convertRemToPx(theme.spacing.twoXS)
 
   const hideControlsBreakpoint = convertRemToPx(
@@ -595,15 +597,17 @@ const NumberInput: React.FC<Props> = ({
           $isFocused={isFocused}
           $hasError={displayedError !== null}
           data-testid="stNumberInputContainer"
+          $size={inputSize}
         >
           {element.icon && (
             <StyledStartEnhancer
               $isMaterialIcon={isMaterialIcon(element.icon)}
+              $size={inputSize}
             >
               <DynamicIcon
                 data-testid="stNumberInputIcon"
                 iconValue={element.icon}
-                size="base"
+                size={inputSize.iconSize}
               />
             </StyledStartEnhancer>
           )}
@@ -611,6 +615,7 @@ const NumberInput: React.FC<Props> = ({
             ref={inputRef}
             id={id}
             data-testid="stNumberInputField"
+            $size={inputSize}
             type="number"
             // Omit inputMode because the native default for type="number" provides
             // the appropriate mobile keyboard.
@@ -641,7 +646,7 @@ const NumberInput: React.FC<Props> = ({
                 placement={Placement.TOP_RIGHT}
                 error
               >
-                <Icon content={ErrorOutline} size="base" />
+                <Icon content={ErrorOutline} size={inputSize.iconSize} />
               </Tooltip>
             </StyledEndEnhancer>
           )}
@@ -660,7 +665,10 @@ const NumberInput: React.FC<Props> = ({
               onMouseDown={e => e.preventDefault()}
               onClick={handleClear}
             >
-              <Cancel size={theme.iconSizes.base} aria-hidden="true" />
+              <Cancel
+                size={theme.iconSizes[inputSize.iconSize]}
+                aria-hidden="true"
+              />
             </StyledClearButton>
           )}
           {/* Show the increment/decrement controls only when there is sufficient room. */}
@@ -669,6 +677,7 @@ const NumberInput: React.FC<Props> = ({
               <StyledInputControl
                 type="button"
                 data-testid="stNumberInputStepDown"
+                $size={inputSize}
                 aria-label="Decrement"
                 onClick={decrement}
                 disabled={!canDec || disabled}
@@ -683,6 +692,7 @@ const NumberInput: React.FC<Props> = ({
               <StyledInputControl
                 type="button"
                 data-testid="stNumberInputStepUp"
+                $size={inputSize}
                 aria-label="Increment"
                 onClick={increment}
                 disabled={!canInc || disabled}
@@ -707,6 +717,7 @@ const NumberInput: React.FC<Props> = ({
         <StyledInstructionsContainer
           $clearable={clearable}
           $hasError={displayedError !== null}
+          $size={inputSize}
         >
           <InputInstructions
             dirty={dirty}

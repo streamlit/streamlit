@@ -20,6 +20,7 @@ import type { ColorPicker as ColorPickerProto } from "@streamlit/protobuf"
 import { isNullOrEmptyString } from "@streamlit/utils"
 
 import BaseColorPicker from "~lib/components/shared/BaseColorPicker/BaseColorPicker"
+import { useInputSize } from "~lib/components/shared/InputSize/inputSize"
 import {
   useBasicWidgetState,
   type ValueWithSource,
@@ -117,6 +118,8 @@ const ColorPicker: FC<Props> = ({
     [setValueWithSource, value]
   )
 
+  const inputSize = useInputSize(element.size)
+
   return (
     <BaseColorPicker
       label={element.label}
@@ -127,6 +130,7 @@ const ColorPicker: FC<Props> = ({
       onChange={handleColorClose}
       disabled={disabled}
       value={value}
+      size={inputSize}
     />
   )
 }

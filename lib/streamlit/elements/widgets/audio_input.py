@@ -20,7 +20,11 @@ from typing import TYPE_CHECKING, TypeAlias, cast
 from streamlit.elements.lib import agent_spec
 from streamlit.elements.lib.file_uploader_utils import enforce_filename_restriction
 from streamlit.elements.lib.form_utils import current_form_id
-from streamlit.elements.lib.layout_utils import create_layout_config
+from streamlit.elements.lib.layout_utils import (
+    ButtonLikeSize,
+    create_layout_config,
+    get_button_like_size_proto,
+)
 from streamlit.elements.lib.policies import (
     check_widget_policies,
     maybe_raise_label_warnings,
@@ -104,6 +108,7 @@ class AudioInputMixin:
         disabled: bool = False,
         label_visibility: LabelVisibility = "visible",
         width: WidthWithoutContent = "stretch",
+        size: ButtonLikeSize | None = None,
     ) -> UploadedFile | None:
         r"""Display a widget that returns an audio recording from the user's microphone.
 
@@ -217,6 +222,16 @@ class AudioInputMixin:
               the parent container, the width of the widget matches the width
               of the parent container.
 
+        size : "small", "medium", "large", or None
+            The size preset of the audio input. This sets the height of the recording bar and
+            the size of its buttons and waveform. The label and font size
+            don't change. This can be one of the following:
+
+            - ``None`` (default): The widget renders at ``"large"``.
+            - ``"small"``: The most compact preset, for dense layouts.
+            - ``"medium"``: A preset between ``"small"`` and ``"large"``.
+            - ``"large"``: The default rendering.
+
         Returns
         -------
         None or UploadedFile
@@ -286,6 +301,7 @@ class AudioInputMixin:
             disabled=disabled,
             label_visibility=label_visibility,
             width=width,
+            size=size,
             ctx=ctx,
         )
 
@@ -302,9 +318,11 @@ class AudioInputMixin:
         disabled: bool = False,
         label_visibility: LabelVisibility = "visible",
         width: WidthWithoutContent = "stretch",
+        size: ButtonLikeSize | None = None,
         ctx: ScriptRunContext | None = None,
     ) -> UploadedFile | None:
         key = to_key(key)
+        size_proto = get_button_like_size_proto(size)
         on_change_callback = validate_on_change_mode(
             on_change,
             supported_modes=("rerun", "ignore"),
@@ -332,6 +350,7 @@ class AudioInputMixin:
         )
 
         audio_input_proto = AudioInputProto()
+        audio_input_proto.size = size_proto
         audio_input_proto.id = element_id
         audio_input_proto.label = label
         audio_input_proto.form_id = current_form_id(self.dg)

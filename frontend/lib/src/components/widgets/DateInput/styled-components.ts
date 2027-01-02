@@ -42,7 +42,21 @@ import {
   getPopoverContainerStyle,
   getSecondaryIconButtonColorStyles,
 } from "~lib/components/shared/Base/styled-components"
+import {
+  getInputSizeTokens,
+  getMinHitAreaStyles,
+  type InputSizeTokens,
+} from "~lib/components/shared/InputSize/inputSize"
 import { hasLightBackgroundColor } from "~lib/theme/getColors"
+import type { EmotionTheme } from "~lib/theme/types"
+
+/** The size tokens to use, defaulting to `"large"` when none are passed. */
+function resolveSize(
+  theme: EmotionTheme,
+  size: InputSizeTokens | undefined
+): InputSizeTokens {
+  return size ?? getInputSizeTokens("large", theme)
+}
 
 export const StyledDateFieldContainer = styled.div({
   width: "100%",
@@ -50,59 +64,68 @@ export const StyledDateFieldContainer = styled.div({
 
 export const StyledDateField = styled("div", {
   shouldForwardProp: (prop: string) => !prop.startsWith("$"),
-})<{ $isRange?: boolean }>(({ theme, $isRange = false }) => ({
-  flex: $isRange ? "0 0 auto" : "1 0 auto",
-  minWidth: 0,
-  ...($isRange && {
-    "&:first-of-type": {
-      paddingLeft: `calc(${theme.spacing.sm} + ${theme.sizes.tagMarginInsideBorder})`,
-    },
-    "&[data-range-field='end']": {
-      paddingRight: `calc(${theme.spacing.sm} + ${theme.sizes.tagMarginInsideBorder})`,
-    },
-  }),
-}))
+})<{ $isRange?: boolean; $size?: InputSizeTokens }>(({
+  theme,
+  $isRange = false,
+  $size,
+}) => {
+  const size = $size ?? getInputSizeTokens("large", theme)
+  return {
+    flex: $isRange ? "0 0 auto" : "1 0 auto",
+    minWidth: 0,
+    ...($isRange && {
+      "&:first-of-type": {
+        paddingLeft: size.segmentInset,
+      },
+      "&[data-range-field='end']": {
+        paddingRight: size.segmentInset,
+      },
+    }),
+  }
+})
 
 /**
  * Outer border wrapper for date and datetime fields. Clips overflow so the
  * inner scroller, not this border, scrolls horizontally.
  */
-export const StyledDateInputWrapper = styled.div(({ theme }) => ({
-  display: "flex",
-  alignItems: "center",
-  width: "100%",
-  height: theme.sizes.minElementHeight,
-  borderRadius: theme.radii.default,
-  borderWidth: theme.sizes.borderWidth,
-  borderStyle: "solid",
-  borderColor: getBorderColor(theme.colors, false),
-  backgroundColor: theme.colors.secondaryBg,
-  overflow: "hidden",
-  cursor: "text",
-  fontSize: theme.fontSizes.sm,
-  lineHeight: theme.lineHeights.inputWidget,
-  // React Aria's `HiddenDateInput` is visually hidden, but Chromium and Firefox
-  // can still paint `::-webkit-calendar-picker-indicator` inside the field.
-  "& input[type='date'], & input[type='datetime-local']": {
-    appearance: "none",
-    "&::-webkit-calendar-picker-indicator": {
-      display: "none",
+export const StyledDateInputWrapper = styled.div<{ $size?: InputSizeTokens }>(
+  ({ theme, $size }) => ({
+    display: "flex",
+    alignItems: "center",
+    width: "100%",
+    height: ($size ?? getInputSizeTokens("large", theme)).height,
+    borderRadius: theme.radii.default,
+    borderWidth: theme.sizes.borderWidth,
+    borderStyle: "solid",
+    borderColor: getBorderColor(theme.colors, false),
+    backgroundColor: theme.colors.secondaryBg,
+    overflow: "hidden",
+    cursor: "text",
+    fontSize: theme.fontSizes.sm,
+    lineHeight: ($size ?? getInputSizeTokens("large", theme)).lineHeight,
+    // React Aria's `HiddenDateInput` is visually hidden, but Chromium and Firefox
+    // can still paint `::-webkit-calendar-picker-indicator` inside the field.
+    "& input[type='date'], & input[type='datetime-local']": {
+      appearance: "none",
+      "&::-webkit-calendar-picker-indicator": {
+        display: "none",
+      },
     },
-  },
-  "&:focus-within": {
-    borderColor: getBorderColor(theme.colors, true),
-    outline: "none",
-  },
-  "&[data-has-error]": {
-    borderColor: theme.colors.redTextColor,
-    backgroundColor: theme.colors.redBackgroundColor,
-    color: theme.colors.redTextColor,
-  },
-  "&[data-disabled]": {
-    color: theme.colors.fadedText40,
-    cursor: "not-allowed",
-  },
-}))
+    "&:focus-within": {
+      borderColor: getBorderColor(theme.colors, true),
+      outline: "none",
+    },
+    "&[data-has-error]": {
+      borderColor: theme.colors.redTextColor,
+      backgroundColor: theme.colors.redBackgroundColor,
+      color: theme.colors.redTextColor,
+    },
+    "&[data-disabled]": {
+      color: theme.colors.fadedText40,
+      cursor: "not-allowed",
+    },
+  })
+)
 
 /**
  * Scrolls date and time segments so trailing error and clear controls stay
@@ -125,21 +148,24 @@ export const StyledDateFieldsScroller = styled.div({
 /** Uses RAC `Group` instead of `DateInput` to allow custom segment ordering. */
 export const StyledDateFieldInput = styled(Group, {
   shouldForwardProp: (prop: string) => !prop.startsWith("$"),
-})<{ $isRange?: boolean }>(({ theme, $isRange = false }) => ({
-  display: "flex",
-  alignItems: "center",
-  flex: "1 0 auto",
-  minWidth: 0,
-  paddingTop: theme.spacing.sm,
-  paddingBottom: theme.spacing.sm,
-  paddingLeft: $isRange
-    ? theme.spacing.none
-    : `calc(${theme.spacing.sm} + ${theme.sizes.tagMarginInsideBorder})`,
-  paddingRight: $isRange
-    ? theme.spacing.none
-    : `calc(${theme.spacing.sm} + ${theme.sizes.tagMarginInsideBorder})`,
-  outline: "none",
-}))
+})<{ $isRange?: boolean; $size?: InputSizeTokens }>(({
+  theme,
+  $isRange = false,
+  $size,
+}) => {
+  const size = $size ?? getInputSizeTokens("large", theme)
+  return {
+    display: "flex",
+    alignItems: "center",
+    flex: "1 0 auto",
+    minWidth: 0,
+    paddingTop: size.paddingBlock,
+    paddingBottom: size.paddingBlock,
+    paddingLeft: $isRange ? theme.spacing.none : size.segmentInset,
+    paddingRight: $isRange ? theme.spacing.none : size.segmentInset,
+    outline: "none",
+  }
+})
 
 export const StyledDateSegment = styled(DateSegment)(({ theme }) => {
   const isLightPrimary = getLuminance(theme.colors.primary) > 0.5
@@ -183,12 +209,14 @@ export const StyledRangeSeparator = styled.span(({ theme }) => ({
   userSelect: "none",
 }))
 
-export const StyledErrorIconContainer = styled.div(({ theme }) => ({
+export const StyledErrorIconContainer = styled.div<{
+  $size?: InputSizeTokens
+}>(({ theme, $size }) => ({
   display: "flex",
   alignItems: "center",
   color: theme.colors.redTextColor,
   paddingLeft: theme.spacing.twoXS,
-  paddingRight: `calc(${theme.spacing.sm} + ${theme.sizes.tagMarginInsideBorder})`,
+  paddingRight: ($size ?? getInputSizeTokens("large", theme)).segmentInset,
   flexShrink: 0,
 }))
 
@@ -198,26 +226,30 @@ export const StyledTrailingIcons = styled.div({
   flexShrink: 0,
 })
 
-export const StyledClearButton = styled.button(({ theme }) => ({
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-  background: "none",
-  border: "none",
-  // Round the button so the focus ring follows its shape, matching the Multiselect clear button.
-  borderRadius: theme.radii.default,
-  cursor: "pointer",
-  padding: `0 ${theme.spacing.twoXS}`,
-  marginRight: theme.spacing.sm,
-  flexShrink: 0,
-  ...getSecondaryIconButtonColorStyles(theme),
-  "&:focus": {
-    outline: "none",
-  },
-  "&:focus-visible": {
-    boxShadow: theme.shadows.focusRing,
-  },
-}))
+export const StyledClearButton = styled.button<{ $size?: InputSizeTokens }>(
+  ({ theme, $size }) => ({
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    background: "none",
+    border: "none",
+    // Round the button so the focus ring follows its shape, matching the Multiselect clear button.
+    borderRadius: theme.radii.default,
+    cursor: "pointer",
+    padding: `0 ${theme.spacing.twoXS}`,
+    marginRight: ($size ?? getInputSizeTokens("large", theme))
+      .trailingPaddingInline,
+    flexShrink: 0,
+    ...getSecondaryIconButtonColorStyles(theme),
+    ...getMinHitAreaStyles(theme, $size),
+    "&:focus": {
+      outline: "none",
+    },
+    "&:focus-visible": {
+      boxShadow: theme.shadows.focusRing,
+    },
+  })
+)
 
 /**
  * Calendar toggle button. Same icon-button styles as the clear control
@@ -246,44 +278,48 @@ export const StyledVisuallyHidden = styled.span(visuallyHiddenStyle)
 // Calendar popover
 // ---------------------------------------------------------------------------
 
-export const StyledCalendarPopover = styled.div(({ theme }) => {
-  // In the sidebar, secondaryBg is the widget/surface color. Overlays opened
-  // from the sidebar should use that surface rather than the sidebar page bg.
-  const overlayBg = theme.inSidebar
-    ? theme.colors.secondaryBg
-    : theme.colors.bgColor
+export const StyledCalendarPopover = styled.div<{ $size?: InputSizeTokens }>(
+  ({ theme, $size }) => {
+    // In the sidebar, secondaryBg is the widget/surface color. Overlays opened
+    // from the sidebar should use that surface rather than the sidebar page bg.
+    const overlayBg = theme.inSidebar
+      ? theme.colors.secondaryBg
+      : theme.colors.bgColor
 
-  return {
-    ...getPopoverContainerStyle(theme),
-    backgroundColor: overlayBg,
-    zIndex: getOverlayZIndex(theme),
-    padding: `${theme.spacing.sm} ${theme.spacing.md}`,
-    ...(hasLightBackgroundColor(theme) && {
-      borderWidth: theme.spacing.none,
-    }),
+    return {
+      ...getPopoverContainerStyle(theme),
+      backgroundColor: overlayBg,
+      zIndex: getOverlayZIndex(theme),
+      padding: resolveSize(theme, $size).calendar.popoverPadding,
+      ...(hasLightBackgroundColor(theme) && {
+        borderWidth: theme.spacing.none,
+      }),
+    }
   }
-})
+)
 
 // Pin generic to single-date mode so styled() doesn't widen onChange to accept arrays.
 const TypedCalendar = Calendar as ComponentType<
   CalendarProps<CalendarDate, "single">
 >
 
-export const StyledCalendarRoot = styled(TypedCalendar)(({ theme }) => ({
+export const StyledCalendarRoot = styled(TypedCalendar, {
+  shouldForwardProp: (prop: string) => !prop.startsWith("$"),
+})<{ $size?: InputSizeTokens }>(({ theme, $size }) => ({
   fontSize: theme.fontSizes.sm,
-  minWidth: theme.sizes.dateInputMinWidth,
+  minWidth: resolveSize(theme, $size).calendar.minWidth,
 }))
 
 const TypedRangeCalendar = RangeCalendar as ComponentType<
   RangeCalendarProps<CalendarDate>
 >
 
-export const StyledRangeCalendarRoot = styled(TypedRangeCalendar)(
-  ({ theme }) => ({
-    fontSize: theme.fontSizes.sm,
-    minWidth: theme.sizes.dateInputMinWidth,
-  })
-)
+export const StyledRangeCalendarRoot = styled(TypedRangeCalendar, {
+  shouldForwardProp: (prop: string) => !prop.startsWith("$"),
+})<{ $size?: InputSizeTokens }>(({ theme, $size }) => ({
+  fontSize: theme.fontSizes.sm,
+  minWidth: resolveSize(theme, $size).calendar.minWidth,
+}))
 
 export const StyledCalendarHeader = styled.header(({ theme }) => ({
   display: "flex",
@@ -298,13 +334,15 @@ export const StyledCalendarHeaderPickerGroup = styled.div(({ theme }) => ({
   gap: theme.spacing.threeXS,
 }))
 
-export const StyledCalendarHeaderButton = styled(Button)(({ theme }) => ({
+export const StyledCalendarHeaderButton = styled(Button, {
+  shouldForwardProp: (prop: string) => !prop.startsWith("$"),
+})<{ $size?: InputSizeTokens }>(({ theme, $size }) => ({
   appearance: "none",
   display: "flex",
   alignItems: "center",
   justifyContent: "center",
-  width: theme.sizes.smallElementHeight,
-  height: theme.sizes.smallElementHeight,
+  width: resolveSize(theme, $size).calendar.cellSize,
+  height: resolveSize(theme, $size).calendar.cellSize,
   flexShrink: 0,
   border: "none",
   borderRadius: theme.radii.default,
@@ -335,20 +373,24 @@ export const StyledCalendarHeaderSelect = styled(Select)({
   minWidth: 0,
 })
 
-export const StyledQuickSelectRow = styled.div(({ theme }) => ({
-  position: "relative",
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "space-between",
-  gap: theme.spacing.md,
-  // Zero intrinsic width so a long preset label can't widen the calendar; the
-  // row stretches to the calendar's width instead.
-  width: 0,
-  minWidth: "100%",
-  paddingTop: theme.spacing.twoXS,
-  marginTop: theme.spacing.sm,
-  borderTop: `${theme.sizes.borderWidth} solid ${theme.colors.borderColor}`,
-}))
+export const StyledQuickSelectRow = styled.div<{ $size?: InputSizeTokens }>(
+  ({ theme, $size }) => ({
+    position: "relative",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: theme.spacing.md,
+    // Zero intrinsic width so a long preset label can't widen the calendar; the
+    // row stretches to the calendar's width instead.
+    width: 0,
+    minWidth: "100%",
+    // Fixed at every size so the content keeps room below the divider even
+    // when the item padding shrinks to zero.
+    paddingTop: theme.spacing.twoXS,
+    marginTop: resolveSize(theme, $size).calendar.sectionGap,
+    borderTop: `${theme.sizes.borderWidth} solid ${theme.colors.borderColor}`,
+  })
+)
 
 export const StyledQuickSelectLabel = styled.div(({ theme }) => ({
   fontSize: theme.fontSizes.sm,
@@ -367,31 +409,33 @@ export const StyledQuickSelectTriggerText = styled.span({
 
 export const StyledQuickSelectTrigger = styled(Button, {
   shouldForwardProp: (prop: string) => !prop.startsWith("$"),
-})<{ $isPlaceholder?: boolean }>(({ theme, $isPlaceholder = false }) => ({
-  appearance: "none",
-  minWidth: 0,
-  display: "flex",
-  alignItems: "center",
-  gap: theme.spacing.threeXS,
-  border: "none",
-  borderRadius: theme.radii.sm,
-  backgroundColor: "transparent",
-  color: $isPlaceholder ? theme.colors.fadedText70 : theme.colors.bodyText,
-  fontSize: theme.fontSizes.sm,
-  fontWeight: theme.fontWeights.normal,
-  cursor: "pointer",
-  outline: "none",
-  padding: `${theme.spacing.twoXS} ${theme.spacing.twoXS}`,
-  "&[data-hovered]": {
-    backgroundColor: theme.colors.darkenedBgMix15,
-  },
-  "&[data-pressed]": {
-    backgroundColor: theme.colors.darkenedBgMix25,
-  },
-  "&[data-focus-visible], &:focus-visible": {
-    boxShadow: `inset 0 0 0 ${theme.sizes.borderWidth} ${theme.colors.primary}`,
-  },
-}))
+})<{ $isPlaceholder?: boolean; $size?: InputSizeTokens }>(
+  ({ theme, $isPlaceholder = false, $size }) => ({
+    appearance: "none",
+    minWidth: 0,
+    display: "flex",
+    alignItems: "center",
+    gap: theme.spacing.threeXS,
+    border: "none",
+    borderRadius: theme.radii.sm,
+    backgroundColor: "transparent",
+    color: $isPlaceholder ? theme.colors.fadedText70 : theme.colors.bodyText,
+    fontSize: theme.fontSizes.sm,
+    fontWeight: theme.fontWeights.normal,
+    cursor: "pointer",
+    outline: "none",
+    padding: `${resolveSize(theme, $size).calendar.itemPaddingBlock} ${theme.spacing.twoXS}`,
+    "&[data-hovered]": {
+      backgroundColor: theme.colors.darkenedBgMix15,
+    },
+    "&[data-pressed]": {
+      backgroundColor: theme.colors.darkenedBgMix25,
+    },
+    "&[data-focus-visible], &:focus-visible": {
+      boxShadow: `inset 0 0 0 ${theme.sizes.borderWidth} ${theme.colors.primary}`,
+    },
+  })
+)
 
 // ---------------------------------------------------------------------------
 // Shared dropdown components (used by both quick-select and header pickers)
@@ -422,11 +466,13 @@ export const StyledDropdownListBox = styled(ListBox)(({ theme }) => ({
 }))
 
 /** ListBoxItem shared by quick-select and calendar header pickers. */
-export const StyledDropdownListBoxItem = styled(ListBoxItem)(({ theme }) => ({
+export const StyledDropdownListBoxItem = styled(ListBoxItem, {
+  shouldForwardProp: (prop: string) => !prop.startsWith("$"),
+})<{ $size?: InputSizeTokens }>(({ theme, $size }) => ({
   display: "flex",
   alignItems: "center",
   borderRadius: theme.radii.sm,
-  padding: `${theme.spacing.twoXS} ${theme.spacing.sm}`,
+  padding: `${resolveSize(theme, $size).calendar.itemPaddingBlock} ${theme.spacing.sm}`,
   cursor: "pointer",
   fontSize: theme.fontSizes.sm,
   color: theme.colors.bodyText,
@@ -450,33 +496,33 @@ export const StyledDropdownListBoxItem = styled(ListBoxItem)(({ theme }) => ({
   },
 }))
 
-export const StyledCalendarHeaderSelectTrigger = styled(Button)(
-  ({ theme }) => ({
-    appearance: "none",
-    display: "flex",
-    alignItems: "center",
-    gap: theme.spacing.threeXS,
-    border: "none",
-    borderRadius: theme.radii.sm,
-    backgroundColor: "transparent",
-    color: theme.colors.bodyText,
-    fontSize: theme.fontSizes.sm,
-    fontWeight: theme.fontWeights.semiBold,
-    cursor: "pointer",
-    padding: `${theme.spacing.twoXS} ${theme.spacing.twoXS}`,
-    maxWidth: "100%",
-    outline: "none", // themed ring via :focus-visible below
-    "&[data-hovered]": {
-      backgroundColor: theme.colors.darkenedBgMix15,
-    },
-    "&[data-pressed]": {
-      backgroundColor: theme.colors.darkenedBgMix25,
-    },
-    "&[data-focus-visible], &:focus-visible": {
-      boxShadow: `inset 0 0 0 ${theme.sizes.borderWidth} ${theme.colors.primary}`,
-    },
-  })
-)
+export const StyledCalendarHeaderSelectTrigger = styled(Button, {
+  shouldForwardProp: (prop: string) => !prop.startsWith("$"),
+})<{ $size?: InputSizeTokens }>(({ theme, $size }) => ({
+  appearance: "none",
+  display: "flex",
+  alignItems: "center",
+  gap: theme.spacing.threeXS,
+  border: "none",
+  borderRadius: theme.radii.sm,
+  backgroundColor: "transparent",
+  color: theme.colors.bodyText,
+  fontSize: theme.fontSizes.sm,
+  fontWeight: theme.fontWeights.semiBold,
+  cursor: "pointer",
+  padding: `${resolveSize(theme, $size).calendar.itemPaddingBlock} ${theme.spacing.twoXS}`,
+  maxWidth: "100%",
+  outline: "none", // themed ring via :focus-visible below
+  "&[data-hovered]": {
+    backgroundColor: theme.colors.darkenedBgMix15,
+  },
+  "&[data-pressed]": {
+    backgroundColor: theme.colors.darkenedBgMix25,
+  },
+  "&[data-focus-visible], &:focus-visible": {
+    boxShadow: `inset 0 0 0 ${theme.sizes.borderWidth} ${theme.colors.primary}`,
+  },
+}))
 
 export const StyledCalendarHeaderSelectChevron = styled.div(({ theme }) => ({
   display: "flex",
@@ -489,10 +535,12 @@ export const StyledCalendarHeaderSelectChevron = styled.div(({ theme }) => ({
  * Uses the select trigger's type size, weight, and padding so the text
  * lines up with a neighboring dropdown.
  */
-export const StyledCalendarHeaderStaticLabel = styled.span(({ theme }) => ({
+export const StyledCalendarHeaderStaticLabel = styled.span<{
+  $size?: InputSizeTokens
+}>(({ theme, $size }) => ({
   display: "inline-flex",
   alignItems: "center",
-  padding: `${theme.spacing.twoXS} ${theme.spacing.twoXS}`,
+  padding: `${resolveSize(theme, $size).calendar.itemPaddingBlock} ${theme.spacing.twoXS}`,
   color: theme.colors.bodyText,
   fontSize: theme.fontSizes.sm,
   fontWeight: theme.fontWeights.semiBold,
@@ -507,15 +555,15 @@ export const StyledCalendarGrid = styled(CalendarGrid)(({ theme }) => ({
   fontSize: theme.fontSizes.sm,
 }))
 
-export const StyledCalendarHeaderCell = styled(CalendarHeaderCell)(
-  ({ theme }) => ({
-    fontSize: theme.fontSizes.sm,
-    fontWeight: theme.fontWeights.semiBold,
-    color: theme.colors.bodyText,
-    paddingTop: theme.spacing.sm,
-    paddingBottom: theme.spacing.xs,
-  })
-)
+export const StyledCalendarHeaderCell = styled(CalendarHeaderCell, {
+  shouldForwardProp: (prop: string) => !prop.startsWith("$"),
+})<{ $size?: InputSizeTokens }>(({ theme, $size }) => ({
+  fontSize: theme.fontSizes.sm,
+  fontWeight: theme.fontWeights.semiBold,
+  color: theme.colors.bodyText,
+  paddingTop: resolveSize(theme, $size).calendar.weekdayPaddingTop,
+  paddingBottom: resolveSize(theme, $size).calendar.weekdayPaddingBottom,
+}))
 
 /**
  * In single mode, `data-selected` draws the solid primary rounded rect.
@@ -526,13 +574,17 @@ export const StyledCalendarHeaderCell = styled(CalendarHeaderCell)(
  */
 export const StyledCalendarCell = styled(CalendarCell, {
   shouldForwardProp: (prop: string) => !prop.startsWith("$"),
-})<{ $isRangeMode: boolean }>(({ theme, $isRangeMode }) => {
+})<{ $isRangeMode: boolean; $size?: InputSizeTokens }>(({
+  theme,
+  $isRangeMode,
+  $size,
+}) => {
   const isLightPrimary = getLuminance(theme.colors.primary) > 0.5
   const selectedTextColor = isLightPrimary
     ? theme.colors.black
     : theme.colors.white
 
-  const cellSize = theme.sizes.smallElementHeight
+  const { cellSize, cellMarginBlock } = resolveSize(theme, $size).calendar
   const primary = theme.colors.primary
   const rangeTint = transparentize(primary, 0.85)
   const radius = theme.radii.default
@@ -587,8 +639,8 @@ export const StyledCalendarCell = styled(CalendarCell, {
     boxSizing: "border-box" as const,
     width: cellSize,
     height: cellSize,
-    marginTop: theme.spacing.twoXS,
-    marginBottom: theme.spacing.twoXS,
+    marginTop: cellMarginBlock,
+    marginBottom: cellMarginBlock,
     marginLeft: "auto",
     marginRight: "auto",
     textAlign: "center" as const,

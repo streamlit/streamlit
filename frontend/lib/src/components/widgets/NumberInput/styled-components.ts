@@ -21,19 +21,24 @@ import {
   getBorderColor,
   getSecondaryIconButtonColorStyles,
 } from "~lib/components/shared/Base/styled-components"
+import {
+  getMinHitAreaStyles,
+  type InputSizeTokens,
+} from "~lib/components/shared/InputSize/inputSize"
 
 interface StyledInputContainerProps {
   $isFocused: boolean
   $hasError: boolean
+  $size: InputSizeTokens
 }
 
 export const StyledInputContainer = styled.div<StyledInputContainerProps>(
-  ({ theme, $isFocused, $hasError }) => ({
+  ({ theme, $isFocused, $hasError, $size }) => ({
     display: "flex",
     flexDirection: "row",
     flexWrap: "nowrap",
     alignItems: "center",
-    height: theme.sizes.minElementHeight,
+    height: $size.height,
     borderWidth: theme.sizes.borderWidth,
     borderStyle: "solid",
     borderColor: $hasError
@@ -56,39 +61,44 @@ export const StyledInputControls = styled.div({
   alignSelf: "stretch",
 })
 
-export const StyledInputControl = styled.button(({ theme }) => ({
-  margin: theme.spacing.none,
-  border: "none",
-  height: theme.sizes.full,
-  display: "flex",
-  alignItems: "center",
-  width: theme.sizes.numberInputControlsWidth,
-  justifyContent: "center",
-  color: theme.colors.bodyText,
-  transition: "color 300ms, backgroundColor 300ms",
-  backgroundColor: theme.colors.transparent,
-  "&:hover:enabled, &:focus:enabled": {
-    color: theme.colors.white,
-    backgroundColor: theme.colors.primary,
-    transition: "none",
-    outline: "none",
-  },
-  "&:active": {
-    outline: "none",
+export const StyledInputControl = styled.button<{ $size: InputSizeTokens }>(
+  ({ theme, $size }) => ({
+    margin: theme.spacing.none,
     border: "none",
-  },
-  "&:disabled": {
-    cursor: "not-allowed",
-    color: theme.colors.fadedText40,
-  },
-}))
+    height: theme.sizes.full,
+    display: "flex",
+    alignItems: "center",
+    width: $size.stepperWidth,
+    justifyContent: "center",
+    color: theme.colors.bodyText,
+    transition: "color 300ms, backgroundColor 300ms",
+    backgroundColor: theme.colors.transparent,
+    ...getMinHitAreaStyles(theme, $size),
+    "&:hover:enabled, &:focus:enabled": {
+      color: theme.colors.white,
+      backgroundColor: theme.colors.primary,
+      transition: "none",
+      outline: "none",
+    },
+    "&:active": {
+      outline: "none",
+      border: "none",
+    },
+    "&:disabled": {
+      cursor: "not-allowed",
+      color: theme.colors.fadedText40,
+    },
+  })
+)
 
 /**
  * The RAInput-based element that receives user keystrokes.
  * Spin-button appearance is suppressed here because NumberInput renders
  * its own +/- controls to the right of the field.
  */
-export const StyledInputElement = styled(RAInput)(({ theme }) => ({
+export const StyledInputElement = styled(RAInput, {
+  shouldForwardProp: (prop: string) => !prop.startsWith("$"),
+})<{ $size: InputSizeTokens }>(({ theme, $size }) => ({
   flex: 1,
   minWidth: 0,
   border: "none",
@@ -98,10 +108,10 @@ export const StyledInputElement = styled(RAInput)(({ theme }) => ({
   fontFamily: theme.genericFonts.bodyFont,
   fontSize: theme.fontSizes.sm,
   fontWeight: theme.fontWeights.normal,
-  lineHeight: theme.lineHeights.inputWidget,
-  paddingTop: theme.spacing.sm,
-  paddingBottom: theme.spacing.sm,
-  paddingLeft: theme.spacing.md,
+  lineHeight: $size.lineHeight,
+  paddingTop: $size.paddingBlock,
+  paddingBottom: $size.paddingBlock,
+  paddingLeft: $size.paddingInlineStart,
   paddingRight: theme.spacing.sm,
   "::placeholder": { color: theme.colors.fadedText70 },
   // Suppress the native spin buttons — NumberInput renders its own controls.
@@ -125,15 +135,16 @@ export const StyledInputElement = styled(RAInput)(({ theme }) => ({
 
 interface StyledStartEnhancerProps {
   $isMaterialIcon: boolean
+  $size: InputSizeTokens
 }
 
 export const StyledStartEnhancer = styled.div<StyledStartEnhancerProps>(
-  ({ theme, $isMaterialIcon }) => ({
+  ({ theme, $isMaterialIcon, $size }) => ({
     display: "flex",
     alignItems: "center",
-    paddingLeft: theme.spacing.sm,
+    paddingLeft: $size.iconInset,
     paddingRight: 0,
-    minWidth: theme.iconSizes.base,
+    minWidth: theme.iconSizes[$size.iconSize],
     // Material icons are rendered as inactionable decorations — fade them.
     color: $isMaterialIcon ? theme.colors.fadedText60 : "inherit",
     flexShrink: 0,
@@ -168,17 +179,18 @@ interface StyledInstructionsContainerProps {
   $clearable: boolean
   // If the validation error icon is visible, instructions need the same offset.
   $hasError: boolean
+  $size: InputSizeTokens
 }
 
 export const StyledInstructionsContainer =
   styled.div<StyledInstructionsContainerProps>(
-    ({ theme, $clearable, $hasError }) => ({
+    ({ theme, $clearable, $hasError, $size }) => ({
       position: "absolute",
       marginRight: theme.spacing.twoXS,
       left: 0,
       // The instructions should be placed after the two controls,
       // clear button, and validation error icon if present.
-      right: `calc(${theme.sizes.numberInputControlsWidth} * 2 + ${
+      right: `calc(${$size.stepperWidth} * 2 + ${
         $clearable ? "1em" : "0em"
       } + ${$hasError ? "1em" : "0em"})`,
     })

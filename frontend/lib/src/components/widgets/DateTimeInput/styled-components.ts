@@ -18,6 +18,8 @@ import styled from "@emotion/styled"
 import { getLuminance } from "color2k"
 import { DateInput, DateSegment, TimeField } from "react-aria-components"
 
+import type { InputSizeTokens } from "~lib/components/shared/InputSize/inputSize"
+
 // Reuse DateInput's quick-select row/label for the popover Time row (shared
 // divider + muted-label styling). Changes to DateInput's quick-select will
 // propagate here intentionally.
@@ -49,10 +51,12 @@ export const StyledPopoverTimeField = styled(TimeField)(({ theme }) => ({
   },
 }))
 
-export const StyledPopoverTimeFieldInput = styled(DateInput)(({ theme }) => ({
+export const StyledPopoverTimeFieldInput = styled(DateInput, {
+  shouldForwardProp: (prop: string) => !prop.startsWith("$"),
+})<{ $size: InputSizeTokens }>(({ $size }) => ({
   display: "flex",
   alignItems: "center",
-  padding: `${theme.spacing.twoXS} 0`,
+  padding: `${$size.calendar.itemPaddingBlock} 0`,
   outline: "none",
 }))
 

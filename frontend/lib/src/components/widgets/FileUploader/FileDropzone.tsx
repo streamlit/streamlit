@@ -26,6 +26,7 @@ import BaseButton, {
   BaseButtonSize,
 } from "~lib/components/shared/BaseButton/BaseButton"
 import { DynamicButtonLabel } from "~lib/components/shared/BaseButton/DynamicButtonLabel"
+import type { InputSizeTokens } from "~lib/components/shared/InputSize/inputSize"
 
 import FileDropzoneInstructions from "./FileDropzoneInstructions"
 import {
@@ -46,6 +47,7 @@ export interface Props {
   acceptDirectory?: boolean
   uploadedFiles?: React.ReactNode
   hasFiles?: boolean
+  size: InputSizeTokens
 }
 
 const FileDropzone = ({
@@ -58,6 +60,7 @@ const FileDropzone = ({
   acceptDirectory = false,
   uploadedFiles,
   hasFiles = false,
+  size,
 }: Props): React.ReactElement => (
   <Dropzone
     onDrop={onDrop}
@@ -80,6 +83,7 @@ const FileDropzone = ({
           data-testid="stFileUploaderDropzone"
           isDisabled={disabled}
           isDragActive={isDragActive}
+          $size={size}
           aria-label={label}
           aria-disabled={disabled}
         >
@@ -117,6 +121,7 @@ const FileDropzone = ({
                   kind={BaseButtonKind.SECONDARY}
                   disabled={disabled}
                   size={BaseButtonSize.MEDIUM}
+                  controlSize={size.controlSize}
                 >
                   <DynamicButtonLabel
                     icon=":material/upload:"

@@ -16,6 +16,7 @@
 
 syntax = "proto3";
 
+import "streamlit/proto/ButtonLikeSize.proto";
 import "streamlit/proto/LabelVisibility.proto";
 
 message DateInput {
@@ -83,5 +84,8 @@ message DateInput {
   // Only used in CUSTOM mode. Presets are not adjusted to min/max or the
   // availability filter; the frontend disables presets that cannot be chosen.
   repeated QuickSelectOption quick_select_options = 21;
-  // Next: 22
+  // Public `size` preset (control height, padding, and icon sizes).
+  // UNSPECIFIED means `size` was not set and renders as large.
+  streamlit.ButtonLikeSize size = 22;
+  // Next: 23
 }

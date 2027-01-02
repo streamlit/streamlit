@@ -44,6 +44,7 @@ import {
 
 import { FLOATING_OVERLAY_PORTAL_ID } from "~lib/components/core/Portal/constants"
 import Icon from "~lib/components/shared/Icon/Icon"
+import type { InputSizeTokens } from "~lib/components/shared/InputSize/inputSize"
 import StreamlitMarkdown from "~lib/components/shared/StreamlitMarkdown/StreamlitMarkdown"
 import Tooltip, { Placement } from "~lib/components/shared/Tooltip/Tooltip"
 import {
@@ -129,6 +130,7 @@ interface RangeDateInputProps {
   onEdit: (isoValues: string[]) => void
   label: string
   error: string | null
+  size: InputSizeTokens
   locale: string
   isInSidebar: boolean
   /** Show the built-in presets. Ignored when `customQuickSelectPresets` is set. */
@@ -424,6 +426,7 @@ function RangeDateInput({
   formCommit,
   formResetKey,
   isDateUnavailable,
+  size,
 }: RangeDateInputProps): ReactElement {
   const theme = useEmotionTheme()
   const id = useId()
@@ -1476,6 +1479,7 @@ function RangeDateInput({
         ref={setTriggerRef}
         aria-keyshortcuts="Alt+ArrowDown"
         data-testid="stDateInputField"
+        $size={size}
         data-disabled={disabled || undefined}
         data-has-error={error !== null ? "" : undefined}
         aria-required={required ? true : undefined}
@@ -1488,7 +1492,7 @@ function RangeDateInput({
       >
         <StyledDateFieldsScroller data-testid="stDateInputFieldsScroller">
           <I18nProvider locale="en-US">
-            <StyledDateField $isRange data-range-field="start">
+            <StyledDateField $isRange $size={size} data-range-field="start">
               <div onPaste={handleStartPaste}>
                 <DateField
                   // Remount on form clear because React Aria retains incomplete
@@ -1514,12 +1518,13 @@ function RangeDateInput({
                     format={format}
                     isRange
                     required={required}
+                    size={size}
                   />
                 </DateField>
               </div>
             </StyledDateField>
             <StyledRangeSeparator aria-hidden="true">–</StyledRangeSeparator>
-            <StyledDateField $isRange data-range-field="end">
+            <StyledDateField $isRange $size={size} data-range-field="end">
               <div onPaste={handleEndPaste}>
                 <DateField
                   key={formResetKey}
@@ -1539,6 +1544,7 @@ function RangeDateInput({
                     format={format}
                     isRange
                     required={required}
+                    size={size}
                   />
                 </DateField>
               </div>
@@ -1547,7 +1553,10 @@ function RangeDateInput({
         </StyledDateFieldsScroller>
         <StyledTrailingIcons>
           {error !== null && (
-            <StyledErrorIconContainer data-testid="stDateInputError">
+            <StyledErrorIconContainer
+              data-testid="stDateInputError"
+              $size={size}
+            >
               <Tooltip
                 content={
                   <StreamlitMarkdown source={error} allowHTML={false} />
@@ -1555,7 +1564,7 @@ function RangeDateInput({
                 placement={Placement.TOP_RIGHT}
                 error
               >
-                <Icon content={ErrorOutline} size="base" />
+                <Icon content={ErrorOutline} size={size.iconSize} />
               </Tooltip>
             </StyledErrorIconContainer>
           )}
@@ -1566,10 +1575,11 @@ function RangeDateInput({
               onClick={handleClear}
               aria-label="Clear dates"
               data-testid="stDateInputClearButton"
+              $size={size}
               tabIndex={-1}
               onMouseDown={e => e.preventDefault()}
             >
-              <Icon content={Cancel} size="base" />
+              <Icon content={Cancel} size={size.iconSize} />
             </StyledClearButton>
           )}
           <StyledCalendarButton
@@ -1581,10 +1591,11 @@ function RangeDateInput({
             aria-expanded={isCalendarActive}
             aria-controls={isCalendarActive ? popoverId : undefined}
             data-testid="stDateInputCalendarButton"
+            $size={size}
             disabled={disabled}
             onMouseDown={e => e.preventDefault()}
           >
-            <Icon content={DateRange} size="base" />
+            <Icon content={DateRange} size={size.iconSize} />
           </StyledCalendarButton>
         </StyledTrailingIcons>
         {error !== null && (
@@ -1596,6 +1607,7 @@ function RangeDateInput({
       {isOpen && (
         <FloatingPortal id={FLOATING_OVERLAY_PORTAL_ID}>
           <StyledCalendarPopover
+            $size={size}
             id={popoverId}
             ref={setFloatingRef}
             style={floatingStyles}
@@ -1617,6 +1629,7 @@ function RangeDateInput({
             )}
             <I18nProvider locale={safeLocale}>
               <StyledRangeCalendarRoot
+                $size={size}
                 aria-label="Choose date range"
                 value={calendarValue}
                 onChange={handleCalendarChange}
@@ -1642,13 +1655,19 @@ function RangeDateInput({
                 <StyledCalendarGrid weekdayStyle="narrow">
                   <CalendarGridHeader>
                     {day => (
-                      <StyledCalendarHeaderCell>
+                      <StyledCalendarHeaderCell $size={size}>
                         {day}
                       </StyledCalendarHeaderCell>
                     )}
                   </CalendarGridHeader>
                   <CalendarGridBody>
-                    {date => <StyledCalendarCell date={date} $isRangeMode />}
+                    {date => (
+                      <StyledCalendarCell
+                        date={date}
+                        $isRangeMode
+                        $size={size}
+                      />
+                    )}
                   </CalendarGridBody>
                 </StyledCalendarGrid>
               </StyledRangeCalendarRoot>

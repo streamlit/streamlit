@@ -21,8 +21,10 @@ from typing import TYPE_CHECKING, cast
 from streamlit.elements.lib import agent_spec
 from streamlit.elements.lib.form_utils import current_form_id
 from streamlit.elements.lib.layout_utils import (
+    ButtonLikeSize,
     Width,
     create_layout_config,
+    get_button_like_size_proto,
 )
 from streamlit.elements.lib.policies import (
     check_widget_policies,
@@ -98,6 +100,7 @@ class ColorPickerMixin:
         disabled: bool = False,
         label_visibility: LabelVisibility = "visible",
         width: Width = "content",
+        size: ButtonLikeSize | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
     ) -> str:
@@ -209,6 +212,19 @@ class ColorPickerMixin:
               the parent container, the width of the widget matches the width
               of the parent container.
 
+        size : "small", "medium", "large", or None
+            The size preset of the color picker. This sets the height and
+            width of the color swatch. The label and font size don't change.
+            This can be one of the following:
+
+            - ``None`` (default): The swatch renders at ``"large"``.
+            - ``"small"``: A 1.5rem (24px) square swatch for dense layouts.
+            - ``"medium"``: A 2rem (32px) square swatch.
+            - ``"large"``: A 2.5rem (40px) square swatch.
+
+            Each size matches the height of a button with the same ``size``,
+            so a color picker and buttons line up in a horizontal container.
+
         bind : "query-params" or None
             Binding mode for syncing the widget's value with a URL query
             parameter. If this is ``None`` (default), the widget's value
@@ -276,6 +292,7 @@ class ColorPickerMixin:
             disabled=disabled,
             label_visibility=label_visibility,
             width=width,
+            size=size,
             bind=bind,
             persist_state=persist_state,
             ctx=ctx,
@@ -294,11 +311,13 @@ class ColorPickerMixin:
         disabled: bool = False,
         label_visibility: LabelVisibility = "visible",
         width: Width = "content",
+        size: ButtonLikeSize | None = None,
         bind: BindOption = None,
         persist_state: PersistStateOption = None,
         ctx: ScriptRunContext | None = None,
     ) -> str:
         key = to_key(key)
+        size_proto = get_button_like_size_proto(size)
         on_change_callback = validate_on_change_mode(
             on_change,
             supported_modes=("rerun", "ignore"),
@@ -354,6 +373,7 @@ class ColorPickerMixin:
             )
 
         color_picker_proto = ColorPickerProto()
+        color_picker_proto.size = size_proto
         color_picker_proto.id = element_id
         color_picker_proto.label = label
         color_picker_proto.default = str(value)

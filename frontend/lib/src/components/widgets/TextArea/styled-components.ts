@@ -16,6 +16,7 @@
 
 import styled from "@emotion/styled"
 
+import type { InputSizeTokens } from "~lib/components/shared/InputSize/inputSize"
 import { VISUALLY_HIDDEN_STYLES } from "~lib/theme/consts"
 
 export const StyledTextAreaContainer = styled.div<{
@@ -59,13 +60,14 @@ export const StyledTextAreaInput = styled.textarea<{
   $maxHeight: string
   $resize: "vertical" | "none"
   $hasError: boolean
-}>(({ theme, $height, $maxHeight, $resize, $hasError }) => ({
+  $size: InputSizeTokens
+}>(({ theme, $height, $maxHeight, $resize, $hasError, $size }) => ({
   width: "100%",
   height: $height,
   maxHeight: $maxHeight,
   // The root's border adds to this, so subtract it to keep the minimum field
-  // height at largestElementHeight like other large widgets.
-  minHeight: `calc(${theme.sizes.largestElementHeight} - 2 * ${theme.sizes.borderWidth})`,
+  // height at the size's minimum height (largestElementHeight at large).
+  minHeight: `calc(${$size.bulky.minHeight} - 2 * ${theme.sizes.borderWidth})`,
   resize: $resize,
   fontWeight: theme.fontWeights.normal,
   lineHeight: theme.lineHeights.inputWidget,
@@ -78,7 +80,7 @@ export const StyledTextAreaInput = styled.textarea<{
   boxSizing: "border-box",
   display: "block",
   overflowY: "auto",
-  padding: theme.spacing.md,
+  padding: `${$size.bulky.textAreaPaddingBlock} ${$size.bulky.textAreaPaddingInline}`,
   // Keeps the placeholder and whitespace-only text clear of the error icon,
   // matching the error icon's footprint in st.text_input.
   paddingRight: $hasError
@@ -97,17 +99,19 @@ export const StyledTextAreaInput = styled.textarea<{
  * Required-error icon in the top-right corner of the field, vertically
  * centered on the first line of text.
  */
-export const StyledErrorIcon = styled.div(({ theme }) => ({
-  position: "absolute",
-  // Matches the textarea's top padding.
-  top: theme.spacing.md,
-  // Same right inset as the error icon in st.text_input.
-  right: theme.spacing.sm,
-  // Height of one text line, so alignItems centers the icon on the first line.
-  height: `calc(${theme.fontSizes.sm} * ${theme.lineHeights.inputWidget})`,
-  display: "flex",
-  alignItems: "center",
-  color: theme.colors.redTextColor,
-}))
+export const StyledErrorIcon = styled.div<{ $size: InputSizeTokens }>(
+  ({ theme, $size }) => ({
+    position: "absolute",
+    // Matches the textarea's top padding.
+    top: $size.bulky.textAreaPaddingBlock,
+    // Same right inset as the error icon in st.text_input.
+    right: theme.spacing.sm,
+    // Height of one text line, so alignItems centers the icon on the first line.
+    height: `calc(${theme.fontSizes.sm} * ${theme.lineHeights.inputWidget})`,
+    display: "flex",
+    alignItems: "center",
+    color: theme.colors.redTextColor,
+  })
+)
 
 export const StyledVisuallyHidden = styled.span(VISUALLY_HIDDEN_STYLES)

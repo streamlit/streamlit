@@ -206,6 +206,7 @@ const Selectbox: FC<Props> = ({
       required={element.required}
       error={requiredError}
       icon={icon}
+      size={element.size}
     />
   )
 }

@@ -16,6 +16,7 @@
 
 syntax = "proto3";
 
+import "streamlit/proto/ButtonLikeSize.proto";
 import "streamlit/proto/LabelVisibility.proto";
 import "streamlit/proto/SelectWidgetFilterMode.proto";
 
@@ -57,7 +58,10 @@ message MultiSelect {
   // committed. Inside a form, this flag has no effect because the form batches
   // values until submit.
   bool ignore_rerun = 19;
-  // Next: 20
+  // Public `size` preset (control height, padding, and icon sizes).
+  // UNSPECIFIED means `size` was not set and renders as large.
+  streamlit.ButtonLikeSize size = 20;
+  // Next: 21
 
   reserved 7;
 }

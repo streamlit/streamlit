@@ -40,6 +40,7 @@ import { isNullOrEmptyString } from "@streamlit/utils"
 import { LibConfigContext } from "~lib/components/core/LibConfigContext"
 import Icon from "~lib/components/shared/Icon/Icon"
 import InputInstructions from "~lib/components/shared/InputInstructions/InputInstructions"
+import { useInputSize } from "~lib/components/shared/InputSize/inputSize"
 import StreamlitMarkdown from "~lib/components/shared/StreamlitMarkdown/StreamlitMarkdown"
 import Tooltip, { Placement } from "~lib/components/shared/Tooltip/Tooltip"
 import { requiredFieldError } from "~lib/components/widgets/BaseWidget/requiredField"
@@ -263,6 +264,7 @@ function TimeInput({
   const id = useId()
   const validationErrorId = `${id}-validation-error`
   const theme = useEmotionTheme()
+  const inputSize = useInputSize(element.size)
   const { locale } = useContext(LibConfigContext)
   // `step` is `number | Long`, which the rule always reports. A missing or
   // numeric 0 step falls back to 900 seconds. An unset int64 decodes as a
@@ -786,6 +788,7 @@ function TimeInput({
       <StyledTimeFieldContainer>
         <StyledTimeInputWrapper
           data-testid="stTimeInputTimeDisplay"
+          $size={inputSize}
           data-disabled={disabled || undefined}
           onFocus={handleFocus}
           onBlur={handleBlur}
@@ -821,7 +824,7 @@ function TimeInput({
               shouldForceLeadingZeros
               isDisabled={disabled}
             >
-              <StyledTimeFieldInput>
+              <StyledTimeFieldInput $size={inputSize}>
                 {segment => (
                   <StyledTimeSegment segment={segment}>
                     {({ text, isPlaceholder, type }) => {
@@ -853,7 +856,10 @@ function TimeInput({
             </StyledTimeField>
           </I18nProvider>
           {errorTooltipSource !== null && (
-            <StyledErrorIconContainer data-testid="stTimeInputError">
+            <StyledErrorIconContainer
+              data-testid="stTimeInputError"
+              $size={inputSize}
+            >
               <Tooltip
                 content={
                   <StreamlitMarkdown
@@ -864,7 +870,7 @@ function TimeInput({
                 placement={Placement.TOP_RIGHT}
                 error
               >
-                <Icon content={ErrorOutline} size="base" />
+                <Icon content={ErrorOutline} size={inputSize.iconSize} />
               </Tooltip>
             </StyledErrorIconContainer>
           )}
@@ -879,8 +885,12 @@ function TimeInput({
                 // Backspace/Delete in segments. Matches NumberInput pattern.
                 tabIndex={-1}
                 onMouseDown={e => e.preventDefault()}
+                $size={inputSize}
               >
-                <Cancel size={theme.iconSizes.base} aria-hidden="true" />
+                <Cancel
+                  size={theme.iconSizes[inputSize.iconSize]}
+                  aria-hidden="true"
+                />
               </StyledClearButton>
             )}
           {errorAlertText !== null && (

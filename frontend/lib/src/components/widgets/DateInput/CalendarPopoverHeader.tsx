@@ -45,6 +45,10 @@ import {
 } from "react-aria-components"
 
 import Icon from "~lib/components/shared/Icon/Icon"
+import {
+  type InputSizeTokens,
+  useInputSizeContext,
+} from "~lib/components/shared/InputSize/inputSize"
 import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
 import { useOverlayDismissal } from "~lib/hooks/useOverlayDismissal"
 import { isNullOrUndefined } from "~lib/util/utils"
@@ -75,10 +79,14 @@ export const DATE_INPUT_HEADER_PICKER_POPOVER_CLASS =
   "stDateInputHeaderPickerPopover"
 
 // Item is untyped because styled(ListBox) erases RAC's generic.
-const renderPickerItem = (item: unknown): ReactElement => {
+const renderPickerItem = (
+  item: unknown,
+  size: InputSizeTokens
+): ReactElement => {
   const pickerItem = item as HeaderPickerItem
   return (
     <StyledDropdownListBoxItem
+      $size={size}
       id={pickerItem.id}
       isDisabled={pickerItem.isDisabled}
     >
@@ -111,6 +119,7 @@ function HeaderPickerSelect({
   items: HeaderPickerItem[]
 }): ReactElement {
   const theme = useEmotionTheme()
+  const inputSize = useInputSizeContext()
   const selectedLabel = items.find(item => item.id === value)?.formatted ?? ""
   const selectableCount = items.filter(item => item.isDisabled !== true).length
 
@@ -151,6 +160,7 @@ function HeaderPickerSelect({
       // Visible text only — the visually hidden Heading below names the grid
       // for assistive tech, so hide this label to avoid a duplicate announcement.
       <StyledCalendarHeaderStaticLabel
+        $size={inputSize}
         aria-hidden="true"
         data-testid="stDateInputHeaderPickerStatic"
       >
@@ -168,6 +178,7 @@ function HeaderPickerSelect({
       onOpenChange={setIsOpen}
     >
       <StyledCalendarHeaderSelectTrigger
+        $size={inputSize}
         ref={(node: HTMLButtonElement | null) => {
           triggerRef.current = node
           setReferenceRef(node)
@@ -175,7 +186,10 @@ function HeaderPickerSelect({
       >
         {selectedLabel}
         <StyledCalendarHeaderSelectChevron>
-          <KeyboardArrowDown size={theme.iconSizes.base} aria-hidden="true" />
+          <KeyboardArrowDown
+            size={theme.iconSizes[inputSize.iconSize]}
+            aria-hidden="true"
+          />
         </StyledCalendarHeaderSelectChevron>
       </StyledCalendarHeaderSelectTrigger>
       <StyledDropdownPopover
@@ -186,8 +200,8 @@ function HeaderPickerSelect({
       >
         {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions */}
         <div onKeyDown={handlePickerKeyDown}>
-          <StyledDropdownListBox items={items}>
-            {renderPickerItem}
+          <StyledDropdownListBox items={items} dependencies={[inputSize]}>
+            {item => renderPickerItem(item, inputSize)}
           </StyledDropdownListBox>
         </div>
       </StyledDropdownPopover>
@@ -340,6 +354,7 @@ function markUnavailableMonths(
  * consistent styling with other Streamlit dropdowns.
  */
 export function CalendarPopoverHeader(): ReactElement {
+  const inputSize = useInputSizeContext()
   const calendarState = useContext(CalendarStateContext)
   const rangeCalendarState = useContext(RangeCalendarStateContext)
   const state = calendarState ?? rangeCalendarState
@@ -359,8 +374,12 @@ export function CalendarPopoverHeader(): ReactElement {
 
   return (
     <StyledCalendarHeader>
-      <StyledCalendarHeaderButton slot="previous" aria-label="Previous month">
-        <Icon content={ArrowBack} size="base" />
+      <StyledCalendarHeaderButton
+        $size={inputSize}
+        slot="previous"
+        aria-label="Previous month"
+      >
+        <Icon content={ArrowBack} size={inputSize.iconSize} />
       </StyledCalendarHeaderButton>
       <StyledCalendarHeaderPickerGroup>
         <CalendarMonthPicker format="long">
@@ -393,8 +412,12 @@ export function CalendarPopoverHeader(): ReactElement {
           <Heading />
         </StyledCalendarHeadingFallback>
       </StyledCalendarHeaderPickerGroup>
-      <StyledCalendarHeaderButton slot="next" aria-label="Next month">
-        <Icon content={ArrowForward} size="base" />
+      <StyledCalendarHeaderButton
+        $size={inputSize}
+        slot="next"
+        aria-label="Next month"
+      >
+        <Icon content={ArrowForward} size={inputSize.iconSize} />
       </StyledCalendarHeaderButton>
     </StyledCalendarHeader>
   )

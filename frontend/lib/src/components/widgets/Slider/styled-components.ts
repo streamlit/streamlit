@@ -21,6 +21,8 @@ import {
   SliderTrack,
 } from "react-aria-components"
 
+import type { InputSizeTokens } from "~lib/components/shared/InputSize/inputSize"
+
 export const StyledSlider = styled.div({
   position: "relative",
   ":focus-within:has(:focus-visible)": {
@@ -38,14 +40,16 @@ export const StyledRASlider = styled(RASlider)(({ theme }) => ({
   paddingRight: `calc(${theme.sizes.sliderThumb} / 2)`,
 }))
 
-/** Wraps SliderTrack with the 40px touch-target height and position:relative,
+/** Wraps SliderTrack with the touch-target height (40px at the default size) and position:relative,
  * making it the containing block for thumb left:X% positioning.
  * All children (track line, thumbs) are position:absolute so they contribute
- * no in-flow height. The full minElementHeight comes entirely from padding. */
-export const StyledSliderTrack = styled(SliderTrack)(({ theme }) => ({
+ * no in-flow height. The full control height comes entirely from padding. */
+export const StyledSliderTrack = styled(SliderTrack, {
+  shouldForwardProp: (prop: string) => !prop.startsWith("$"),
+})<{ $size: InputSizeTokens }>(({ $size }) => ({
   position: "relative",
-  paddingTop: `calc(${theme.sizes.minElementHeight} / 2)`,
-  paddingBottom: `calc(${theme.sizes.minElementHeight} / 2)`,
+  paddingTop: `calc(${$size.height} / 2)`,
+  paddingBottom: `calc(${$size.height} / 2)`,
 }))
 
 /** Styled SliderThumb. RA applies inline styles: position:absolute; left:X%;
@@ -84,14 +88,15 @@ export const StyledThumb = styled(SliderThumb)(({ theme }) => ({
 
 interface StyledThumbValueProps {
   disabled: boolean
+  $size: InputSizeTokens
 }
 
 export const StyledThumbValue = styled.div<StyledThumbValueProps>(
-  ({ disabled, theme }) => ({
+  ({ disabled, theme, $size }) => ({
     fontFamily: theme.genericFonts.bodyFont,
     fontSize: theme.fontSizes.sm,
     color: disabled ? theme.colors.gray60 : theme.colors.primary,
-    top: "-1.6em",
+    top: $size.sliderThumbValueTop,
     position: "absolute",
     whiteSpace: "nowrap",
     backgroundColor: theme.colors.transparent,
@@ -141,11 +146,14 @@ export const StyledSliderTickBar = styled.div<StyledSliderTickBarProps>(
     position: "absolute",
     left: 0,
     right: 0,
-    top: "100%",
+    // Anchored to the track's center line, not the bottom of the touch
+    // target, so the labels keep the same distance from the thumb at every
+    // slider size.
+    top: "50%",
     display: "flex",
     justifyContent: "space-between",
     pointerEvents: "none",
-    marginTop: `-${theme.spacing.md}`,
+    marginTop: theme.spacing.sm,
     fontSize: theme.fontSizes.sm,
     lineHeight: theme.lineHeights.base,
     fontWeight: theme.fontWeights.normal,

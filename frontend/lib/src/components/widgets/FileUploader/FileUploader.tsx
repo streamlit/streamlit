@@ -33,6 +33,10 @@ import BaseButton, {
 } from "~lib/components/shared/BaseButton/BaseButton"
 import { DynamicButtonLabel } from "~lib/components/shared/BaseButton/DynamicButtonLabel"
 import {
+  InputSizeContext,
+  useInputSize,
+} from "~lib/components/shared/InputSize/inputSize"
+import {
   type UploadedStatus,
   UploadFileInfo,
 } from "~lib/components/shared/UploadedFile/UploadFileInfo"
@@ -314,6 +318,7 @@ const FileUploader = ({
     onFormCleared,
   })
 
+  const inputSize = useInputSize(element.size)
   const acceptedTypes = element.type
 
   const filterDirectoryFiles = useCallback(
@@ -569,6 +574,7 @@ const FileUploader = ({
         )}
       </WidgetLabel>
       <FileDropzone
+        size={inputSize}
         onDrop={dropHandler}
         multiple={element.multipleFiles}
         acceptedTypes={acceptedTypes}
@@ -579,21 +585,23 @@ const FileUploader = ({
         hasFiles={files.length > 0}
         uploadedFiles={
           files.length > 0 ? (
-            <UploadedFiles
-              items={files}
-              onDelete={deleteFile}
-              disabled={disabled}
-              trailingContent={
-                <BaseButton
-                  kind={BaseButtonKind.BORDERLESS_ICON}
-                  disabled={disabled}
-                  size={BaseButtonSize.XSMALL}
-                  aria-label="Add files"
-                >
-                  <DynamicButtonLabel icon=":material/add:" />
-                </BaseButton>
-              }
-            />
+            <InputSizeContext.Provider value={inputSize}>
+              <UploadedFiles
+                items={files}
+                onDelete={deleteFile}
+                disabled={disabled}
+                trailingContent={
+                  <BaseButton
+                    kind={BaseButtonKind.BORDERLESS_ICON}
+                    disabled={disabled}
+                    size={BaseButtonSize.XSMALL}
+                    aria-label="Add files"
+                  >
+                    <DynamicButtonLabel icon=":material/add:" />
+                  </BaseButton>
+                }
+              />
+            </InputSizeContext.Provider>
           ) : null
         }
       />

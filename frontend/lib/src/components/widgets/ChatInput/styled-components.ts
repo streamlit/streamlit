@@ -20,6 +20,10 @@ import {
   getSecondaryIconButtonColorStyles,
   SECONDARY_ICON_DISABLED_SELECTOR,
 } from "~lib/components/shared/Base/styled-components"
+import {
+  getMinHitAreaStyles,
+  type InputSizeTokens,
+} from "~lib/components/shared/InputSize/inputSize"
 
 export const StyledChatInputContainer = styled.div<{
   isStretchHeight?: boolean
@@ -30,30 +34,31 @@ export const StyledChatInputContainer = styled.div<{
   ...(isStretchHeight && { height: "100%" }),
 }))
 
-export const StyledChatInput = styled.div<{ isStretchHeight?: boolean }>(
-  ({ theme, isStretchHeight = false }) => ({
-    backgroundColor: theme.colors.secondaryBg,
-    border: `${theme.sizes.borderWidth} solid`,
-    borderColor: theme.colors.widgetBorderColor ?? theme.colors.transparent,
-    position: "relative",
-    display: "flex",
-    flexDirection: "column",
-    alignItems: "stretch",
-    flex: 1,
-    paddingTop: theme.spacing.md,
-    paddingBottom: theme.spacing.md,
-    paddingLeft: theme.spacing.lg,
-    paddingRight: theme.spacing.lg,
-    gap: theme.spacing.sm,
-    borderRadius: theme.radii.default,
-    boxSizing: "border-box",
-    ...(isStretchHeight && { height: "100%" }),
+export const StyledChatInput = styled.div<{
+  isStretchHeight?: boolean
+  $size: InputSizeTokens
+}>(({ theme, isStretchHeight = false, $size }) => ({
+  backgroundColor: theme.colors.secondaryBg,
+  border: `${theme.sizes.borderWidth} solid`,
+  borderColor: theme.colors.widgetBorderColor ?? theme.colors.transparent,
+  position: "relative",
+  display: "flex",
+  flexDirection: "column",
+  alignItems: "stretch",
+  flex: 1,
+  paddingTop: $size.bulky.paddingBlock,
+  paddingBottom: $size.bulky.paddingBlock,
+  paddingLeft: $size.bulky.paddingInline,
+  paddingRight: $size.bulky.paddingInline,
+  gap: theme.spacing.sm,
+  borderRadius: theme.radii.default,
+  boxSizing: "border-box",
+  ...(isStretchHeight && { height: "100%" }),
 
-    ":focus-within": {
-      borderColor: theme.colors.primary,
-    },
-  })
-)
+  ":focus-within": {
+    borderColor: theme.colors.primary,
+  },
+}))
 
 // Files area - wrapping container for file chips above the input row
 export const StyledFilesArea = styled.div(({ theme }) => ({
@@ -148,10 +153,12 @@ interface StyledSendIconButtonProps {
   disabled: boolean
   hasError?: boolean
   primary?: boolean
+  $size: InputSizeTokens
 }
 
 export const StyledSendIconButton = styled.button<StyledSendIconButtonProps>(
-  ({ theme, disabled, hasError = false, primary = false }) => {
+  ({ theme, disabled, hasError = false, primary = false, $size }) => {
+    const iconSize = theme.iconSizes[$size.bulky.chatIconSize]
     if (primary) {
       return {
         border: "none",
@@ -165,8 +172,8 @@ export const StyledSendIconButton = styled.button<StyledSendIconButtonProps>(
         lineHeight: theme.lineHeights.none,
         margin: theme.spacing.none,
         padding: theme.spacing.xs,
-        width: theme.sizes.chatInputPrimaryButtonSize,
-        height: theme.sizes.chatInputPrimaryButtonSize,
+        width: $size.bulky.chatButtonSize,
+        height: $size.bulky.chatButtonSize,
         color: disabled ? theme.colors.fadedText40 : theme.colors.white,
         cursor: disabled ? "not-allowed" : "pointer",
         transition: "background-color 200ms ease",
@@ -183,6 +190,10 @@ export const StyledSendIconButton = styled.button<StyledSendIconButtonProps>(
           backgroundColor: disabled
             ? theme.colors.darkenedBgMix15
             : theme.colors.primary,
+        },
+        "& svg": {
+          width: iconSize,
+          height: iconSize,
         },
       }
     }
@@ -216,6 +227,7 @@ export const StyledSendIconButton = styled.button<StyledSendIconButtonProps>(
       padding: theme.spacing.none,
       pointerEvents: "auto",
       ...secondaryColorStyles,
+      ...getMinHitAreaStyles(theme, $size),
       "&:focus": {
         outline: "none",
       },
@@ -240,8 +252,8 @@ export const StyledSendIconButton = styled.button<StyledSendIconButtonProps>(
         borderColor: theme.colors.transparent,
       },
       "& svg": {
-        width: theme.iconSizes.lg,
-        height: theme.iconSizes.lg,
+        width: iconSize,
+        height: iconSize,
       },
     }
   }
@@ -264,30 +276,33 @@ export const StyledWaveformContainer =
     minWidth: 0,
   }))
 
-export const StyledChatAudioWave = styled.div(({ theme }) => ({
-  position: "relative",
-  width: "100%",
-  height: theme.sizes.chatInputPrimaryButtonSize,
-  borderRadius: theme.radii.default,
-  overflow: "hidden",
-  "& > div": {
-    position: "absolute",
-    inset: 0,
-  },
-}))
+export const StyledChatAudioWave = styled.div<{ $size: InputSizeTokens }>(
+  ({ theme, $size }) => ({
+    position: "relative",
+    width: "100%",
+    height: $size.bulky.chatButtonSize,
+    borderRadius: theme.radii.default,
+    overflow: "hidden",
+    "& > div": {
+      position: "absolute",
+      inset: 0,
+    },
+  })
+)
 
 export const StyledChatInputTextArea = styled.textarea<{
   $height: string
   $maxHeight: string
   $minHeight: string
-}>(({ theme, $height, $maxHeight, $minHeight }) => ({
+  $size: InputSizeTokens
+}>(({ theme, $height, $maxHeight, $minHeight, $size }) => ({
   fontWeight: theme.fontWeights.normal,
   lineHeight: theme.lineHeights.inputWidget,
   height: $height,
   maxHeight: $maxHeight,
   minHeight: $minHeight,
   overflowY: "auto",
-  padding: `${theme.spacing.twoXS} 0`,
+  padding: `${$size.bulky.textareaPaddingBlock} 0`,
   width: "100%",
   border: "none",
   outline: "none",

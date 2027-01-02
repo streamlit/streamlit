@@ -70,6 +70,9 @@ interface UseWaveformControllerParams {
    * This reduces the waveform height to prevent it from touching container edges.
    */
   waveformPadding?: number
+  /** Height of the waveform container in pixels. Defaults to the largest
+   * element height. */
+  waveformContainerHeightPx?: number
 }
 
 export function useWaveformController({
@@ -77,6 +80,7 @@ export function useWaveformController({
   sampleRate,
   events,
   waveformPadding = 0,
+  waveformContainerHeightPx,
 }: UseWaveformControllerParams): WaveformController {
   const theme = useEmotionTheme()
 
@@ -110,7 +114,8 @@ export function useWaveformController({
       ),
       height:
         waveformPadding > 0
-          ? convertRemToPx(theme.sizes.largestElementHeight) -
+          ? (waveformContainerHeightPx ??
+              convertRemToPx(theme.sizes.largestElementHeight)) -
             2 * waveformPadding
           : "auto",
     }),
@@ -121,6 +126,7 @@ export function useWaveformController({
       theme.colors.secondaryBg,
       theme.sizes.largestElementHeight,
       waveformPadding,
+      waveformContainerHeightPx,
     ]
   )
 

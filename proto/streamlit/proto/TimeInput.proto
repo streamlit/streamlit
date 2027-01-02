@@ -16,6 +16,7 @@
 
 syntax = "proto3";
 
+import "streamlit/proto/ButtonLikeSize.proto";
 import "streamlit/proto/LabelVisibility.proto";
 
 message TimeInput {
@@ -41,5 +42,8 @@ message TimeInput {
   bool ignore_rerun = 13;
   // If true, empty (None) values cannot be committed (client-side).
   bool required = 14;
-  // Next: 15
+  // Public `size` preset (control height, padding, and icon sizes).
+  // UNSPECIFIED means `size` was not set and renders as large.
+  streamlit.ButtonLikeSize size = 15;
+  // Next: 16
 }

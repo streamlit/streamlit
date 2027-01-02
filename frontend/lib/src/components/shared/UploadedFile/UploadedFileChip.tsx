@@ -24,7 +24,9 @@ import BaseButton, {
 } from "~lib/components/shared/BaseButton/BaseButton"
 import { DynamicIcon } from "~lib/components/shared/Icon/DynamicIcon"
 import Icon from "~lib/components/shared/Icon/Icon"
+import { useInputSizeContext } from "~lib/components/shared/InputSize/inputSize"
 import Tooltip, { Placement } from "~lib/components/shared/Tooltip/Tooltip"
+import type { IconSize } from "~lib/theme/types"
 import { assertNever } from "~lib/util/assertNever"
 import { FileSize, getSizeDisplay } from "~lib/util/FileHelper"
 
@@ -51,11 +53,13 @@ export interface Props {
 interface UploadedFileChipIconProps {
   fileInfo: UploadFileInfo
   imagePreviewUrl: string | null
+  iconSize: IconSize
 }
 
 const UploadedFileChipIcon: FC<UploadedFileChipIconProps> = ({
   fileInfo,
   imagePreviewUrl,
+  iconSize,
 }) => {
   const { type } = fileInfo.status
 
@@ -65,12 +69,16 @@ const UploadedFileChipIcon: FC<UploadedFileChipIconProps> = ({
         <DynamicIcon
           iconValue="spinner"
           testid="stFileChipIconSpinner"
-          size="lg"
+          size={iconSize}
         />
       )
     case "error":
       return (
-        <Icon content={ErrorOutline} size="lg" testid="stFileChipIconError" />
+        <Icon
+          content={ErrorOutline}
+          size={iconSize}
+          testid="stFileChipIconError"
+        />
       )
     case "uploaded":
       if (imagePreviewUrl !== null) {
@@ -82,7 +90,7 @@ const UploadedFileChipIcon: FC<UploadedFileChipIconProps> = ({
           />
         )
       }
-      return <Icon content={getFileTypeIcon(fileInfo.name)} size="lg" />
+      return <Icon content={getFileTypeIcon(fileInfo.name)} size={iconSize} />
     default:
       assertNever(type)
       return null
@@ -95,6 +103,7 @@ const UploadedFileChip = ({
   onRetry,
   disabled = false,
 }: Props): React.ReactElement => {
+  const inputSize = useInputSizeContext()
   const statusType = fileInfo.status.type
   const isError = statusType === "error"
   const isUploading = statusType === "uploading"
@@ -153,6 +162,7 @@ const UploadedFileChip = ({
       data-testid="stFileChip"
       isError={isError}
       isClickable={canRetry}
+      $size={inputSize}
       onClick={canRetry ? handleChipClick : undefined}
       onKeyDown={canRetry ? handleChipKeyDown : undefined}
       title={canRetry ? "Click to retry upload" : undefined}
@@ -162,13 +172,14 @@ const UploadedFileChip = ({
       aria-invalid={isError || undefined}
       aria-describedby={isError ? errorId : undefined}
     >
-      <StyledFileChipIconContainer fileStatus={statusType}>
+      <StyledFileChipIconContainer fileStatus={statusType} $size={inputSize}>
         <UploadedFileChipIcon
           fileInfo={fileInfo}
           imagePreviewUrl={imagePreviewUrl}
+          iconSize={inputSize.fileChip.iconSize}
         />
       </StyledFileChipIconContainer>
-      <StyledFileChipInfo>
+      <StyledFileChipInfo $size={inputSize}>
         <StyledFileChipName
           className="stFileChipName"
           data-testid="stFileChipName"
@@ -184,6 +195,7 @@ const UploadedFileChip = ({
       <StyledFileChipDeleteButton
         data-testid="stFileChipDeleteBtn"
         isError={isError}
+        $size={inputSize}
       >
         <BaseButton
           onClick={handleDeleteClick}
