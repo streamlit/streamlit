@@ -55,6 +55,8 @@
     "__filename": "readonly"
   },
   "ignorePatterns": [
+    "protobuf/scripts/*",
+    "vitest-jest-dom.d.ts",
     "vitest.config.mts",
     "vitest.jsdom-env.ts",
     "vitest.setup.ts",

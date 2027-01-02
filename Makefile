@@ -1,4 +1,4 @@
-# Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+# Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2027)
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -574,10 +574,10 @@ check:
 	PY_EXIT=0; \
 	if [ -n "$$PY_FILES" ]; then \
 		echo "=== Python: apply lint fixes (Ruff) ===" && \
-		uv run ruff check --fix $$PY_FILES && \
+		uv run ruff check --fix --force-exclude $$PY_FILES && \
 		echo "" && \
 		echo "=== Python: apply formatting (Ruff) ===" && \
-		uv run ruff format $$PY_FILES && \
+		uv run ruff format --force-exclude $$PY_FILES && \
 		echo "" && \
 		echo "=== Python: type check (ty) ===" && \
 		uv run ty check && \
