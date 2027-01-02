@@ -146,7 +146,6 @@ def test_local_video_seeks_forward_and_back(app: Page) -> None:
     expect(video_element).to_have_js_property("error", None)
 
 
-@pytest.mark.flaky(reruns=3)
 @pytest.mark.parametrize(
     "video_option_label",
     [
